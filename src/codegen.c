@@ -1257,11 +1257,18 @@ static void codegen_cast(struct CGContext *cxt,
             print_token(cxt->pr, tmp);
             print_token(cxt->pr, "=");
 
+            if (has_zero_dim(from)) {
+                // The array has no elements. The data pointer of a
+                // descriptor is NULL if (and only if) the array has no
+                // elements, so store NULL, rather than the address of
+                // the (zero-sized) fixed array. The operand is not needed.
+                print_token(cxt->pr, "NULL");
+
             // Unfortunately we need a special case here for TM_CAST
             // applied to TM_ARRAY_LITERAL when we are in the context
             // of a "const" decl. (We need to ensure that the array
             // data ends up in "static" memory.)
-            if (cxt->in_const_decl && term->cast.operand->tag == TM_ARRAY_LITERAL) {
+            } else if (cxt->in_const_decl && term->cast.operand->tag == TM_ARRAY_LITERAL) {
                 codegen_array_literal(cxt, ASSIGN_EXPR, MODE_ADDR, term->cast.operand, true);
             } else {
                 codegen_term(cxt, ASSIGN_EXPR, MODE_ADDR, term->cast.operand);

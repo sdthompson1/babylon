@@ -8,6 +8,9 @@ module EmptyArrayCast
 // call like memmove(x, NULL, 0) is undefined. (The output of this test is
 // the same either way with most C compilers; to see the difference, compile
 // the generated C code with -fsanitize=undefined.)
+//
+// In the other direction (e.g. i32[0] to i32[]), the descriptor that the
+// cast creates has a NULL data pointer, as every empty array does.
 
 interface {
     function main();

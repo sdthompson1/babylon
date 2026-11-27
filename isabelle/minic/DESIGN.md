@@ -553,7 +553,7 @@ its value; for an aggregate-typed term the result is a place.
 | `LitArray ty [t1..tn]` | `MS_DeclBuf tmp (max 1 (n·|ty|))`; for each `tk`: `⟦tk⟧`, then store (scalar) or `MS_Copy` (aggregate) into `tmp + k·|ty|`; result `ME_AddrOf tmp` |
 | `Var x` | by the representation of `x` (section 3.5): the value of a scalar variable, a load through a pointer, or a place |
 | `Cast (iN/uN) t` | `ME_Cast (CTy_Int s b) ⟦t⟧` |
-| `Cast (T[, ...]) t`, `t : T[n1, ..]` (fixed to descriptor) | declare a descriptor buffer `tmp` of size `ME_PtrSize + 8d`; `MS_Store CharPtr tmp ⟦t⟧`; store each `nk` as a `uint64_t` at `tmp + ptrsize + 8k`; result `ME_AddrOf tmp` |
+| `Cast (T[, ...]) t`, `t : T[n1, ..]` (fixed to descriptor) | declare a descriptor buffer `tmp` of size `ME_PtrSize + 8d`; `MS_Store CharPtr tmp ⟦t⟧`, or, if some `nk` is zero, `MS_Zero tmp ME_PtrSize` (the data pointer of a descriptor is null if and only if the array has no elements: `rep_val`, `RepVal.thy`; the null pointer is all-zero bytes, A3); store each `nk` as a `uint64_t` at `tmp + ptrsize + 8k`; result `ME_AddrOf tmp` |
 | `Cast (T[n1, ..]) t`, `t : T[, ..]` (descriptor to fixed) | result `ME_Load CharPtr ⟦t⟧` (the data pointer), if every `nk` is non-zero. Core raises `RuntimeError` if the run-time sizes differ from the cast's, so no check is generated. If some `nk` is zero, the array has no elements and the data pointer is null, which is not a place (`MS_Copy` from or to the null pointer is undefined even for zero bytes, as `memmove` is in C; and the place may be passed on to a callee that knows the size only at run time, or to an extern function). A value of zero bytes can be at any valid address, so the result is then `⟦t⟧` itself, the address of the descriptor |
 | `Cast` between dims of the same category | `⟦t⟧` |
 | `Unop Negate/Complement/Not t` | `ME_Unop CU_Neg/CU_Compl/CU_Not ⟦t⟧` |
@@ -1267,8 +1267,9 @@ cast keeps the category (fixed vs descriptor), does not add ownership
 satisfies: `dim_cast_ok`) and has well-kinded dims (as `type_at_path`
 requires). A fixed-to-descriptor or descriptor-to-fixed cast has no
 location: there the generator creates a temporary descriptor or loads the
-data pointer (section 3.3; for a cast to a fixed type with no elements it
-uses the address of the descriptor instead, the data pointer being null),
+data pointer (section 3.3; for a fixed type with no elements, the
+descriptor it creates has a null data pointer, and the cast to the fixed
+type uses the address of the descriptor instead of its data pointer),
 which stage 6 handles with `rep_val_Array_weaken` and the descriptor
 clause. `path_loc` iterates
 `path_step`; the type it computes is `type_at_path` (`path_loc_type`).
