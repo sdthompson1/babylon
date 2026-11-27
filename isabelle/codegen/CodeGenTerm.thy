@@ -82,13 +82,21 @@ definition build_desc :: "CGEnv \<Rightarrow> CoreDimension list \<Rightarrow> C
 
 (* An array cast of a place (section 3.3): the identity between dimensions
    of the same category; a descriptor temporary from fixed to descriptor;
-   the data pointer from descriptor to fixed. *)
+   the data pointer from descriptor to fixed.
+
+   The exception is a cast from a descriptor to a fixed type that has no
+   elements (one of its dimensions is zero). The data pointer of a
+   descriptor with no elements is null, and the null pointer is not a
+   place: MS_Copy from or to it is undefined even for zero bytes, as
+   memmove is in C. A value of zero bytes can be at any valid address, so
+   the result of such a cast is the address of the descriptor itself. *)
 definition cast_place :: "CGEnv \<Rightarrow> CoreType \<Rightarrow> CoreType \<Rightarrow> MExpr \<Rightarrow> (MStmt list \<times> MExpr) CG" where
   "cast_place cg fromTy toTy p =
     (case (fromTy, toTy) of
        (CoreTy_Array _ dimsF, CoreTy_Array _ dimsT) \<Rightarrow>
          if dims_all_fixed dimsF = dims_all_fixed dimsT then cg_return ([], p)
          else if dims_all_fixed dimsF then build_desc cg dimsF toTy p
+         else if dims_count dimsT = 0 then cg_return ([], p)
          else cg_return ([], desc_data p)
      | _ \<Rightarrow> internal cg ''array cast between non-array types'')"
 

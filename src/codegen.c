@@ -1224,6 +1224,16 @@ static void codegen_array_literal(struct CGContext *cxt,
     if (pri > CAST_EXPR) print_token(cxt->pr, ")");
 }
 
+// Does a fixed-size array type have a dimension of size zero (i.e. does
+// the array have no elements)?
+static bool has_zero_dim(const struct TypeData_Array *arr)
+{
+    for (int i = 0; i < arr->ndim; ++i) {
+        if (normal_form_to_int(arr->sizes[i]) == 0) return true;
+    }
+    return false;
+}
+
 static void codegen_cast(struct CGContext *cxt,
                          enum Priority pri,
                          enum TermMode mode,
@@ -1313,6 +1323,17 @@ static void codegen_cast(struct CGContext *cxt,
             if (mode != MODE_ADDR) {
                 fatal_error("Incorrect mode for array cast");
             }
+
+            if (has_zero_dim(to)) {
+                // The array has no elements, so the data pointer in the
+                // descriptor is NULL, and NULL cannot be used as the
+                // address of a value (even memmove(p, NULL, 0) is
+                // undefined). A value with no bytes can be at any valid
+                // address, so use the address of the descriptor instead.
+                codegen_term(cxt, pri, MODE_ADDR, term->cast.operand);
+                return;
+            }
+
             begin_item(cxt->pr);
             char name[TEMP_NAME_LEN];
             get_temp_name(cxt, name);

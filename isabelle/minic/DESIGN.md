@@ -554,7 +554,7 @@ its value; for an aggregate-typed term the result is a place.
 | `Var x` | by the representation of `x` (section 3.5): the value of a scalar variable, a load through a pointer, or a place |
 | `Cast (iN/uN) t` | `ME_Cast (CTy_Int s b) ⟦t⟧` |
 | `Cast (T[, ...]) t`, `t : T[n1, ..]` (fixed to descriptor) | declare a descriptor buffer `tmp` of size `ME_PtrSize + 8d`; `MS_Store CharPtr tmp ⟦t⟧`; store each `nk` as a `uint64_t` at `tmp + ptrsize + 8k`; result `ME_AddrOf tmp` |
-| `Cast (T[n1, ..]) t`, `t : T[, ..]` (descriptor to fixed) | result `ME_Load CharPtr ⟦t⟧` (the data pointer). Core raises `RuntimeError` if the run-time sizes differ from the cast's, so no check is generated |
+| `Cast (T[n1, ..]) t`, `t : T[, ..]` (descriptor to fixed) | result `ME_Load CharPtr ⟦t⟧` (the data pointer), if every `nk` is non-zero. Core raises `RuntimeError` if the run-time sizes differ from the cast's, so no check is generated. If some `nk` is zero, the array has no elements and the data pointer is null, which is not a place (`MS_Copy` from or to the null pointer is undefined even for zero bytes, as `memmove` is in C; and the place may be passed on to a callee that knows the size only at run time, or to an extern function). A value of zero bytes can be at any valid address, so the result is then `⟦t⟧` itself, the address of the descriptor |
 | `Cast` between dims of the same category | `⟦t⟧` |
 | `Unop Negate/Complement/Not t` | `ME_Unop CU_Neg/CU_Compl/CU_Not ⟦t⟧` |
 | `Binop op t1 t2`, arithmetic, bitwise, comparison | `ME_Binop ⟦t1⟧ ⟦t2⟧` (Core requires identical operand types; comparisons yield `uint8_t`) |
@@ -1267,8 +1267,10 @@ cast keeps the category (fixed vs descriptor), does not add ownership
 satisfies: `dim_cast_ok`) and has well-kinded dims (as `type_at_path`
 requires). A fixed-to-descriptor or descriptor-to-fixed cast has no
 location: there the generator creates a temporary descriptor or loads the
-data pointer (section 3.3), which stage 6 handles with
-`rep_val_Array_weaken` and the descriptor clause. `path_loc` iterates
+data pointer (section 3.3; for a cast to a fixed type with no elements it
+uses the address of the descriptor instead, the data pointer being null),
+which stage 6 handles with `rep_val_Array_weaken` and the descriptor
+clause. `path_loc` iterates
 `path_step`; the type it computes is `type_at_path` (`path_loc_type`).
 
 The projection lemma `path_loc_sound_conj` (parts `path_loc_rep`,
@@ -1888,8 +1890,13 @@ result. Non-termination, `TypeError`, `RuntimeError` and
 12. **Zero-sized aggregates** (`{}`, `T[0]`). C forbids zero-length arrays.
     Mitigation: every buffer declaration uses `max 1 |ty|` (`buf_size`,
     section 3.3, which omits the `max` when the size is syntactically
-    positive); copies of 0 bytes are fine; the unit type is `void` in
-    signatures. Discharged for typing (`buf_size_ok`).
+    positive); copies of 0 bytes are fine, provided that both pointers are
+    valid (`memmove(d, NULL, 0)` is undefined in C, and `MS_Copy` likewise),
+    so the place of a zero-sized value must never be null: the one cast
+    that could make it so, from an empty descriptor to a fixed array type
+    with a zero dimension, gives the address of the descriptor instead of
+    its null data pointer (`cast_place`, section 3.3); the unit type is
+    `void` in signatures. Discharged for typing (`buf_size_ok`).
 13. **Evaluation of `CoreTm_Var` for a `ref` with an invalid path** (e.g. a
     re-tagged variant) is a `RuntimeError` in Core, so excluded; but the
     proof must show the generated load is then never executed, which it is,
