@@ -980,8 +980,8 @@ generated `main` begins with statements that store its value:
   occurrence, initialised like a fixed array), and the descriptor part of
   `g` is filled with `MS_Store CharPtr (ME_AddrOf g$data$k)` and the sizes.
   The pointer is an address of a global, which is why these constants
-  cannot be byte literals; if all sizes are zero no data buffer is made and
-  the pointer stays null;
+  cannot be byte literals; if the array has no elements (some size is
+  zero) no data buffer is made and the pointer stays null;
 - `CV_Extern _ _ 0` is null; a non-zero handle cannot occur in a
   compile-time value (the generator rejects it);
 - `CV_Int`/`CV_Real` cannot occur (ghost-free).
@@ -1207,16 +1207,24 @@ the slice of `bs` at its offset (`slice off n bs = take n (drop off bs)`,
   `|T| · count < 2^64`, `|bs| = desc_size`, dimension `k` is the `uint64_t`
   `sizes ! k` at `desc_dim_offset k` (`desc_dims_ok`), and the first
   `ptr_size` bytes encode a pointer `p` such that: if the count is zero, `p`
-  is null or a valid pointer, the start of a block if a dimension is
-  allocatable (`empty_data_ok`: `Array.c` may return a non-null pointer for
-  an empty allocation, which `free_array` must be able to free); otherwise
-  `|T| · count` bytes are readable at `p`, the whole of a live block when a
-  dimension is allocatable (`data_region_ok`: an allocatable array owns its
-  data; an incomplete array `T[]` may be a view of a region inside a block,
-  a cast of a fixed array), and element `idx` is represented by the slice
-  of those bytes at `elem_offset`;
+  is null; otherwise `|T| · count` bytes are readable at `p`, the whole of
+  a live block when a dimension is allocatable (`data_region_ok`: an
+  allocatable array owns its data; an incomplete array `T[]` may be a view
+  of a region inside a block, a cast of a fixed array), and element `idx`
+  is represented by the slice of those bytes at `elem_offset`;
 - `CV_Extern n l h` at `CoreTy_Extern n l`: `bs = encode_ptr (hmap h)`;
 - `CV_Int`, `CV_Real`: never represented.
+
+So the data pointer of a descriptor is null if and only if the array has no
+elements: with elements the data must be readable, and nothing is readable
+at the null pointer, not even zero bytes. Everything that makes a
+descriptor keeps to this. In the generated code, a default value is
+all-zero bytes, a global with no elements gets no data buffer (section
+3.7), and the cast of a fixed array with a zero dimension stores null, not
+the address of the array (section 3.3). In the extern code, `Test.c`'s
+allocation functions store `NULL` when a dimension is zero, `Array.c`'s
+have a non-zero element count as a precondition, and the `free` functions
+of both write a null pointer.
 
 The byte size bound `|ty| < 2^64` is *not* a clause: the static checker of
 section 3.2 establishes it for every type a run instantiates, and only the
@@ -1842,10 +1850,14 @@ result. Non-termination, `TypeError`, `RuntimeError` and
 7. **Extern hypothesis strength** (section 6.2). Too weak and the array
    lemmas fail (e.g. without the frame condition a `print` could clobber a
    local); too strong and `Array.c` does not satisfy it (e.g. requiring
-   `calloc(0, n)` to return null). Mitigation: the sketch keeps the
-   zero-element case unconstrained and demands only a frame condition and
-   representation of the results; the comparison of section 11.4 against
-   the real `Array.c`/`Test.c` is the sanity check (both allocation
+   `calloc(0, n)` to return null, which C does not promise). Mitigation:
+   the hypothesis demands only a frame condition and representation of the
+   results. Representation does constrain the zero-element case (the data
+   pointer of an array with no elements is null, section 4), but no
+   allocator has to get that from `calloc`: `Test.c` stores `NULL` itself
+   when a dimension is zero, and an empty allocation is outside the
+   precondition of `Array.c`'s functions. The comparison of section 11.4
+   against the real `Array.c`/`Test.c` is the sanity check (both allocation
    conventions, `Test.c`'s `void` one and `Array.c`'s `bool` one, run
    correctly against the models of `MiniCExample.thy`). `extern_rep` is
    defined and `print_i32`'s model satisfies it; `alloc_array`'s model is
