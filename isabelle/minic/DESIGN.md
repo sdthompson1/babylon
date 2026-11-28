@@ -553,8 +553,8 @@ its value; for an aggregate-typed term the result is a place.
 | `LitArray ty [t1..tn]` | `MS_DeclBuf tmp (max 1 (n·|ty|))`; for each `tk`: `⟦tk⟧`, then store (scalar) or `MS_Copy` (aggregate) into `tmp + k·|ty|`; result `ME_AddrOf tmp` |
 | `Var x` | by the representation of `x` (section 3.5): the value of a scalar variable, a load through a pointer, or a place |
 | `Cast (iN/uN) t` | `ME_Cast (CTy_Int s b) ⟦t⟧` |
-| `Cast (T[, ...]) t`, `t : T[n1, ..]` (fixed to descriptor) | declare a descriptor buffer `tmp` of size `ME_PtrSize + 8d`; `MS_Store CharPtr tmp ⟦t⟧`; store each `nk` as a `uint64_t` at `tmp + ptrsize + 8k`; result `ME_AddrOf tmp` |
-| `Cast (T[n1, ..]) t`, `t : T[, ..]` (descriptor to fixed) | result `ME_Load CharPtr ⟦t⟧` (the data pointer). Core raises `RuntimeError` if the run-time sizes differ from the cast's, so no check is generated |
+| `Cast (T[, ...]) t`, `t : T[n1, ..]` (fixed to descriptor) | declare a descriptor buffer `tmp` of size `ME_PtrSize + 8d`; `MS_Store CharPtr tmp ⟦t⟧`, or, if some `nk` is zero, `MS_Zero tmp ME_PtrSize` (the data pointer of a descriptor is null if and only if the array has no elements: `rep_val`, `RepVal.thy`; the null pointer is all-zero bytes, A3); store each `nk` as a `uint64_t` at `tmp + ptrsize + 8k`; result `ME_AddrOf tmp` |
+| `Cast (T[n1, ..]) t`, `t : T[, ..]` (descriptor to fixed) | result `ME_Load CharPtr ⟦t⟧` (the data pointer), if every `nk` is non-zero. Core raises `RuntimeError` if the run-time sizes differ from the cast's, so no check is generated. If some `nk` is zero, the array has no elements and the data pointer is null, which is not a place (`MS_Copy` from or to the null pointer is undefined even for zero bytes, as `memmove` is in C; and the place may be passed on to a callee that knows the size only at run time, or to an extern function). A value of zero bytes can be at any valid address, so the result is then `⟦t⟧` itself, the address of the descriptor |
 | `Cast` between dims of the same category | `⟦t⟧` |
 | `Unop Negate/Complement/Not t` | `ME_Unop CU_Neg/CU_Compl/CU_Not ⟦t⟧` |
 | `Binop op t1 t2`, arithmetic, bitwise, comparison | `ME_Binop ⟦t1⟧ ⟦t2⟧` (Core requires identical operand types; comparisons yield `uint8_t`) |
@@ -980,8 +980,8 @@ generated `main` begins with statements that store its value:
   occurrence, initialised like a fixed array), and the descriptor part of
   `g` is filled with `MS_Store CharPtr (ME_AddrOf g$data$k)` and the sizes.
   The pointer is an address of a global, which is why these constants
-  cannot be byte literals; if all sizes are zero no data buffer is made and
-  the pointer stays null;
+  cannot be byte literals; if the array has no elements (some size is
+  zero) no data buffer is made and the pointer stays null;
 - `CV_Extern _ _ 0` is null; a non-zero handle cannot occur in a
   compile-time value (the generator rejects it);
 - `CV_Int`/`CV_Real` cannot occur (ghost-free).
@@ -1207,16 +1207,24 @@ the slice of `bs` at its offset (`slice off n bs = take n (drop off bs)`,
   `|T| · count < 2^64`, `|bs| = desc_size`, dimension `k` is the `uint64_t`
   `sizes ! k` at `desc_dim_offset k` (`desc_dims_ok`), and the first
   `ptr_size` bytes encode a pointer `p` such that: if the count is zero, `p`
-  is null or a valid pointer, the start of a block if a dimension is
-  allocatable (`empty_data_ok`: `Array.c` may return a non-null pointer for
-  an empty allocation, which `free_array` must be able to free); otherwise
-  `|T| · count` bytes are readable at `p`, the whole of a live block when a
-  dimension is allocatable (`data_region_ok`: an allocatable array owns its
-  data; an incomplete array `T[]` may be a view of a region inside a block,
-  a cast of a fixed array), and element `idx` is represented by the slice
-  of those bytes at `elem_offset`;
+  is null; otherwise `|T| · count` bytes are readable at `p`, the whole of
+  a live block when a dimension is allocatable (`data_region_ok`: an
+  allocatable array owns its data; an incomplete array `T[]` may be a view
+  of a region inside a block, a cast of a fixed array), and element `idx`
+  is represented by the slice of those bytes at `elem_offset`;
 - `CV_Extern n l h` at `CoreTy_Extern n l`: `bs = encode_ptr (hmap h)`;
 - `CV_Int`, `CV_Real`: never represented.
+
+So the data pointer of a descriptor is null if and only if the array has no
+elements: with elements the data must be readable, and nothing is readable
+at the null pointer, not even zero bytes. Everything that makes a
+descriptor keeps to this. In the generated code, a default value is
+all-zero bytes, a global with no elements gets no data buffer (section
+3.7), and the cast of a fixed array with a zero dimension stores null, not
+the address of the array (section 3.3). In the extern code, `Test.c`'s
+allocation functions store `NULL` when a dimension is zero, `Array.c`'s
+have a non-zero element count as a precondition, and the `free` functions
+of both write a null pointer.
 
 The byte size bound `|ty| < 2^64` is *not* a clause: the static checker of
 section 3.2 establishes it for every type a run instantiates, and only the
@@ -1267,8 +1275,11 @@ cast keeps the category (fixed vs descriptor), does not add ownership
 satisfies: `dim_cast_ok`) and has well-kinded dims (as `type_at_path`
 requires). A fixed-to-descriptor or descriptor-to-fixed cast has no
 location: there the generator creates a temporary descriptor or loads the
-data pointer (section 3.3), which stage 6 handles with
-`rep_val_Array_weaken` and the descriptor clause. `path_loc` iterates
+data pointer (section 3.3; for a fixed type with no elements, the
+descriptor it creates has a null data pointer, and the cast to the fixed
+type uses the address of the descriptor instead of its data pointer),
+which stage 6 handles with `rep_val_Array_weaken` and the descriptor
+clause. `path_loc` iterates
 `path_step`; the type it computes is `type_at_path` (`path_loc_type`).
 
 The projection lemma `path_loc_sound_conj` (parts `path_loc_rep`,
@@ -1839,10 +1850,14 @@ result. Non-termination, `TypeError`, `RuntimeError` and
 7. **Extern hypothesis strength** (section 6.2). Too weak and the array
    lemmas fail (e.g. without the frame condition a `print` could clobber a
    local); too strong and `Array.c` does not satisfy it (e.g. requiring
-   `calloc(0, n)` to return null). Mitigation: the sketch keeps the
-   zero-element case unconstrained and demands only a frame condition and
-   representation of the results; the comparison of section 11.4 against
-   the real `Array.c`/`Test.c` is the sanity check (both allocation
+   `calloc(0, n)` to return null, which C does not promise). Mitigation:
+   the hypothesis demands only a frame condition and representation of the
+   results. Representation does constrain the zero-element case (the data
+   pointer of an array with no elements is null, section 4), but no
+   allocator has to get that from `calloc`: `Test.c` stores `NULL` itself
+   when a dimension is zero, and an empty allocation is outside the
+   precondition of `Array.c`'s functions. The comparison of section 11.4
+   against the real `Array.c`/`Test.c` is the sanity check (both allocation
    conventions, `Test.c`'s `void` one and `Array.c`'s `bool` one, run
    correctly against the models of `MiniCExample.thy`). `extern_rep` is
    defined and `print_i32`'s model satisfies it; `alloc_array`'s model is
@@ -1888,8 +1903,13 @@ result. Non-termination, `TypeError`, `RuntimeError` and
 12. **Zero-sized aggregates** (`{}`, `T[0]`). C forbids zero-length arrays.
     Mitigation: every buffer declaration uses `max 1 |ty|` (`buf_size`,
     section 3.3, which omits the `max` when the size is syntactically
-    positive); copies of 0 bytes are fine; the unit type is `void` in
-    signatures. Discharged for typing (`buf_size_ok`).
+    positive); copies of 0 bytes are fine, provided that both pointers are
+    valid (`memmove(d, NULL, 0)` is undefined in C, and `MS_Copy` likewise),
+    so the place of a zero-sized value must never be null: the one cast
+    that could make it so, from an empty descriptor to a fixed array type
+    with a zero dimension, gives the address of the descriptor instead of
+    its null data pointer (`cast_place`, section 3.3); the unit type is
+    `void` in signatures. Discharged for typing (`buf_size_ok`).
 13. **Evaluation of `CoreTm_Var` for a `ref` with an invalid path** (e.g. a
     re-tagged variant) is a `RuntimeError` in Core, so excluded; but the
     proof must show the generated load is then never executed, which it is,

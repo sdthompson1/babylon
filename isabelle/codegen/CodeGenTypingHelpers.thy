@@ -350,7 +350,8 @@ proof -
       show ?thesis by (rule build_desc_ok[OF bd assms(3,4) sz wk len])
     next
       case False2: False
-      then have "S = []" "a = desc_data p" "st' = st" using assms(1) False unfolding cast_place_def f t by simp_all
+      then have "S = []" "a = p \<or> a = desc_data p" "st' = st"
+        using assms(1) False unfolding cast_place_def f t by (auto split: if_splits)
       then show ?thesis using assms(3,4)
         by (intro exI[where x = E] exI[where x = ds] conjI) (auto simp: expr_ok_def desc_data_def intro: lowered_ok_nil)
     qed

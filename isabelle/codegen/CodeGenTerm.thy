@@ -66,14 +66,24 @@ definition temp_store :: "CGEnv \<Rightarrow> CoreType \<Rightarrow> string \<Ri
        Some _ \<Rightarrow> MS_Assign tmp e
      | None \<Rightarrow> MS_Copy (ME_AddrOf tmp) e (cg_size cg ty))"
 
+(* The statement that sets the data pointer of the descriptor at d, for a
+   fixed array with dimensions dimsF at place p. The data pointer of a
+   descriptor is null if and only if the array has no elements (rep_val,
+   RepVal.thy), so it is p only if every dimension is non-zero. The null
+   pointer is written as zero bytes (assumption A3 of DESIGN.md), as for
+   the default value of an extern type. *)
+definition desc_data_store :: "CoreDimension list \<Rightarrow> MExpr \<Rightarrow> MExpr \<Rightarrow> MStmt" where
+  "desc_data_store dimsF d p =
+    (if dims_count dimsF = 0 then MS_Zero d ME_PtrSize else MS_Store CTy_CharPtr d p)"
+
 (* Build a descriptor for a fixed array at place p, cast to the descriptor
-   type toTy (section 3.3): a buffer holding the data pointer p and the
-   fixed dimensions. *)
+   type toTy (section 3.3): a buffer holding the data pointer (p, or null
+   if the array has no elements) and the fixed dimensions. *)
 definition build_desc :: "CGEnv \<Rightarrow> CoreDimension list \<Rightarrow> CoreType \<Rightarrow> MExpr \<Rightarrow> (MStmt list \<times> MExpr) CG" where
   "build_desc cg dimsF toTy p = do {
      tmp \<leftarrow> fresh_name (CG_Fun cg) ''desc'';
      cg_return ([MS_DeclBuf tmp (buf_size (cg_size cg toTy)),
-                 MS_Store CTy_CharPtr (ME_AddrOf tmp) p]
+                 desc_data_store dimsF (ME_AddrOf tmp) p]
                 @ map (\<lambda>k. MS_Store CTy_U64 (ptr_add (ME_AddrOf tmp) (dim_off k))
                                      (u64_lit (dim_size (dimsF ! k))))
                       [0..<length dimsF],
@@ -82,13 +92,21 @@ definition build_desc :: "CGEnv \<Rightarrow> CoreDimension list \<Rightarrow> C
 
 (* An array cast of a place (section 3.3): the identity between dimensions
    of the same category; a descriptor temporary from fixed to descriptor;
-   the data pointer from descriptor to fixed. *)
+   the data pointer from descriptor to fixed.
+
+   The exception is a cast from a descriptor to a fixed type that has no
+   elements (one of its dimensions is zero). The data pointer of a
+   descriptor with no elements is null, and the null pointer is not a
+   place: MS_Copy from or to it is undefined even for zero bytes, as
+   memmove is in C. A value of zero bytes can be at any valid address, so
+   the result of such a cast is the address of the descriptor itself. *)
 definition cast_place :: "CGEnv \<Rightarrow> CoreType \<Rightarrow> CoreType \<Rightarrow> MExpr \<Rightarrow> (MStmt list \<times> MExpr) CG" where
   "cast_place cg fromTy toTy p =
     (case (fromTy, toTy) of
        (CoreTy_Array _ dimsF, CoreTy_Array _ dimsT) \<Rightarrow>
          if dims_all_fixed dimsF = dims_all_fixed dimsT then cg_return ([], p)
          else if dims_all_fixed dimsF then build_desc cg dimsF toTy p
+         else if dims_count dimsT = 0 then cg_return ([], p)
          else cg_return ([], desc_data p)
      | _ \<Rightarrow> internal cg ''array cast between non-array types'')"
 

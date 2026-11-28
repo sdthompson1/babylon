@@ -677,7 +677,7 @@ lemma build_desc_ok:
   shows "\<exists>E' ds'. lowered_ok prog rt (E, ds) st S st' (E', ds') \<and> expr_ok E' a CTy_CharPtr"
 proof -
   from assms(1) obtain tmp st1 where fr: "fresh_name (CG_Fun cg) ''desc'' st = Inr (tmp, st1)"
-    and S: "S = [MS_DeclBuf tmp (buf_size (cg_size cg toTy)), MS_Store CTy_CharPtr (ME_AddrOf tmp) p]
+    and S: "S = [MS_DeclBuf tmp (buf_size (cg_size cg toTy)), desc_data_store dimsF (ME_AddrOf tmp) p]
                 @ map (\<lambda>k. MS_Store CTy_U64 (ptr_add (ME_AddrOf tmp) (dim_off k)) (u64_lit (dim_size (dimsF ! k)))) [0..<length dimsF]"
     and a: "a = ME_AddrOf tmp" and st': "st' = st1"
     unfolding build_desc_def by (auto elim!: cg_bind_InrE)
@@ -687,8 +687,18 @@ proof -
   have sc1: "scope_ok prog (?E1, tmp # ds) st1" using d by (rule lowered_ok_scope)
   have le1: "env_le E ?E1" using d by (simp add: lowered_ok_def)
   have tmp: "expr_ok ?E1 (ME_AddrOf tmp) CTy_CharPtr" by (simp add: expr_ok_def)
-  have s1: "lowered_ok prog rt (?E1, tmp # ds) st1 [MS_Store CTy_CharPtr (ME_AddrOf tmp) p] st1 (?E1, tmp # ds)"
-    using sc1 tmp expr_ok_mono[OF le1 assms(3)] by (intro store_ok[where cty' = CTy_CharPtr]) auto
+  have s1: "lowered_ok prog rt (?E1, tmp # ds) st1 [desc_data_store dimsF (ME_AddrOf tmp) p] st1 (?E1, tmp # ds)"
+  proof (cases "dims_count dimsF = 0")
+    case True
+    have "lowered_ok prog rt (?E1, tmp # ds) st1 [MS_Zero (ME_AddrOf tmp) ME_PtrSize] st1 (?E1, tmp # ds)"
+      using sc1 by (intro zero_ok[where pty = CTy_CharPtr]) (auto simp: expr_ok_def)
+    then show ?thesis using True by (simp add: desc_data_store_def)
+  next
+    case False
+    have "lowered_ok prog rt (?E1, tmp # ds) st1 [MS_Store CTy_CharPtr (ME_AddrOf tmp) p] st1 (?E1, tmp # ds)"
+      using sc1 tmp expr_ok_mono[OF le1 assms(3)] by (intro store_ok[where cty' = CTy_CharPtr]) auto
+    then show ?thesis using False by (simp add: desc_data_store_def)
+  qed
   have dims: "\<And>k. k < length dimsF \<Longrightarrow>
       lowered_ok prog rt (?E1, tmp # ds) st1
         [MS_Store CTy_U64 (ptr_add (ME_AddrOf tmp) (dim_off k)) (u64_lit (dim_size (dimsF ! k)))] st1 (?E1, tmp # ds)"

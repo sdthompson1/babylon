@@ -1224,6 +1224,16 @@ static void codegen_array_literal(struct CGContext *cxt,
     if (pri > CAST_EXPR) print_token(cxt->pr, ")");
 }
 
+// Does a fixed-size array type have a dimension of size zero (i.e. does
+// the array have no elements)?
+static bool has_zero_dim(const struct TypeData_Array *arr)
+{
+    for (int i = 0; i < arr->ndim; ++i) {
+        if (normal_form_to_int(arr->sizes[i]) == 0) return true;
+    }
+    return false;
+}
+
 static void codegen_cast(struct CGContext *cxt,
                          enum Priority pri,
                          enum TermMode mode,
@@ -1239,7 +1249,7 @@ static void codegen_cast(struct CGContext *cxt,
             char name[TEMP_NAME_LEN];
             make_temporary(cxt, name, term->type);
 
-            // first field: pointer to data
+            // First field: pointer to data
             char tmp[TEMP_NAME_LEN];
             get_temp_name(cxt, tmp);
             print_token(cxt->pr, "char");
@@ -1247,15 +1257,23 @@ static void codegen_cast(struct CGContext *cxt,
             print_token(cxt->pr, tmp);
             print_token(cxt->pr, "=");
 
-            // Unfortunately we need a special case here for TM_CAST
-            // applied to TM_ARRAY_LITERAL when we are in the context
-            // of a "const" decl. (We need to ensure that the array
-            // data ends up in "static" memory.)
-            if (cxt->in_const_decl && term->cast.operand->tag == TM_ARRAY_LITERAL) {
+            if (has_zero_dim(from)) {
+                // Special case: casting from T[0] to descriptor. Our convention is that
+                // descriptor should contain NULL (not the actual address of the zero-sized
+                // array) in this case.
+                print_token(cxt->pr, "NULL");
+
+            } else if (cxt->in_const_decl && term->cast.operand->tag == TM_ARRAY_LITERAL) {
+                // Special case for TM_CAST applied to a TM_ARRAY_LITERAL
+                // when in the context of a "const" decl. We need to ensure
+                // that the array data ends up in "static" memory.
                 codegen_array_literal(cxt, ASSIGN_EXPR, MODE_ADDR, term->cast.operand, true);
+
             } else {
+                // The usual case.
                 codegen_term(cxt, ASSIGN_EXPR, MODE_ADDR, term->cast.operand);
             }
+
             print_token(cxt->pr, ";");
             new_line(cxt->pr);
 
@@ -1271,7 +1289,7 @@ static void codegen_cast(struct CGContext *cxt,
             print_token(cxt->pr, ";");
             new_line(cxt->pr);
 
-            // subsequent fields: sizes (uint64)
+            // Subsequent fields: sizes (uint64)
             for (int i = 0; i < from->ndim; ++i) {
                 get_temp_name(cxt, tmp);
                 print_token(cxt->pr, "uint64_t");
@@ -1313,6 +1331,16 @@ static void codegen_cast(struct CGContext *cxt,
             if (mode != MODE_ADDR) {
                 fatal_error("Incorrect mode for array cast");
             }
+
+            if (has_zero_dim(to)) {
+                // Special case: casting from descriptor to T[0].
+                // The descriptor contains NULL, which wouldn't be valid as a T[0] value
+                // (e.g. memcpy to or from NULL is undefined behaviour, even if zero size).
+                // Instead, we can use the descriptor itself as the address.
+                codegen_term(cxt, pri, MODE_ADDR, term->cast.operand);
+                return;
+            }
+
             begin_item(cxt->pr);
             char name[TEMP_NAME_LEN];
             get_temp_name(cxt, name);
