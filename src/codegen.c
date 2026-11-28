@@ -1249,7 +1249,7 @@ static void codegen_cast(struct CGContext *cxt,
             char name[TEMP_NAME_LEN];
             make_temporary(cxt, name, term->type);
 
-            // first field: pointer to data
+            // First field: pointer to data
             char tmp[TEMP_NAME_LEN];
             get_temp_name(cxt, tmp);
             print_token(cxt->pr, "char");
@@ -1258,21 +1258,22 @@ static void codegen_cast(struct CGContext *cxt,
             print_token(cxt->pr, "=");
 
             if (has_zero_dim(from)) {
-                // The array has no elements. The data pointer of a
-                // descriptor is NULL if (and only if) the array has no
-                // elements, so store NULL, rather than the address of
-                // the (zero-sized) fixed array. The operand is not needed.
+                // Special case: casting from T[0] to descriptor. Our convention is that
+                // descriptor should contain NULL (not the actual address of the zero-sized
+                // array) in this case.
                 print_token(cxt->pr, "NULL");
 
-            // Unfortunately we need a special case here for TM_CAST
-            // applied to TM_ARRAY_LITERAL when we are in the context
-            // of a "const" decl. (We need to ensure that the array
-            // data ends up in "static" memory.)
             } else if (cxt->in_const_decl && term->cast.operand->tag == TM_ARRAY_LITERAL) {
+                // Special case for TM_CAST applied to a TM_ARRAY_LITERAL
+                // when in the context of a "const" decl. We need to ensure
+                // that the array data ends up in "static" memory.
                 codegen_array_literal(cxt, ASSIGN_EXPR, MODE_ADDR, term->cast.operand, true);
+
             } else {
+                // The usual case.
                 codegen_term(cxt, ASSIGN_EXPR, MODE_ADDR, term->cast.operand);
             }
+
             print_token(cxt->pr, ";");
             new_line(cxt->pr);
 
@@ -1288,7 +1289,7 @@ static void codegen_cast(struct CGContext *cxt,
             print_token(cxt->pr, ";");
             new_line(cxt->pr);
 
-            // subsequent fields: sizes (uint64)
+            // Subsequent fields: sizes (uint64)
             for (int i = 0; i < from->ndim; ++i) {
                 get_temp_name(cxt, tmp);
                 print_token(cxt->pr, "uint64_t");
@@ -1332,11 +1333,10 @@ static void codegen_cast(struct CGContext *cxt,
             }
 
             if (has_zero_dim(to)) {
-                // The array has no elements, so the data pointer in the
-                // descriptor is NULL, and NULL cannot be used as the
-                // address of a value (even memmove(p, NULL, 0) is
-                // undefined). A value with no bytes can be at any valid
-                // address, so use the address of the descriptor instead.
+                // Special case: casting from descriptor to T[0].
+                // The descriptor contains NULL, which wouldn't be valid as a T[0] value
+                // (e.g. memcpy to or from NULL is undefined behaviour, even if zero size).
+                // Instead, we can use the descriptor itself as the address.
                 codegen_term(cxt, pri, MODE_ADDR, term->cast.operand);
                 return;
             }
