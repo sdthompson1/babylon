@@ -1,7 +1,7 @@
 
 # Babylon/C Interface Guide
 
-Stephen Thompson, February 2025
+Stephen Thompson, February 2025 (updated November 2026)
 
 This document explains how the Babylon and C languages can be used
 together. For example, it describes how Babylon's data structures are
@@ -317,7 +317,10 @@ given `char *` address). Note that this pointer need not necessarily
 be aligned, even if values of that scalar type would normally be
 aligned. Finally, for aggregate types (whether `ref` or not), the C
 parameter is a `char *` pointing to the in-memory representation of
-the aggregate (as described above).
+the aggregate (as described above). (For arguments *not* marked `ref`,
+the C code should treat this in-memory representation as read-only,
+and not attempt to modify it. For `ref` arguments, modifying is fine,
+and expected.)
 
 For the return value: If the Babylon function doesn't declare a return
 type, or if it returns the unit type `{}` (the empty record), then the
@@ -394,6 +397,13 @@ stated in the Babylon extern declaration. These will not be verified
 code). The Babylon compiler will however verify that any `requires`
 conditions are complied with at all applicable call sites in the
 Babylon code.
+
+(For extern functions with a return value, the Babylon verifier will
+also check that the function's postconditions imply
+`!allocated(return)`. This is done when the extern function
+declaration is processed. This check is required so that the Babylon
+language convention -- that values returned from functions are never
+allocated -- is maintained.)
 
 
 ## Generic Functions
@@ -514,6 +524,15 @@ still have to write out the mangled names in full every time you want
 to call the function, of course. If this becomes too burdensome, then
 creating small helper functions, or using `#define`, might be
 worth considering.)
+
+Finally, note that when calling a Babylon function from C, any
+properties guaranteed by the Babylon verifier (such as the function's
+postconditions) will only be valid if the C code respects all of the
+conditions that would normally be checked by the Babylon verifier at a
+call site. For example, the C code should ensure that it respects any
+preconditions of the function, and it should ensure that the usual
+aliasing conditions are satisfied (i.e., a `ref` argument should not
+overlap any other argument in memory).
 
 
 # Accessing Babylon Constants from C

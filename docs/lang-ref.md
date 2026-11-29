@@ -1,7 +1,7 @@
 
 # Babylon v0.1 Language Reference
 
-Stephen Thompson, January 2025
+Stephen Thompson, January 2025 (updated November 2026)
 
 This is the reference manual for version 0.1 of the "Babylon"
 programming language. It describes the syntax and semantics of the
@@ -1294,6 +1294,10 @@ r = 100;
 the reference `r` still refers to `x[4]` after `i` is changed, so the
 last statement sets `x[4]` (not `x[7]`) to 100.
 
+Also, the reference's location must be valid at the time the reference
+is created. For example, writing `ref r = a[99];`, when `a` currently
+has fewer than 100 elements, is an error (checked by the verifier).
+
 Some lvalues are considered read-only (specifically: string literals,
 global constants, and non-ref formal parameters of the current
 function). It is possible to create a `ref` pointing to such a value,
@@ -1347,7 +1351,7 @@ is wanted, a reference can be used: `ref r = a[i]; r = f(i);`. A
 reference is resolved when it is declared.)
 
 An important restriction on assignment statements (in non-ghost code)
-is that neither the left-hand not the right-hand side of the
+is that neither the left-hand nor the right-hand side of the
 assignment can be "allocated". (This is discussed further below in the
 "Restrictions on allocated values" section.) This also means that the
 expression being assigned to must not have an incomplete type (because
@@ -2693,6 +2697,7 @@ The place positions are:
 
 The value positions are:
  - The right-hand side of a `var` statement
+ - The right-hand side of an assignment statement
  - The value given to a `return` statement
  - Any field of a record creation expression
  - Any field involved in a record update expression (including both the
