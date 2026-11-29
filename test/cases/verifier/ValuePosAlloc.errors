@@ -7,9 +7,6 @@ src/ValuePosAlloc.b:121:28: Can't copy, value might be allocated
 src/ValuePosAlloc.b:133:28: Can't copy, value might be allocated
 src/ValuePosAlloc.b:148:24: Can't copy, value might be allocated
 src/ValuePosAlloc.b:148:27: Can't copy, value might be allocated
-src/ValuePosAlloc.b:148:24: Can't copy, value might be allocated  // Repeated error, harmless (we could fix, but would add code complexity for no real reason)
-src/ValuePosAlloc.b:148:27: Can't copy, value might be allocated
-src/ValuePosAlloc.b:154:27: Can't copy, value might be allocated
 src/ValuePosAlloc.b:154:27: Can't copy, value might be allocated
 src/ValuePosAlloc.b:170:36: Can't copy, value might be allocated
 src/ValuePosAlloc.b:175:36: Can't copy, value might be allocated

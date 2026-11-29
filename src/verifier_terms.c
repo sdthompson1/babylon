@@ -132,7 +132,6 @@ bool ref_chain_is_lvalue(const struct Term *term)
         return ref_chain_is_lvalue(term->array_proj.lhs);
 
     case TM_STRING_LITERAL:
-    case TM_ARRAY_LITERAL:
         return true;
 
     case TM_CAST:
@@ -222,7 +221,6 @@ struct RefChain *ref_chain_for_term(struct VContext *context, struct Term *term)
         break;
 
     case TM_STRING_LITERAL:
-    case TM_ARRAY_LITERAL:
         {
             struct RefChain *ref = alloc(sizeof(struct RefChain));
             ref->ref_type = RT_SEXPR;
