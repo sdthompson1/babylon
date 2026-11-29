@@ -1,19 +1,34 @@
-# MiniC: design of the verified code generator (stages 3a to 5)
+# MiniC: design of the verified code generator
 
-This document is the design for the verified code generator that will
-translate a linked, ghost-erased, match-compiled, normalized `CoreModule`
-into "MiniC", a small fragment of C, and for the MiniC semantics, typing and
-printer defined in this directory. Stage 3a produced the design and the
-semantics; its decisions (the static size bound of section 3.2, the encoding
-as a record in section 2.2, the global initialisation in section 3.7 and the
-extern name map in section 3.9) were reviewed and accepted on 2026-10-23.
-Stage 3b added the typing judgement (section 1.2), the printer and the
-C-level validation of the example (section 11). Stage 4 added the layout,
-the static size checker and the representation relation (sections 2.3,
-3.2, 4 and 6.2); stage 5 the generator itself, its driver, the end-to-end
-test over the codegen tests, and the typing theorem (sections 3, 8 and
-11.5). Each of sections 3.1 to 3.9 ends with an "as definitions" paragraph
-saying how the scheme was implemented and where it deviates.
+This document describes the verified code generator that translates a
+linked, normalized, ghost-erased, match-compiled `CoreModule` into "MiniC",
+a small fragment of C, and the MiniC semantics, typing and printer defined
+in this directory. It says how things are. How they came to be is in the
+git history.
+
+What exists:
+
+- MiniC: its syntax, memory model, semantics, typing judgement and
+  (unverified) printer (sections 1, 2, 5 and 11).
+- The generator `codegen_module` (section 3). It is executable, exported to
+  Haskell and run by the driver, and tested end to end (section 11.5).
+- The typing theorem `codegen_well_typed`: the generator's output is a
+  well-formed, well-typed MiniC program. Proved (section 8).
+- The representation relation between Core values and bytes, with its
+  lemmas (section 4). The store-level relation, the ownership invariant and
+  the hypothesis about extern functions (sections 4 and 6.2) are defined,
+  with almost nothing proved about them yet.
+
+What does not exist: the simulation theorem `codegen_correct`, which says
+that the generated program does what the Core interpreter does. Section 8
+states it as it is expected to be proved. In the project's plan that proof
+is "stage 6"; this document calls it the simulation proof. Section 9 lists
+what it has to establish, and section 10 the rules of Core that exist
+because of it.
+
+Each of sections 3.1 to 3.9 describes a part of the compilation scheme and
+ends with an "As definitions" paragraph that names the functions which
+implement it.
 
 The theories in this directory:
 
@@ -28,8 +43,7 @@ The theories in this directory:
 | `MiniCPrint.thy` | the (unverified) printer to C, `print_program`; the extern C name clash check `extern_clashes` (section 3.9) |
 | `MiniCExample.thy` | the hand-written example programs, their extern models, their evaluation and typing by `eval`, and the list `minic_examples` the driver exports |
 
-The theories of the code generator proper live in `isabelle/codegen/`
-(stages 4 to 6); those of stages 4 and 5:
+The theories of the code generator proper are in `isabelle/codegen/`:
 
 | Theory | Contents |
 | --- | --- |
@@ -46,20 +60,18 @@ The theories of the code generator proper live in `isabelle/codegen/`
 | `codegen/CodeGenTerm.thy` | `lower_term`, `lower_addr`, `lower_call`, lazy addresses, matches (sections 3.3 to 3.5) |
 | `codegen/CodeGen.thy` | `freeze_lvalue`, `lower_stmt`/`lower_stmts`, globals (`init_value`, `lower_globals`), functions, `main`, the name checks and `codegen_module` (sections 3.6 to 3.9) |
 | `codegen/CodeGenTypingBase.thy` | typing facts about MiniC and about the size and offset expressions (`u64_ok`, `sizes_in`, `size_of_ok`, ...) |
-| `codegen/CodeGenTypingInv.thy` | the invariant `cg_ok` (the static half of stage 6's per-frame relation), `scope_ok`, `lowered_ok`, and the lemmas about declarations, stores, calls and lowered lists |
+| `codegen/CodeGenTypingInv.thy` | the invariant `cg_ok` (the static half of the per-frame relation that the simulation proof needs), `scope_ok`, `lowered_ok`, and the lemmas about declarations, stores, calls and lowered lists |
 | `codegen/CodeGenTypingHelpers.thy` | Core typing facts the proof needs, `fits`/`term_fits`, variables, lazy addresses, casts, temporaries, matches |
 | `codegen/CodeGenTypingTerm.thy` | one lemma per term form and the term theorem `lower_ok` (terms, addresses, calls) |
 | `codegen/CodeGenTypingStmt.thy` | size facts of statements, the proof-top-level flag, one lemma per statement form and `lower_stmt_ok_all` |
 | `codegen/CodeGenTyping.thy` | global values, parameters, functions, the generated `main`, and `codegen_well_typed` (section 8) |
 
-They are part of the main `Babylon` session (`isabelle/ROOT`); the separate
-`Babylon_MiniC` session of stage 3a is gone. To iterate on one theory
-without rebuilding the session, use
+All of them are part of the main `Babylon` session (`isabelle/ROOT`). To
+iterate on one theory without rebuilding the session, use
 `isabelle process -d . -l Babylon -T minic/<Theory>` from `isabelle/`.
-`front_end/CodeExport.thy` exports `print_program`, `extern_clashes` and
-`minic_examples` to Haskell, and the driver `isabelle/Main.hs` checks an
-example for extern name clashes and prints it to a `.c` file (`Main --minic`,
-section 11).
+`front_end/CodeExport.thy` exports the compiler pipeline `run_compiler`,
+`print_program`, `extern_clashes` and `minic_examples` to Haskell, and the
+driver `isabelle/Main.hs` runs them (section 11.1).
 
 
 ## 1. The MiniC language
@@ -124,14 +136,15 @@ array literals or hoisted constants).
 
 `program_wf` (in `MiniCSyntax.thy`) is the small amount of static
 well-formedness the interpreter relies on: distinct function and global
-names, `main` exists as `int main(void)`, every call names a function of the
+names, distinct parameter names in each function, `main` exists as
+`int main(void)` and is not extern, every call names a function of the
 program with the right number of arguments, `break` only inside a loop,
 integer literals in range.
 
 `program_well_typed` (in `MiniCTyping.thy`) is the typing judgement, an
-executable function. Its purpose is theorem 1 of section 8: a well-typed
-program is one a C compiler accepts, so it checks what a C compiler checks
-and the interpreter does not:
+executable function. Its purpose is the typing theorem of section 8: a
+well-typed program is one a C compiler accepts, so it checks what a C
+compiler checks and the interpreter does not:
 
 - every variable is declared before use; no name is declared twice in one
   scope (the parameters count as declared in the outermost scope of the
@@ -154,11 +167,12 @@ and the interpreter does not:
   the result of a call is assigned only if the function is non-void.
 
 It does not check that a non-void body ends in a `return` (C does not
-require it; falling off the end and using the result is UB in both), nor
-`break` placement (`program_wf`). The lemma `expr_type_sound` shows that a
-well-typed expression evaluates, when it evaluates, to a value of its type
-(`val_has_ty`), given `valid_encoding` and an environment that describes the
-state (`env_matches`). Statement-level soundness is not needed yet.
+require it; falling off the end is UB in MiniC, and in C when the result is
+used), nor `break` placement (`program_wf`). The lemma `expr_type_sound`
+shows that a well-typed expression evaluates, when it evaluates, to a value
+of its type (`val_has_ty`), given `valid_encoding` and an environment that
+describes the state (`env_matches`). Statement-level soundness (the
+execution of well-typed statements preserves `env_matches`) is not proved.
 
 The printer uses `expr_type` too, to know the type of every arithmetic
 result (section 11.2).
@@ -190,18 +204,19 @@ A load of a scalar of type `ty` at `p` reads `ty_width ty` bytes and decodes
 them; a store encodes and writes. `MS_Copy` (`memmove`) reads the source
 bytes, undefined ones included, and writes them unchanged, so a copy of a
 variant with uninitialised payload bytes is fine and the copy is just as
-(un)defined as the original. Only decoding a scalar from a range containing
-`MB_Undef` or a pointer fragment is undefined behaviour.
+(un)defined as the original. Only decoding is undefined behaviour: of an
+integer, from a range containing `MB_Undef` or a pointer fragment; of a
+pointer, from anything but all-zero bytes or the complete, in-order run of
+the fragments of one pointer.
 
 ### 2.2 The integer encoding
 
 The encoding is a record parameter `MEncoding` (pointer size, `encode`,
 `decode`) with the validity predicate `valid_encoding`:
 
-- the pointer size is positive and below `2^64` (added in stage 3b:
-  `ME_PtrSize` evaluates to a `uint64_t` value unconditionally, so this is
-  what makes that value well-formed; it is a consequence of A6, sizes fit
-  `uint64_t`);
+- the pointer size is positive and below `2^64` (`ME_PtrSize` evaluates
+  to a `uint64_t` value unconditionally, so this is what makes that value
+  well-formed);
 - an in-range integer of type `(s, b)` encodes to exactly `byte_width b`
   bytes, each < 256, and decodes back to itself (so encoding is injective,
   `valid_encoding_injective`);
@@ -212,13 +227,13 @@ The encoding is a record parameter `MEncoding` (pointer size, `encode`,
 
 Nothing fixes the byte order. `le_encoding` is the little-endian two's
 complement instance, proved valid (`valid_le_encoding`), and is what makes
-the interpreter runnable (`MiniCExample.thy`). The theorems of stages 4 to 6
-will quantify over every valid encoding.
+the interpreter runnable (`MiniCExample.thy`). The lemmas and theorems
+quantify over every valid encoding.
 
 The encoding is a record with a validity predicate rather than a locale:
 the semantics functions take `enc` as an explicit argument, so
-`value`/`eval` work without locale interpretation and the code export in
-stage 3b stays simple. The price is an explicit `valid_encoding enc`
+`value`/`eval` work without locale interpretation and the code export
+stays simple. The price is an explicit `valid_encoding enc`
 hypothesis on every lemma that needs the laws.
 
 ### 2.3 How each Core type is laid out
@@ -239,7 +254,9 @@ Exactly as `docs/c-interface.md`:
 Variant tags, descriptor sizes and the index arithmetic are all encoded
 integers, so the generated code never observes byte order.
 
-*As definitions (stage 4, `codegen/CoreLayout.thy`, `codegen/SizeExpr.thy`).*
+*As definitions (`codegen/CoreLayout.thy`, with `datatypes_acyclic` and
+the datatype equation in `codegen/DatatypeAcyclic.thy` and the MiniC
+expressions in `codegen/SizeExpr.thy`).*
 `type_size env P sz ty` is the byte size of a Core type, parametrised by
 the datatype tables of a `CoreTyEnv` (`TE_DataCtors`, `TE_DataCtorsByType`;
 the interpreter's `IS_DataCtors` tables are the same values), the pointer
@@ -308,7 +325,13 @@ decoding a scalar from undefined bytes or pointer fragments, a zero-sized
 buffer declaration, reading a buffer variable as a scalar, calling a
 function that does not exist, falling off the end of a non-void function,
 `break` outside a loop, a mismatch between an argument and its parameter
-type, and an extern model returning `None` (its precondition failed).
+type, and an extern model returning `None` (its precondition failed). The
+list is not complete: every other way of being ill-typed at run time is
+undefined too (a value of the wrong type assigned, stored or returned, a
+`return` with a value in a void function or without one in a non-void
+one, the wrong number of arguments, an unbound variable, operands of
+different integer types, an out-of-range literal), and so is an extern
+function that has no model.
 
 The model is deliberately *stricter* than C wherever that costs nothing:
 everything MiniC defines, every conforming C implementation (under the
@@ -345,13 +368,14 @@ statements that fill them) and a *result expression*, which is the value for
 a scalar-typed term and a `char *` pointer to the bytes for an
 aggregate-typed term:
 
-    lower_term :: CGEnv ⇒ CoreTerm ⇒ CGState ⇒ (MStmt list × MExpr × CGState)
+    lower_term :: CGEnv ⇒ CoreTerm ⇒ (MStmt list × MExpr) CG
 
-`CGEnv` holds the datatype tables, the function signatures, the type
-parameters in scope and the representation of each Core variable in scope
-(section 3.5); `CGState` is a counter for fresh temporaries. Every lowered
-term needs its Core type, which the generator recomputes with
-`core_term_type` (the input is well-typed, so this always succeeds).
+`CGEnv` holds the Core typing context at the current point and the
+representation of each Core variable in scope (section 3.5); `CG` is a
+state-and-error monad whose state has a counter for fresh names and the set
+of names in use. Every lowered term needs its Core type, which the
+generator recomputes with `core_term_type` (the input is well-typed, so
+this always succeeds).
 
 Why no intermediate language: the two things an IL would buy are (a)
 separating "flatten terms into statements with temporaries" from "lay out
@@ -359,9 +383,9 @@ values as bytes", and (b) a smaller simulation proof per pass. For this
 pipeline (a) is not a real separation, because the lowering of every term
 form is determined by the layout (a record literal *is* a sequence of
 byte copies at offsets), and an ANF-style Core IL would still need a
-semantics and a typing theorem of its own, plus a pass proof. The stage 6
-proof is organised by Core term form either way. The lemma shape for terms
-is
+semantics and a typing theorem of its own, plus a pass proof. The
+simulation proof is organised by Core term form either way. The lemma
+shape expected for terms is
 
     interp_term d fuel st tm = Inr v  ∧  state_rep R st mem ∧ tm lowers to (stmts, e)
       ⟹ ∃mem'. exec_stmts (stmts) from mem reaches mem' normally
@@ -369,11 +393,12 @@ is
              ∧ e evaluates in mem' to a value/pointer representing v
 
 which is a one-level simulation with a frame condition, the same shape for
-every form. The decision is reversible: if stage 6 finds the term cases too
-large, the lowering of terms to statements can be split off later without
-changing MiniC.
+every form (`state_rep`, the relation between the two states, does not
+exist yet: section 8). The decision is reversible: if the proof finds the
+term cases too large, the lowering of terms to statements can be split off
+without changing MiniC.
 
-**As definitions (stage 5, `codegen/CodeGenEnv.thy`, `CodeGenTerm.thy`,
+**As definitions (`codegen/CodeGenEnv.thy`, `CodeGenTerm.thy`,
 `CodeGen.thy`).** `CGEnv` is a record of plain data: `CG_TyEnv`, the Core
 typing context at the current point, threaded exactly as
 `core_statement_type` and `core_term_type` thread it (the generator
@@ -401,24 +426,27 @@ address is never inside the storage of a variable, see the note on `Let`
 in the list below), `freeze_lvalue`,
 `lower_stmt`/`lower_stmts`, `init_value`, `lower_globals`,
 `lower_function`, `lower_functions` and `codegen_module` (`CodeGen.thy`).
-Everything is structurally recursive (nothing is fuelled) and the whole
-generator is exported to Haskell through `CodeExport.thy`.
+None of them takes fuel: they terminate by a measure on the term or
+statement (`lower_addr` calls `lower_term` on the same term, so the
+recursion is not structural), and the only fuelled functions they use are
+the size functions of section 2.3. The whole generator is exported to
+Haskell through `CodeExport.thy`.
 
-*Names: one deviation from the scheme as written.* MiniC names are unique
-per function, not per scope. Core allows a nested scope to rebind a name of
-an outer one, and two sibling `Let`s of one name in one scope
-(`test/cases/codegen/Let.b`), while a lazy reference (section 3.5) declared
-in the outer scope must keep addressing the outer variable after the inner
-one is declared; with unique names a lazy reference can simply mention the
-MiniC name of its base. A Core local keeps its own name if it is not yet in
-use in the function and otherwise becomes `x$n` with the counter value `n`
-(`local_name`); temporaries are `hint$n` (`fresh_name`: `arr$3`, `sc$7`,
-...); the size parameter of `T` is `size$T` and the return buffer `ret$`.
-Core names never contain `$` (checked before generating, section 3.9), but
-the generator does not rely on it: every new name is tested against
-`CS_Used`, and a repetition is an internal error, so the typing proof needs
-only "every name in scope is among those in use" (`scope_ok`, section 8)
-and no lemma about the naming scheme.
+*Names.* MiniC names are unique per function, not per scope. Core allows a
+nested scope to rebind a name of an outer one, and two sibling `Let`s of one
+name in one scope (`test/cases/codegen/Let.b`), while a lazy reference
+(section 3.5) declared in the outer scope must keep addressing the outer
+variable after the inner one is declared; with unique names a lazy reference
+can simply mention the MiniC name of its base. A Core local keeps its own
+name if it is not yet in use in the function and otherwise becomes `x$n`
+with the counter value `n` (`local_name`); temporaries are `hint$n`
+(`fresh_name`: `arr$3`, `sc$7`, ...); the size parameter of `T` is `size$T`
+and the return buffer `ret$`. The names of functions, globals, parameters
+and type parameters are checked not to contain `$` (section 3.9); the names
+of locals are not checked, and the generator does not rely on any of it:
+every new name is tested against `CS_Used`, and a repetition is an internal
+error, so the typing proof needs only "every name in scope is among those in
+use" (`scope_ok`, section 8) and no lemma about the naming scheme.
 
 ### 3.2 Sizes, offsets and the static size bound
 
@@ -434,7 +462,9 @@ expression built as in `get_size_of_type` of `codegen.c`:
     size(T[*, ...]) = size(T[, ...]) = ME_PtrSize + 8d
 
 and the offset of a field is the sum of the sizes of the fields before it.
-Datatype acyclicity (a hypothesis of the theorems) makes `size` terminate.
+The size functions are fuelled, so they always terminate; datatype
+acyclicity (a hypothesis of the theorems) is what makes the fuel
+sufficient, so that the equation for a datatype holds (section 2.3).
 When the type is ground the generator folds the expression to a literal,
 except for `ME_PtrSize`, which stays symbolic (the printer prints
 `sizeof(void*)`).
@@ -467,9 +497,9 @@ establishes over the Core module:
    on its value at every actual instantiation.
 3. **Every size fits.** Every size and offset expression that the
    generator emits in the body of `f` (sections 3.3 to 3.6), evaluated at
-   `B_f`, is below `2^64`; and every closed type of the program has a size
-   below `2^64` (typedefs are expanded by the elaborator, so a tower of
-   record typedefs is a closed type and is covered here).
+   `B_f`, is below `2^64`, and so is the size of the type of every global
+   (typedefs are expanded by the elaborator, so a tower of record typedefs
+   is one type and is covered here).
 
 This is an over-approximation (a function called as `f<big, small>` and
 `f<small, big>` is bounded by `(big, big)` and could be rejected although
@@ -480,63 +510,70 @@ in the call depth, like monomorphisation.
 
 **The pointer size bound `P`.** `type_size` depends on the pointer size,
 which is a parameter of the memory model (`enc_ptr_size enc`), so the
-checker evaluates every size at a pointer size `P` and the theorems take
-`enc_ptr_size enc ≤ P` as a hypothesis: sizes are monotone in the pointer
-size (`type_size_mono`), so `P` bounds every smaller pointer size. The
-checker, the lemmas and the theorems take `P` as a variable; the literal
-`8` appears in exactly one place, the constant `codegen_ptr_size_bound`
+checker evaluates every size at a pointer size `P`, and the simulation
+theorem is to take `enc_ptr_size enc ≤ P` as a hypothesis (section 8):
+sizes are monotone in the pointer size (`type_size_mono`), so `P` bounds
+every smaller pointer size, and the soundness lemmas below are stated for
+every `P' ≤ P`. The checker and the lemmas take `P` as a variable; the
+pipeline fixes it in one place, the constant `codegen_ptr_size_bound` (8)
 next to the call of the checker in `run_compiler` (`CodeExport.thy`). This
 is a hypothesis of the theorems about the target, not an assumption about
 the C implementation (section 5.2).
 
-**As definitions (stage 4, `codegen/SizeBound.thy`).** `core_module_sizeable
-P m` is the executable checker: `call_order` (Kosaraju SCCs of the call
-graph, `fun_calls`; a cycle is the error `SE_CallCycle`), `compute_bounds`
-(the bounds `B_f`, computed by `process_fun` in call order from the type
-arguments of every call site, `term_calls`/`stmt_calls`), and
+**As definitions (`codegen/SizeBound.thy`).** `core_module_sizeable P m` is
+the executable checker: `call_cycle` and `call_order` (Kosaraju SCCs of the
+call graph, `fun_calls`; a cycle, or a call of a function that does not
+exist, is the error `SE_CallCycle`), `compute_bounds` (the bounds `B_f`,
+computed by `process_fun` in call order from the type arguments of every
+call site, `term_calls`/`stmt_calls`), and
 `check_fun_sizes`/`check_global_sizes`, which test `size_fits` (every
 intermediate value of the size expression fits a `uint64_t`, including the
 element count and the element size of a fixed array) for every type of a
 function's body (`fun_types`: parameter and return types, the types of all
-subterms, declared types, cast types, the type arguments and instantiated
-return types of calls, `term_types`/`stmt_types`) at the bounds, and for
-every global's type. `datatypes_acyclic` (`codegen/DatatypeAcyclic.thy`:
-SCCs of the datatype dependency graph, self-loops included) is checked
-first by `sizeable_check`, with `SE_DatatypeCycle`; `SE_TooManyCtors`
-rejects a datatype with more than `2^32` constructors (so that
-`dt_tags_fit` holds and the tag is one of the three C types).
+subterms, declared types, cast types, the type arguments of variant
+constructors, the type arguments and instantiated return types of calls,
+`term_types`/`stmt_types`) at the bounds, and for every global's type.
+`datatypes_acyclic` (`codegen/DatatypeAcyclic.thy`: SCCs of the datatype
+dependency graph, self-loops included) is checked first by `sizeable_check`,
+with `SE_DatatypeCycle`; `SE_TooManyCtors` rejects a datatype with more than
+`2^32` constructors (so that `dt_tags_fit` holds and the tag is one of the
+three C types).
 
-**Soundness, static part (stage 4):** if the checker accepts, then (a) for
+**Soundness, static part (proved):** if the checker accepts, then (a) for
 every function `g`, every call site in `g` of `f` with type arguments
 `tys`, and every assignment bounded by `B_g`, `type_size` of each `tyi` is
 at most `B_f(Ti)` (`sizeable_call_bound`, by monotonicity); (b) every type
-of `g`'s body has size below `2^64` under any assignment bounded by `B_g`
-(`sizeable_fun_type_fits`); (c) every closed type of the program has size below
-`2^64` (`sizeable_global_fits`); (d) `datatypes_acyclic` holds
-(`sizeable_acyclic`), and every datatype has at most `2^32` constructors (`sizeable_tags_fit`). **Dynamic part (stage 6):** "in every state of a
-Core run from `main`, `IS_TyArgs` of the running function `f` is bounded by
-`B_f`" is an induction over the interpreter whose only interesting case is
-the call (`calleeTyArgs` in `interp_function_call`): the callee's
-instantiation is the call site's syntactic type arguments under the
-caller's instantiation, so (a) gives the bound. The simulation proof of
-stage 6 performs that induction anyway and carries the bound as part of its
-invariant (there is no "current function" in `InterpState`, so the lemma
-cannot be stated without an invariant of that shape). Consequently every
-size expression the generated code evaluates has a mathematical value
-below `2^64`, and since every intermediate value of a monotone non-negative
-expression is at most its final value, the `uint64_t` arithmetic computes
-it exactly (`size_expr_eval` in `SizeExpr.thy`: if the type-variable
-expressions evaluate to the assignment and `size_fits` holds, `size_expr`
-evaluates to `type_size`, with no undefined step). The theorem of section 8
-thus has a single conclusion, "corresponds", with no trap or abort
-anywhere.
+of `g`'s body fits under any assignment bounded by `B_g`
+(`sizeable_fun_type_fits`); (c) the type of every global fits
+(`sizeable_global_fits`); (d) `datatypes_acyclic` holds
+(`sizeable_acyclic`), and every datatype has at most `2^32` constructors
+(`sizeable_tags_fit`). "Fits" is `size_fits`, which is slightly more than
+a size below `2^64`: every size the expression computes on the way must
+be below `2^64` too (a fixed array with no elements has size 0 whatever
+its element type, but the expression still computes the element size).
+
+**Dynamic part (not proved; it belongs to the simulation proof):** "in
+every state of a Core run from `main`, `IS_TyArgs` of the running function
+`f` is bounded by `B_f`" is an induction over the interpreter whose only
+interesting case is the call (`calleeTyArgs` in `interp_function_call`):
+the callee's instantiation is the call site's syntactic type arguments
+under the caller's instantiation, so (a) gives the bound. The simulation
+proof performs that induction anyway and is to carry the bound as part of
+its invariant (there is no "current function" in `InterpState`, so the
+lemma cannot be stated without an invariant of that shape). With (b),
+every type whose size the generated code computes then fits under the
+actual assignment, and `size_expr_eval` (`SizeExpr.thy`) applies: for a
+valid encoding, at its pointer size, if the type-variable expressions
+evaluate to the assignment and `size_fits` holds, `size_expr` evaluates to
+`type_size`, with no undefined step. The theorem of section 8 can thus
+have a single conclusion, "corresponds", with no trap or abort anywhere.
 
 *Rejected alternative:* run-time overflow guards on every size
 computation, with `abort()` on overflow and a theorem concluding
 "corresponds or aborts". They are local and cheap but add a statement form
 and an error outcome to MiniC that nothing else needs, weaken the theorem,
 and make the generated code differ from `codegen.c`. The only argument for
-them was polymorphic recursion, which Babylon does not have.
+them would be polymorphic recursion, which Babylon does not have.
 
 ### 3.3 Terms
 
@@ -571,9 +608,9 @@ its value; for an aggregate-typed term the result is a place.
 | `Match s arms` (flat patterns) | `⟦s⟧`; for a variant scrutinee `tag = ME_Load tagty ⟦s⟧`, for a bool/int scrutinee `tag = ⟦s⟧`; declare the result `tmp` (scalar or buffer of the arm type); an `MS_If` chain comparing `tag` with each arm's literal (constructor index, `0/1`, or integer), each arm `⟦body⟧` copied/stored into `tmp`; the *last* arm is the final `else`, unconditionally, whether it is a wildcard or not. Core picks the first arm whose literal matches and raises `RuntimeError` when none does, so when the last arm is reached in a normal Core run its literal is the one that matches, and the no-match case needs no code at all (`codegen.c`'s `switch` without `default` falls through in the same way). A match with no arms always raises in Core; it lowers to the declaration of `tmp` alone. Result `tmp` |
 | `Sizeof t`, descriptor | 1-d: `ME_Load u64 (⟦t⟧ + ptrsize)`; d-d: a record temp filled with the d loads |
 | `Sizeof t`, fixed | literals (a `uint64_t` literal, or a record temp of them) |
-| `Default ty` | scalar: `ME_Int s b 0` or null; aggregate: `MS_DeclBuf tmp (max 1 |ty|); MS_Zero tmp |ty|`. Correct because the default value of every type is all-zero bytes: false, 0, null, records of defaults, the first constructor (tag 0) with the default payload, fixed arrays of defaults, empty allocatable arrays (null pointer, zero sizes). Stage 4 proves this (`default_value_rep_zero`) |
+| `Default ty` | scalar: `ME_Int s b 0` or null; aggregate: `MS_DeclBuf tmp (max 1 |ty|); MS_Zero tmp |ty|`. Correct because the default value of every type is all-zero bytes: false, 0, null, records of defaults, the first constructor (tag 0) with the default payload, fixed arrays of defaults, empty allocatable arrays (null pointer, zero sizes). This is proved (`default_value_rep_zero`, section 4) |
 
-The match-compiler's output (stage 1) is handled by the `Match` row: it
+The match compiler's output is handled by the `Match` row: it
 emits `CoreTm_Match`/`CoreStmt_Match` whose scrutinees are
 `CoreTm_Var`, `CoreTm_VariantProj` and `CoreTm_RecordProj` chains over the
 variable `match@@n` that the elaborator bound in a `Let` (terms) or
@@ -587,7 +624,7 @@ statements here.
 Ghost constructs (`Quantifier`, `Allocated`, math types) cannot occur in a
 ghost-free module and are not handled.
 
-**As definitions (stage 5, `lower_term` in `CodeGenTerm.thy`).** The table
+**As definitions (`lower_term` in `CodeGenTerm.thy`).** The table
 is implemented row by row (`load_at`, `store_at`, `temp_for`,
 `temp_store` and `temp_result` are the shared helpers: a scalar's result
 is its value, an aggregate's its place), with these refinements:
@@ -596,11 +633,11 @@ is its value, an aggregate's its place), with these refinements:
   expression is syntactically positive (`expr_positive`: every literal but
   `0`, every descriptor size, products and sums of such) and `max 1 |ty|`
   otherwise, so that constant sizes print as constants rather than as
-  VLAs (gcc 13 at `-O2` reported a spurious dangling pointer to a VLA
-  descriptor temporary passed to an inlined function; section 11.5).
+  VLAs (gcc 13 at `-O2` reports a spurious dangling pointer for a VLA
+  descriptor temporary passed to an inlined function).
 - The element address of an `ArrayProj` is `elem_addr`, built with
   `elem_offset_raw`: the raw `uint64_t` arithmetic, without the literal
-  folding of `elem_offset_expr` (stage 4), because an out-of-bounds literal
+  folding of `elem_offset_expr`, because an out-of-bounds literal
   index (a `RuntimeError` in Core, on a path a normal run never takes)
   folded to a literal could exceed `uint64_t`, which `program_wf` forbids,
   whereas unfolded it is merely arithmetic that is never executed.
@@ -646,14 +683,12 @@ the MiniC function
     returning: rty's scalar type; void for aggregates and for the unit type
 
 which matches "Calling C Functions from Babylon" in `docs/c-interface.md`
-(ghost arguments no longer exist). The unit type `{}` (the return type the
+(ghost arguments have been erased). The unit type `{}` (the return type the
 elaborator gives a procedure, with an implicit `return {}` at the end of the
 body) is treated as `void`: no return buffer and `return;`. Core cannot
 distinguish a procedure from a function declared `: {}`, so both must get
-the same prototype; `codegen.c` was changed (October 2026) to agree, as
-before then it gave an explicitly `{}`-returning function a `ret`
-parameter like any other aggregate. (`test/cases/codegen/UnitReturn.b`
-exercises this, including an extern.)
+the same prototype; `codegen.c` does the same.
+(`test/cases/codegen/UnitReturn.b` exercises this, including an extern.)
 
 A call `f<ty1..tym>(e1..en)` lowers to:
 
@@ -671,53 +706,40 @@ order does not matter. Generic functions receive one `uint64_t` size per
 type parameter and compute every size and offset from them (section 3.2);
 there is no monomorphisation.
 
-**Aliasing hypothesis.** Core binds a `ref` parameter to an address and a
-*path* (`IS_Refs`) that is re-resolved on every access, and a by-value
-parameter to a *copy* of the argument. MiniC passes pointers in both cases.
-The two agree only if no `ref` argument overlaps another argument of the
-same call: if `f(ref a[0], ref a)` reallocated `a` through its second
-parameter and then wrote through its first, Core would write into the new
-array while C writes into freed memory; if `f(x, ref x)` wrote through its
+**Aliasing.** Core binds a `ref` parameter to an address and a *path*
+(`IS_Refs`) that is re-resolved on every access, and a by-value parameter
+to a *copy* of the argument. MiniC passes pointers in both cases. The two
+agree only if no `ref` argument overlaps another argument of the same
+call: if `f(ref a[0], ref a)` reallocated `a` through its second parameter
+and then wrote through its first, Core would write into the new array
+while C writes into freed memory; if `f(x, ref x)` wrote through its
 second parameter and then read its first, Core would see the old copy and
-C the new value. Babylon's verifier rejects such calls
-(`verify_aliasing` in `src/verifier_terms.c`: for every pair of arguments
-of which at least one is `ref`, the two lvalue chains must not overlap,
-with array indices compared by the SMT solver), but neither the Core
-typechecker nor `CoreInterp` checks it. The simulation theorem therefore
-needs the hypothesis that the Core run never performs such a call. Since
-the hypothesis is about the run, not the program, the proposal for stage 4
-is:
+C the new value. Babylon's verifier rejects such calls (`verify_aliasing`
+in `src/verifier_terms.c`: for every pair of arguments of which at least
+one is `ref`, the two lvalue chains must not overlap, with array indices
+compared by the SMT solver). Core makes the same condition part of its
+semantics: such a call is a `RuntimeError`. So the condition is part of
+"the Core run reaches a normal result", the simulation theorem of section
+8 needs no hypothesis about aliasing, and the disjointness of the `ref`
+regions that `extern_rep` asks for (section 6.2) follows from the run.
+(Rejected: a hypothesis stated over an instrumented or trace-producing
+interpreter, which is heavier.)
 
-> **Proposal (Core change, stage 4):** in `interp_function_call`, after
-> resolving the arguments, raise `RuntimeError` if two arguments, at least
-> one of which is bound `Ref`, resolve to lvalues `(addr, path)` with the
-> same address and with one path a prefix of the other (ignoring
-> `LVPath_ArrayCast` steps). For this, by-value arguments that are lvalues
-> need to be resolved too, including those with a read-only base (a
-> "readable lvalue" variant of `interp_writable_lvalue`). Non-lvalue
-> arguments cannot alias anything. This mirrors the verifier exactly (the
-> verifier's SMT index comparison becomes an actual comparison of the
-> index values) and makes the condition part of "the Core run reaches a
-> normal result", exactly as stage 2 did for copies of allocated values.
-
-The alternative, a hypothesis stated over an instrumented or trace-producing
-Core interpreter, is heavier and is not recommended.
-
-*Status (end of stage 4): implemented.* `interp_function_call`
-(`CoreInterp.thy`) binds the arguments (`fold process_one_arg`) and then
-runs `call_args_alias (IF_Args f) (map_args (interp_lvalue d fuel False)
-state (IF_Args f) argTms)` before the contract checks and the body
-(`map_args` evaluates each argument in the mode of its parameter, see
-`arg_state`):
+The check is in `interp_function_call` (`CoreInterp.thy`; its lemmas are
+in `CoreInterpLemmas.thy`). The call binds the arguments (`fold
+process_one_arg`) and then evaluates `call_args_alias (IF_Args f)
+(map_args (interp_lvalue d fuel False) state (IF_Args f) argTms)`, before
+the contract checks and the body (`map_args` evaluates each argument in
+the mode of its parameter, see `arg_state`):
 
 - `interp_lvalue d fuel writable state tm` is the interpreter's lvalue
-  resolver (one of the mutually recursive functions; it was
-  `interp_writable_lvalue`, which is now the abbreviation
-  `interp_lvalue d fuel True`). The mode `writable` decides whether a
-  read-only base variable (in `IS_ConstLocals`) is a `TypeError` (`True`:
-  ref declarations, assignments, swaps and the `ref` arguments of a call)
-  or accepted (`False`: the aliasing check, since a by-value argument may be
-  a const local that a `ref` argument aliases). In either mode a global is
+  resolver, one of the mutually recursive functions
+  (`interp_writable_lvalue` abbreviates `interp_lvalue d fuel True`). The
+  mode `writable` decides whether a read-only base variable (in
+  `IS_ConstLocals`) is a `TypeError` (`True`: ref declarations,
+  assignments, swaps and the `ref` arguments of a call) or accepted
+  (`False`: the aliasing check, since a by-value argument may be a const
+  local that a `ref` argument aliases). In either mode a global is
   `TypeError` to this resolver: globals live in `IS_Globals`, not in the
   store, so they have no address. This loses nothing. A `ref` *argument*
   cannot target a global (it must be writable); a `ref` *declaration* whose
@@ -726,11 +748,12 @@ state (IF_Args f) argTms)` before the contract checks and the body
   points at a global; and a by-value argument that names a global is
   immutable, so it cannot be aliased by anything a callee can write. Any
   term outside `lvalue_shape` is likewise `TypeError` and takes no part in
-  the check. The index terms are evaluated by `interp_term_list`
-  at the fuel of the enclosing level, as before.
+  the check. The index terms are evaluated by `interp_term_list` at the
+  fuel of the enclosing level.
 - `lvalues_alias`: same address and, with `LVPath_ArrayCast` steps removed
   (`strip_casts`), one path a prefix of the other (`path_prefix`); the
-  index lists of `LVPath_ArrayProj` steps are compared as values.
+  index lists of `LVPath_ArrayProj` steps are compared as values, where the
+  verifier compares them symbolically.
 - `args_alias args lvs`: some pair `i ≠ j` of arguments with at least one
   bound `Ref` has aliasing resolutions (`pair_alias`, `res_alias`).
 - `call_args_alias args lvs`, on the list of resolutions: `Some
@@ -740,67 +763,40 @@ state (IF_Args f) argTms)` before the contract checks and the body
 
 It applies to every call (extern functions included) and every pair of
 arguments, ghost calls and ghost arguments included, as the verifier does.
-Differences from the proposal: none in substance; the "readable lvalue"
-variant is the non-writable mode of the one resolver rather than a copy of
-it. (A first version had a separate copy, `lvalue_of_term`, parametrised by
-the index evaluator; it was folded into `interp_lvalue` to remove the
-duplication. The only cost is that the mode is an argument of the mutually
-recursive definition, so the fuel and depth monotonicity inductions carry
-it; every other lemma reads unchanged through the abbreviation.)
+A call that succeeds passed the check
+(`interp_function_call_Inr_no_alias`), and the check fails only with
+`InsufficientFuel` or `RuntimeError` (`call_args_alias_Some_sound`).
 
-What it guarantees, and all that the simulation needs for a Core-to-Core
-call, is that a `ref` argument's bytes are disjoint from those of every
-other argument: a by-value argument that is an lvalue (a const local, a
-cast of an lvalue, ...) may share bytes with another by-value argument or
-with a local of the caller, since neither side writes them during the
-call. A by-value argument that is not an lvalue shares nothing with the
-caller's variables: its place is storage of its own (`lower_addr`, section
-3.3), and its value is not allocated, so it reaches none of the caller's
-heap blocks. The second half comes from the place/value rules (section
-10): before them, `f(a, {x = a})` passed a record that held a copy of
-`a`'s descriptor. It is the statement I1 of section 4, which is expected
-to hold and is not yet proved. The premise of the extern contract
-(`args_rep`, section 6.2) was stronger at the end of stage 4, all argument
-regions pairwise disjoint; see there and risk 17 of section 9.
+What the check guarantees, and all that the simulation needs for a
+Core-to-Core call, is that a `ref` argument's bytes are disjoint from those
+of every other argument: a by-value argument that is an lvalue (a const
+local, a cast of an lvalue, ...) may share bytes with another by-value
+argument or with a local of the caller, since neither side writes them
+during the call. A by-value argument that is not an lvalue shares nothing
+with the caller's variables: its place is storage of its own (`lower_addr`,
+section 3.3), and its value is not allocated, so it reaches none of the
+caller's heap blocks. The second half is the statement I1 of section 4,
+which follows from the place/value rules (section 10) and is expected to
+hold but is not yet proved.
 
-The dependent proofs were repaired as stage 2 did for the copy check.
-Fuel and depth monotonicity (`CoreInterpFuelMono`): the non-writable
-resolutions of the arguments are covered by the same induction case as the
-writable ones, and agree with more fuel or depth unless one ran out of fuel
-(`call_args_alias_not_fuelD`); frame, world, preservation and type
-soundness need nothing new (`interp_function_call_InrE` keeps its
-facts, of which there are now six; a call that succeeds passed the check,
-`interp_function_call_Inr_no_alias`; the check fails only with
-`InsufficientFuel` or `RuntimeError`, `call_args_alias_Some_sound`). The
-two simulations carry the check across by `interp_lvalue_rel`
-(`CoreInterpLvalueRel`): for a transformation of state and term that keeps
-the shape of lvalues, turns non-lvalues into non-lvalues and relates the
-addresses of locals, an argument that evaluates as an rvalue in both states
-resolves to no lvalue in both, or to lvalues with the same path and related
-addresses. Ghost erasure then uses that the erased call's argument pairs
-are the full call's pairs at the non-ghost positions
-(`args_alias_sublist_rel`, `call_args_alias_None_rel`,
-`notghost_positions` in `CoreTyEnv`); match compilation uses the same with
-the identity selection (`call_args_alias_None_map`).
+**Passes must keep lvalues.** The check looks only at arguments that are
+lvalues, so no pass between the elaborator and the generator may turn an
+argument that is not an lvalue into an lvalue, or the reverse:
+`f(ref a, match x { case _ => a })` is accepted (the match term is not an
+lvalue), and compiling the match to its bare arm would give `f(ref a, a)`,
+which the check rejects. The match compiler therefore never compiles a
+match term to a bare arm: a tree with a single leaf is wrapped in a match
+with one wildcard arm, as it is for statements (`compile_match_term` in
+`MatchCompilePass.thy`; a compiled match is always a match,
+`compile_match_term_is_Match`). The generator lowers that match like any
+flat match. The two Core-to-Core simulations carry the check across with
+`interp_lvalue_rel` (`CoreInterpLvalueRel`): for a transformation of state
+and term that keeps the shape of lvalues, turns non-lvalues into
+non-lvalues and relates the addresses of locals, an argument that
+evaluates as an rvalue in both states resolves to no lvalue in both, or to
+lvalues with the same path and related addresses.
 
-**One change to the match compiler was necessary** (`MatchCompilePass.thy`,
-`compile_match_term`): a non-flat match whose first arm is a wildcard
-compiled to the bare arm body, so `f(ref a, match x { case _ => a; ... })`
-(accepted: the match term is not an lvalue) compiled to `f(ref a, a)`,
-which the check rejects, and the match-compilation simulation would have
-been false. A single-leaf tree is now wrapped in a match with one wildcard
-arm, as `compile_match_statement` already did for statements; a compiled
-match is always a match (`compile_match_term_is_Match`), so the pass never
-turns a non-lvalue into an lvalue. (`lvalue_base_name_match_compile_term`
-is unchanged.) The generated C is unaffected: the extra flat match is a
-test-free match that stage 5 lowers as any flat match.
-
-With the check in place, the simulation theorem of section 8 needs no
-aliasing hypothesis over the run, and `extern_rep`'s disjointness of the
-`ref` regions (section 6.2) follows from the Core run reaching a normal
-result.
-
-**As definitions (stage 5, `lower_call` in `CodeGenTerm.thy`;
+**As definitions (`lower_call` in `CodeGenTerm.thy`;
 `fun_params`, `param_rep`, `lower_function` in `CodeGen.thy`).** The kind
 of every parameter and of the result is decided by the *declared* types of
 the callee's signature, as the C prototype is: `param_by_ptr ty vor` holds
@@ -819,8 +815,9 @@ of the type arguments over the caller's `size$T` variables. A parameter
 whose name is already in use (a function name, a global name, or a
 repeated parameter) is rejected by `check_fun_names` (section 3.9). An
 extern function (`CF_Body = None`) gets the same prototype with
-`MF_Extern = Some cname` (section 3.9) and no body. The stage 4 relation
-`extern_rep` still classifies by the instantiated type (risk 19).
+`MF_Extern = Some cname` (section 3.9) and no body. The relation
+`extern_rep` classifies by the instantiated type instead, which is a known
+defect (risk 19).
 
 ### 3.5 Variables, `ref` locals, lazy references
 
@@ -855,7 +852,7 @@ each index expression evaluated once, at the declaration, into a fresh
 stores the index *values* in the path). Every use re-emits the address
 computation. A `ref` parameter is never lazy: the callee cannot reach the
 array the pointer points into except through its own `ref` parameters,
-which the aliasing hypothesis makes disjoint, so the pointer stays valid
+which the aliasing check makes disjoint, so the pointer stays valid
 for the whole call.
 
 Refs through a variant payload (`ref r = v.C`) or through an array cast
@@ -891,11 +888,11 @@ value (`bind_const_local`) instead of aliasing. The generated code aliases
 (a pointer into the base). The two agree because neither the base nor the
 new variable can be written while the latter is live. The same holds for a
 `Let`-bound aggregate (the `Let` body is a pure term) and for a by-value
-aggregate parameter (the caller is suspended; by the aliasing hypothesis the
+aggregate parameter (the caller is suspended; by the aliasing check the
 callee's `ref` parameters do not overlap it). Section 4 says how the
 representation relation accommodates this sharing.
 
-**As definitions (stage 5, `CodeGenEnv.thy`, `CodeGenTerm.thy`,
+**As definitions (`CodeGenEnv.thy`, `CodeGenTerm.thy`,
 `CodeGen.thy`).** `VarRep` has one constructor per kind of row of the
 table: `VR_Scalar x cty` (a scalar MiniC variable holding the value:
 mutable scalar locals, scalar parameters, scalar `Let`s, scalar globals),
@@ -944,8 +941,8 @@ inline expressions over the size parameters (section 3.2). Core's
 `call_body` raises `RuntimeError` if the body falls off the end without
 `return`, so the generated body need not end with one.
 
-**As definitions (stage 5, `lower_stmt`/`lower_stmts` in
-`CodeGen.thy`).** As the table. The context after a `VarDecl` or
+**As definitions (`lower_stmt`/`lower_stmts` in `CodeGen.thy`).** As the
+table. The context after a `VarDecl` or
 `VarDeclCall` is `env_after`, the typechecker's own `core_statement_type`;
 `decl_local`/`init_local` declare (with `local_name`) and initialise a
 local; `lower_store` stores through a Core lvalue; `cast_call_res` applies
@@ -975,7 +972,7 @@ forms and the ghost-flagged forms are the error `CGE_Ghost`.
 global (`MG_Scalar ty` or `MG_Buf |ty|`), which C zero-initialises, and the
 generated `main` begins with statements that store its value:
 
-- scalars: `MS_Assign g lit`;
+- scalars: an `MS_Store` of the literal at the address of `g`;
 - records, variants, fixed arrays: stores of the scalar leaves at their
   offsets (variant tag included; unused payload bytes stay zero);
 - a `CV_Array` at an allocatable or incomplete array type (a hoisted string
@@ -1002,29 +999,30 @@ Constants from C"). Reasons: the output is one `.c` file and no external C
 code reads Babylon constants, so the accessor convention buys nothing; a
 plain global with static initialisation in `main` is one statement form
 (`MS_Store`) the generator already has, needs no `static` locals or
-function-level laziness in MiniC, and its correctness is the ordinary
-"stores establish the representation" lemma. Static initialiser lists
+function-level laziness in MiniC, and its correctness is to be an ordinary
+"stores establish the representation" lemma (not proved yet; `globals_rep`
+of section 4 is what it has to establish). Static initialiser lists
 (`= {10, 0, 0, 0}`) are out, since they would fix the byte order. The cost
 is that a C program that calls into the generated code without going
 through its `main` sees zeroed constants; such programs are not supported.
 
-**As definitions (stage 5, `CodeGen.thy`).** `global_decl env ty` is
-`MG_Scalar cty` or `MG_Buf (buf_size |ty|)`; `global_rep` is the
-corresponding `VarRep` and `global_reps` the initial `CG_Vars` of every
-function body. `init_value env g ty v base` yields the stores for the
-value `v` at the address `base` (leaves at their offsets, `elem_offset_expr`
-with literal indices for array elements) and the extra data-buffer globals,
-named `g$data$n` by `fresh_name` from the module-level state, so that they
-are distinct from every function, global and other data buffer;
-`lower_globals` runs it for every entry of `CM_GlobalVars` in name order
-with `base = ME_AddrOf g`. Two checks beyond the scheme: the instantiated
-payload type of a variant value, and the element type and element count of
-a descriptor-array value, must fit (`size_fits` at the zero assignment),
-because the offsets and the data buffer's size are literals, which
-`program_wf` requires to fit `uint64_t`. On `core_module_sizeable` input
-they always do (every closed type fits); the checks exist so that the
-typing theorem needs no hypothesis about global *values*. A non-null extern
-handle is `CGE_GlobalHandle`; a math value is an internal error.
+**As definitions (`CodeGen.thy`).** `global_decl env ty` is `MG_Scalar cty`
+or `MG_Buf (buf_size |ty|)`; `global_rep` is the corresponding `VarRep` and
+`global_reps` the initial `CG_Vars` of every function body. `init_value env
+g ty v base` yields the stores for the value `v` at the address `base`
+(leaves at their offsets, `elem_offset_expr` with literal indices for array
+elements) and the extra data-buffer globals, named `g$data$n` by
+`fresh_name` from the module-level state, so that they are distinct from
+every function, global and other data buffer; `lower_globals` runs it for
+every entry of `CM_GlobalVars` in name order with `base = ME_AddrOf g`. Two
+checks beyond the scheme: the instantiated payload type of a variant value,
+and the element type and element count of a descriptor-array value, must fit
+(`size_fits` at the zero assignment), because the offsets and the data
+buffer's size are literals, which `program_wf` requires to fit `uint64_t`.
+On `core_module_sizeable` input they are expected always to pass, which is
+not proved; the checks exist so that the typing theorem needs no hypothesis
+about global *values*. A non-null extern handle is `CGE_GlobalHandle`; a
+math value is an internal error.
 
 ### 3.8 The generated `main`
 
@@ -1038,7 +1036,7 @@ procedure (`{}` return, no parameters, no type parameters); the generator
 checks this. `run_program` in the semantics mirrors the C start-up: allocate
 the globals zero-filled, call `main`, return its `int`.
 
-**As definitions (stage 5, `CodeGen.thy`).** `main_fun mainName init`
+**As definitions (`CodeGen.thy`).** `main_fun mainName init`
 is the `MFun` above; `check_main` requires `mainName` to be in
 `CM_Functions` and `TE_Functions` with no type parameters, no parameters
 and return type `{}`, else `CGE_MainMissing` or `CGE_MainWrongType` (this
@@ -1058,42 +1056,34 @@ are ordinary `MS_Call`s; the interpreter dispatches on `MF_Extern` to the
 model (section 6).
 
 How `cname` reaches the generator: the elaborator sees `DF_ExternName` but
-drops it, and nothing in Core records it. The chosen route is a *side
-map*, not a Core change: `elab_program` additionally returns a map
-from the qualified Core name of each extern function to its C name
-(`DF_ExternName` if given, otherwise the unqualified Babylon name, as
-`get_extern_name` in `codegen.c`); `whole_program_link` is not involved
-(names are qualified, so the maps of the modules are simply united); the
-driver passes the map to the generator, which uses the entry for each
-`CF_Body = None` function (and falls back to the unqualified name if there is
-none). This keeps `CoreModule`, `InterpFun`, the linker and all their proofs
-untouched, which is right because the C name is irrelevant to every theorem
-(only the unverified printer consumes it). The rejected alternative, a
-field `CF_ExternName :: string option` on `CoreFunction`, is more robust
-against the map and the module going out of sync but touches every
-construction site of `CoreFunction` in the elaborator and linker.
-**As definitions (stage 5, `codegen/ExternNames.thy`).** The route taken
-is a function over the parsed and renamed `BabModule list` (the input of
-`elab_program`), not a change to `elab_program`: `extern_name_map mods`
-collects, for every `DF_Extern` function declaration in each module's
-interface and implementation, `(DF_Name df, cname)` with `cname =
-DF_ExternName df` if given and the unqualified name otherwise
-(`unqualify`). The renamer (`front_end/BabRenamer.thy`) has already
-replaced `DF_Name` by the qualified name `Mod.name`, which is exactly the
-key `elab_function_decl` (`ElabDecl.thy`) uses for `TE_Functions` and
-`CM_Functions`, so the map agrees with the elaborator's naming without
-touching the elaborator or any of its theorems (the string hoisting that
-`elab_program` applies first does not rename functions). `run_compiler`
-passes `extern_name_map babModules` to `codegen_module`, which uses the
-entry of each `CF_Body = None` function and falls back to `unqualified f`
-if there is none. The optional validation is done too:
-`invalid_extern_names` lists the declarations whose explicit C name is not
-a C identifier (non-empty; a letter, then letters, digits and `_`;
-`is_valid_extern_name`, as in `src/typechecker.c`), and `run_compiler`
-reports them before elaboration, which rejects
-`test/cases/typechecker/ExternName.b` as expected.
+drops it, and nothing in Core records it. The route is a *side map*, not a
+Core change (`codegen/ExternNames.thy`). `extern_name_map mods` is a
+function over the parsed and renamed `BabModule list` (the input of
+`elab_program`): for every `DF_Extern` function declaration in each
+module's interface and implementation it has the entry `(DF_Name df,
+cname)`, with `cname = DF_ExternName df` if given and the unqualified name
+otherwise (`unqualify`, as `get_extern_name` in `codegen.c`). The renamer
+(`front_end/BabRenamer.thy`) has already replaced `DF_Name` by the
+qualified name `Mod.name`, which is exactly the key `elab_function_decl`
+(`ElabDecl.thy`) uses for `TE_Functions` and `CM_Functions`, so the map
+agrees with the elaborator's naming without touching the elaborator or any
+of its theorems (the string hoisting that `elab_program` applies first
+does not rename functions). `run_compiler` passes `extern_name_map
+babModules` to `codegen_module`, which uses the entry of each `CF_Body =
+None` function and falls back to `unqualified f` if there is none. This
+keeps `CoreModule`, `InterpFun`, the linker and all their proofs
+untouched, which is right because the C name is irrelevant to every
+theorem (only the unverified printer consumes it). The rejected
+alternative, a field `CF_ExternName :: string option` on `CoreFunction`,
+is more robust against the map and the module going out of sync but
+touches every construction site of `CoreFunction` in the elaborator and
+linker. Explicit C names are validated: `invalid_extern_names` lists the
+declarations whose explicit C name is not a C identifier (non-empty; a
+letter, then letters, digits and `_`; `is_valid_extern_name`, as in
+`src/typechecker.c`), and `run_compiler` reports them before elaboration,
+which rejects `test/cases/typechecker/ExternName.b`.
 
-*The checks before generating, as definitions (stage 5, `CodeGen.thy`).*
+*The checks on the generator's input, as definitions (`CodeGen.thy`).*
 `check_module_names`: no function or global is named `main`
 (`CGE_FunctionNamedMain`), no function or global name contains `$`
 (`CGE_DollarName`), no global has the name of a function
@@ -1104,12 +1094,14 @@ parameter names are distinct (`CGE_DuplicateParam`), no parameter or type
 parameter name contains `$` (`CGE_DollarName`), no parameter has the name
 of a function (`CGE_NameIsFunction`), and every MiniC parameter name
 (`ret$`, the `size$T`, the parameters) is reserved against the names in
-use, which include the globals: a Core parameter named like a global is
-therefore rejected (as `CGE_Internal`, since elaborator output never has
-one: globals are qualified `Mod.name`). Locals need no check, since
-`local_name` renames one that clashes (section 3.1).
+use, which are the functions, the globals with their data buffers, and
+`main`: a Core parameter named like one of those is therefore rejected (as
+`CGE_Internal`: elaborator output never has a parameter named like a
+global, since globals are qualified `Mod.name`). The second check runs
+when each function is lowered, the first before anything is. Locals need
+no check, since `local_name` renames one that clashes (section 3.1).
 
-**Name clashes** (decided 2026-10-31). C has one namespace for functions
+**Name clashes.** C has one namespace for functions
 and objects, and the generated file contains three kinds of identifier:
 mangled MiniC function and global names, mangled parameter and local names,
 and the C names of externs, printed verbatim. The typing judgement requires
@@ -1133,16 +1125,16 @@ the executable code, so the correctness theorems acquire no hypotheses
 from them: the generator is a partial function, and the theorems say what
 holds of its output when it produces one. Concretely:
 
-- *Before generating* (stage 5), the generator checks its Core input: the
-  function names are distinct; no parameter, local or global has the name
-  of a function; and no name contains `$`, which the generator's
-  temporaries contain, so that the temporaries are fresh by construction
-  rather than by a proof about a counter. Each failure is a
-  structured error that the driver turns into a message. For elaborator
-  output these checks cannot fail (qualified function names, no `$` in
-  Babylon identifiers); proving that, so that the checks become redundant
-  for the real pipeline, is deferred, and the run-time check stands in for
-  the proof meanwhile.
+- *On its input*, the generator makes the checks listed above: no global
+  and no parameter has the name of a function, no function or global is
+  named `main`,
+  and the names of functions, globals, parameters and type parameters
+  contain no `$`, which the generator's own names contain. (Function names
+  are distinct because `CM_Functions` is a map; a local that clashes is
+  renamed.) Each failure is a structured error that the driver turns into
+  a message. For elaborator output these checks cannot fail (qualified
+  function names, no `$` in Babylon identifiers). That is not proved, and
+  the run-time check stands in for the proof.
 - *After generating, before printing*, `extern_clashes` (`MiniCPrint.thy`)
   checks the MiniC program against the extern C names, which only the
   printer consumes and which must be compared *after mangling* (a local `z`
@@ -1159,19 +1151,20 @@ holds of its output when it produces one. Concretely:
   `MExternClash` values (`EC_Global`, `EC_Function`, `EC_Local`), each
   naming the function, variable and C name involved, with
   `extern_clash_message` for the driver; an empty list means the program
-  may be printed. This check is already implemented and run by
-  `Main --minic` (section 11.1); the two examples pass it by `eval`.
+  may be printed. The driver runs the check on every program it is about
+  to print, generated or hand-written (section 11.1); the two examples
+  pass it by `eval`.
 
-This check replaces an earlier arrangement in which the extern C names
-were part of `fun_names` in the typing judgement. That compared them with
-*unmangled* MiniC names, which is the wrong comparison (it rejected local
-`z` against extern `z`, which prints fine, and accepted local `z` against
-extern `zz`, which does not), and it put a printer concern into the
-judgement. Now the judgement is only about the MiniC namespace and
-mangling stays in `MiniCPrint.thy`.
+The extern C names are deliberately not among the `fun_names` of the
+typing judgement. That would compare them with *unmangled* MiniC names,
+which is the wrong comparison (it would reject a local `z` against an
+extern `z`, which prints fine, and accept a local `z` against an extern
+`zz`, which does not), and it would put a printer concern into the
+judgement. The judgement is only about the MiniC namespace, and mangling
+stays in `MiniCPrint.thy`.
 
 
-## 4. The representation relation (stage 4)
+## 4. The representation relation
 
 Defined in `codegen/RepVal.thy` (the relation, scalars, reachable blocks,
 the frame lemma), `codegen/RepValPath.thy` (paths and updates) and
@@ -1260,7 +1253,7 @@ value. `rep_val_frame`: if `mem'` agrees with `mem` on `reach_blocks`
 (`blocks_agree`: same `fmlookup` in `MM_Blocks`), `rep_val` transfers to
 `mem'`; `rep_val_frame_write` is the instance for a write to an unreachable
 block; `reach_blocks_agree` says the set itself only depends on those
-blocks. Stage 6's ownership invariant is phrased with `reach_blocks`.
+blocks. The ownership invariant is phrased with `reach_blocks`.
 
 *Paths* (`RepValPath.thy`). `step_get`/`step_put` take one `LValuePath`
 step of `get_value_at_path`/`update_value_at_path`
@@ -1283,8 +1276,8 @@ location: there the generator creates a temporary descriptor or loads the
 data pointer (section 3.3; for a fixed type with no elements, the
 descriptor it creates has a null data pointer, and the cast to the fixed
 type uses the address of the descriptor instead of its data pointer),
-which stage 6 handles with `rep_val_Array_weaken` and the descriptor
-clause. `path_loc` iterates
+which the simulation proof is to handle with `rep_val_Array_weaken` and
+the descriptor clause. `path_loc` iterates
 `path_step`; the type it computes is `type_at_path` (`path_loc_type`).
 
 The projection lemma `path_loc_sound_conj` (parts `path_loc_rep`,
@@ -1345,8 +1338,9 @@ represented at `gregion g` with its `TE_GlobalVars` type. `state_rep_store
 env enc hmap st storeTyping ms regions gregion root` is their conjunction
 with equal worlds (`IS_World st = MS_World ms`) and the ownership
 conditions below; `regions`, `gregion` and `root` are parameters that the
-per-frame part of stage 6 supplies (the generator's environment knows which
-block each variable lives in), and so are the facts about `IS_Locals`,
+per-frame relation, which does not exist yet (section 8), is to supply
+(the generator's environment knows which block each variable lives in),
+and so are the facts about `IS_Locals`,
 `IS_Refs` and `IS_TyArgs`: a mutable local maps to the region of its block,
 a `ref` to a pointer variable whose value is `loc_ptr` of the cell's region
 and `path_loc` of its path (or to a lazy term), a type parameter to a size
@@ -1354,42 +1348,36 @@ variable holding `|T|` (section 3.5). MiniC may have any number of extra
 blocks (temporaries; dead frames' leftovers do not exist, since scopes free
 them).
 
-*Ownership.* Because Core makes an allocated value in a value position a
-`RuntimeError` (the place/value rules of section 10; stage 2 had the check
-for `var`, assignment and `return` only), a normal Core run never has two
-*mutable* cells holding the same allocated array; dropping one (leaving a
-scope) is a leak in C and harmless to the theorem (the block simply stays
-live and unreferenced).
+*Ownership* (`store_owned`, `globals_owned`, `writable_unshared`). These
+are definitions only: nothing is proved about them, and the simulation
+proof may have to change them. Core makes an allocated value in a value
+position a `RuntimeError` (the place/value rules of section 10), so a
+normal Core run never has two *mutable* cells holding the same allocated
+array; dropping one (leaving a scope) is a leak in C and harmless to the
+theorem (the block simply stays live and unreferenced).
 `store_owned env enc mem store storeTyping regions root` states ownership
 as: every cell is `cell_owned`, and for cells `i ≠ j` with different roots
 the regions are disjoint (`regions_disjoint`, byte ranges in the same block
 do not overlap) and the reachable heap blocks are disjoint. The *root map*
-`root :: nat ⇒ nat` is the exception for sharing: a cell created by
-`bind_const_local` (a by-value parameter, a `Let` variable, a `ref` to a
-read-only base) may share its region and heap blocks with the cell it was
-copied from, and has that cell's root; every other cell is its own root.
-`globals_owned` gives the globals their own blocks (offset 0), distinct
-from each other, from every cell's region and from every reachable heap
-block. Sharing is sound because such a const cell and its origin are never
-written while both are live: a `Let` body is pure; a by-value parameter's
-origin belongs to a suspended caller and (aliasing hypothesis) is not
-reachable through the callee's `ref` parameters; a read-only base is never
-written. The invariant that the simulation maintains is therefore
-`writable_unshared root W n`: every cell in `W` (the set of locations
-writable from the current frame: its mutable cells and its `ref` targets)
-is its own root and no other cell has it as root, which every statement
-form preserves and every call establishes for the callee. Nothing is
-proved about `writable_unshared` in this stage.
+`root :: nat ⇒ nat` is the exception for sharing. Where Core copies, the
+generated code may share: a cell created by `bind_const_local` (a by-value
+parameter, a `Let` variable, a `ref` to a read-only base) holds a copy of a
+value in Core, and in MiniC it is a pointer to the place of the term it
+was bound to. When that term is an lvalue, the cell shares its region and
+heap blocks with the cell the lvalue is based on, and has that cell's
+root; every other cell is its own root. `globals_owned` gives the globals
+their own blocks (offset 0), distinct from each other, from every cell's
+region and from every reachable heap block. Sharing is sound because such
+a const cell and its origin are never written while both are live: a `Let`
+body is pure; a by-value parameter's origin belongs to a suspended caller
+and, by the aliasing check, is not reachable through the callee's `ref`
+parameters; a read-only base is never written. The invariant intended for
+the simulation is `writable_unshared root W n`: every cell in `W` (the set
+of locations writable from the current frame: its mutable cells and its
+`ref` targets) is its own root and no other cell has it as root.
 
-*What the place/value rules change here* (an interim note of 2026-11-29;
-stage 6 is to work it out and rewrite this part). The paragraph above
-speaks of "the cell it was copied from", as if a const cell always had
-one origin. When it was written that was not so. A term that is not an
-lvalue could hold an allocated value: the temporary of `{f = a, g = b}`
-was a byte copy of two descriptors, so a const cell bound to it (a
-by-value parameter, a `Let` variable) shared heap blocks with two cells,
-and no assignment of roots satisfied `store_owned`. The rules of section
-10 remove that case, in two steps:
+*One root per cell* is expected to be enough, because a const cell has at
+most one origin. That rests on two facts about terms that are not lvalues:
 
 - In executable code, a term that is not an lvalue evaluates to a value
   that is not allocated, and it has a complete type, looking under any
@@ -1401,7 +1389,10 @@ and no assignment of roots satisfied `store_owned`. The rules of section
   not allocated reaches no heap block: every allocatable array in it has
   no elements, a descriptor with no elements has a null data pointer
   (above), and `reach_blocks` gives the empty set for it (read off the
-  definition; not a lemma).
+  definition; not a lemma). Without this, the temporary of `{f = a, g =
+  b}` would be a byte copy of two descriptors, a const cell bound to it
+  would share heap blocks with two cells, and no assignment of roots
+  would satisfy `store_owned`.
 - The place that `lower_addr` gives for a term that is not an lvalue is
   never inside the storage of a variable (section 3.3).
 
@@ -1411,8 +1402,7 @@ cell bound to an lvalue is a name for the place of that lvalue, and an
 lvalue has one base cell: that cell is the root. The region is in
 general a sub-range of the root's (`let x = a.f in ...`) or lies in a
 heap block that the root reaches (`let x = a[i] in ...` with `a: T[*]`).
-One root per cell is therefore expected to be enough. What is not
-established:
+What is not established:
 
 - I1 is not proved. For a constructor, a `Let`, a `Match` or a call it
   follows from the run itself, since the check was made on that very
@@ -1429,6 +1419,12 @@ established:
   in ...` is evaluated: the cell of `x` has root `a`, and `a` is
   writable. It may have to hold at statement boundaries only.
 
+*Rejected:* copying by-value aggregates and `Let` values into fresh
+regions, so that no two cells share a region. It would not remove
+heap-block sharing (an lvalue argument may hold an allocated array, and a
+byte copy of it shares the block), so the invariant would be no simpler,
+and it costs a copy per call.
+
 A by-value *scalar* parameter is a genuine copy (C passes it by value) and
 needs no exception.
 
@@ -1440,18 +1436,19 @@ needs no exception.
 **Target: C99** (ISO/IEC 9899:1999), with the explicit assumptions A1 to A8
 below. Reasons:
 
-- `docs/c-interface.md`, `Array.c` and `Test.c` already assume C99
-  (`<stdint.h>`, `<stdbool.h>`, `SIZE_MAX`), and the existing compiler
-  (`src/codegen.c`) targets "C99 or later" with the same assumption list,
-  so this is the established baseline of the project.
+- `docs/c-interface.md`, `Array.c` and `Test.c` assume C99 (`<stdint.h>`,
+  `<stdbool.h>`, `SIZE_MAX`), and the C compiler (`src/codegen.c`) targets
+  "C99 or later" with a similar list of assumptions (VLAs, A2, A5 and A7;
+  it assumes nothing about pointer representations, where this design has
+  A3), so this is the baseline of the project.
 - The generated code needs variable-length arrays for temporaries and
   locals of generic type. VLAs are mandatory in C99; C11 and C17 make them
   optional (`__STDC_NO_VLA__`), and C23 makes variably-modified *types*
   mandatory but automatic VLA *objects* still optional. So a later standard
   would not reduce the assumption list here; it would add one.
 - C23 would make two's complement a theorem of the standard and remove A2,
-  but C23 toolchains are not yet universal (the sandbox's gcc 13 has only
-  partial `-std=c2x` support) and every target the project cares about
+  but C23 toolchains are not yet universal (gcc 13 has only partial
+  `-std=c2x` support) and every target the project cares about
   satisfies A2 anyway. If C23 is adopted later, nothing in MiniC changes;
   only A2 is deleted from this list.
 
@@ -1493,9 +1490,9 @@ A5 at the top of the generated file (section 11.2).
   does not fit `size_t` could not be allocated on that target anyway).
 - **A7. The exact-width types `int8_t` ... `uint64_t` exist** (C99 makes
   them optional; `docs/c-interface.md` requires them).
-- **A8. `memmove`, `memset` and the pointer arithmetic the printer emits
-  behave as the standard says** (no assumption beyond C99, listed so that
-  the list is complete: the generated code uses no other library
+- **A8. `memcpy`, `memmove`, `memset` and the pointer arithmetic the printer
+  emits behave as the standard says** (no assumption beyond C99, listed so
+  that the list is complete: the generated code uses no other library
   functions, and all pointer arithmetic stays inside one object).
 
 Not assumed: anything about `sizeof(int)`, `sizeof(void*)` (a parameter),
@@ -1506,8 +1503,10 @@ character-type access, which is always permitted, and the only typed
 accesses are to scalar variables at their declared type; see P1 below and
 section 2.5), the result of out-of-range conversion to a signed type (UB in
 MiniC; never performed by a Core run that reaches a normal result), unsigned
-wrap-around (UB in MiniC; never relied on), the value of an uninitialised
-object (UB to decode).
+wrap-around in the generated arithmetic (UB in MiniC, so never relied on;
+the shift helpers of section 5.3 do use C's modular unsigned arithmetic,
+which the standard defines), the value of an uninitialised object (UB to
+decode).
 
 **Obligation on the printer.** The assumptions above are about
 the C implementation; the following is a constraint on how MiniC is printed,
@@ -1526,10 +1525,9 @@ against C.
   printed through a typed lvalue are `ME_Var x` and `MS_Assign x e`, which
   are reads and writes of the scalar variable `x` at its own declared type,
   and `ME_AddrOf x` is `(char *)&x` for a scalar and `x` for a buffer.
-  `codegen.c` already follows this convention everywhere (`memmove` for
-  reads through `ref` parameters and lazy references, `memcpy` for field
-  and element reads, the shift helpers of section 5.3), and so does
-  `Array.c` for descriptors.
+  `codegen.c` follows the same convention (`memmove` for reads through
+  `ref` parameters and lazy references, `memcpy` for field and element
+  reads and in its shift idiom), and so does `Array.c` for descriptors.
 
 ### 5.3 Shifts
 
@@ -1566,8 +1564,9 @@ An extern function is modelled by a value of type
 
     'w MExtern = 'w ⇒ MMem ⇒ MVal list ⇒ ('w × MMem × MVal option) option
 
-keyed by the Core function name in the interpreter's context
-(`MC_Externs`). It receives the world, the whole memory and the argument
+keyed by the MiniC function name in the interpreter's context
+(`MC_Externs`); for a generated program that is the Core function name,
+not the C name. It receives the world, the whole memory and the argument
 values exactly as C would (return-buffer pointer first, then one `uint64_t`
 per type parameter, then the arguments: scalars by value, aggregates and
 `ref`s as pointers), and returns the new world, the new memory and the
@@ -1577,14 +1576,15 @@ undefined behaviour. The model may read and write memory through the
 pointers it was given and may allocate and free heap blocks; this is what
 `alloc_array` and `free_array` do. `MiniCExample.thy` contains models of
 `alloc_array`, `free_array` and the `print_*` functions of `Test.c` written
-in this style (a `print_*` model appends to a world that is a list of
-printed values); supplying a model is a few lines per function.
+in this style (a `print_*` model appends to a world that is the text
+printed so far); supplying a model is a few lines per function.
 
 ### 6.2 The hypothesis of the final theorem: `extern_rep`
 
-Defined in `codegen/StateRep.thy`, for an extern `f` with Core
-implementation `E :: 'w ExternFunc`, MiniC model `M :: 'w MExtern` and
-`FunInfo` `info`:
+Defined in `codegen/StateRep.thy`; nothing uses it yet, since the theorem it
+is a hypothesis of (section 8) is not proved. It is stated for an extern `f`
+with Core implementation `E :: 'w ExternFunc`, MiniC model `M :: 'w MExtern`
+and `FunInfo` `info`:
 
 > `extern_rep env enc hmap info E M`: for every world `w`, instantiation
 > `tys` of `f`'s type parameters, Core argument values `vs` of the
@@ -1616,53 +1616,49 @@ implementation `E :: 'w ExternFunc`, MiniC model `M :: 'w MExtern` and
 >     the pointers of extern handles throughout (so it is a fixed injection
 >     shared by all externs).
 
-*Stage 5 changed two things here (decided 2026-11-06; risks 17 and 18 of
-section 9).* The first version of `args_rep` required all pointer argument
-regions to be pairwise disjoint, which is stronger than what the aliasing
-check of section 3.4 provides: the check only separates each `ref`
-argument from the other arguments, and lets by-value arguments share bytes
-with each other and with the caller's locals (`f(x, x)`, or
-`f(cast<T[n]>(a), a[0])` with `a` allocatable, are fine in Core and pass
-the check). Since the generated call site passes the *place* of a by-value
-aggregate argument (no copy, section 3.4), `f(x, x)` to an extern would
-have built an `as` on which `args_rep` was false, and the contract would
-have given nothing. `args_rep` now requires `protected_disjoint`: the
-regions are listed with a flag (the return region and the `ref` regions
-are protected, by-value aggregates are not), and a protected region must
-be disjoint from every other region in the list. This is exactly what the
-aliasing check guarantees, `mem_agrees_outside` and `results_rep` only
+*Why `protected_disjoint`, and not all regions pairwise disjoint (risk
+17).* The aliasing check of section 3.4 only separates each `ref` argument
+from the other arguments, and lets by-value arguments share bytes with
+each other and with the caller's locals (`f(x, x)`, or
+`f(cast<T[n]>(a), a[0])` with `a` allocatable, are normal Core runs). The
+generated call site passes the *place* of a by-value aggregate argument
+(no copy, section 3.4), so on `f(x, x)` a premise of pairwise disjointness
+would be false and the contract would give nothing. `args_rep` therefore
+lists the regions with a flag (the return region and the `ref` regions are
+protected, by-value aggregates are not) and requires each protected region
+to be disjoint from every other region in the list. This is exactly what
+the aliasing check guarantees, `mem_agrees_outside` and `results_rep` only
 ever mention the protected regions, and an extern cannot write a by-value
 argument, so no model needs more.
 
-The first version of `results_rep` was, conversely, too weak for a `ref`
-parameter of incomplete array type. For `ext(ref x: T[])` called with a
-`T[*]` cell the `ref` region is the cell's own descriptor (the cast keeps
-the location, section 4), and Core writes the extern's new value back
-through the cast (`apply_ref_updates`), keeping the sizes. `results_rep`
-only asked that the region represent that value, own its blocks and reach
-nothing but fresh or previously reached blocks, so a model could have left
-a descriptor pointing at a fresh block or at an interior offset of the old
-data block, and the `T[*]` cell would no longer have owned a block it can
-free: this is the whole write through an ownership-dropping cast that
-`path_casts_ok` excludes, and the only one executable Core can perform
-(risk 15). The clause added says that for a `ref` parameter whose type has
-a `CoreDim_Unknown` dimension the bytes of the `ref` region are the same
-in `mem'` as in `mem`; the extern may change only the contents of the
-data block. (Only the top-level dimensions matter: a record with a `T[]`
-field cannot be the type of an executable cell, since array casts apply
-only at the top of a type.)
+*Why the bytes of a `ref` region of incomplete array type are unchanged
+(risk 18).* For `ext(ref x: T[])` called with a `T[*]` cell the `ref`
+region is the cell's own descriptor (the cast keeps the location, section
+4), and Core writes the extern's new value back through the cast
+(`apply_ref_updates`), keeping the sizes. If `results_rep` only asked that
+the region represent that value, own its blocks and reach nothing but
+fresh or previously reached blocks, a model could leave a descriptor
+pointing at a fresh block or at an interior offset of the old data block,
+and the `T[*]` cell would no longer own a block it can free: this is the
+whole write through an ownership-dropping cast that `path_casts_ok`
+excludes, and the only one executable Core can perform (risk 15). So for
+a `ref` parameter whose type has a `CoreDim_Unknown` dimension the bytes
+of the `ref` region must be the same in `mem'` as in `mem`; the extern may
+change only the contents of the data block. (Only the top-level dimensions
+matter: a record with a `T[]` field cannot be the type of an executable
+cell, since array casts apply only at the top of a type.)
 
-*A gap found in stage 5, left for stage 6 (risk 19):* `arg_rep` and
-`ret_by_buffer` decide "scalar or pointer" by the *instantiated* type,
-whereas the C prototype of a generic extern (and the generated call site,
-section 3.4) decides by the *declared* type: `ext<T>(x: T)` called at
-`i32` passes a `char *` to the bytes of the `i32`, and a declared return
-type `T` always goes through the return buffer. `extern_rep` is therefore
-stated wrongly for an extern with a by-value parameter or return of
-type-variable type instantiated at a scalar; no extern in the test suite
-has one (`alloc_array<T>` takes `ref array: T[*]`). The fix is to compute
-the kinds from `FI_TmArgs`/`FI_ReturnType` before substitution, as the
-generator does (`param_by_ptr`, `ret_kind` in `CodeGenEnv.thy`).
+*A known defect (risk 19):* `arg_rep` and `ret_by_buffer` decide "scalar or
+pointer" by the *instantiated* type, whereas the C prototype of a generic
+extern (and the generated call site, section 3.4) decides by the *declared*
+type: `ext<T>(x: T)` called at `i32` passes a `char *` to the bytes of the
+`i32`, and a declared return type `T` always goes through the return buffer.
+`extern_rep` is therefore stated wrongly for an extern with a by-value
+parameter or return of type-variable type instantiated at a scalar; no test
+makes an executable call of such an extern (`alloc_array<T>` takes `ref
+array: T[*]`). The fix is to compute the kinds from
+`FI_TmArgs`/`FI_ReturnType` before substitution, as the generator does
+(`param_by_ptr`, `ret_kind` in `CodeGenEnv.thy`).
 
 Because the Core `ExternFunc` is total and deterministic in `(w, vs)`,
 whether an allocation succeeds is decided by `w`: `E` returns `false` (and
@@ -1676,35 +1672,39 @@ correspondence with the real C program holds under A6 extended to the heap.
 Externs are called in Core with the caller's `ref` lvalues resolved and
 their updates written back by `apply_ref_updates`; on the MiniC side the
 extern writes through the pointers directly. The regions are disjoint by
-the aliasing hypothesis, so the two agree.
+the aliasing check, so the two agree.
 
 *Sanity check.* `print_i32_extern_rep`: the model `print_int_model` of
 `MiniCExample.thy` satisfies `extern_rep` against the Core function
 `print_i32_core` (one by-value `i32`, unit result, the world extended by
-the printed line) with the obvious `FunInfo`. `alloc_array`'s model was not
-attempted in this stage: its proof needs `mem_alloc`'s fresh block, the
-descriptor stores through `mem_store`, and the zero-filled block as the
-representation of `default_value` elements (`default_value_rep_zero`),
-i.e. a page of memory-model lemmas that stage 6 will need anyway; nothing
-in the definition is known to be in its way (risk 7).
+the printed line) with the obvious `FunInfo`. `alloc_array`'s model has
+not been shown to satisfy it: the proof needs `mem_alloc`'s fresh block,
+the descriptor stores through `mem_store`, and the zero-filled block as
+the representation of `default_value` elements (`default_value_rep_zero`),
+that is, a page of memory-model lemmas that the simulation proof needs
+anyway; nothing in the definition is known to be in its way (risk 7).
 
 
 ## 7. The example (`MiniCExample.thy`)
 
-The hand-written program `example_prog` exercises every feature the
-deliverable lists, written exactly as the generator of section 3 would
-write it (names unmangled, sizes as expressions):
+The hand-written program `example_prog` exercises the features that the
+generator uses, written in the style of the generator of section 3 (names
+unmangled, sizes as expressions). It is not generator output and differs
+from it in details: a scalar global is assigned directly, the size
+parameter is called `szT`, and the generic function takes the data pointer
+of the array where generated code would pass the descriptor. It has:
 
 - a record `{x: i32, y: i32}` (8 bytes) built field by field;
 - a variant `Shape = Circle(i32) | Rect({x: i32, y: i32})` (1 + 8 bytes),
   constructed with `Rect`, matched with an `if` chain on the tag;
 - a fixed array `i32[3]` built with stores and summed by a loop;
 - an allocatable array `i32[*]` (descriptor of `ptrsize + 8` bytes),
-  allocated by the extern `alloc_array`, filled, summed with a generic
-  function, and freed by `free_array`;
-- a generic function `sum_bytes<T>(size$T, p: char*, n: u64): u64` that
-  walks an array of `n` elements of size `size$T` and adds up the first
-  byte of each element (it uses only the size, as generic code must);
+  allocated by the extern `alloc_array`, filled, two of its elements
+  swapped by a generic function, and freed by `free_array`;
+- a generic function `swap_elems<T>(szT, p: char*, i: u64, j: u64)` that
+  swaps elements `i` and `j` of the array at `p` through a temporary of
+  `szT` bytes (it computes every address from the size, as generic code
+  must);
 - a function with a `ref` parameter, `incr(ref r: i32)`, adding 1 through
   the pointer;
 - the externs `print_i32`, `print_u64`, `print_bool` and `print_string` of
@@ -1741,25 +1741,24 @@ printed, compiled and run.
 
 ## 8. The two target theorems
 
-The typing theorem is proved (stage 5, `codegen/CodeGenTyping.thy`); the
-simulation theorem is written out as it is expected to be stated in stage
-6. `state_rep` (the per-frame part on top of `state_rep_store`) does not
-exist yet; `rep_val`, `extern_rep`, `hmap`
-(section 4, 6.2), `datatypes_acyclic` (every datatype is non-recursive) and
-`core_module_sizeable P m` (the static size bound of section 3.2 at pointer
-size `P`, which includes acyclicity of the call graph and of the datatypes,
-the tag-size bound, and the facts that every closed type of the program and
-every type of a body has a byte size below `2^64` at the bounds) are stage
-4's; `sizeable_check` in `run_compiler` establishes
+The typing theorem is proved (`codegen/CodeGenTyping.thy`). The simulation
+theorem is not; it is written out below as it is expected to be stated.
+`state_rep` (the per-frame part on top of `state_rep_store`) does not exist
+yet. `rep_val`, `extern_rep` and `hmap` are those of sections 4 and 6.2;
+`datatypes_acyclic` (every datatype is non-recursive) and
+`core_module_sizeable P m` are those of section 3.2 (the static size bound
+at pointer size `P`, which includes acyclicity of the call graph and of the
+datatypes, the tag-size bound, and the facts that every closed type of the
+program and every type of a body has a byte size below `2^64` at the
+bounds). `sizeable_check` in `run_compiler` establishes
 `core_module_sizeable codegen_ptr_size_bound m`, and `enc_ptr_size enc ≤ P`
 is the hypothesis that connects it to the encoding. The aliasing condition
-is written as a `RuntimeError` of the Core check (section 3.4), so it is
-covered by "normal result". The name checks of section 3.9 are inside
-`codegen_module` (it returns `Inl` of a `CGError` when one fails) and
-`extern_clashes` runs on its output in the driver, so neither appears as a
-hypothesis.
+is a `RuntimeError` of the Core check (section 3.4), so it is covered by
+"normal result". The name checks of section 3.9 are inside `codegen_module`
+(it returns `Inl` of a `CGError` when one fails) and `extern_clashes` runs
+on its output in the driver, so neither appears as a hypothesis.
 
-    theorem codegen_well_typed:                   (* proved, stage 5 *)
+    theorem codegen_well_typed:                   (* proved *)
       assumes "core_module_well_typed m"
           and "core_module_closed m"
           and "core_module_ghost_free m"
@@ -1768,17 +1767,16 @@ hypothesis.
           and "codegen_module cnames mainName m = Inr prog"
       shows "program_wf prog" and "program_well_typed prog"
 
-Compared with the statement planned for it, two hypotheses turned out to
-be unnecessary: `core_module_flat m` (the lowering of a match is typed
+It needs neither `core_module_flat m` (the lowering of a match is typed
 whether or not the patterns are flat; flatness matters to the simulation,
-not to typing) and the facts about `mainName`'s signature, which the
-generator checks itself (`check_main`, section 3.8). `P` is arbitrary:
-the proof only uses that every type the generator takes the size of fits
-at pointer size `0` and the zero assignment (`fits`), which
+not to typing) nor any fact about `mainName`'s signature, which the
+generator checks itself (`check_main`, section 3.8). `P` is arbitrary: the
+proof only uses that every type the generator takes the size of fits at
+pointer size `0` and the zero assignment (`fits`), which
 `core_module_sizeable P m` gives for every `P` by anti-monotonicity, and
 every literal size the generated code contains is such a size.
 
-*How it is proved* (the theories of the table at the top). The invariant
+*How it is proved, and what the simulation proof can reuse.* The invariant
 `cg_ok prog E cg` (`CodeGenTypingInv.thy`) relates the generator's
 environment to the Core context and a MiniC typing environment `E`: the
 context is well formed, the size parameter `size$T` of every type variable
@@ -1786,42 +1784,33 @@ in scope is in `E` (`sizes_in`), every Core variable's representation is
 typed in `E` for the variable's Core type (`rep_ok`, with `ll_ok` for lazy
 lvalues: every node well kinded and of fitting size, the index variables
 `uint64_t`), `CG_Ret` is the kind of the context's return type with `ret$`
-in `E` when it is `RK_Buf`, the return type fits, every datatype's tags fit,
-and the program has every function of the signature table with the
+in `E` when it is `RK_Buf`, the return type fits, every datatype's tags
+fit, and the program has every function of the signature table with the
 prototype of section 3.4 (`prog_ok`). This is the static half of the
-per-frame relation stage 6 needs. `scope_ok prog sc st` says that every
-name of the MiniC scope `sc`, and every function name, is in `CS_Used st`,
-so that every fresh name can be declared; `lowered_ok prog rt sc st S st'
-sc'` is the conclusion every lowering lemma has: `stmts_ok` accepts `S`
-from `sc` to `sc'` at return type `rt`, the environment only grows
-(`env_le`), `scope_ok` holds again, `S` is `stmts_wf` in and out of loops,
-and `CS_Used` grew. The term theorem `lower_ok` (`CodeGenTypingTerm.thy`)
-proves `lt_ok`/`la_ok`/`lc_ok` (for `lower_term`, `lower_addr`,
-`lower_call`: under `cg_ok`, `scope_ok` and `term_fits`, the lowering of a
-well-typed term gives `lowered_ok` statements and a result of type
-`res_cty ty`, the scalar type or `char *`) by mutual induction over the
-lowering functions, one lemma per term form; the statement theorem
-`lower_stmt_ok_all` (`CodeGenTypingStmt.thy`) likewise proves `ls_ok`/
-`lss_ok` (the lowered statements are `lowered_ok` and the new environment
-satisfies `cg_ok` for the typechecker's new context), one lemma per
-statement form, with a side theory showing that `term_types`/`stmt_types`
-and the typing of ghost-free statements are invariant under the
-proof-top-level flag (stage 4's `stmt_types` keeps the environment for a
-`Block` body while the typechecker clears `TE_ProofTopLevel`). The size
-facts `term_fits`/`stmt_fits`/`stmts_fits` (every type in `term_types`/
-`stmt_types` fits) come from `sizeable_fun_type_fits`. `CodeGenTyping.thy`
-does the module: `init_value_ok`/`init_value_names` (a global value's
-stores are typed in any environment that has its data buffers; the buffer
-names are fresh and distinct), `fun_cg_ok` (the invariant at the start of a
-body: globals through `globals_env prog`, parameters through
-`fun_params`), `lower_function_ok` (`fun_ok` and `fun_wf`),
-`lower_globals_names`/`lower_globals_init_ok` (the generated globals are
-distinct and each is a Core global or a fresh data buffer), and the
-theorem, in which `prog_ok` follows from `lower_functions` producing one
-function per entry of `CM_Functions` and the generated `main` is typed
-from `pure_ok` of the initialisation statements.
+per-frame relation that the simulation proof needs. `scope_ok prog sc st`
+says that every name of the MiniC scope `sc`, and every function name, is
+in `CS_Used st`, so that every fresh name can be declared. `lowered_ok prog
+rt sc st S st' sc'` is the conclusion every lowering lemma has: `stmts_ok`
+accepts `S` from `sc` to `sc'` at return type `rt`, the environment only
+grows (`env_le`), `scope_ok` holds again, `S` is `stmts_wf` in and out of
+loops, and `CS_Used` grew. The term theorem `lower_ok`
+(`CodeGenTypingTerm.thy`) is a mutual induction over `lower_term`,
+`lower_addr` and `lower_call`, one lemma per term form: under `cg_ok`,
+`scope_ok` and `term_fits`, the lowering of a well-typed term gives
+`lowered_ok` statements and a result of type `res_cty ty` (the scalar type
+or `char *`). Its corollaries `lower_term_ok`, `lower_addr_ok` and
+`lower_call_ok` are the form to use from outside. The statement theorem
+`lower_stmt_ok_all` (`CodeGenTypingStmt.thy`) says likewise that the
+lowered statements are `lowered_ok` and the new environment satisfies
+`cg_ok` for the typechecker's new context, one lemma per statement form.
+The size facts `term_fits`/`stmt_fits`/`stmts_fits` (every type in
+`term_types`/`stmt_types` fits) come from `sizeable_fun_type_fits`; they
+are at pointer size `0` and the zero assignment, which is enough for
+typing only. `CodeGenTyping.thy` does the module: the global values, the
+invariant at the start of a function body (`fun_cg_ok`), the functions
+(`lower_function_ok`) and the generated `main`.
 
-    theorem codegen_correct:
+    theorem codegen_correct:                      (* not proved *)
       fixes w :: 'w and coreExterns :: "(string, 'w ExternFunc) fmap"
         and minicExterns :: "(string, 'w MExtern) fmap" and enc :: MEncoding
       assumes (the hypotheses of codegen_well_typed)
@@ -1844,15 +1833,17 @@ besides fuel), ends in the same world as the Core run (hence with the same
 sequence of extern calls: the world type is universally quantified, so
 instantiating `'w` with a trace of calls makes the worlds the traces), and
 returns 0. `externAlloc` is arbitrary: Core's allocation oracle only
-influences which copies are `RuntimeError`s, and the hypothesis is a normal
+influences which runs are `RuntimeError`s, and the hypothesis is a normal
 result. Non-termination, `TypeError`, `RuntimeError` and
-`InsufficientFuel` of the Core run are out of scope, as the task says.
+`InsufficientFuel` of the Core run are out of scope. The match patterns
+must be flat for the simulation; whether that is a hypothesis
+(`core_module_flat m`) or follows from another one is for the proof to
+settle.
 
-*The mode* (added 2026-11-29). Since the place/value rules (section 10)
-the interpreter's state has a field `IS_Ghost`, and `NotGhost` there means
-that executable code is being run; it is in that mode that
-`value_position` makes its check. The theorem needs no hypothesis about
-it: `make_interp_state` gives a state in `NotGhost` mode
+*The mode.* The interpreter's state has a field `IS_Ghost`, and `NotGhost`
+there means that executable code is being run; it is in that mode that
+`value_position` makes its check (section 10). The theorem needs no
+hypothesis about it: `make_interp_state` gives a state in `NotGhost` mode
 (`make_interp_state_IS_Ghost`), a statement or a call hands back the mode
 it was started in (`interp_statement_static`,
 `interp_function_call_static`), and the mode is raised only by a statement
@@ -1867,526 +1858,359 @@ mode every value that was in a value position is known not to be
 allocated, which is what makes the generated byte copies right.
 
 
-## 9. Risks for stages 4 to 6 and how the design mitigates them
+## 9. Risks, and what the simulation proof has to establish
 
-1. **Aliasing between call arguments** (section 3.4). Core and C disagree on
-   aliased `ref`/value arguments. Mitigation: the Core runtime check, so
-   the condition becomes part of "normal result". Status: implemented in
-   stage 4 (`call_args_alias` in `interp_function_call`), with every
-   dependent proof repaired. Discharged, with one new fact learned: the
-   check is sensitive to which arguments are lvalues, so a Core-to-Core
-   pass must not turn a non-lvalue argument into an lvalue; the match
-   compiler did, for a single-leaf match term, and was changed (section
-   3.4). Any future pass (and stage 5's own treatment of by-value
-   aggregate arguments, which passes the place of an lvalue argument
-   without a copy) must keep this property. Stage 5: `lower_addr`
-   materialises every non-lvalue argument in a temporary by construction
-   (section 3.4), so the generator keeps it. (This was not true of an
-   aggregate `Let` until `lower_addr` was changed to copy its result; see
-   section 3.3.)
+Each entry says what could go wrong, how the design deals with it, and
+where it stands: *settled* (by a definition, a check or a proof), *open*
+(the simulation proof has to establish it), or a *known defect*. The
+numbers are referred to from elsewhere and do not change.
+
+1. **Aliasing between call arguments** (section 3.4). Core and C disagree
+   on aliased `ref`/value arguments. Settled by the Core run-time check
+   (`call_args_alias` in `interp_function_call`), which makes the condition
+   part of "normal result". Two things must stay true for it to be enough.
+   The check depends on which arguments are lvalues, so no Core-to-Core
+   pass may turn an argument that is not an lvalue into an lvalue or the
+   reverse (`compile_match_term_is_Match`). And the generator, which passes
+   the place of an lvalue argument without a copy, must give every other
+   argument storage of its own; `lower_addr` does, by construction
+   (section 3.3).
 2. **Size overflow in generic code** (section 3.2). The `uint64_t` size
    arithmetic of a generic function could wrap for an instantiation at a
-   huge type. Mitigation: the static bound `core_module_sizeable`, checked
-   by an executable function over the module (`SizeBound.thy`); its static
-   soundness (the bounds are consistent along every call site, every type
-   fits at the bounds) is proved; the dynamic part, that every
-   instantiation a Core run performs respects the bounds, is one case (the
-   call) of stage 6's invariant (section 3.2). Reduced to that case.
+   huge type. The static bound `core_module_sizeable` is checked by an
+   executable function over the module (`SizeBound.thy`), and its static
+   soundness is proved (the bounds are consistent along every call site,
+   every type fits at the bounds). Open: the dynamic part, that every
+   instantiation a Core run performs respects the bounds, which is one
+   case (the call) of the simulation's invariant.
 3. **Sharing between const cells and their origins** (sections 3.5, 4). The
    representation relation cannot be a plain injection from cells to
-   regions. Mitigation: `store_owned` takes a root map (cells with the same
-   root may share, others are disjoint in regions and heap blocks) and
-   `writable_unshared` states the invariant (`StateRep.thy`); the
-   alternative (copy by-value aggregates and `Let` values into fresh
-   regions) removes region sharing but not heap-block sharing, so it would
-   not simplify the invariant and would cost a copy per call. Defined, not
-   yet used. Since the place/value rules (section 10) the case that made
-   one root per cell doubtful, a temporary that reaches the heap blocks of
-   two cells, no longer arises in a normal run; the interim note at the
-   end of "Ownership" in section 4 says what is expected now and what is
-   still to be established.
+   regions. `store_owned` takes a root map (cells with the same root may
+   share, others are disjoint in regions and heap blocks) and
+   `writable_unshared` states the intended invariant (`StateRep.thy`).
+   Open: both are definitions with nothing proved, and whether one root
+   per cell is enough rests on facts that are not established (section 4,
+   "One root per cell").
 4. **Undefined payload bytes of variants.** A model that made every read of
-   an undefined byte UB would break at the first variant copy. Mitigation:
-   `MB_Undef` is copyable; only decoding is UB; the relation's `junk`.
-   The generated code marks the bytes after a variant's payload undefined
-   with `MS_Uninit` (section 3.3), so variant copies do copy undefined
-   bytes, which the semantics defines; the printer may zero them in C
-   (section 11.2), which the semantics need not know about, since zero
-   bytes are among the C states that `MB_Undef` stands for.
+   an undefined byte UB would break at the first variant copy. Settled:
+   `MB_Undef` is copyable and only decoding is UB (section 2.1), the
+   generator marks the bytes after a payload with `MS_Uninit` (section
+   3.3), and the representation relation leaves them unconstrained
+   (`rep_val_variant_junk`).
 5. **Lazy references** (section 3.5). The generator's environment, not
-   MiniC, carries them; the proof must relate a Core `(addr, path)` to a
-   recomputed address. Mitigation: freeze indices as Core does; the path
-   resolution lemmas (`path_loc_sound_conj`, `path_update_sound`, section
-   4) are proved, in-place and through descriptors, for reads and updates.
-   Stage 5 defined them (`LazyLv`, `needs_lazy`, `freeze_lvalue`,
-   `lazy_addr`, section 3.5) and proved their typing (`ll_ok`); the
-   semantic correspondence is stage 6's. Reduced to that.
-6. **Fuel.** Core and MiniC fuel are unrelated. Mitigation: the theorem is
-   existential in MiniC fuel; `MiniCFuelMono.thy` gives monotonicity, and
-   the simulation lemmas are stated as "for some fuel", combined with
-   monotonicity when composing.
+   MiniC, carries them, so the proof must relate a Core `(addr, path)` to
+   an address that is recomputed at every use. The indices are frozen as
+   Core freezes them; `LazyLv`, `needs_lazy`, `freeze_lvalue` and
+   `lazy_addr` are defined and typed (`ll_ok`); and the path lemmas
+   (`path_loc_sound_conj`, `path_update_sound`, section 4) are proved, in
+   place and through descriptors, for reads and updates. Open: the
+   semantic correspondence itself.
+6. **Fuel.** Core and MiniC fuel are unrelated. The theorem is existential
+   in the MiniC fuel, `MiniCFuelMono.thy` gives monotonicity, and the
+   simulation lemmas are to be stated as "for some fuel" and combined by
+   monotonicity.
 7. **Extern hypothesis strength** (section 6.2). Too weak and the array
-   lemmas fail (e.g. without the frame condition a `print` could clobber a
-   local); too strong and `Array.c` does not satisfy it (e.g. requiring
-   `calloc(0, n)` to return null, which C does not promise). Mitigation:
-   the hypothesis demands only a frame condition and representation of the
-   results. Representation does constrain the zero-element case (the data
-   pointer of an array with no elements is null, section 4), but no
-   allocator has to get that from `calloc`: `Test.c` stores `NULL` itself
-   when a dimension is zero, and an empty allocation is outside the
-   precondition of `Array.c`'s functions. The comparison of section 11.4
-   against the real `Array.c`/`Test.c` is the sanity check (both allocation
-   conventions, `Test.c`'s `void` one and `Array.c`'s `bool` one, run
-   correctly against the models of `MiniCExample.thy`). `extern_rep` is
-   defined and `print_i32`'s model satisfies it; `alloc_array`'s model is
-   not yet shown to (section 6.2), so the risk is reduced, not discharged.
-8. **Integer promotion and `int` width.** Mitigation: MiniC arithmetic is
+   lemmas fail (without the frame condition a `print` could clobber a
+   local); too strong and `Array.c` does not satisfy it (for example by
+   requiring `calloc(0, n)` to return null, which C does not promise).
+   `extern_rep` demands only a frame condition and representation of the
+   results; the zero-element case is constrained by representation
+   (section 4) but no allocator has to get it from `calloc`. Both
+   allocation conventions (`Test.c`'s `void` one and `Array.c`'s `bool`
+   one) run correctly against the models of `MiniCExample.thy` (section
+   11.4), and `print_i32`'s model is proved to satisfy `extern_rep`. Open:
+   no allocating model has been shown to satisfy it.
+8. **Integer promotion and `int` width.** Settled: MiniC arithmetic is
    mathematical with a fits check, Core guarantees the fit, and the only
    promotion-sensitive operations (shifts) go through the helpers of
-   section 5.3 under A2/A5. (The fits check of `CB_Mod` is on the quotient
-   as well as on the remainder, at every width, so that it does not depend
-   on whether C promotes the operands; section 10.)
+   section 5.3 under A2 and A5. The fits check of `CB_Mod` is on the
+   quotient as well as on the remainder, at every width, so that it does
+   not depend on whether C promotes the operands (section 10).
 9. **Default values are all-zero bytes.** The `Default` lowering relies on
-   it. Mitigation: `valid_encoding` has the zero law, `encode_ptr` null is
+   it. Settled: `valid_encoding` has the zero law, `encode_ptr` of null is
    zero bytes, and `default_value_rep_zero` (`RepValDefault.thy`) is
-   proved by induction over the fuel. Discharged (under the hypotheses
-   listed in section 4, all of which stage 6 has).
-10. **Datatype and call-graph acyclicity / sizes.** `size` of a recursive
-    datatype would not terminate, and the size bound of section 3.2 needs
-    a topological order of the functions. Mitigation: `datatypes_acyclic`
-    hypothesis, and the `core_module_sizeable` checker computes the
-    function order itself and fails on a cycle. The elaborator rejects
-    recursive functions and recursive datatypes (`check_sccs` covers
-    datatype declarations through `bab_declaration_names`;
-    `test/cases/typechecker/Datatype.b`); the pipeline runs the checks
-    anyway (section 3.9), so no elaborator proof is needed. Discharged.
-11. **The printer** is unverified; precedence, integer literal syntax
+   proved, under the hypotheses listed in section 4.
+10. **Datatype and call-graph acyclicity.** `size` of a recursive datatype
+    would not terminate, and the size bound of section 3.2 needs a
+    topological order of the functions. Settled by checks in the pipeline:
+    `datatypes_acyclic`, and `core_module_sizeable`, which computes the
+    function order itself and fails on a cycle. The elaborator also
+    rejects recursive functions and recursive datatypes (`check_sccs`),
+    but nothing is proved about that and nothing needs to be (section
+    3.9).
+11. **The printer is unverified.** Precedence, integer literal syntax
     (`INT64_MIN`), integer promotion, the shift helpers and the aliasing
-    obligation P1 of section 5.2 are all places for silent errors (the
+    obligation P1 of section 5.2 are all places for silent errors. (The
     mangling is the one part of the printer with theorems: it is injective
-    and never produces a reserved name, section 11.2). Printing
-    `ME_Load`/`MS_Store` as typed dereferences instead of `memcpy` would make
-    nearly every generated function violate C99 6.5p7 (every field read
-    comes out of a `char` buffer), which gcc at `-O2` does exploit, while
-    leaving the Isabelle side unchanged. Mitigation (section 11.2): the MiniC
-    AST is small and the printer parenthesises everything, casts every
-    arithmetic result to its MiniC type, prints every literal with its
-    type's macro, and implements P1 by helper functions, so each rule is one
-    line of `MiniCPrint.thy`; the examples are compiled with `-Wall -Wextra
-    -pedantic -Werror` at `-O0` and `-O2` under three standards and compared
-    with the interpreter byte for byte (section 11.4); from stage 5 on the
-    codegen tests in `test/cases/codegen` are an independent oracle (all
-    67 pass; section 11.5). Known gaps are listed in section 11.2 (reserved
-    identifiers) and 11.3. Reduced.
-12. **Zero-sized aggregates** (`{}`, `T[0]`). C forbids zero-length arrays.
-    Mitigation: every buffer declaration uses `max 1 |ty|` (`buf_size`,
-    section 3.3, which omits the `max` when the size is syntactically
-    positive); copies of 0 bytes are fine, provided that both pointers are
-    valid (`memmove(d, NULL, 0)` is undefined in C, and `MS_Copy` likewise),
-    so the place of a zero-sized value must never be null: the one cast
-    that could make it so, from an empty descriptor to a fixed array type
-    with a zero dimension, gives the address of the descriptor instead of
-    its null data pointer (`cast_place`, section 3.3); the unit type is
-    `void` in signatures. Discharged for typing (`buf_size_ok`).
-13. **Evaluation of `CoreTm_Var` for a `ref` with an invalid path** (e.g. a
-    re-tagged variant) is a `RuntimeError` in Core, so excluded; but the
-    proof must show the generated load is then never executed, which it is,
-    because the lowering reads through the pointer exactly where Core
-    resolves the path.
-14. **Extern handles.** `hmap` must be a single injection for the whole run,
-    so an extern cannot "return the same handle as a different pointer".
-    Mitigation: `hmap` is a parameter of the theorem, shared by all
+    and never produces a reserved name, section 11.2.) Printing
+    `ME_Load`/`MS_Store` as typed dereferences instead of `memcpy` would
+    make nearly every generated function violate C99 6.5p7 (every field
+    read comes out of a `char` buffer), which gcc at `-O2` does exploit,
+    while leaving the Isabelle side unchanged. What limits the risk
+    (section 11.2): the MiniC AST is small and the printer parenthesises
+    everything, casts every arithmetic result to its MiniC type, prints
+    every literal with its type's macro, and implements P1 by helper
+    functions, so each rule is one line of `MiniCPrint.thy`; the examples
+    are compiled with `-Wall -Wextra -pedantic -Werror` at `-O0` and `-O2`
+    under three standards and compared with the interpreter byte for byte
+    (section 11.4); and the codegen tests are an independent oracle
+    (section 11.5). The known gaps are in sections 11.2 (reserved
+    identifiers) and 11.3.
+12. **Zero-sized aggregates** (`{}`, `T[0]`). C forbids zero-length arrays,
+    so every buffer declaration uses `max 1 |ty|` (`buf_size`, section 3.3,
+    which omits the `max` when the size is syntactically positive), and the
+    unit type is `void` in signatures; this is settled for typing
+    (`buf_size_ok`). A copy of 0 bytes is fine only if both pointers are
+    valid (`memmove(d, NULL, 0)` is undefined in C, and `MS_Copy`
+    likewise), so the place of a zero-sized value must never be null. The
+    one construct that could make it so is the cast from an empty
+    descriptor to a fixed array type with a zero dimension, which
+    therefore gives the address of the descriptor and not its null data
+    pointer (`cast_place`, section 3.3). Open: that no place is null is a
+    claim, not a lemma.
+13. **A `ref` with an invalid path** (for example into a variant that has
+    been re-tagged). Reading it is a `RuntimeError` in Core
+    (`CoreTm_Var`), and declaring it is one too (section 3.5), so such
+    runs are excluded. Open: the proof must show that the generated load
+    is executed only where Core resolves the path, which holds because the
+    lowering reads through the pointer exactly there.
+14. **Extern handles.** `hmap` must be a single injection for the whole
+    run, so that an extern cannot return the same handle as a different
+    pointer. Settled: `hmap` is a parameter of the theorem, shared by all
     `extern_rep` instances.
-15. **Whole-array assignment through an ownership-dropping cast** (new,
-    stage 4; section 4; resolved for Babylon code, open for externs). A
-    `ref r: T[]` bound to a cast of a `T[*]` cell keeps the cell's location
-    (same-category cast); `r = x` with `x` a `T[]` value would make Core
-    copy `x`'s elements into the `T[*]` cell while C copies `x`'s
-    descriptor, so the cell would no longer own its data.
-    `path_update_sound` excludes exactly this case (`path_casts_ok`).
-    *Resolution.* Core cannot express the write in executable code: a
-    non-ghost `CoreStmt_Assign`, `AssignCall` or `Swap` requires the
-    lvalue's type to be complete (`core_statement_type`,
-    `is_complete_type`: no `CoreDim_Unknown`), and the lvalue at an
+15. **Whole-array assignment through an ownership-dropping cast** (section
+    4). A `ref r: T[]` bound to a cast of a `T[*]` cell keeps the cell's
+    location (a cast within one category). `r = x` with `x` a `T[]` value
+    would make Core copy `x`'s elements into the `T[*]` cell while C
+    copies `x`'s descriptor, so the cell would no longer own its data.
+    `path_update_sound` excludes exactly this case (`path_casts_ok`). No
+    Babylon code reaches it: a non-ghost `CoreStmt_Assign`, `AssignCall`
+    or `Swap` requires the lvalue's type to be complete
+    (`core_statement_type`, `is_complete_type`), and the lvalue at an
     ownership-dropping cast (`T[*]` to `T[]`, the only such cast under
     `dim_cast_ok`) has type `T[]`. Any further step either indexes into
     the elements (an update in the heap data, which `path_casts_ok`
     admits) or is a `T[]`-to-`T[n]` cast, which changes category and so
-    is the descriptor-to-fixed case of section 3.3, not this one. Ghost
-    code may assign at `T[]` (the interpreter then keeps the runtime
-    sizes, `update_value_at_path`), but ghost code is erased before
-    generation. The elaborator cannot produce the case either: it puts an
-    array cast in lvalue position only as the `ref` argument of an impure
-    call (`apply_call_coercions`, `check_ref_args`); `BabTm_Cast` admits
-    numeric targets only, a `ref` declaration takes no coercion, and
-    `elab_assign_pure`, `elab_assign_impure` and `elab_swap` reject an
-    incomplete lhs in executable code, as does the C compiler. *What
-    remains.* The write-back of a `ref` parameter after an extern call
-    (`apply_ref_updates`) is a whole write through the cast in executable
-    Core, so `results_rep` must say that an extern leaves the descriptor
-    of a `T[]` `ref` unchanged (section 6.2, risk 18).
-16. **Pipeline order** (found in stage 4, section 10). Ghost erasure must
-    run on the normalized module: a datatype whose payload is an abstract
-    type realized by a runtime type is ghost until the substitution is
-    applied, and erasing first deleted it. Fixed in `run_compiler`; the
-    size checker found it because it types every erased body.
-17. **Extern argument disjointness** (found in stage 4, section 6.2). The
-    extern premise `args_rep` required all pointer argument regions to be
-    pairwise disjoint, by-value aggregates included, but the aliasing check
-    only separates `ref` arguments from the others, and the call site
-    passes the place of a by-value aggregate without copying. An extern
-    call `f(x, x)` therefore satisfied Core but not `args_rep`.
-    *Discharged in stage 5:* `args_rep` now requires `protected_disjoint`,
-    "each `ref` region and the return region is disjoint from every other
-    region" (`mem_agrees_outside` and `results_rep` only ever mention
-    those), which is exactly what the aliasing check guarantees;
-    `print_i32_extern_rep` is re-proved.
-18. **Extern write-back through an ownership-dropping cast** (found in
-    stage 4 while resolving risk 15; section 6.2). For `ext(ref x: T[])`
-    called with a `T[*]` cell, Core writes the extern's new value for `x`
-    back through a path ending in the cast (`apply_ref_updates`, sizes
-    preserved by `update_value_at_path`), and MiniC passes the cell's own
-    descriptor as the `ref` region. `results_rep` let the model put any
-    descriptor there that represents the new value and reaches only
-    fresh or previously reached blocks, e.g. a fresh block or an interior
-    offset of the old one; the `T[*]` cell would then no longer own a
-    freeable block, which is the case `path_casts_ok` excludes.
-    *Discharged in stage 5:* `results_rep` now says that for a `ref`
-    parameter whose type has a `CoreDim_Unknown` dimension
-    (`has_unknown_dim`) the bytes of the `ref` region are unchanged (the
-    extern writes elements, not the descriptor). A C extern cannot do
-    otherwise anyway, since it does not know whether the descriptor it was
-    handed is resizable.
-19. **Scalar-instantiated generic extern parameters** (found in stage 5,
-    section 6.2). `arg_rep`/`ret_by_buffer` classify an argument by its
-    instantiated type, the C prototype by the declared one; `extern_rep`
-    is wrong for `ext<T>(x: T)` at `T = i32`. No test has such an extern.
-    To fix in stage 6 by classifying with the declared types, as the
-    generator does.
-20. **Parameters named like globals** (found in stage 5, section 3.9). The
-    generator keeps a parameter's Core name as its MiniC name and reserves
-    it against every name in use, globals included, so a Core function
-    whose parameter has a global's name is rejected (`CGE_Internal`).
-    Elaborator output cannot have one (globals are qualified `Mod.name`,
-    parameters are not), so no test is affected; if Core ever allows it,
-    `lower_function` can rename the parameter as `local_name` renames a
-    local, at the cost of the C prototype's parameter names.
+    is the descriptor-to-fixed case of section 3.3. Ghost code may assign
+    at `T[]`, but it is erased before generation. Open: the simulation
+    proof has to turn this argument into the premise `path_casts_ok` of
+    each write. The one whole write through such a cast that executable
+    Core does perform is the write-back of a `ref` parameter after an
+    extern call (`apply_ref_updates`); risk 18 covers it.
+16. **Pipeline order** (section 10). Ghost erasure must run on the
+    normalized module: a datatype whose payload is an abstract type
+    realized by a runtime type is ghost until the substitution is applied,
+    and erasing first would delete it. Settled: `run_compiler` normalizes
+    first.
+17. **Extern argument disjointness** (section 6.2). An extern call
+    `f(x, x)` is a normal Core run, and the call site passes the place of
+    `x` twice. Settled: `args_rep` asks only that the `ref` regions and
+    the return region be disjoint from every other region
+    (`protected_disjoint`), which the aliasing check guarantees.
+18. **Extern write-back through an ownership-dropping cast** (section
+    6.2). For `ext(ref x: T[])` called with a `T[*]` cell, a model that
+    replaced the descriptor would leave the cell without a block it can
+    free. Settled: `results_rep` requires the bytes of such a `ref` region
+    to be unchanged; the extern writes elements, not the descriptor.
+19. **Scalar-instantiated generic extern parameters** (section 6.2). Known
+    defect: `arg_rep`/`ret_by_buffer` classify an argument by its
+    instantiated type, the C prototype by the declared one, so
+    `extern_rep` is wrong for `ext<T>(x: T)` at `T = i32`. No test has
+    such an extern. To be fixed by classifying with the declared types, as
+    the generator does.
+20. **Parameters named like globals** (section 3.9). The generator keeps a
+    parameter's Core name as its MiniC name and reserves it against every
+    name in use, globals included, so a Core function whose parameter has
+    a global's name is rejected (`CGE_Internal`). Elaborator output cannot
+    have one (globals are qualified `Mod.name`, parameters are not). If
+    Core ever allows it, `lower_function` can rename the parameter as
+    `local_name` renames a local, at the cost of the C prototype's
+    parameter names.
 
 
-## 10. Proposals for changes outside this directory, and deferred items
+## 10. Rules of Core that the generator relies on, and deferred items
 
-Implemented in stage 4: the argument aliasing check in `CoreInterp`
-(section 3.4), with the match compiler's single-leaf term matches wrapped
-in a one-arm match so that the pass keeps non-lvalues non-lvalues (section
-3.4); the `core_module_sizeable`/`datatypes_acyclic`
-checks run in `run_compiler` (`CodeExport.thy`, after match compilation,
-with user-level messages), and the pipeline now normalizes the linked
-module (`normalize_module`) *before* ghost erasure: erasing first deleted
-every datatype whose payload is an abstract type realized by a runtime type
-(such a datatype counts as ghost until the substitution is applied), which
-broke six test programs once the size checker typed the erased bodies; the
-erasure and match-compilation theorems assume a normalized module anyway.
+The simulation theorem is about every normal Core run. Wherever the
+generated code would be undefined, or would do something else than Core,
+on a run that Core accepts, either Core or the generator has to give way.
+This section lists the rules of Core's semantics and of the pipeline that
+are as they are for that reason. They are the semantics that both
+compilers implement, and none of them may be changed without changing the
+generator (and `src/codegen.c`) with it. Most are also rules of the C
+verifier; the agreement between Core and the verifier is by inspection,
+since nothing about the verifier is formalised.
 
-Implemented in stage 5: the extern C-name map, as a function over the
-renamed modules rather than a change to `elab_program` (section 3.9,
-`ExternNames.thy`), with the validity check of explicit C names; the
-checks of section 3.9 inside `codegen_module`; the driver option `-o`
-and the end-to-end test (section 11.5). Found in stage 5 (the elaborator
-could not change in that stage) and fixed afterwards:
+**The pipeline order.** `run_compiler` runs: front end, the check of
+extern C names, elaboration, link, normalization, ghost erasure, match
+compilation, `sizeable_check`, `codegen_module`. Normalization must come
+before ghost erasure (risk 16), and the erasure and match-compilation
+theorems assume a normalized module. The size check runs on the module
+that is generated from.
 
-- **`<==` chains associated the wrong way in the elaborator.**
-  `process_binop_chain` (`ElabTerm.thy`) right-associated a chain
-  `A <== B <== C` as `A <== (B <== C)`, whereas the C compiler reverses the
-  chain and then right-associates (`break_implies_chain` in
-  `src/typechecker.c`), i.e. `C ==> (B ==> A)`, so the chain is
-  left-associative. The constants `imp_by_left_assoc` and `imp_by_4` of
-  `test/cases/codegen/Bitwise.b` therefore evaluated to `false` instead of
-  `true` under the Isabelle pipeline. `process_binop_chain` now folds a
-  `<==` chain to the left (`fold_binop_left`), which gives
-  `C ==> (B ==> A)`; only `==>` chains go through `fold_implies_right`.
+**Aliased arguments are a `RuntimeError`** (section 3.4), and no pass may
+change which arguments are lvalues.
 
-Fixed between stages 5 and 6 (before the simulation proof, so that the
-interpreter is the semantics we want and both compilers implement it).
-The first, the third, the fourth and the fifth are changes to Core's
-semantics, and the fourth also changes Core's typing and syntax and both
-code generators. The second and the sixth change the code generators
-only:
+**A value position does not hold an allocated value (the place/value
+rules).** Core binds a by-value parameter to a copy of the argument, and
+both compilers pass an aggregate argument as a pointer. For an argument
+that is an lvalue the aliasing check makes that sound. For any other
+argument it is sound only if the argument shares nothing with a variable,
+and that is what these rules give. Without them, `f(a, {x = a})` with a
+`ref` first parameter and `a: i32[*]` allocated would pass a record whose
+field is a byte copy of `a`'s descriptor, and a write through `a` in the
+callee would show through the by-value argument. The rules say nothing
+about arguments; they forbid the duplication of an allocated value
+wherever it could happen:
 
-- **An assignment from a call evaluates the right-hand side first.** For
-  `lv = f(args);` where the call has side effects (in Core,
-  `CoreStmt_AssignCall`; it is the only statement in which the order of two
-  evaluations can be observed, since index expressions and arguments are
-  pure and an impure call can only be a whole right-hand side), the four
-  components disagreed. The verifier (`verify_assign_stmt`) translates the
-  call and then builds the reference chain of the lhs in the state after
-  it; `interp_statement` resolved the lhs with `interp_lvalue` *before* the
-  call and stored at the remembered `(addr, path)`; the generator followed
-  the interpreter (it froze the index expressions of the lhs with
-  `freeze_lvalue` before the call); and `src/codegen.c` generated the lhs
-  before the rhs, so whatever the lhs needed as a preliminary statement (a
-  load through a `ref`, the data pointer of an allocatable array) ran
-  before the call and the rest after it. So for `a[i] = f(i);`, with `f`
-  setting a `ref` parameter `i` of the caller, a verified program stored
-  to the element selected by the old `i`, possibly out of bounds, under
-  both compilers. The rule, decided by the project owner on 2026-11-11, is
-  the verifier's (as in Rust and Python, not Java): run the call, including
-  the write-back of its `ref` arguments; apply the cast; resolve the lhs
-  *in the state after the call*; store. `interp_statement`'s `AssignCall`
-  equation was reordered accordingly (no theorem statement changed: type
-  soundness, fuel and depth monotonicity, the frame, static-parts and world
-  lemmas, ghost invisibility, the erasure simulation and the match-compiler
-  simulation were re-proved with the lvalue fact taken at the post-call
-  state), `lower_stmt` now stores through `lower_store` after the call
-  (section 3.6; `store_lazy` is gone), and `codegen_assign_stmt` in
-  `src/codegen.c` evaluates a call rhs into a temporary (or, for an
-  aggregate result, takes a pointer to its buffer) as completed C
-  statements before generating any part of the lhs. A `ref` *local* is
-  unaffected: it is resolved when it is declared (section 3.5), so `ref r =
-  a[i]; r = f(i);` still stores to the element selected at the
-  declaration. `CoreStmt_Assign` is unchanged (its rhs is pure). The
-  agreement with the verifier is by inspection, not by proof (nothing about
-  the verifier is formalised). Test: `test/cases/codegen/AssignCallOrder.b`.
-- **A swap resolves both operands before it writes either.** For
-  `swap lv1, lv2;` the verifier (`verify_swap_stmt`) builds both reference
-  chains and then updates through them, and `interp_statement` resolves
-  both lvalues with `interp_lvalue` in the state before the swap and then
-  exchanges the values at the two `(addr, path)`s (`perform_swap`). Both
-  compilers instead evaluated the address of one operand again after the
-  first store, and that address can depend on what the other operand
-  holds (an index, or the data pointer of a descriptor): the generator
-  emitted `tmp = *a1; *a1 = *a2; *a2 = tmp` with `a1` and `a2` as
-  *expressions*, so `a2` was evaluated in the state after the store to
-  `a1` (wrong for `swap i, a[i]`), and `codegen_swap_stmt` in
-  `src/codegen.c` generated `tmp = rhs; rhs = lhs; lhs = tmp`, with the
-  lhs generated again after the rhs was written (wrong for `swap a[i],
-  i`). A verified program could therefore exchange with the wrong element
-  or store out of bounds, under one compiler or the other. Core and the
-  verifier were right and are unchanged (the language reference described
-  a third reading, `tmp = e1; e1 = e2; e2 = tmp`, and was corrected). The
-  generator now holds both addresses in pointer variables before the
-  first store (section 3.6; `bind_addr`), and `codegen_swap_stmt`
-  generates `tmp = B; B = A; A = tmp` with the address of `A` computed
-  beforehand into a pointer temporary, unless `A` is a plain variable
-  (not a lazy reference), whose address cannot change; when exactly one
-  operand is a plain variable it is taken as `A`. Tests:
-  `test/cases/codegen/SwapOrder.b` and `test/cases/verifier/SwapOrder.b`.
-- **`%` is defined only when `/` is.** For `a % b` at a finite integer
-  type the verifier uses the precondition of `/` (`$can_div_<ty>`: `b` is
-  not zero, and at a signed type not both `a = MIN` and `b = -1`; the
-  comment in `test/cases/verifier/Division.b` says why). `eval_binop`
-  required only a non-zero divisor and a result that fits, so `MIN % -1`
-  was a normal Core run with the value 0; MiniC's `CB_Mod` agreed with
-  Core; and the printer prints `CB_Mod` as C's `%`, which C11 6.5.5p6
-  leaves undefined when the quotient is not representable (on x86 the
-  division instruction traps: the output of the Isabelle compiler for `x %
-  y` with `x = INT32_MIN` and `y = -1` died with `SIGFPE` at `-O0` and
-  printed 0 at `-O2`). So the claim of section 2.5, that C defines
-  everything MiniC defines and in the same way, was false for this one
-  operation, at `int32_t` and `int64_t` (C promotes narrower operands to
-  `int`, where the result is 0). No verified program was affected. The
-  rule, decided by the project owner on 2026-11-12, is the verifier's.
-  `CoreBinop_Modulo` is a `RuntimeError` whenever the quotient does not
-  fit (its equation applies `generic_integer_binop tdiv` first and keeps
-  the error; the mathematical `int` is unaffected), and `eval_int_binop`
-  gives `None` for `CB_Mod` when `c_tdiv i1 i2` does not fit the type; the
-  generated C is unchanged. The rule is the same at every width, so at
-  `int8_t` and `int16_t` MiniC is stricter than C. In
-  `CoreInterpLemmas.thy`, `tdiv_fits_iff` proves that for operands of the
-  type and a non-zero divisor the quotient fails to fit only for `MIN /
-  -1` at a signed type,
-  `tmod_fits` that the remainder always fits, and
-  `eval_binop_Modulo_finite` restates the new equation in the verifier's
-  terms. Type soundness (`eval_binop_sound_finite`) was re-proved; no
-  theorem statement changed. Compile-time constants follow the rule: the
-  elaborator evaluates them with `eval_binop` (`ConstFold.thy`), and
-  `src/eval_const.c`, which rejected `INT64_MIN % -1` but folded the
-  narrower cases to 0, now checks the quotient against the type of the
-  term (`modulo_quotient_overflows`). Tests:
-  `test/cases/typechecker/ConstModOverflow.b`, and
-  `test/cases/codegen/ModBoundary.b` for the operand pairs next to the
-  forbidden one, at run time.
-- **A value position does not hold an allocated value (the place/value
-  rules).** Core binds a by-value parameter to a copy of the argument, and
-  both compilers pass an aggregate argument as a pointer. For an argument
-  that is an lvalue the aliasing check makes that sound (section 3.4). For
-  an argument that is not an lvalue nothing did. With `f(ref a: i32[*], r:
-  R)`, `R = {x: i32[*]}` and `a` allocated, `f(a, {x = a})` passed a
-  record whose field was a byte copy of `a`'s descriptor, so a write
-  through `a` in the callee showed through `r`. With `f(ref a: P, b: P)`,
-  `f(a, let n = 1 in a)` passed the address of `a` twice, although
-  nothing is allocated there.
-  And `f(x, match c { case true => p; case false => x })` with `p: i32[]`
-  passed a new view of `x`. The verifier accepted all three and proved a
-  result that the compiled code did not give, under both compilers, and
-  they were normal Core runs, so the simulation theorem was false for
-  them. The aliasing check does not see such arguments: it compares
-  lvalues, on the assumption that anything else is a fresh copy. The
-  rules, decided by the project owner between 2026-11-12 and 2026-11-19,
-  make the assumption true. They do it at the cause, which is that an
-  allocated value was being duplicated, and say nothing about arguments:
-  - Every subterm sits in a *place position*, where only its location is
-    needed, or in a *value position*, where its contents are. The place
-    positions are a call argument, the base of a projection, the operand
-    of `sizeof` and of an array cast, the right-hand side of a `Let` and
-    of a `ref` declaration, a match scrutinee, the left-hand side of an
-    assignment and the operands of a swap. Everything else is a value
-    position, including the fields of a record, the payload of a
-    constructor, the elements of an array literal, and the results of a
-    `Let` and of a `Match` (so the results of `if`, `match` and `let` in
-    the source language).
-  - R1: in executable code, the value of a term in a value position must
-    not be allocated; in Core it is a `RuntimeError`. R2: such a term
-    must have a complete type; this is a typing rule. R3: `CoreTm_Default`
-    must not produce an allocated value. R4: a function called by
-    executable code must not return an allocated value, whether it has a
-    Core body or is extern. None of them applies to ghost code. The copy
-    check of stage 2 was R1 at three positions (`var`, assignment,
-    `return`), and is replaced.
-  - The two calls in which nothing is allocated were a fault of the
-    compilers and get no rule: the result of a `Let` or `Match` is a
-    value position, so a compiler has to give it storage of its own.
+- Every subterm sits in a *place position*, where only its location is
+  needed, or in a *value position*, where its contents are. The place
+  positions are a call argument, the base of a projection, the operand of
+  `sizeof` and of an array cast, the right-hand side of a `Let` and of a
+  `ref` declaration, a match scrutinee, the left-hand side of an
+  assignment and the operands of a swap. Everything else is a value
+  position, including the fields of a record, the payload of a
+  constructor, the elements of an array literal, and the results of a
+  `Let` and of a `Match` (so the results of `if`, `match` and `let` in the
+  source language).
+- R1: in executable code, the value of a term in a value position must
+  not be allocated; otherwise `RuntimeError`. R2: such a term must have a
+  complete type; this is a typing rule (`complete_if_executable` in
+  `core_term_type`). R3: `CoreTm_Default` must not produce an allocated
+  value. R4: a function called by executable code must not return an
+  allocated value, whether it has a Core body or is extern. None of them
+  applies to ghost code.
+- `value_position state r` (`CoreInterp.thy`; the comment above it states
+  the rules) passes the result `r` of a subterm through, or turns it into
+  a `RuntimeError` when the state is in `NotGhost` mode and the value is
+  allocated. Every equation of the interpreter applies it to its subterms
+  in value positions, `call_body` applies it to the returned value (R4)
+  and the `CoreTm_Default` equation to the default value (R3).
+- The mode is the field `IS_Ghost` of the state; `NotGhost` means that
+  executable code is being run. It is only ever raised: by a statement
+  with a ghost flag, for its own terms, its call and its nested statements
+  (`raise_mode`), and for the argument of a ghost parameter (`arg_state`).
+  A function body runs in the mode of the call, and a statement or a call
+  hands back the mode it started in. A call of a ghost function in
+  `NotGhost` mode is a `TypeError`.
+- An array value records whether it is allocatable (the first argument of
+  `CV_Array`), so `is_allocated` takes no type. An array cast sets the
+  flag from its target type, so it is not the identity on values, and a
+  cast to an allocatable type of a value that is not allocatable is a
+  `TypeError`. `rep_val`, `reach_blocks`, `val_owned` and `init_value` do
+  not read the flag (section 4).
 
-  What follows, and what the simulation is expected to use: in executable
-  code a term that is not an lvalue never evaluates to an allocated value
-  ("I1"; not yet proved, see section 4). The aliasing check is unchanged.
-  Of the three calls above, the first is now a `RuntimeError` in Core and
-  an error in the verifier, the third a type error, and the second is
-  accepted and compiled with a copy.
+What follows for the generator: in executable code a term that is not an
+lvalue never evaluates to an allocated value ("I1"; expected, not proved,
+see section 4), so a byte copy of such a value duplicates no ownership.
+The result of a `Let` or `Match` is a value position, so it gets storage
+of its own, which is why `lower_addr` copies the result of a `Let`
+(section 3.3) and why `f(a, let n = 1 in a)` does not pass `a` twice. The
+C compiler does the same (`codegen_let`), checks R2 in its typechecker
+and R1 in its verifier, and its match compiler keeps a match term a
+non-lvalue as the Isabelle one does. The rules as a programmer sees them
+are in `docs/lang-ref.md` ("Restrictions on allocated values"). Tests:
+`typechecker/ValuePosIncomplete.b`, `verifier/ValuePosAlloc.b`,
+`verifier/ValuePosAllocRun.b`, `verifier/MatchNoTests.b`,
+`codegen/NonLvalueArg.b`, and `SizeofNonLvalue.b` in `codegen` and in
+`verifier`.
 
-  The changes to Core (`CoreInterp.thy`, where the comment above
-  `value_position` states the rules; merged 2026-11-20):
-  - `value_position state r` passes the result `r` of a subterm through,
-    or turns it into a `RuntimeError` when the state is in `NotGhost` mode
-    and the value is allocated. Every equation of the interpreter applies
-    it to its subterms in value positions; `call_body` applies it to the
-    returned value (R4, both branches) and the `CoreTm_Default` equation
-    to the default value (R3). `copy_check` is gone.
-  - The state has a field `IS_Ghost`, and `NotGhost` means that
-    executable code is being run. The mode is only ever raised: by a
-    statement with a ghost flag, for its own terms, its call and its
-    nested statements (`raise_mode`), and for the argument of a ghost
-    parameter (`arg_state`). A function body runs in the mode of the
-    call, and a statement or a call hands back the mode it started in. A
-    call of a ghost function in `NotGhost` mode is a `TypeError`.
-    `IF_Args` holds triples (name, `VarOrRef`, `GhostOrNot`).
-  - An array value records whether it is allocatable (the first argument
-    of `CV_Array`), so `is_allocated` takes no type. An array cast sets
-    the flag from its target type, so it is no longer the identity on
-    values, and a cast to an allocatable type of a value that is not
-    allocatable is a `TypeError`. `rep_val`, `reach_blocks`, `val_owned`
-    and `init_value` do not read the flag (section 4).
-  - Typing: `core_term_type` requires a complete type at the value
-    positions in `NotGhost` mode (`complete_if_executable`), and the
-    elaborator makes the same checks. Two type annotations that the
-    interpreter no longer read are gone from the syntax, those of
-    `CoreStmt_Assign` and `CoreTm_Allocated`, and so is the field
-    `IF_ReturnType` of the interpreter's functions. The rule that the
-    operand of `sizeof` is an lvalue was redundant and is gone.
-  - Theorem statements that changed: `type_soundness` (its term,
-    term-list, lvalue and call parts assume that the state is in the
-    mode the term is typed in, its statement parts that a state in
-    `NotGhost` mode is running a function that is not ghost);
-    `match_compile_simulation` (two hypotheses about the mode);
-    `eval_const_interp_agree` (no global constant is allocated). The
-    commit messages of the branch `place-value-core` name the lemmas.
+**An assignment from a call evaluates the right-hand side first.** For
+`lv = f(args);` where the call has side effects (`CoreStmt_AssignCall`;
+it is the only statement in which the order of two evaluations can be
+observed, since index expressions and arguments are pure and an impure
+call can only be a whole right-hand side), the order is: run the call,
+including the write-back of its `ref` arguments; apply the cast; resolve
+the left-hand side *in the state after the call*; store. So in `a[i] =
+f(i);`, with `f` setting a `ref` parameter `i` of the caller, the element
+written is the one selected by the new `i`. `lower_stmt` stores through
+`lower_store` after the call (section 3.6), and `codegen_assign_stmt` in
+`src/codegen.c` evaluates a call right-hand side as completed C
+statements before generating any part of the left-hand side. A `ref`
+*local* is resolved when it is declared (section 3.5), so `ref r = a[i]; r
+= f(i);` stores to the element selected at the declaration. Tests:
+`AssignCallOrder.b` in `codegen` and in `verifier`.
 
-  The changes to the generator (2026-11-27): `lower_addr` copies the
-  result of a `Let` into a temporary for every type, where it copied a
-  scalar only (section 3.3; `materialise_store_ok` was generalised for
-  it), and `lower_stmt` computes the type of an assignment with `ty_of`,
-  the annotation being gone. `codegen_well_typed` is unchanged.
+**A swap resolves both operands before it writes either.**
+`interp_statement` resolves both lvalues in the state before the swap and
+then exchanges the values at the two `(addr, path)`s (`perform_swap`). The
+address of one operand can depend on what the other holds (an index, or
+the data pointer of a descriptor), as in `swap i, a[i]`, so the generated
+code must not evaluate an address expression again after a store: it
+holds both addresses in pointer variables before the first store (section
+3.6; `bind_addr`), and `codegen_swap_stmt` in `src/codegen.c` computes the
+address of the operand it writes last into a pointer temporary, unless
+that operand is a plain variable. Tests: `SwapOrder.b` in `codegen` and in
+`verifier`.
 
-  The changes to the C compiler: R2 in the typechecker and R1 in the
-  verifier ("Can't copy, value might be allocated"; inside an expression
-  the obligation is generated for variables and their projections only,
-  and a call result is taken to be not allocated); the match compiler no
-  longer compiles a match term that needs no test to its bare arm, which
-  the Isabelle pass has not done since stage 4 (section 3.4);
-  `codegen_let` copies an aggregate result into a temporary.
+**`%` is defined only when `/` is.** `a % b` at a finite integer type is a
+`RuntimeError` when `b` is zero and also when the quotient does not fit
+the type, which at a signed type is `MIN % -1`. The remainder would fit,
+but C11 6.5.5p6 leaves `a % b` undefined when `a / b` is not
+representable (on x86 the division instruction traps), and the printer
+prints `CB_Mod` as C's `%`. In Core, the `CoreBinop_Modulo` equation of
+`eval_binop` applies `generic_integer_binop tdiv` first and keeps its
+error (the mathematical `int` is unaffected); in MiniC, `eval_int_binop`
+gives `None` for `CB_Mod` when `c_tdiv i1 i2` does not fit the type. The
+rule is the same at every width, so at `int8_t` and `int16_t` MiniC is
+stricter than C, which promotes those operands to `int`. In
+`CoreInterpLemmas.thy`, `tdiv_fits_iff` says that for operands of the
+type and a non-zero divisor the quotient fails to fit only for `MIN / -1`
+at a signed type, `tmod_fits` that the remainder always fits, and
+`eval_binop_Modulo_finite` restates the equation in those terms. There
+are no such lemmas about MiniC's `c_tdiv` and `c_tmod`, which are the
+same functions defined a second time. Compile-time constants follow the
+rule (`ConstFold.thy` uses `eval_binop`; `modulo_quotient_overflows` in
+`src/eval_const.c`). Tests: `typechecker/ConstModOverflow.b` and
+`codegen/ModBoundary.b`.
 
-  Tests: `typechecker/ValuePosIncomplete.b`, `verifier/ValuePosAlloc.b`,
-  `verifier/ValuePosAllocRun.b`, `verifier/MatchNoTests.b`,
-  `codegen/NonLvalueArg.b`, and `SizeofNonLvalue.b` in `codegen` and in
-  `verifier`; `codegen/MatchIncomplete.b` was removed, since R2 rejects
-  it. The rules as a programmer sees them are in `docs/lang-ref.md`
-  ("Restrictions on allocated values").
-- **A `ref` declaration checks that the reference is valid.** For `ref r
-  = a[i];` with `a` writable, `i` out of bounds and `r` never used,
-  `interp_statement` bound the reference without looking at the path (an
-  invalid path was an error only where `r` was used), so the run was
-  normal; the non-lazy lowering computes `a + |T| * i` at the declaration,
-  which is undefined in MiniC (`ptr_add`) and in C. The verifier rejects
-  the declaration ("Array index might be out of bounds"; `f4` of
-  `test/cases/verifier/Ref.b`), so no verified program was affected, but
-  the simulation theorem is about every normal Core run. The rule, decided
-  by the project owner on 2026-11-27, is the verifier's: the reference
-  must be valid where it is declared. The `VarDecl Ref` equation now
-  evaluates the term as an rvalue too, in its writable-base branch
-  (section 3.5); `ref` arguments and `ref`s to a read-only base already
-  did. The change only turns normal runs into `RuntimeError`s, so the
-  generator is unchanged. No theorem statement changed: fuel and depth
-  monotonicity, type soundness, the frame, static-parts and world lemmas,
-  ghost invisibility, the erasure simulation and the match-compiler
-  simulation were re-proved with the extra evaluation. Nothing the
-  elaborator produces is affected except the declaration above: the
-  `ref`s it makes for the scrutinee and the pattern variables of a `match`
-  statement are read at once, or are projections that the pattern has
-  already tested.
-- **An array cast at a fixed type with no elements.** `var x: i32[0] =
-  a;`, where `a` is an empty `i32[*]`, is accepted by the verifier and is
-  a normal Core run (the sizes match). Both generators lowered the cast
-  from a descriptor to a fixed type as the descriptor's data pointer,
-  which is null for an array with no elements, so the statement became
-  `memmove(x, NULL, 0)`: undefined in C, and in MiniC, where `MS_Copy`
-  reads through the pointer even for zero bytes. Leaving out zero-sized
-  copies would not have been enough, because the null pointer was the
-  *place* of the `i32[0]` value and went wherever a place goes: to a
-  callee that knows the size only at run time, through a `ref`
-  parameter, to an extern function. So the fix is at the cast, the one
-  construct that turns a data pointer into a place without an in-bounds
-  index. When the target type has a zero dimension, which is known
-  statically, the result is the address of the descriptor itself
-  (`cast_place`, section 3.3; `codegen_cast` in `src/codegen.c`). The
-  opposite cast was changed with it: a descriptor made from a fixed
-  array with a zero dimension now holds a null data pointer and not the
-  address of the array (`build_desc`, `desc_data_store`), so that it
-  satisfies the descriptor clause of `rep_val` (section 4). Core is
-  unchanged, and no theorem statement changed apart from the typing
-  lemmas `cast_place_ok` and `build_desc_ok`. Test:
-  `test/cases/codegen/EmptyArrayCast.b`; its output is the same with the
-  old code and the new, and it is `gcc -fsanitize=undefined` that tells
-  them apart.
+**A `ref` declaration is valid where it is declared** (section 3.5). The
+`VarDecl Ref` equation evaluates the term as an rvalue too, so `ref r =
+a[i];` with `i` out of bounds is a `RuntimeError` even if `r` is never
+used. The generated code computes `a + |T| * i` at the declaration, which
+would be undefined (`ptr_add`). The verifier rejects such a declaration
+as well (`f4` of `test/cases/verifier/Ref.b`).
 
-Still proposed / deferred:
+**An array cast to a fixed type with no elements is a normal run.** Core
+accepts `var x: i32[0] = a;` for an empty `a: i32[*]`, so the cast must
+give a usable place although the descriptor's data pointer is null. It
+gives the address of the descriptor (section 3.3), in both compilers
+(`codegen_cast` in `src/codegen.c`). Test: `codegen/EmptyArrayCast.b`,
+whose output does not depend on the rule; `gcc -fsanitize=undefined` shows
+the difference.
+
+Deferred:
 
 - Proving that elaboration output has acyclic datatypes (`check_sccs` in
   `ElabModule.thy` rejects recursive datatypes) would let the theorems be
-  stated without the `datatypes_acyclic` check; deferred, the check stays in
-  the pipeline by the principle of section 3.9.
+  stated without the `datatypes_acyclic` check. The check stays in the
+  pipeline, by the principle of section 3.9. The same goes for the name
+  checks of section 3.9, which cannot fail on elaborator output.
 - The dynamic size bound ("`IS_TyArgs` of the running function is bounded by
-  `B_f` in every state of a run") is part of stage 6's invariant (section
-  3.2); it is not a separate lemma because `InterpState` has no notion of
-  the current function.
+  `B_f` in every state of a run") is part of the simulation's invariant
+  (section 3.2); it is not a separate lemma because `InterpState` has no
+  notion of the current function.
 - `val_owned` preservation (the ownership tree is maintained by updates
   whose new value's blocks are fresh) is stated only as a definition
-  (section 4); stage 6 proves what it needs of it.
-- Running generated MiniC programs in the Haskell driver (as a second
-  oracle next to the C output; the optional deliverable 6 of stage 5, not
-  done) needs code equations for the interpreter without `Suc` on the
-  left-hand side: `CodeExport.thy` uses `Code_Binary_Nat`, whose
-  `Suc`-elimination preprocessor handles one `Suc` equation per `f 0`
-  equation, and `exec_stmt` and friends match on the fuel *and* on the
-  statement. One `[code]` lemma per equation of the form
-  `exec_stmt fuel ctx st s = (if fuel = 0 then Inl MErr_Fuel else ...)`,
-  proved by `cases fuel`, would do it; nothing in stages 3b to 5 needs it,
-  so the driver exports the documented expected output of the hand-written
-  examples instead (section 11.4). (`type_size`'s `tsz` is fuelled too,
-  but its fuel equations are already of the `if fuel = 0` form.)
+  (section 4); the simulation proof proves what it needs of it.
+- I1 (section 4), and with it the question whether one root per cell is
+  enough.
 - `extern_rep` should classify parameters and results by the declared
-  types (risk 19), stage 6.
+  types (risk 19), and no allocating extern model has been shown to
+  satisfy it (section 6.2).
+- Running generated MiniC programs in the Haskell driver, as a second
+  oracle next to the C output, needs code equations for the interpreter
+  without `Suc` on the left-hand side: `CodeExport.thy` uses
+  `Code_Binary_Nat`, whose `Suc`-elimination preprocessor handles one
+  `Suc` equation per `f 0` equation, and `exec_stmt` and friends match on
+  the fuel *and* on the statement. One `[code]` lemma per equation of the
+  form `exec_stmt fuel ctx st s = (if fuel = 0 then Inl MErr_Fuel else
+  ...)`, proved by `cases fuel`, would do it. Until then the driver
+  exports the documented expected output of the hand-written examples
+  (section 11.4). (`type_size`'s `tsz` is fuelled too, but its fuel
+  equations are already of the `if fuel = 0` form.)
 
 
-## 11. The printer and the C-level validation (stage 3b)
+## 11. The printer and the C-level validation
 
 ### 11.1 Building, printing, compiling, running
 
@@ -2400,33 +2224,33 @@ Then, from the root of the repository:
 
     ./isabelle/minic/check_example.sh            # all examples
     ./isabelle/minic/check_example.sh example    # one of them
-    ./test/isabelle_codegen_test.sh [FILTER]     # the codegen tests (stage 5, section 11.5)
+    ./test/isabelle_codegen_test.sh [FILTER]     # the codegen tests (section 11.5)
 
-The compiler mode of the driver (stage 5) is
+The compiler mode of the driver is
 
     Main [--uninit=memset|omit] [-o out.c] [Name=]Root.b [[Name=]Other.b ...]
 
 which runs the whole pipeline of `run_compiler` (`CodeExport.thy`: front
 end, the extern-name check, elaboration, link, normalization, ghost
 erasure, match compilation, `sizeable_check`, `codegen_module`), then
-`extern_clashes` on the generated program, reporting clashes as `--minic`
-does, and, if `-o` was given, prints the program to the file with the
-chosen `MS_Uninit` mode. Without `-o` it reports success or failure only;
-`test/isabelle_test.sh` runs it that way on every test case, so the
-generator and the clash check are exercised on all of them (a test whose
-root module has no `main` now fails as expected, as it does under
-`bab compile`).
+`extern_clashes` on the generated program, reporting each clash on stderr
+and exiting with status 1 if there are any, and, if `-o` was given,
+prints the program to the file with the chosen `MS_Uninit` mode. Without
+`-o` it reports success or failure only; `test/isabelle_test.sh` runs it
+that way on its test cases (section 11.5), so the generator and the clash
+check are exercised on all of them.
 
-The script runs, for each example `NAME` in `minic_examples`
-(`MiniCExample.thy`) and each `MODE` in `memset`, `omit` (the two ways of
+`check_example.sh` runs, for each example `NAME` (by default `example` and
+`example_array`, the two entries of `minic_examples` in
+`MiniCExample.thy`) and each `MODE` in `memset`, `omit` (the two ways of
 printing `MS_Uninit`, section 11.2):
 
     isabelle/export/Babylon.CodeExport/code/export1/Main --minic --uninit=MODE NAME NAME-MODE.c NAME.expected
 
 which first runs `extern_clashes` (section 3.9) on the program, reporting
 each clash on stderr and exiting with status 1 if there are any, and
-otherwise writes the printed C to `NAME-MODE.c` and the stdout that the
-MiniC interpreter computes for the program (the world of the extern models,
+otherwise writes the printed C to `NAME-MODE.c` and the expected stdout of
+the program (the text that the `eval` lemmas tie to the interpreter,
 section 11.4) to `NAME.expected`; compiles `NAME-MODE.c` with
 `gcc -std=c99 -Wall -Wextra -pedantic -Werror`, and again with `-std=c11`
 and `-std=c17`, each at `-O0` and `-O2`; links it; runs it; and compares
@@ -2436,9 +2260,10 @@ copies a variant with never-written bytes, which is the warning the
 `memset` mode exists to avoid (section 11.4), and the point of checking it
 is that the output is still right. (`--uninit=` may be left out of a
 `Main --minic` call; the default is `memset`.) The files are left in
-`$TMPDIR/minic-check` (default `/tmp/minic-check`) for inspection.
-Nothing in `test/isabelle_test.sh` exercises MiniC; this script is the
-MiniC check.
+`$TMPDIR/minic-check` (default `/tmp/minic-check`) for inspection. This
+script checks the semantics and the printer against a C compiler, on
+programs whose result the interpreter has computed; the generator is
+exercised by the two test scripts of section 11.5.
 
 Linking: `example` is linked against `test/test-support-0.1/src/Test.c`
 (the `print_*` functions and the always-succeeding `void alloc_array`,
@@ -2472,9 +2297,10 @@ definitions. Conventions:
   `~x` on a `uint8_t` is a negative `int`, and `x == 255` would then be
   false. For a value that fits the type the cast is exact, so under the
   MiniC precondition (the result fits) C computes the same value. The
-  printer gets the type from `expr_type`, for which it threads the typing
-  environment through the statements exactly as `stmts_ok` does; if an
-  expression is ill-typed the cast is simply omitted.
+  printer gets the type from `expr_type` of the operand (of the left
+  operand, for a binary operator), for which it threads the typing
+  environment through the statements exactly as `stmts_ok` does; if the
+  operand has no type the cast is simply omitted.
 - **P1 (no typed access through a pointer):** `ME_Load ty p` is
   `bab_load_<ty>(p)` and `MS_Store ty p e` is `bab_store_<ty>(p, e)`, where
   the helpers are `static inline` functions doing a `memcpy` of `sizeof v`
@@ -2503,12 +2329,12 @@ definitions. Conventions:
   (the idiom of `shift_binop` in `codegen.c`), taking the count as a
   `uint64_t`. **`CB_Max`** is the helper `bab_max_<ty>`, except at file
   scope, in the size of a global buffer, where no call is allowed in a
-  constant expression and it is printed as `((a) > (b) ? (a) : (b))`.
+  constant expression and it is printed as `(((a) > (b)) ? (a) : (b))`.
 - **Literals** use the `INTn_C`/`UINTn_C` macros of `<stdint.h>`:
   `INT32_C(5)`, `(-INT32_C(5))`, and `((-INT64_C(9223372036854775807)) - 1)`
   for the most negative value of a signed type, whose magnitude does not
-  fit the type (the same three cases as `codegen_int_literal` in
-  `codegen.c`).
+  fit the type (the case split of `codegen_int_literal` in `codegen.c`,
+  which writes the last case differently).
 - **Statements.** `T x;` and `char x[n];` (a VLA when `n` is not constant)
   for declarations; `x = e;`; `if (c) { ... } else { ... }` (no `else` when
   the else branch is empty); `while (1) { ... }`; `break;`; `{ ... }`;
@@ -2516,7 +2342,7 @@ definitions. Conventions:
   loop body and block is a compound statement, i.e. a C scope, matching
   `exec_scope`.
 - **Globals** are file-scope variables with no initialiser (`int32_t K;`,
-  `char greeting[((uint64_t) sizeof(void *)) + 8];`), so static storage
+  `char greeting[n];` with `n` the printed size expression), so static storage
   zero-fills them, as `alloc_globals` does; the generated `main` stores the
   initial values (section 3.7). Globals and functions are not `static`
   (an unused `static` object would warn under `-Wall`).
@@ -2565,15 +2391,12 @@ definitions. Conventions:
 
 ### 11.3 What the printer relies on
 
-- The prototype mismatches that `Test.c` has always had with the
-  `docs/c-interface.md` prototypes and that `codegen.c`'s output relies on:
-  `print_bool` is declared `void print_bool(uint8_t)` in the generated file
-  and defined `void print_bool(bool)` in `Test.c`, and `print_string` is
-  declared with `char *` and defined with `void *`. These are compatible on
-  every mainstream ABI (both are passed the same way), which is a property
-  of `Test.c` rather than of the printer; `Array.c` uses `char *` and
-  `uint64_t` exactly as prescribed. A C name of an extern is just a string
-  and the printer has no way to check it against anything.
+- The C name of an extern is just a string, and the printer has no way to
+  check the prototype it prints against the C definition. `Test.c` and
+  `Array.c` define their functions with the types that
+  `docs/c-interface.md` prescribes (`uint8_t` for `bool`, `char *` for
+  aggregates and `ref`s, `uint64_t` for sizes), which are the types the
+  printer prints.
 - `-pedantic` is clean: the printed code uses no extension (the only
   construct that would be one, `void *` arithmetic, is avoided by the cast
   in `ME_PtrAdd`).
@@ -2592,62 +2415,56 @@ definitions. Conventions:
   with a `return`, because Core raises `RuntimeError` there; such a program
   would print with a warning. The example's functions all end in `return`.
 
-### 11.4 The validation and what it found
+### 11.4 The validation of the examples
 
 The extern models of `MiniCExample.thy` have the *text printed so far* as
-their world (it was a list of integers in stage 3a): `print_i32`/`print_u64`
-append the decimal number and a newline, `print_bool` appends `true` or
-`false` and a newline, `print_string` appends the bytes of the string up to
-its null terminator (no newline), exactly as `Test.c` writes them. So the
-interpreter's final world *is* the expected stdout, `example_expected`, and
-the driver writes it to `NAME.expected` for a byte-for-byte comparison.
-The `eval` lemma `example_run` checks the interpreter against it,
-`example_prog_well_typed` checks the typing judgement and
-`example_prog_extern_clashes` checks that no extern C name clashes with a
-mangled name, all by `eval`.
+their world: `print_i32`/`print_u64` append the decimal number and a
+newline, `print_bool` appends `true` or `false` and a newline,
+`print_string` appends the bytes of the string up to its null terminator
+(no newline), exactly as `Test.c` writes them. So the interpreter's final
+world *is* the expected stdout, `example_expected`, and the driver writes
+it to `NAME.expected` for a byte-for-byte comparison. The `eval` lemma
+`example_run` checks the interpreter against it, `example_prog_well_typed`
+checks the typing judgement and `example_prog_extern_clashes` checks that
+no extern C name clashes with a mangled name, all by `eval`.
 
-Outcome (gcc 13.3, x86-64 Linux, glibc with `_FORTIFY_SOURCE` on by
-default at `-O2`): both examples, in both `MS_Uninit` printing modes,
-compile under `-std=c99`, `-std=c11` and `-std=c17`, at `-O0` and `-O2`,
-with `-Wall -Wextra -pedantic -Werror` (plus `-Wno-uninitialized
--Wno-maybe-uninitialized` in the `omit` mode, see item 2), link against
-`Test.c` (and `Array.c`), return 0 and print exactly `example_expected` and
-`example_array_expected`. Two things were found and fixed on the way:
+`check_example.sh` passes (gcc 13, x86-64 Linux, glibc): both examples, in
+both `MS_Uninit` printing modes, compile under `-std=c99`, `-std=c11` and
+`-std=c17`, at `-O0` and `-O2`, with `-Wall -Wextra -pedantic -Werror`
+(plus `-Wno-uninitialized -Wno-maybe-uninitialized` in the `omit` mode),
+link against `Test.c` (and `Array.c`), return 0 and print exactly
+`example_expected` and `example_array_expected`. Two things about it are
+not obvious:
 
 1. **The driver cannot run the interpreter.** `CodeExport.thy` uses
    `Code_Binary_Nat`, and the interpreter's equations match on `Suc fuel`
    together with the statement, which its `Suc`-elimination preprocessor
-   does not handle (section 10). The driver therefore writes the documented
-   expected text, and the `eval` lemmas are what tie it to the interpreter.
-   No change to the semantics.
-2. **`memmove` of a partially initialised buffer.** The stage 3a example
-   built `Circle(3)` leaving the four bytes after the payload undefined (as
-   `codegen_variant` does) and then copied the variant. That is valid C
-   (the object's address is taken and `char` has no trap representation),
-   and the semantics defines it (section 2.1), but gcc 13's
-   `-Wuninitialized` reports `'sh2' is used uninitialized` at `-O2` when
-   `memmove` is glibc's fortified inline wrapper (the warning disappears
-   with `-D_FORTIFY_SOURCE=0`). The first fix had the lowering of
-   `VariantCtor` zero the buffer with `MS_Zero`, which silences the warning
-   but costs a `memset` per variant construction for everyone, including
-   users who do not compile with `-Wuninitialized`, and which would have
-   needed an option threaded through the generator to turn off. Instead
-   the lowering emits `MS_Uninit` (section 3.3), whose semantics is exactly
-   the situation (the bytes are undefined), and the printer chooses between
-   `memset` and nothing (section 11.2). The example uses `MS_Uninit` and
-   is checked in both modes; `undef_copy_prog` also keeps the semantics'
-   handling of never-written bytes checked in the interpreter. The
-   semantics gained the statement; the memory model is unchanged.
+   does not handle (section 10). The driver therefore writes the
+   documented expected text, and the `eval` lemmas are what tie that text
+   to the interpreter.
+2. **Why `MS_Uninit` exists and why `memset` is its default printing.** A
+   variant is built leaving the bytes after its payload undefined (as
+   `codegen_variant` does in `codegen.c`) and may then be copied. That is
+   valid C (the object's address is taken and `char` has no trap
+   representation), and the semantics defines it (section 2.1), but gcc
+   13's `-Wuninitialized` reports the variable as used uninitialized at
+   `-O2` when `memmove` is glibc's fortified inline wrapper (the warning
+   disappears with `-D_FORTIFY_SOURCE=0`). Zeroing the buffer in the
+   lowering of `VariantCtor` would silence it, at the cost of a `memset`
+   per variant construction for everyone, including users who do not
+   compile with `-Wuninitialized`, and an option to turn that off would
+   have to be threaded through the generator. Instead the lowering emits
+   `MS_Uninit` (section 3.3), whose semantics is exactly the situation
+   (the bytes are undefined), and the printer chooses between `memset` and
+   nothing (section 11.2). The example is checked in both modes, and
+   `undef_copy_prog` keeps the semantics' handling of never-written bytes
+   checked in the interpreter.
 
-Not a finding, but confirmed: the `print_bool`/`print_string` prototype
-mismatches of `Test.c` (section 11.3) are harmless on this ABI, as they
-have always been for `codegen.c`'s output.
-
-### 11.5 The codegen tests (stage 5)
+### 11.5 The codegen tests
 
 `test/isabelle_codegen_test.sh`, run from the root of the repository, is
 the end-to-end oracle of the generator: for every test program in
-`test/cases/codegen` (63 single `.b` files and the `multi.txt`
+`test/cases/codegen` (the single `.b` files and the `multi.txt`
 directories with `Main.b` as root, exactly as `isabelle_test.sh`
 enumerates them) and for each `MS_Uninit` mode (`memset`, `omit`) it
 compiles the program together with `test/test-support-0.1/src/Test.b` to
@@ -2656,51 +2473,21 @@ flags of section 11.3 at `-O0` and at `-O2`, links it against `Test.c`,
 runs it, and requires exit status 0, an empty stderr and a stdout equal
 to the test's `.output` file with the `//` comments stripped (as
 `run_test` in `test/run_tests.sh` does). The files are left in
-`$TMPDIR/isabelle-codegen-test`.
+`$TMPDIR/isabelle-codegen-test`. All the tests pass, in both modes and at
+both optimisation levels.
 
-Outcome (gcc 13.3, x86-64 Linux; last run 2026-11-29): all 69 tests pass
-in both modes and at both optimisation levels. (At the end of stage 5
-there were 64 tests and `Bitwise.b` failed: its constants
-`imp_by_left_assoc` and `imp_by_4` came out `false` because the
-elaborator associated `<==` chains the wrong way;
-that has since been fixed in the elaborator. The 65th test,
-`AssignCallOrder.b`, was added with the evaluation-order fix for an
-assignment from a call, the 66th, `SwapOrder.b`, with the fix of `swap`,
-and the 67th, `ModBoundary.b`, with the rule for `%`. With the
-place/value rules `MatchIncomplete.b` was removed and `SizeofNonLvalue.b`
-and `NonLvalueArg.b` were added, and `EmptyArrayCast.b` came with the fix
-of the casts at an empty fixed type. See section 10 for all of these.)
-What the tests found and changed on the way:
+The tests compare standard output only, so they do not detect undefined
+behaviour that happens to give the right output. Compiling a generated
+file with `gcc -fsanitize=undefined` does; `EmptyArrayCast.b` is a test
+whose point shows only that way (section 10).
 
-1. **Unique names per function** (section 3.1): `Let.b` declares two
-   sibling `let`s of one name in one scope, which C rejects as a
-   redeclaration, and a lazy reference must address its base by a name
-   that no nested scope can shadow.
-2. **Declared types decide the parameter kinds** (section 3.4): the C
-   prototype of a generic function is fixed while its instantiations vary,
-   so a scalar argument to a type-variable parameter goes through a
-   temporary and its address, and a scalar result declared at a type
-   variable is loaded from the return buffer.
-3. **Constant buffer sizes, not VLAs** (`buf_size`, section 3.3): gcc 13
-   at `-O2` reported a false "dangling pointer" (`-Wdangling-pointer`,
-   under `-Werror`) for a VLA descriptor temporary of `MatchIncomplete.b`
-   (a test that has since been removed) passed to an inlined function;
-   with the `max 1` omitted for syntactically positive sizes the buffer
-   is an ordinary array.
-4. **Unused variables** (section 11.3): the three `-Wno-unused-...` flags.
-5. **`main` is required** by the generator, so the verifier-category tests
-   of `isabelle_test.sh` whose root module has no `main` now fail as they
-   do under `bab compile` (they all have `.errors` files and are only
-   verified by the C test suite); `isabelle_test.sh` expects this, and the
-   three formerly unexpected typechecker results (`ExternName.b`,
-   `MainWrongType.b`, `MissingMain.b`) are now rejected as expected, so it
-   reports 349 of 349 (355 of 355 with the tests added since:
-   `AssignCallOrder.b` and `SwapOrder.b`, one of each in `codegen` and
-   one in `verifier`, `ModBoundary.b` in `codegen` and
-   `ConstModOverflow.b` in `typechecker`; and 362 of 362 on 2026-11-29,
-   with the tests that section 10 lists for the place/value rules and
-   for the casts at an empty fixed type).
+`test/isabelle_test.sh` runs the compiler without `-o` on the tests of
+the `codegen`, `parser`, `renamer`, `typechecker` and `verifier`
+directories and checks only whether it succeeds. In the first four it
+expects failure on exactly the tests that have a `.errors` file; in
+`verifier` it expects success on exactly the tests whose root module
+defines `main` (the generator requires one, as `bab compile` does, and
+nothing on the Isabelle side verifies).
 
-The optional second oracle (running the generated MiniC in the
-interpreter, deliverable 6 of stage 5) was not built; section 10 records
-what it needs.
+A second oracle, running the generated MiniC in the interpreter, does not
+exist; section 10 records what it needs.
