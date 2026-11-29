@@ -628,7 +628,7 @@ would be rejected, because the first argument aliases the second. But
 a call like `g(x, y, y)` is allowed, because although the last two
 arguments alias, neither is a `ref` argument, so the aliasing is
 allowed. (The reason for this rule is that verification of functions
-with `ref` arguments is somewhat complicated if aliasing between `ref`
+with `ref` arguments is somewhat complicated if aliasing by `ref`
 arguments is permitted; so to simplify matters, we rule out this
 possibility.)
 
@@ -639,6 +639,12 @@ aliasing amounts to checking whether `i == j`, which can only be done
 knowing the runtime values of `i` and `j`. Thus, in such a case, the
 verifier will need to prove that `i != j` (and fail the verification
 if this proof cannot be done).
+
+Note that only lvalue arguments can alias each other. For example,
+`let n=1 in x` is not counted as an alias of `x`. (A `let` expression
+can be thought of as making a temporary copy of its body, so in this
+example, the result of the `let` expression occupies temporary
+storage, and does not share storage with the original `x`.)
 
 Function arguments (other than `ref` arguments) may be implicitly
 converted from one numeric type to another. For example, if a function
@@ -883,11 +889,11 @@ evaluated (because the if-condition is `true`).
 
 If `E1` and `E2` are valid expressions, then the expression `let x =
 E1 in E2` is valid, and has the same type as `E2`. The semantics of
-this is that the expression `E1` is evaluated and temporarily assigned
-to the (read-only) variable `x`. The expression `E2` is then evaluated
-with this value of `x` in scope, and the result of this evaluation
-becomes the value of the entire let-expression. (The variable `x` then
-goes "out of scope" again after the evaluation of `E2` is done.)
+this is that the expression `E1` is evaluated and temporarily given
+the name `x`. The expression `E2` is then evaluated with this value of
+`x` in scope, and the result of this evaluation becomes the value of
+the entire let-expression. (The variable `x` then goes "out of scope"
+again after the evaluation of `E2` is done.)
 
 For example, `let x = 1 + 1 in x + 2` evaluates to 4.
 
@@ -1254,7 +1260,7 @@ or array projection expression in which the left-hand side is itself
 an lvalue.
 
 If a `<type>` is given, it must be exactly the type of the
-`<expression>`; no implicit cast is inserted. For example, if `a` has
+`<expression>`; no implicit conversion occurs. For example, if `a` has
 type `i32[10]`, then `ref r: i32[] = a;` is an error.
 
 A `ref` statement creates a "reference" to the variable, field or
@@ -1341,18 +1347,18 @@ is wanted, a reference can be used: `ref r = a[i]; r = f(i);`. A
 reference is resolved when it is declared.)
 
 An important restriction on assignment statements (in non-ghost code)
-is that the right-hand-side of the assignment must not be "allocated"
-(i.e. if the right-hand-side expression is `E`, then `allocated(E)`
-must be false). This is because copying such an expression would
-require new memory to be allocated, which might not be possible (if
-the system is low on memory) and therefore there would be no guarantee
-that the assignment could be completed successfully. (This also
-implies that the value being assigned must not have an incomplete
-type - because `allocated` is not defined on incomplete types.)
+is that neither the left-hand not the right-hand side of the
+assignment can be "allocated". (This is discussed further below in the
+"Restrictions on allocated values" section.) This also means that the
+expression being assigned to must not have an incomplete type (because
+`allocated` is not defined at incomplete types).
 
-In ghost code, it is allowed to assign a value of incomplete array
-type, but such an assignment is not allowed to change the runtime size
-of the array (this is a proof obligation, checked by the verifier).
+In ghost code, it is permitted to assign a value that is allocated
+or has incomplete type; but in the latter case, the assignment must
+not change the runtime size of the array (because an array of
+incomplete type might actually be a reference to a fixed-sized array,
+so changing its size would be unsound). This is a proof obligation,
+checked by the verifier.
 
 
 ## Function call statements
@@ -1402,7 +1408,8 @@ except that the `tmp` variable is not actually constructed; instead
 the values are just swapped "in place". This means in particular that
 `swap e1, e2;` is permitted even if `allocated(e1)` or `allocated(e2)`
 are true (whereas the above sequence involving a `tmp` variable would
-not be permitted in that case).
+not be permitted in that case, at least outside of ghost code -- see
+"Restrictions on allocated values" below).
 
 Note that in executable (non-ghost) code, the values being swapped
 must not have incomplete type. In ghost code, it is allowed to swap
@@ -1417,17 +1424,17 @@ The statement `return e;` (where `e` is an expression of the same type
 as the current function's declared return type, or a type implicitly
 convertible to it via a numeric "cast") immediately returns from the
 current function, setting the return value of the function to the
-value of `e`. It is not permitted to return an allocated value (i.e.,
-`allocated(e)` must be false; the verifier will check this).
+value of `e`. (In executable code, it is not permitted to return an
+allocated value; see "Restrictions on allocated values" below.)
 
 Similarly, `return;` immediately returns from the current function,
 returning no value (this is used for functions that do not declare a
 return type).
 
 The verifier checks that any postconditions of the current function
-are true at the return statement, and that no allocated variables are
-still in scope at this point (see also "Memory leak prevention"
-below).
+are true at the return statement, and (in non-ghost code) that no
+allocated variables are still in scope at this point (see also
+"Restrictions on allocated values" below).
 
 
 ## If statements
@@ -1593,9 +1600,9 @@ case <pattern> => <statements>
 There can be any number of cases (one or more).
 
 When execution reaches a `match` statement, the corresponding `case`
-is found and then the block of statements corresponding to that case
+is found, and then the block of statements corresponding to that case
 (and only that case) is executed. (This block of statements could be
-empty; if so, the match statement is then just skipped entirely.)
+empty; if so, the match statement is just skipped entirely.)
 
 As with match expressions, match statements are required to be
 exhaustive -- the verifier will prove that at least one of the cases
@@ -1655,15 +1662,9 @@ The restrictions on these patterns are similar to the restrictions on
 
  - In non-ghost match statements, if a variable is matched by value,
    then the part of the scrutinee that is matched into that variable
-   must *not* be `allocated`. (This is to prevent any potential
-   copying of allocated values at runtime, which might result in
-   memory leaks or double-free bugs etc. The same restriction applies
-   to assignments; see "Assignment statements" above.)
-
- - In non-ghost match statements, a variable that is matched by value
-   must have a complete type (as with any other variable in executable
-   code). Also, if the scrutinee is not an lvalue, then the scrutinee
-   itself must have a complete type.
+   must have a complete type, and must *not* be `allocated`. (This is
+   because it has to be copied into the new variable by the compiler.
+   See also "Restrictions on allocated values" below.)
 
 Some examples may help to clarify this. Imagine we have:
 
@@ -2050,30 +2051,36 @@ corresponding declaration (either a non-abstract `type` declaration,
 or a `datatype` declaration, for the same `<name>`) in the module
 implementation.
 
-An abstract type "hides" the details of the type from other modules.
-For example, if module `M` declares `type Foo;` in the interface, and
+An abstract type hides the details of the type from other modules. For
+example, if module `M` declares `type Foo;` in the interface, and
 `type Foo = {i32,i32};` in the implementation, then it would be legal
 for other modules (that import `M`) to create and copy around values
 of type `Foo` (this includes declaring a default-initialized variable
 of type `Foo`, passing a `Foo` to a function, assigning a `Foo` to
 another variable, receiving a `Foo` return value from a function, and
 so on); but those modules would not know anything about the contents
-of a `Foo` value (other than that it is not `allocated`). In
-particular, those other modules would not be able to "look inside" a
-`Foo` value to project out the tuple components, nor do anything else
-that relies on knowing what the concrete type underlying the name
-`Foo` actually is.
+of a `Foo` value. In particular, those other modules would not be able
+to "look inside" a `Foo` value to project out the tuple components,
+nor do anything else that relies on knowing what the concrete type
+underlying the name `Foo` actually is.
 
-It is also possible to declare an abstract type using the syntax `type
-Foo (allocated);` or `type Foo (allocated*);`. The `(allocated)`
-marker means that `allocated(x)` is only known to be false when `x`
-equals the default value of type `Foo`; for any other value,
-`allocated(x)` might or might not be true. The `(allocated*)` marker
-is even stricter: the verifier will assume nothing at all about
-whether `allocated(x)` is true or false.
+The only exception to the above is that, by default, values of an
+abstract type cannot be allocated. For example, if an interface
+declares `type Foo;`, then users of that interface can assume that no
+`Foo` value is ever allocated, and the implementer must not
+instantiate `Foo` with a type that could be allocated (e.g. `type Foo
+= i32[*];` would be an error).
 
-It is a rule of the language that the "allocated level" of an abstract
-type must be compatible with the implementation given for it. If the
+If this is too restrictive, then the abstract type may be declared
+using the syntax `type Foo (allocated);` or `type Foo (allocated*);`
+instead. The `(allocated)` marker means that `allocated(x)` is only
+known to be false when `x` equals the default value of type `Foo`; for
+any other value, `allocated(x)` might or might not be true. The
+`(allocated*)` marker is even stricter: the verifier will assume
+nothing at all about whether `allocated(x)` is true or false.
+
+The "allocated level" of an abstract type must be compatible with the
+implementation given for it. As already alluded to above, if the
 abstract type (in the interface) is declared with neither
 `(allocated)` nor `(allocated*)`, then the concrete type (in the
 implementation) must not include any allocatable array type anywhere
@@ -2083,19 +2090,19 @@ the concrete type must not include anything marked `(allocated*)`. If
 the abstract type is `(allocated*)` then the concrete type can be any
 type whatsoever.
 
-By default, abstract types are assumed to be runtime-compatible types
-(i.e., not `int` or `real` nor anything containing those types). Thus,
-if you have declared `type T;`, then you cannot later implement T
-using `type T = real;` (for example). However, "ghost abstract types"
-can also be created, using the syntax `ghost type T;`. This means that
-T can no longer be used in any runtime context, but in return, it can
-be implemented with a non-runtime type (e.g. `type T = real;`). Note
-that in this case, one still writes `type T = real;`, not `ghost type
-T = real;`. The `ghost` keyword can never be used with a typedef or an
-extern type (`ghost type T = some_rhs;`, or `ghost extern type T;`,
-are both illegal).
+Also, by default, abstract types are assumed to be runtime-compatible
+types (i.e., not `int` or `real` nor anything containing those types).
+Thus, if you have declared `type T;`, then you cannot later implement
+T using `type T = real;` (for example). However, "ghost abstract
+types" can also be created, using the syntax `ghost type T;`. This
+means that T can no longer be used in any runtime context, but in
+return, it can be implemented with a non-runtime type (e.g. `type T =
+real;`). Note that in this case, one still writes `type T = real;`,
+not `ghost type T = real;`. The `ghost` keyword can never be used with
+a typedef or an extern type (`ghost type T = some_rhs;`, or `ghost
+extern type T;`, are both illegal).
 
-Note that abstract types may not be "generic" (in the current version
+Note that abstract types may *not* be generic (in the current version
 of the language). For example, `type Pair<a,b>;` (in the module
 interface) is illegal, even though `type Pair<a,b> = {a,b};` (in the
 module implementation) is valid.
@@ -2612,28 +2619,137 @@ code).
 
 
 
-
-# "Memory leak" prevention
+# Restrictions on allocated values
 
 Certain values in the language represent "pointers" to allocated
 memory. For example, the allocatable array type `T[*]` (where T is any
 type) can be thought of as a pointer to a heap-allocated array of "T"
-values. It is obviously important that this memory be "freed" once the
-program is no longer using it.
+values. Clearly, it is important that these pointers should eventually
+be freed, and that they should not used again after they have been
+freed.
 
-The way this is handled is that the language first of all arranges
-that all such "allocated" values will be stored in local variables of
-some function or other. And secondly, the verifier checks that,
-whenever a local variable `v` goes out of scope, the condition
-`allocated(v)` is false (in other words, `v` does not contain any
-pointer to any memory that needs to be freed).
+Also, `extern` functions might return "handle" values which represent
+external resources, such as a file handle or operating system handle
+of some sort. These must be treated similarly to heap memory pointers:
+they must be freed or released after use, and cannot be re-used after
+being released.
 
-The following example illustrates this:
+The Babylon language calls all values of this kind "allocated values".
+The expression `allocated(e)` (valid only in ghost code) determines
+whether the expression `e` represents an allocated value or not.
+
+The language then uses several strategies to ensure that allocated
+values are properly used, and that the problems described above are
+avoided, including:
+
+ - The language arranges for all allocated values to be stored in
+   local variables of some function or other.
+
+ - The language prohibits allocated values from being duplicated.
+   (This ensures that every allocated value is "owned" by exactly one
+   local variable.)
+
+ - When any local variable goes out of scope, the language prohibits
+   that variable's value from being allocated. (This ensures that
+   memory leaks cannot occur.)
+
+(This is just a general overview; we will state the rules more
+precisely in a moment.)
+
+The rules are checked by the verifier. A program that breaks them will
+not pass verification. Conversely, a program that does pass
+verification is guaranteed to be free of memory leaks and the other
+kinds of memory errors discussed above (provided, as always, that any
+extern functions are well-behaved, and that the SMT solvers used are
+trustworthy).
+
+Note that these rules only apply in executable code. In ghost code,
+allocated values may be freely copied or allowed to go out of scope
+(in ghost code, copying an allocated value can be thought of as
+creating a completely new copy of it, allocating more "ghost memory"
+as needed).
+
+In order to make these rules more precise, we must first explain when
+the language considers a value to be "copied" or "duplicated".
+
+Broadly speaking, every expression written in Babylon code is
+considered to be in either a "place position" or a "value position". A
+"place position" is where only the address of a value is needed (so
+the value is not copied); a "value position" is where the actual value
+of the expression is needed, so it is copied (or at least, considered
+to be copied; compilers may of course optimize away such copies if it
+is sound to do so).
+
+The place positions are:
+ - Function arguments (whether passed by `ref` or not)
+ - The base of a record or array projection (i.e. the `e` in `e.fld`
+   or `e[i]`)
+ - The operand of `sizeof`
+ - The operands of a `swap` statement
+ - The left-hand side of an assignment statement
+ - The right-hand-side of a `ref` declaration statement
+ - A `match` scrutinee (whether a term or statement)
+ - The right-hand side of a `let` (i.e. the `e` in `let x = e in ...`).
+
+The value positions are:
+ - The right-hand side of a `var` statement
+ - The value given to a `return` statement
+ - Any field of a record creation expression
+ - Any field involved in a record update expression (including both the
+   newly-overwritten fields, and any field copied from the original
+   record)
+ - The payload given to a datatype constructor (the `e` in `Some(e)`)
+ - Any element in an array literal expression (the `e1` and `e2` in `[e1, e2]`)
+ - The operands of arithmetic and logical operators
+ - Array index expressions (the `i` in `a[i]`)
+ - The condition in an `if` or `while`
+ - The two branches of an `if` expression
+ - The result expressions of a `match` expression
+ - The result expression of a `let` (the `e` in `let x = ... in e`)
+ - Any sub-part of a `match` statement's scrutinee that is
+   subsequently bound by a non-`ref` pattern variable (e.g. the `e1`,
+   but not `e2` in `match {e1,e2} { case {x, ref y} => ... }`.
+
+The language then defines the following rules about allocated values:
+1. A local variable `v` (declared in a `var` statement) must always
+   have a complete type, and, at the point where `v` goes out of
+   scope, `allocated(v)` must be false.
+2. For any expression `e` in a value position, `e` must have a
+   complete type, and `allocated(e)` must be false.
+3. The left-hand side of an assignment statement must have a complete
+   type and must not be allocated.
+4. In a default-initialized `var` statement, i.e. `var x: <Type>;`
+   without an initial value being given, then the default value of the
+   given type must not be allocated. (This is applicable only to
+   extern or abstract types declared with the `(allocated*)` marker;
+   for all other types, the default value is guaranteed not to be
+   allocated anyway.)
+5. The postconditions of an extern function must imply that the
+   function's return value is not allocated.
+
+These rules only apply in executable code; ghost code may violate them
+freely.
+
+The "complete type" part of each rule is checked by the typechecker,
+and is necessary for `allocated` to even be defined (`allocated` is
+not defined at an incomplete type). The "not allocated" part of each
+rule is checked by the verifier -- if the relevant variable or
+expression cannot be proved to be non-allocated, then the verifier
+will fail.
+
+Note that a consequence of the above rules is that the return value of
+a function call is never allocated. For Babylon functions this follows
+from rule 2 (because the operand of `return` is a value position); for
+extern functions it follows from rule 5.
+
+Here is a simple example to illustrate rule 1 (that values going out
+of scope must not be allocated):
 
 ```
 // Assume the following functions are defined externally somewhere.
 
 // alloc_array(A, N) will "resize" the array A to have N elements (allocating memory if needed).
+// (We assume that allocation always succeeds.)
 extern function alloc_array<T>(ref A: T[*], N: u64);
     requires forall (x: T) !allocated(x);
     requires sizeof(A) == 0;
@@ -2670,13 +2786,88 @@ function test(b: bool)
 }
 ```
 
-In addition, the language ensures that "allocated" values cannot
-appear on the right-hand-side of assignment statements. This means
-that code like `a = b;` (where `a` and `b` are both allocated arrays)
-is not allowed; this not only prevents the previous contents of `a`
-being leaked, but it also prevents a situation where `a` and `b` are
-both aliases for the same piece of allocated memory (which might e.g.
-result in a "double-free" bug if `a` and `b` are both freed later on).
+This next example illustrates rule 2 (and what could go wrong if it
+was violated):
+
+```
+function f(ref a: i32[*])
+    requires allocated(a);
+{
+    // The next line is an error (violation of rule 2) because the
+    // right-hand side of a `var` statement is a value position (i.e.
+    // it will be copied).
+    // Copying `a` could mean one of two things:
+    //  - It could copy the entire array, but that would require
+    //    allocating memory, which might fail, and there would be no
+    //    way to communicate the failure back to the program. Babylon
+    //    therefore does not allow this.
+    //  - It could just copy the pointer, but then both `a` and `b`
+    //    would own the same piece of heap memory, a recipe for
+    //    disaster. Babylon also does not allow this.
+    // So, either way, copying cannot be permitted here. The verifier
+    // (if run on this program) would fail at this line, saying that
+    // `a` can't be copied, because it might be allocated.
+    var b: i32[*] = a;
+
+    // The reason why the "copying the pointer" interpretation (above)
+    // would be a disaster is because we could now do this:
+    free_array(b);
+
+    // `a` would now be a dangling reference to a freed piece of
+    // memory. If f's caller subsequently tried to use `a`, that
+    // would be a use-after-free error.
+}
+```
+
+
+# Array conversions
+
+The above descriptions note that implicit integer conversions may
+occur at certain points. For example, a function requiring an `i32`
+may be passed an `i16`, or an `i64` (in the latter case, the verifier
+will check that the runtime value fits in an `i32`).
+
+Not described above, the language also allows implicit array
+conversions in some cases. The allowed conversions are:
+ - Allocatable and incomplete arrays can be converted to a fixed-sized
+   array of the same dimensions (the "same dimensions" condition is
+   checked by the verifier). E.g., an `i32[*]` or `i32[]` of size 10
+   could be converted to `i32[10]`.
+ - Any kind of array can be converted to an incomplete array. For
+   example, `i8[*,*]` can become `i8[,]`, and `bool[10]` can become
+   `bool[]`.
+
+In all cases, the element type cannot be changed by an implicit
+conversion; only the dimensions can.
+
+These implicit array conversions are applicable in the following
+situations:
+ - Function arguments. For example, a function expecting an `i32[,]`
+   could be passed an `i32[*,*]`, or an `i32[10,20]`, or one expecting
+   an `i32[10,20]` could be passed an `i32[,]` or `i32[*,*]` provided
+   it has the size `[10,20]` at runtime.
+    - Note that for function calls, passing an array argument never
+      involves copying the array data; only a pointer to the data (or,
+      more precisely, a descriptor consisting of the pointer and the
+      dimensions) is passed. Thus, it does not matter if the arrays
+      involved are allocated (or have complete types) or not.
+ - Assignment statements and variable declarations. In these, the
+   right-hand side expression may be implicitly converted to the type
+   of the left-hand side, provided the relevant rules about allocated
+   values are met (in executable code).
+    - Note that those rules are applied at the type *after*
+      conversion; for example, the assignment `a = b;`, where `a` has
+      type `i32[10]` and `b` has type `i32[*]` (and is of size 10), is
+      allowed, because whether `b` is allocated is decided at the
+      converted type (`i32[10]`), not the original type (`i32[*]`), and
+      fixed-sized arrays are never considered allocated. (At runtime,
+      this assignment statement would copy all ten elements of the
+      array.)
+ - The operand of a `return` or `use` statement. (E.g. you can return
+   an `i32[]`, which you perhaps have as a function argument, to a
+   caller expecting a value of type `i32[10]`, as long as the size of
+   the array you are returning is indeed 10. At runtime this would
+   copy ten `i32` values.)
 
 
 # Modules
