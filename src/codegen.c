@@ -811,15 +811,6 @@ static void codegen_term(struct CGContext *cxt,
 static void codegen_statements(struct CGContext *cxt,
                                struct Statement *stmts);
 
-static bool is_lvalue(struct Term *term)
-{
-    return term->tag == TM_VAR
-        || term->tag == TM_STRING_LITERAL
-        || term->tag == TM_ARRAY_LITERAL
-        || term->tag == TM_FIELD_PROJ
-        || term->tag == TM_ARRAY_PROJ;
-}
-
 static void memmove_begin(struct CGContext *cxt)
 {
     print_token(cxt->pr, "memmove");
@@ -2582,10 +2573,12 @@ static void codegen_term(struct CGContext *cxt,
                          enum TermMode mode,
                          struct Term *term)
 {
-    if (is_scalar_type(cxt, term->type) && mode == MODE_ADDR && !is_lvalue(term)) {
-        // Someone has asked for the address of a non-lvalue scalar term
-        // (like "1 + 2"). We will compute it to a temporary and give them the
-        // address of the temporary (cast to char*).
+    if (is_scalar_type(cxt, term->type) && mode == MODE_ADDR
+    && term->tag != TM_VAR && term->tag != TM_FIELD_PROJ && term->tag != TM_ARRAY_PROJ) {
+        // Someone has asked for the address of a scalar term that
+        // doesn't have an address already (like "1 + 2"). We will
+        // compute it to a temporary and give them the address of the
+        // temporary (cast to char*).
         char name[TEMP_NAME_LEN];
         make_temporary(cxt, name, term->type);
         copy_term_to_variable(cxt, name, false, term);
