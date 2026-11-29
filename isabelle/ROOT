@@ -139,10 +139,11 @@ session Babylon = "HOL-Library" +
     (* interpreter *)
     "interpreter/CoreInterp"
     "interpreter/CoreInterpFrame"
-    "interpreter/CoreInterpWorld"
     "interpreter/CoreInterpFuelMono"
+    "interpreter/CoreInterpLemmas"
     "interpreter/CoreInterpLvalueRel"
     "interpreter/CoreInterpPreservation"
+    "interpreter/CoreInterpWorld"
     "interpreter/ExternContract"
     "interpreter/InterpState"
     "interpreter/MakeInterpState"
@@ -166,6 +167,7 @@ session Babylon = "HOL-Library" +
     (* minic: the target language of the (future) verified code generator *)
     "minic/MiniCSyntax"
     "minic/MiniCMemory"
+    "minic/MiniCMemoryLemmas"
     "minic/MiniCSemantics"
     "minic/MiniCFuelMono"
     "minic/MiniCTyping"
@@ -177,7 +179,6 @@ session Babylon = "HOL-Library" +
     "codegen/DatatypeAcyclic"
     "codegen/SizeExpr"
     "codegen/SizeBound"
-    "codegen/MiniCMemoryLemmas"
     "codegen/RepVal"
     "codegen/RepValPath"
     "codegen/RepValDefault"
