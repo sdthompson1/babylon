@@ -26,7 +26,7 @@ begin
 section \<open>Errors\<close>
 
 (* Every failure of the generator is a value of this type, with a message
-   in the user's terms (cg_error_to_strings in CodeGen.thy). The CGE_Internal
+   in the user's terms (cg_error_to_strings in CodeExport.thy). The CGE_Internal
    cases cannot happen on well-typed, ghost-free, flat input; they are
    reported as internal compiler errors. *)
 datatype CGError =
