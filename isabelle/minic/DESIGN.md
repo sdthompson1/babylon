@@ -753,10 +753,15 @@ call, is that a `ref` argument's bytes are disjoint from those of every
 other argument: a by-value argument that is an lvalue (a const local, a
 cast of an lvalue, ...) may share bytes with another by-value argument or
 with a local of the caller, since neither side writes them during the
-call, and a by-value argument that is not an lvalue is a fresh temporary
-on both sides. The premise of the extern contract (`args_rep`, section
-6.2) is currently stronger, all argument regions pairwise disjoint; see
-there and risk 17 of section 9.
+call. A by-value argument that is not an lvalue shares nothing with the
+caller's variables: its place is storage of its own (`lower_addr`, section
+3.3), and its value is not allocated, so it reaches none of the caller's
+heap blocks. The second half comes from the place/value rules (section
+10): before them, `f(a, {x = a})` passed a record that held a copy of
+`a`'s descriptor. It is the statement I1 of section 4, which is expected
+to hold and is not yet proved. The premise of the extern contract
+(`args_rep`, section 6.2) was stronger at the end of stage 4, all argument
+regions pairwise disjoint; see there and risk 17 of section 9.
 
 The dependent proofs were repaired as stage 2 did for the copy check.
 Fuel and depth monotonicity (`CoreInterpFuelMono`): the non-writable
@@ -922,10 +927,10 @@ representation of a global is `global_rep` (section 3.7), of a parameter
 | `VarDecl NotGhost x Var ty t` | declare `x` as in section 3.5; `⟦t⟧`; `MS_Assign x e` (scalar) or `MS_Copy (ME_AddrOf x) e |ty|` (aggregate) |
 | `VarDeclCall x ty cast f tys args` | declare `x`; the call of section 3.4; apply the cast (an integer cast of the scalar result, or an array cast of the result place as in section 3.3); copy/assign into `x` |
 | `VarDecl NotGhost r Ref ty lv` | section 3.5: either `MS_DeclScalar r CharPtr; r = address(lv)`, or (lazy) freeze the indices of `lv` into fresh locals and record the term |
-| `Assign NotGhost lv t` | `ty` is the type of `lv`; `⟦t⟧`; `a = address(lv)`; `MS_Store ty a e` (scalar) or `MS_Copy a e |ty|` (aggregate; `memmove`, since `lv` and `t` may overlap, e.g. `x := x`). Core's copy check (stage 2) makes copying an allocated value a `RuntimeError`, so the byte copy never duplicates ownership of a heap block |
+| `Assign NotGhost lv t` | `ty` is the type of `lv`; `⟦t⟧`; `a = address(lv)`; `MS_Store ty a e` (scalar) or `MS_Copy a e |ty|` (aggregate; `memmove`, since `lv` and `t` may overlap, e.g. `x := x`). The right-hand side is in a value position, where Core makes an allocated value a `RuntimeError` (`value_position`, section 10), so the byte copy never duplicates ownership of a heap block |
 | `AssignCall lv cast f tys args` | the call of section 3.4 (a completed `MS_Call` statement, its result in a fresh variable or in the return buffer); the cast; and only then `a = address(lv)` and the store/copy, exactly as for `Assign`. So the lhs is resolved *after* the call, in the state the call leaves: this is Core's order (rhs first, as the verifier assumes; section 10), and it also covers a call that reallocates an array the lvalue goes through |
 | `Swap NotGhost lv1 lv2` | `p1 = address(lv1); p2 = address(lv2)`, each in a fresh `char *` variable; `MS_DeclBuf/DeclScalar tmp`; `tmp := *p1; *p1 := *p2; *p2 := tmp` as three copies/stores through the two pointers. So both lvalues are resolved in the state *before* the swap, as Core resolves them (section 10): the address expression of one may read what the other holds (`swap i, a[i]`), and must not be evaluated again after a store. The lvalues are of the same type and either identical or disjoint. Ownership of allocated values moves with the bytes |
-| `Return t` | scalar: `⟦t⟧; MS_Return (Some e)`; unit: `MS_Return None`; aggregate: `⟦t⟧; MS_Copy (ME_Var ret$) e |rty|; MS_Return None`. (The copy check in `call_body` makes returning an allocated value a `RuntimeError`) |
+| `Return t` | scalar: `⟦t⟧; MS_Return (Some e)`; unit: `MS_Return None`; aggregate: `⟦t⟧; MS_Copy (ME_Var ret$) e |rty|; MS_Return None`. (`call_body` applies `value_position` to the returned value, so returning an allocated value to executable code is a `RuntimeError`) |
 | `While NotGhost c [] None body` | `MS_Loop (⟦c⟧ @ [MS_If (ME_Unop CU_Not e) [MS_Break] []] @ ⟦body⟧)` |
 | `Match NotGhost s arms` | as the term form, with each arm's statements in an `MS_Block` (a fresh scope, as `interp_statement` runs it) and no result temporary |
 | `Block body` | `MS_Block ⟦body⟧` |
@@ -1349,10 +1354,12 @@ variable holding `|T|` (section 3.5). MiniC may have any number of extra
 blocks (temporaries; dead frames' leftovers do not exist, since scopes free
 them).
 
-*Ownership.* Because stage 2 makes copying an allocated value a
-`RuntimeError`, a normal Core run never has two *mutable* cells holding the
-same allocated array; dropping one (leaving a scope) is a leak in C and
-harmless to the theorem (the block simply stays live and unreferenced).
+*Ownership.* Because Core makes an allocated value in a value position a
+`RuntimeError` (the place/value rules of section 10; stage 2 had the check
+for `var`, assignment and `return` only), a normal Core run never has two
+*mutable* cells holding the same allocated array; dropping one (leaving a
+scope) is a leak in C and harmless to the theorem (the block simply stays
+live and unreferenced).
 `store_owned env enc mem store storeTyping regions root` states ownership
 as: every cell is `cell_owned`, and for cells `i ≠ j` with different roots
 the regions are disjoint (`regions_disjoint`, byte ranges in the same block
@@ -1373,6 +1380,54 @@ writable from the current frame: its mutable cells and its `ref` targets)
 is its own root and no other cell has it as root, which every statement
 form preserves and every call establishes for the callee. Nothing is
 proved about `writable_unshared` in this stage.
+
+*What the place/value rules change here* (an interim note of 2026-11-29;
+stage 6 is to work it out and rewrite this part). The paragraph above
+speaks of "the cell it was copied from", as if a const cell always had
+one origin. When it was written that was not so. A term that is not an
+lvalue could hold an allocated value: the temporary of `{f = a, g = b}`
+was a byte copy of two descriptors, so a const cell bound to it (a
+by-value parameter, a `Let` variable) shared heap blocks with two cells,
+and no assignment of roots satisfied `store_owned`. The rules of section
+10 remove that case, in two steps:
+
+- In executable code, a term that is not an lvalue evaluates to a value
+  that is not allocated, and it has a complete type, looking under any
+  array cast ("I1"). The fields of a record, the payload of a
+  constructor, the elements of an array literal, the body of a `Let` and
+  the arms of a `Match` are value positions, where Core checks the value
+  (`value_position`) and typing requires a complete type, and the result
+  of a call is checked in `call_body`. A value of complete type that is
+  not allocated reaches no heap block: every allocatable array in it has
+  no elements, a descriptor with no elements has a null data pointer
+  (above), and `reach_blocks` gives the empty set for it (read off the
+  definition; not a lemma).
+- The place that `lower_addr` gives for a term that is not an lvalue is
+  never inside the storage of a variable (section 3.3).
+
+So a const cell bound to a term that is not an lvalue is bound to a
+temporary, shares with no other cell, and can be its own root. A const
+cell bound to an lvalue is a name for the place of that lvalue, and an
+lvalue has one base cell: that cell is the root. The region is in
+general a sub-range of the root's (`let x = a.f in ...`) or lies in a
+heap block that the root reaches (`let x = a[i] in ...` with `a: T[*]`).
+One root per cell is therefore expected to be enough. What is not
+established:
+
+- I1 is not proved. For a constructor, a `Let`, a `Match` or a call it
+  follows from the run itself, since the check was made on that very
+  value. For a projection or a cast of a term that is not an lvalue it
+  needs an induction over the evaluation, and it needs the values to be
+  well formed (`value_has_type`: an allocatable array of size zero that
+  still had entries in its element map would test as not allocated).
+- A view of incomplete type has not been examined. A cast from a fixed
+  type to `T[]` makes a descriptor temporary whose data pointer points
+  into the cell of the lvalue that was cast, or into another temporary
+  (`g([1, 2, 3])`). A const cell bound to it has a region of its own and
+  yet reads bytes of another cell's region.
+- `writable_unshared`, read literally, fails while the body of `let x = a
+  in ...` is evaluated: the cell of `x` has root `a`, and `a` is
+  writable. It may have to hold at statement boundaries only.
 
 A by-value *scalar* parameter is a genuine copy (C passes it by value) and
 needs no exception.
@@ -1700,8 +1755,9 @@ every type of a body has a byte size below `2^64` at the bounds) are stage
 is the hypothesis that connects it to the encoding. The aliasing condition
 is written as a `RuntimeError` of the Core check (section 3.4), so it is
 covered by "normal result". The name checks of section 3.9 are inside
-`codegen_module` (it returns `None` when one fails) and `extern_clashes`
-runs on its output in the driver, so neither appears as a hypothesis.
+`codegen_module` (it returns `Inl` of a `CGError` when one fails) and
+`extern_clashes` runs on its output in the driver, so neither appears as a
+hypothesis.
 
     theorem codegen_well_typed:                   (* proved, stage 5 *)
       assumes "core_module_well_typed m"
@@ -1792,6 +1848,24 @@ influences which copies are `RuntimeError`s, and the hypothesis is a normal
 result. Non-termination, `TypeError`, `RuntimeError` and
 `InsufficientFuel` of the Core run are out of scope, as the task says.
 
+*The mode* (added 2026-11-29). Since the place/value rules (section 10)
+the interpreter's state has a field `IS_Ghost`, and `NotGhost` there means
+that executable code is being run; it is in that mode that
+`value_position` makes its check. The theorem needs no hypothesis about
+it: `make_interp_state` gives a state in `NotGhost` mode
+(`make_interp_state_IS_Ghost`), a statement or a call hands back the mode
+it was started in (`interp_statement_static`,
+`interp_function_call_static`), and the mode is raised only by a statement
+with a ghost flag or by the argument of a ghost parameter, neither of
+which a ghost-free module has (`GhostFree.thy`; read off the definitions,
+not a lemma). The per-frame relation has to say `IS_Ghost st = NotGhost`
+all the same, for two reasons. The term parts of `type_soundness` assume
+that the state is in the mode the term is typed in, and its statement
+parts that a state in `NotGhost` mode runs a function that is not ghost.
+And a simulation claim starts from a normal Core result, so in `NotGhost`
+mode every value that was in a value position is known not to be
+allocated, which is what makes the generated byte copies right.
+
 
 ## 9. Risks for stages 4 to 6 and how the design mitigates them
 
@@ -1826,7 +1900,11 @@ result. Non-termination, `TypeError`, `RuntimeError` and
    alternative (copy by-value aggregates and `Let` values into fresh
    regions) removes region sharing but not heap-block sharing, so it would
    not simplify the invariant and would cost a copy per call. Defined, not
-   yet used.
+   yet used. Since the place/value rules (section 10) the case that made
+   one root per cell doubtful, a temporary that reaches the heap blocks of
+   two cells, no longer arises in a normal run; the interim note at the
+   end of "Ownership" in section 4 says what is expected now and what is
+   still to be established.
 4. **Undefined payload bytes of variants.** A model that made every read of
    an undefined byte UB would break at the first variant copy. Mitigation:
    `MB_Undef` is copyable; only decoding is UB; the relation's `junk`.
@@ -2028,9 +2106,11 @@ could not change in that stage) and fixed afterwards:
   `C ==> (B ==> A)`; only `==>` chains go through `fold_implies_right`.
 
 Fixed between stages 5 and 6 (before the simulation proof, so that the
-interpreter is the semantics we want and both compilers implement it; the
-first, the third and the fourth are changes to Core's semantics, the
-second is not):
+interpreter is the semantics we want and both compilers implement it).
+The first, the third, the fourth and the fifth are changes to Core's
+semantics, and the fourth also changes Core's typing and syntax and both
+code generators. The second and the sixth change the code generators
+only:
 
 - **An assignment from a call evaluates the right-hand side first.** For
   `lv = f(args);` where the call has side effects (in Core,
@@ -2110,9 +2190,10 @@ second is not):
   the error; the mathematical `int` is unaffected), and `eval_int_binop`
   gives `None` for `CB_Mod` when `c_tdiv i1 i2` does not fit the type; the
   generated C is unchanged. The rule is the same at every width, so at
-  `int8_t` and `int16_t` MiniC is stricter than C. In `CoreInterp.thy`,
-  `tdiv_fits_iff` proves that for operands of the type and a non-zero
-  divisor the quotient fails to fit only for `MIN / -1` at a signed type,
+  `int8_t` and `int16_t` MiniC is stricter than C. In
+  `CoreInterpLemmas.thy`, `tdiv_fits_iff` proves that for operands of the
+  type and a non-zero divisor the quotient fails to fit only for `MIN /
+  -1` at a signed type,
   `tmod_fits` that the remainder always fits, and
   `eval_binop_Modulo_finite` restates the new equation in the verifier's
   terms. Type soundness (`eval_binop_sound_finite`) was re-proved; no
@@ -2124,6 +2205,111 @@ second is not):
   `test/cases/typechecker/ConstModOverflow.b`, and
   `test/cases/codegen/ModBoundary.b` for the operand pairs next to the
   forbidden one, at run time.
+- **A value position does not hold an allocated value (the place/value
+  rules).** Core binds a by-value parameter to a copy of the argument, and
+  both compilers pass an aggregate argument as a pointer. For an argument
+  that is an lvalue the aliasing check makes that sound (section 3.4). For
+  an argument that is not an lvalue nothing did. With `f(ref a: i32[*], r:
+  R)`, `R = {x: i32[*]}` and `a` allocated, `f(a, {x = a})` passed a
+  record whose field was a byte copy of `a`'s descriptor, so a write
+  through `a` in the callee showed through `r`. With `f(ref a: P, b: P)`,
+  `f(a, let n = 1 in a)` passed the address of `a` twice, although
+  nothing is allocated there.
+  And `f(x, match c { case true => p; case false => x })` with `p: i32[]`
+  passed a new view of `x`. The verifier accepted all three and proved a
+  result that the compiled code did not give, under both compilers, and
+  they were normal Core runs, so the simulation theorem was false for
+  them. The aliasing check does not see such arguments: it compares
+  lvalues, on the assumption that anything else is a fresh copy. The
+  rules, decided by the project owner between 2026-11-12 and 2026-11-19,
+  make the assumption true. They do it at the cause, which is that an
+  allocated value was being duplicated, and say nothing about arguments:
+  - Every subterm sits in a *place position*, where only its location is
+    needed, or in a *value position*, where its contents are. The place
+    positions are a call argument, the base of a projection, the operand
+    of `sizeof` and of an array cast, the right-hand side of a `Let` and
+    of a `ref` declaration, a match scrutinee, the left-hand side of an
+    assignment and the operands of a swap. Everything else is a value
+    position, including the fields of a record, the payload of a
+    constructor, the elements of an array literal, and the results of a
+    `Let` and of a `Match` (so the results of `if`, `match` and `let` in
+    the source language).
+  - R1: in executable code, the value of a term in a value position must
+    not be allocated; in Core it is a `RuntimeError`. R2: such a term
+    must have a complete type; this is a typing rule. R3: `CoreTm_Default`
+    must not produce an allocated value. R4: a function called by
+    executable code must not return an allocated value, whether it has a
+    Core body or is extern. None of them applies to ghost code. The copy
+    check of stage 2 was R1 at three positions (`var`, assignment,
+    `return`), and is replaced.
+  - The two calls in which nothing is allocated were a fault of the
+    compilers and get no rule: the result of a `Let` or `Match` is a
+    value position, so a compiler has to give it storage of its own.
+
+  What follows, and what the simulation is expected to use: in executable
+  code a term that is not an lvalue never evaluates to an allocated value
+  ("I1"; not yet proved, see section 4). The aliasing check is unchanged.
+  Of the three calls above, the first is now a `RuntimeError` in Core and
+  an error in the verifier, the third a type error, and the second is
+  accepted and compiled with a copy.
+
+  The changes to Core (`CoreInterp.thy`, where the comment above
+  `value_position` states the rules; merged 2026-11-20):
+  - `value_position state r` passes the result `r` of a subterm through,
+    or turns it into a `RuntimeError` when the state is in `NotGhost` mode
+    and the value is allocated. Every equation of the interpreter applies
+    it to its subterms in value positions; `call_body` applies it to the
+    returned value (R4, both branches) and the `CoreTm_Default` equation
+    to the default value (R3). `copy_check` is gone.
+  - The state has a field `IS_Ghost`, and `NotGhost` means that
+    executable code is being run. The mode is only ever raised: by a
+    statement with a ghost flag, for its own terms, its call and its
+    nested statements (`raise_mode`), and for the argument of a ghost
+    parameter (`arg_state`). A function body runs in the mode of the
+    call, and a statement or a call hands back the mode it started in. A
+    call of a ghost function in `NotGhost` mode is a `TypeError`.
+    `IF_Args` holds triples (name, `VarOrRef`, `GhostOrNot`).
+  - An array value records whether it is allocatable (the first argument
+    of `CV_Array`), so `is_allocated` takes no type. An array cast sets
+    the flag from its target type, so it is no longer the identity on
+    values, and a cast to an allocatable type of a value that is not
+    allocatable is a `TypeError`. `rep_val`, `reach_blocks`, `val_owned`
+    and `init_value` do not read the flag (section 4).
+  - Typing: `core_term_type` requires a complete type at the value
+    positions in `NotGhost` mode (`complete_if_executable`), and the
+    elaborator makes the same checks. Two type annotations that the
+    interpreter no longer read are gone from the syntax, those of
+    `CoreStmt_Assign` and `CoreTm_Allocated`, and so is the field
+    `IF_ReturnType` of the interpreter's functions. The rule that the
+    operand of `sizeof` is an lvalue was redundant and is gone.
+  - Theorem statements that changed: `type_soundness` (its term,
+    term-list, lvalue and call parts assume that the state is in the
+    mode the term is typed in, its statement parts that a state in
+    `NotGhost` mode is running a function that is not ghost);
+    `match_compile_simulation` (two hypotheses about the mode);
+    `eval_const_interp_agree` (no global constant is allocated). The
+    commit messages of the branch `place-value-core` name the lemmas.
+
+  The changes to the generator (2026-11-27): `lower_addr` copies the
+  result of a `Let` into a temporary for every type, where it copied a
+  scalar only (section 3.3; `materialise_store_ok` was generalised for
+  it), and `lower_stmt` computes the type of an assignment with `ty_of`,
+  the annotation being gone. `codegen_well_typed` is unchanged.
+
+  The changes to the C compiler: R2 in the typechecker and R1 in the
+  verifier ("Can't copy, value might be allocated"; inside an expression
+  the obligation is generated for variables and their projections only,
+  and a call result is taken to be not allocated); the match compiler no
+  longer compiles a match term that needs no test to its bare arm, which
+  the Isabelle pass has not done since stage 4 (section 3.4);
+  `codegen_let` copies an aggregate result into a temporary.
+
+  Tests: `typechecker/ValuePosIncomplete.b`, `verifier/ValuePosAlloc.b`,
+  `verifier/ValuePosAllocRun.b`, `verifier/MatchNoTests.b`,
+  `codegen/NonLvalueArg.b`, and `SizeofNonLvalue.b` in `codegen` and in
+  `verifier`; `codegen/MatchIncomplete.b` was removed, since R2 rejects
+  it. The rules as a programmer sees them are in `docs/lang-ref.md`
+  ("Restrictions on allocated values").
 - **A `ref` declaration checks that the reference is valid.** For `ref r
   = a[i];` with `a` writable, `i` out of bounds and `r` never used,
   `interp_statement` bound the reference without looking at the path (an
@@ -2146,6 +2332,30 @@ second is not):
   `ref`s it makes for the scrutinee and the pattern variables of a `match`
   statement are read at once, or are projections that the pattern has
   already tested.
+- **An array cast at a fixed type with no elements.** `var x: i32[0] =
+  a;`, where `a` is an empty `i32[*]`, is accepted by the verifier and is
+  a normal Core run (the sizes match). Both generators lowered the cast
+  from a descriptor to a fixed type as the descriptor's data pointer,
+  which is null for an array with no elements, so the statement became
+  `memmove(x, NULL, 0)`: undefined in C, and in MiniC, where `MS_Copy`
+  reads through the pointer even for zero bytes. Leaving out zero-sized
+  copies would not have been enough, because the null pointer was the
+  *place* of the `i32[0]` value and went wherever a place goes: to a
+  callee that knows the size only at run time, through a `ref`
+  parameter, to an extern function. So the fix is at the cast, the one
+  construct that turns a data pointer into a place without an in-bounds
+  index. When the target type has a zero dimension, which is known
+  statically, the result is the address of the descriptor itself
+  (`cast_place`, section 3.3; `codegen_cast` in `src/codegen.c`). The
+  opposite cast was changed with it: a descriptor made from a fixed
+  array with a zero dimension now holds a null data pointer and not the
+  address of the array (`build_desc`, `desc_data_store`), so that it
+  satisfies the descriptor clause of `rep_val` (section 4). Core is
+  unchanged, and no theorem statement changed apart from the typing
+  lemmas `cast_place_ok` and `build_desc_ok`. Test:
+  `test/cases/codegen/EmptyArrayCast.b`; its output is the same with the
+  old code and the new, and it is `gcc -fsanitize=undefined` that tells
+  them apart.
 
 Still proposed / deferred:
 
@@ -2437,7 +2647,7 @@ have always been for `codegen.c`'s output.
 
 `test/isabelle_codegen_test.sh`, run from the root of the repository, is
 the end-to-end oracle of the generator: for every test program in
-`test/cases/codegen` (61 single `.b` files and the `multi.txt`
+`test/cases/codegen` (63 single `.b` files and the `multi.txt`
 directories with `Main.b` as root, exactly as `isabelle_test.sh`
 enumerates them) and for each `MS_Uninit` mode (`memset`, `omit`) it
 compiles the program together with `test/test-support-0.1/src/Test.b` to
@@ -2448,16 +2658,19 @@ to the test's `.output` file with the `//` comments stripped (as
 `run_test` in `test/run_tests.sh` does). The files are left in
 `$TMPDIR/isabelle-codegen-test`.
 
-Outcome (gcc 13.3, x86-64 Linux): all 67 tests pass in both modes and at
-both optimisation levels. (At the end of stage 5 there were 64 tests and
-`Bitwise.b` failed: its constants `imp_by_left_assoc` and `imp_by_4` came
-out `false` because the elaborator associated `<==` chains the wrong way;
+Outcome (gcc 13.3, x86-64 Linux; last run 2026-11-29): all 69 tests pass
+in both modes and at both optimisation levels. (At the end of stage 5
+there were 64 tests and `Bitwise.b` failed: its constants
+`imp_by_left_assoc` and `imp_by_4` came out `false` because the
+elaborator associated `<==` chains the wrong way;
 that has since been fixed in the elaborator. The 65th test,
 `AssignCallOrder.b`, was added with the evaluation-order fix for an
 assignment from a call, the 66th, `SwapOrder.b`, with the fix of `swap`,
-and the 67th, `ModBoundary.b`, with the rule for `%`. See section 10 for
-all four.) What the tests found and
-changed on the way:
+and the 67th, `ModBoundary.b`, with the rule for `%`. With the
+place/value rules `MatchIncomplete.b` was removed and `SizeofNonLvalue.b`
+and `NonLvalueArg.b` were added, and `EmptyArrayCast.b` came with the fix
+of the casts at an empty fixed type. See section 10 for all of these.)
+What the tests found and changed on the way:
 
 1. **Unique names per function** (section 3.1): `Let.b` declares two
    sibling `let`s of one name in one scope, which C rejects as a
@@ -2471,8 +2684,9 @@ changed on the way:
 3. **Constant buffer sizes, not VLAs** (`buf_size`, section 3.3): gcc 13
    at `-O2` reported a false "dangling pointer" (`-Wdangling-pointer`,
    under `-Werror`) for a VLA descriptor temporary of `MatchIncomplete.b`
-   passed to an inlined function; with the `max 1` omitted for
-   syntactically positive sizes the buffer is an ordinary array.
+   (a test that has since been removed) passed to an inlined function;
+   with the `max 1` omitted for syntactically positive sizes the buffer
+   is an ordinary array.
 4. **Unused variables** (section 11.3): the three `-Wno-unused-...` flags.
 5. **`main` is required** by the generator, so the verifier-category tests
    of `isabelle_test.sh` whose root module has no `main` now fail as they
@@ -2483,7 +2697,9 @@ changed on the way:
    reports 349 of 349 (355 of 355 with the tests added since:
    `AssignCallOrder.b` and `SwapOrder.b`, one of each in `codegen` and
    one in `verifier`, `ModBoundary.b` in `codegen` and
-   `ConstModOverflow.b` in `typechecker`).
+   `ConstModOverflow.b` in `typechecker`; and 362 of 362 on 2026-11-29,
+   with the tests that section 10 lists for the place/value rules and
+   for the casts at an empty fixed type).
 
 The optional second oracle (running the generated MiniC in the
 interpreter, deliverable 6 of stage 5) was not built; section 10 records
