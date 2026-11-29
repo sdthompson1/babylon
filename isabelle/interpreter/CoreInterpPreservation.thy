@@ -1,5 +1,5 @@
 theory CoreInterpPreservation
-  imports CoreInterp
+  imports CoreInterpLemmas
 begin
 
 (* The interpreter never changes IS_Globals, IS_Functions or the datatype

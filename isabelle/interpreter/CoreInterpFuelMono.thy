@@ -1,5 +1,5 @@
 theory CoreInterpFuelMono
-  imports CoreInterp
+  imports CoreInterpLemmas
 begin
 
 (* Fuel monotonicity for the interpreter: if an interpreter function returns a
