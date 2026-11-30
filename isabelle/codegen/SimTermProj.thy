@@ -461,6 +461,44 @@ proof (rule lvalue_simI)
     using run ext nm' adr stb' eva pl' by blast
 qed
 
+
+section \<open>The payload of a variant\<close>
+
+lemma term_sim_VariantProj:
+  assumes IH: "place_sim k t"
+  shows "term_sim (Suc k) (CoreTm_VariantProj t c)"
+  sorry
+
+lemma place_sim_VariantProj:
+  assumes IH: "place_sim k t"
+  shows "place_sim (Suc k) (CoreTm_VariantProj t c)"
+  sorry
+
+lemma lvalue_sim_VariantProj:
+  assumes IH: "lvalue_sim k t"
+  shows "lvalue_sim (Suc k) (CoreTm_VariantProj t c)"
+  sorry
+
+
+section \<open>An element of an array\<close>
+
+(* The place of the array is computed first and the statements of the index
+   terms run after it: it has to survive them. *)
+lemma term_sim_ArrayProj:
+  assumes IH1: "place_sim k t" and IH2: "terms_sim k idxs"
+  shows "term_sim (Suc k) (CoreTm_ArrayProj t idxs)"
+  sorry
+
+lemma place_sim_ArrayProj:
+  assumes IH1: "place_sim k t" and IH2: "terms_sim k idxs"
+  shows "place_sim (Suc k) (CoreTm_ArrayProj t idxs)"
+  sorry
+
+lemma lvalue_sim_ArrayProj:
+  assumes IH1: "lvalue_sim k t" and IH2: "terms_sim k idxs"
+  shows "lvalue_sim (Suc k) (CoreTm_ArrayProj t idxs)"
+  sorry
+
 end
 
 end

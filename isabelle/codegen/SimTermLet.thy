@@ -1,5 +1,5 @@
 theory SimTermLet
-  imports SimTermBase
+  imports SimTermStore
 begin
 
 (* ========================================================================== *)
@@ -221,6 +221,26 @@ proof (rule term_simI)
               \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v"
     using run ext03 nm3 r by blast
 qed
+
+
+section \<open>Default\<close>
+
+(* The zero literal of an integer type, a zeroed pointer variable for an
+   extern handle, a zeroed buffer for an aggregate (default_value_rep_zero,
+   RepValDefault.thy). *)
+lemma term_sim_own_Default: "term_sim_own fuel (CoreTm_Default ty)"
+  sorry
+
+
+section \<open>Sizeof\<close>
+
+(* The sizes of a fixed array are literals; those of a descriptor are loaded
+   or copied from it. One dimension gives a u64 value, several a record of
+   them in a buffer. *)
+lemma term_sim_own_Sizeof:
+  assumes IH: "term_sim k t"
+  shows "term_sim_own (Suc k) (CoreTm_Sizeof t)"
+  sorry
 
 end
 
