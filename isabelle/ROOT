@@ -173,6 +173,7 @@ session Babylon = "HOL-Library" +
     "minic/MiniCTyping"
     "minic/MiniCPrint"
     "minic/MiniCExample"
+    "minic/MiniCExec"
 
     (* codegen: the verified code generator (stages 4 to 6) *)
     "codegen/CoreLayout"
@@ -193,6 +194,7 @@ session Babylon = "HOL-Library" +
     "codegen/CodeGenTypingTerm"
     "codegen/CodeGenTypingStmt"
     "codegen/CodeGenTyping"
+    "codegen/SimOps"
 
     (* front_end *)
     "front_end/BabRenamer"
