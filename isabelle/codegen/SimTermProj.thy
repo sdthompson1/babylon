@@ -207,6 +207,44 @@ next
 qed simp_all
 
 
+section \<open>Helpers: the interpreter on an array projection\<close>
+
+(* A successful evaluation of an array projection, taken apart. *)
+lemma interp_ArrayProj_InrE:
+  assumes "interp_term d (Suc k) st (CoreTm_ArrayProj t idxs) = Inr v"
+  obtains al sizes elems ivs idx where "interp_term d k st t = Inr (CV_Array al sizes elems)"
+    and "interp_term_list d k st idxs = Inr ivs" and "interpret_index_vals ivs = Inr idx"
+    and "fmlookup elems idx = Some v"
+proof -
+  from assms obtain al sizes elems where ev1: "interp_term d k st t = Inr (CV_Array al sizes elems)"
+    by (auto split: sum.splits CoreValue.splits)
+  from assms ev1 obtain ivs where vpl: "value_position_list st (interp_term_list d k st idxs) = Inr ivs"
+    by (auto split: sum.splits)
+  from assms ev1 vpl obtain idx where iv: "interpret_index_vals ivs = Inr idx"
+    by (auto split: sum.splits)
+  from assms ev1 vpl iv have lk: "fmlookup elems idx = Some v"
+    by (auto split: option.splits)
+  show thesis by (rule that[OF ev1 value_position_list_InrD[OF vpl] iv lk])
+qed
+
+(* The location of an array projection, taken apart. *)
+lemma interp_lvalue_ArrayProj_InrE:
+  assumes "interp_lvalue d (Suc k) w st (CoreTm_ArrayProj t idxs) = Inr (adr, path)"
+  obtains path1 ivs idx where "interp_lvalue d k w st t = Inr (adr, path1)"
+    and "interp_term_list d k st idxs = Inr ivs" and "interpret_index_vals ivs = Inr idx"
+    and "path = path1 @ [LVPath_ArrayProj idx]"
+proof -
+  from assms obtain path1 where lv1: "interp_lvalue d k w st t = Inr (adr, path1)"
+    by (auto split: sum.splits)
+  from assms lv1 obtain ivs where vpl: "value_position_list st (interp_term_list d k st idxs) = Inr ivs"
+    by (auto split: sum.splits)
+  from assms lv1 vpl obtain idx where iv: "interpret_index_vals ivs = Inr idx"
+    by (auto split: sum.splits)
+  from assms lv1 vpl iv have p: "path = path1 @ [LVPath_ArrayProj idx]" by simp
+  show thesis by (rule that[OF lv1 value_position_list_InrD[OF vpl] iv p])
+qed
+
+
 context codegen_sim
 begin
 
@@ -258,6 +296,20 @@ lemma place_of_later:
   shows "place_of (FM_Foot fm \<union> new_blocks ms ms2) genv enc (MS_Mem ms2) ty q0 path q"
   by (rule place_of_mono[OF place_of_agree[OF keeps_agree[OF later_keeps[OF assms(1-3)]] assms(4)]
                             later_sub1[OF assms(2,3)]])
+
+(* An address expression, established after the first of two runs, in the
+   state after the second. *)
+lemma ptr_later:
+  assumes fr: "frame_rel cg fm st ms" and ext1: "mext ms ms1" and ext2: "mext ms1 ms2"
+    and stb: "stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 p"
+    and ev: "eval_expr enc ms1 p = Some (MV_Ptr q)"
+  shows "stable (FM_Foot fm \<union> new_blocks ms ms2) ms2 p" and "eval_expr enc ms2 p = Some (MV_Ptr q)"
+proof -
+  note k = later_keeps[OF fr ext1 ext2]
+  show "stable (FM_Foot fm \<union> new_blocks ms ms2) ms2 p"
+    by (rule stable_mono[OF stable_keeps(1)[OF stb k] later_sub1[OF ext1 ext2]])
+  show "eval_expr enc ms2 p = Some (MV_Ptr q)" unfolding stable_keeps(2)[OF stb k] by (rule ev)
+qed
 
 (* The place claim's two conclusions in one: the value is at the place with
    respect to a set G of blocks inside the result's footprint, which is the
@@ -464,40 +516,472 @@ qed
 
 section \<open>The payload of a variant\<close>
 
+(* The address of the payload, from a place of the variant. *)
+lemma payload_place:
+  assumes fr: "frame_rel cg fm st ms"
+    and ct: "fmlookup (TE_DataCtors (CG_TyEnv cg)) c = Some (dtName, tyvars, payloadTy)"
+    and len: "length args = length tyvars"
+    and tyeq: "ty = apply_subst (fmap_of_list (zip tyvars args)) payloadTy"
+    and ev: "eval_expr enc ms p = Some (MV_Ptr q1)" and stb: "stable F ms p"
+    and foot: "FM_Foot fm \<subseteq> F" and sub: "G \<subseteq> F"
+    and va: "val_at G ms q1 (ity st (CoreTy_Datatype dtName args)) v1"
+    and sg: "step_get v1 (LVPath_VariantProj c) = Some v"
+  obtains q where "eval_expr enc ms (CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName)) = Some (MV_Ptr q)"
+    and "stable F ms (CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName))"
+    and "step_place G genv enc (MS_Mem ms) (ity st (CoreTy_Datatype dtName args)) q1 (LVPath_VariantProj c) q"
+    and "type_at_path genv (ity st (CoreTy_Datatype dtName args)) [LVPath_VariantProj c] = Some (ity st ty)"
+    and "val_at G ms q (ity st ty) v"
+    and "place_ok F st ms (CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName)) ty v"
+proof -
+  let ?a = "CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName)"
+  let ?D = "ity st (CoreTy_Datatype dtName args)"
+  have na: "TE_AbstractTypes (CG_TyEnv cg) = {||}"
+    using fr_matches[OF fr] unfolding state_matches_env_def by blast
+  have tpe: "type_at_path (CG_TyEnv cg) ?D [LVPath_VariantProj c] = Some (ity st ty)"
+    unfolding tyeq by (rule step_type_payload[OF fr_wf[OF fr] na ct len])
+  have "type_at_path genv ?D [LVPath_VariantProj c] = type_at_path (CG_TyEnv cg) ?D [LVPath_VariantProj c]"
+    by (rule type_at_path_cong_env[OF same_tablesD(2)[OF fr_tables[OF fr]]])
+  then have tp: "type_at_path genv ?D [LVPath_VariantProj c] = Some (ity st ty)" using tpe by simp
+  from step_payload[OF fr ev stb foot sub va sg] obtain q ty' where
+    ev': "eval_expr enc ms ?a = Some (MV_Ptr q)" and stb': "stable F ms ?a"
+    and stp: "step_place G genv enc (MS_Mem ms) ?D q1 (LVPath_VariantProj c) q"
+    and tp': "type_at_path genv ?D [LVPath_VariantProj c] = Some ty'"
+    by blast
+  note r = step_place_ok[OF ev' stb' stp tp va sg sub]
+  show thesis by (rule that[OF ev' stb' stp tp r])
+qed
+
 lemma term_sim_VariantProj:
   assumes IH: "place_sim k t"
   shows "term_sim (Suc k) (CoreTm_VariantProj t c)"
-  sorry
+proof (rule term_simI)
+  fix cg s S e s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty v
+  assume low: "lower_term cg (CoreTm_VariantProj t c) s = Inr ((S, e), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_VariantProj t c) = Some ty"
+    and sz: "term_szok cg st (CoreTm_VariantProj t c)"
+    and ev: "interp_term d (Suc k) st (CoreTm_VariantProj t c) = Inr v"
+  from variant_proj_typed_len[OF ty] obtain dtName args tyvars payloadTy where
+    ty1: "core_term_type (CG_TyEnv cg) NotGhost t = Some (CoreTy_Datatype dtName args)"
+    and ct: "fmlookup (TE_DataCtors (CG_TyEnv cg)) c = Some (dtName, tyvars, payloadTy)"
+    and len: "length args = length tyvars"
+    and tyeq: "ty = apply_subst (fmap_of_list (zip tyvars args)) payloadTy"
+    by blast
+  let ?a = "\<lambda>p. CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName)"
+  from low ty1 ty obtain p where low1: "lower_addr cg t s = Inr ((S, p), s')" and e: "e = load_at ty (?a p)"
+    by (auto simp: lower_term.simps ty_of_Inr elim!: cg_bind_InrE split: prod.splits)
+  from ev have ev1: "interp_term d k st t = Inr (CV_Variant c v)"
+    by (auto split: sum.splits CoreValue.splits if_splits)
+  have sg: "step_get (CV_Variant c v) (LVPath_VariantProj c) = Some v" by simp
+  note sz1 = term_all_VariantProj[OF sz]
+  from place_simD[OF IH low1 fr nm ty1 sz1 ev1] obtain ms' where
+    run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
+    and po: "place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' p (CoreTy_Datatype dtName args) (CV_Variant c v)"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms'"
+  have fr': "frame_rel cg fm st ms'" by (rule frame_rel_mext[OF fr ext])
+  from po obtain q1 where evp: "eval_expr enc ms' p = Some (MV_Ptr q1)"
+    and va: "val_at ?F ms' q1 (ity st (CoreTy_Datatype dtName args)) (CV_Variant c v)" and stb: "stable ?F ms' p"
+    by (rule place_okE)
+  from payload_place[OF fr' ct len tyeq evp stb _ subset_refl va sg] obtain q where
+    po': "place_ok ?F st ms' (?a p) ty v"
+    by blast
+  have r: "res_ok ?F st ms' e ty v" unfolding e by (rule place_ok_load_at[OF po'])
+  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v"
+    using run ext nm' r by blast
+qed
 
 lemma place_sim_VariantProj:
   assumes IH: "place_sim k t"
   shows "place_sim (Suc k) (CoreTm_VariantProj t c)"
-  sorry
+proof (rule place_simI)
+  fix cg s S a s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty v
+  assume low: "lower_addr cg (CoreTm_VariantProj t c) s = Inr ((S, a), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_VariantProj t c) = Some ty"
+    and sz: "term_szok cg st (CoreTm_VariantProj t c)"
+    and ev: "interp_term d (Suc k) st (CoreTm_VariantProj t c) = Inr v"
+  from variant_proj_typed_len[OF ty] obtain dtName args tyvars payloadTy where
+    ty1: "core_term_type (CG_TyEnv cg) NotGhost t = Some (CoreTy_Datatype dtName args)"
+    and ct: "fmlookup (TE_DataCtors (CG_TyEnv cg)) c = Some (dtName, tyvars, payloadTy)"
+    and len: "length args = length tyvars"
+    and tyeq: "ty = apply_subst (fmap_of_list (zip tyvars args)) payloadTy"
+    by blast
+  from low ty1 obtain p where low1: "lower_addr cg t s = Inr ((S, p), s')"
+    and a: "a = CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName)"
+    by (auto simp: lower_addr.simps ty_of_Inr elim!: cg_bind_InrE split: prod.splits)
+  from ev have ev1: "interp_term d k st t = Inr (CV_Variant c v)"
+    by (auto split: sum.splits CoreValue.splits if_splits)
+  have sg: "step_get (CV_Variant c v) (LVPath_VariantProj c) = Some v" by simp
+  note sz1 = term_all_VariantProj[OF sz]
+  from place_simD[OF IH low1 fr nm ty1 sz1 ev1] obtain ms' where
+    run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
+    and po: "place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' p (CoreTy_Datatype dtName args) (CV_Variant c v)"
+    and own: "\<not> is_lvalue t \<Longrightarrow>
+           \<exists>q. eval_expr enc ms' p = Some (MV_Ptr q)
+               \<and> val_at (new_blocks ms ms') ms' q (ity st (CoreTy_Datatype dtName args)) (CV_Variant c v)"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms'"
+  have fr': "frame_rel cg fm st ms'" by (rule frame_rel_mext[OF fr ext])
+  from place_ok_own[OF po own] obtain G q1 where G: "G \<subseteq> ?F" and evp: "eval_expr enc ms' p = Some (MV_Ptr q1)"
+    and stb: "stable ?F ms' p"
+    and va: "val_at G ms' q1 (ity st (CoreTy_Datatype dtName args)) (CV_Variant c v)"
+    and Gown: "\<not> is_lvalue t \<Longrightarrow> G = new_blocks ms ms'"
+    by blast
+  from payload_place[OF fr' ct len tyeq evp stb _ G va sg] obtain q where
+    eva: "eval_expr enc ms' a = Some (MV_Ptr q)" and va': "val_at G ms' q (ity st ty) v"
+    and po': "place_ok ?F st ms' a ty v"
+    unfolding a by blast
+  have own': "\<not> is_lvalue (CoreTm_VariantProj t c) \<longrightarrow>
+        (\<exists>q. eval_expr enc ms' a = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v)"
+    using eva va' Gown by auto
+  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' a ty v
+              \<and> (\<not> is_lvalue (CoreTm_VariantProj t c) \<longrightarrow>
+                   (\<exists>q. eval_expr enc ms' a = Some (MV_Ptr q)
+                        \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v))"
+    using run ext nm' po' own' by blast
+qed
 
 lemma lvalue_sim_VariantProj:
   assumes IH: "lvalue_sim k t"
   shows "lvalue_sim (Suc k) (CoreTm_VariantProj t c)"
-  sorry
+proof (rule lvalue_simI)
+  fix cg s S a s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty w adr path v
+  assume low: "lower_addr cg (CoreTm_VariantProj t c) s = Inr ((S, a), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_VariantProj t c) = Some ty"
+    and sz: "term_szok cg st (CoreTm_VariantProj t c)"
+    and lv: "interp_lvalue d (Suc k) w st (CoreTm_VariantProj t c) = Inr (adr, path)"
+    and gp: "get_value_at_path (IS_Store st ! adr) path = Inr v"
+  from variant_proj_typed_len[OF ty] obtain dtName args tyvars payloadTy where
+    ty1: "core_term_type (CG_TyEnv cg) NotGhost t = Some (CoreTy_Datatype dtName args)"
+    and ct: "fmlookup (TE_DataCtors (CG_TyEnv cg)) c = Some (dtName, tyvars, payloadTy)"
+    and len: "length args = length tyvars"
+    and tyeq: "ty = apply_subst (fmap_of_list (zip tyvars args)) payloadTy"
+    by blast
+  from low ty1 obtain p where low1: "lower_addr cg t s = Inr ((S, p), s')"
+    and a: "a = CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName)"
+    by (auto simp: lower_addr.simps ty_of_Inr elim!: cg_bind_InrE split: prod.splits)
+  from lv obtain path1 where lv1: "interp_lvalue d k w st t = Inr (adr, path1)"
+    and path: "path = path1 @ [LVPath_VariantProj c]"
+    by (auto split: sum.splits)
+  from gp[unfolded path get_value_at_path_snoc] obtain v1 where
+    gp1: "get_value_at_path (IS_Store st ! adr) path1 = Inr v1" and sg: "step_get v1 (LVPath_VariantProj c) = Some v"
+    by blast
+  note sz1 = term_all_VariantProj[OF sz]
+  let ?T = "FM_Typing fm ! adr" and ?R = "region_ptr (FM_Regions fm ! adr)"
+  let ?D = "CoreTy_Datatype dtName args"
+  from lvalue_simD[OF IH low1 fr nm ty1 sz1 lv1 gp1] obtain ms' q1 where
+    run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
+    and adr: "adr < length (IS_Store st)"
+    and stb: "stable (FM_Foot fm \<union> new_blocks ms ms') ms' p"
+    and evp: "eval_expr enc ms' p = Some (MV_Ptr q1)"
+    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms') ?T ?R path1 q1"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms'"
+  have fr': "frame_rel cg fm st ms'" by (rule frame_rel_mext[OF fr ext])
+  have va: "val_at ?F ms' q1 (ity st ?D) v1"
+    by (rule lvalue_base_val[OF fr' ty1 lv1 gp1 _ pl]) simp
+  from payload_place[OF fr' ct len tyeq evp stb _ subset_refl va sg] obtain q where
+    eva: "eval_expr enc ms' a = Some (MV_Ptr q)" and stb': "stable ?F ms' a"
+    and stp: "step_place ?F genv enc (MS_Mem ms') (ity st ?D) q1 (LVPath_VariantProj c) q"
+    and tp: "type_at_path genv (ity st ?D) [LVPath_VariantProj c] = Some (ity st ty)"
+    unfolding a by blast
+  have pl': "place_of ?F genv enc (MS_Mem ms') ?T ?R path q"
+    unfolding path by (rule place_of_step(1)[OF pl fr_lvalue_typed(2)[OF fr' ty1 lv1] stp tp])
+  show "\<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> adr < length (IS_Store st)
+              \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
+              \<and> eval_expr enc ms' a = Some (MV_Ptr q)
+              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
+                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+    using run ext nm' adr stb' eva pl' by blast
+qed
 
 
 section \<open>An element of an array\<close>
+
+(* The address of the element, from a place of the array and the values of
+   the index expressions. *)
+lemma elem_place:
+  assumes fr: "frame_rel cg fm st ms"
+    and tyt: "core_term_type (CG_TyEnv cg) NotGhost t = Some (CoreTy_Array elemTy dims)" and sz: "term_szok cg st t"
+    and ev: "eval_expr enc ms p = Some (MV_Ptr q1)" and stb: "stable F ms p"
+    and foot: "FM_Foot fm \<subseteq> F" and sub: "G \<subseteq> F"
+    and va: "val_at G ms q1 (ity st (CoreTy_Array elemTy dims)) v1"
+    and es: "list_all2 (\<lambda>e i. eval_expr enc ms e = Some (MV_U64 i) \<and> stable F ms e) es idx"
+    and sg: "step_get v1 (LVPath_ArrayProj idx) = Some v"
+    and sze: "szok st elemTy"
+  obtains q where "eval_expr enc ms (elem_addr (CG_TyEnv cg) elemTy dims p es) = Some (MV_Ptr q)"
+    and "stable F ms (elem_addr (CG_TyEnv cg) elemTy dims p es)"
+    and "step_place G genv enc (MS_Mem ms) (ity st (CoreTy_Array elemTy dims)) q1 (LVPath_ArrayProj idx) q"
+    and "type_at_path genv (ity st (CoreTy_Array elemTy dims)) [LVPath_ArrayProj idx] = Some (ity st elemTy)"
+    and "val_at G ms q (ity st elemTy) v"
+    and "place_ok F st ms (elem_addr (CG_TyEnv cg) elemTy dims p es) elemTy v"
+proof -
+  let ?a = "elem_addr (CG_TyEnv cg) elemTy dims p es"
+  from step_index[OF fr fr_type_wk[OF fr tyt] term_szok_type[OF sz tyt] ev stb foot sub va es sg sze] obtain q where
+    ev': "eval_expr enc ms ?a = Some (MV_Ptr q)" and stb': "stable F ms ?a"
+    and stp: "step_place G genv enc (MS_Mem ms) (ity st (CoreTy_Array elemTy dims)) q1 (LVPath_ArrayProj idx) q"
+    and tp: "type_at_path genv (ity st (CoreTy_Array elemTy dims)) [LVPath_ArrayProj idx] = Some (ity st elemTy)"
+    by blast
+  note r = step_place_ok[OF ev' stb' stp tp va sg sub]
+  show thesis by (rule that[OF ev' stb' stp tp r])
+qed
+
+(* The statements of the index terms, which run after those of the base
+   (from ms to ms1): the index expressions evaluate to the indices of the
+   path step. *)
+lemma index_run:
+  assumes IH: "terms_sim k idxs"
+    and low: "cg_mapM (lower_term cg) idxs s1 = Inr (rs, s')"
+    and fr: "frame_rel cg fm st ms" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
+    and ityp: "\<forall>i \<in> set idxs. core_term_type (CG_TyEnv cg) NotGhost i = Some (CoreTy_FiniteInt Unsigned IntBits_64)"
+    and szi: "\<forall>i \<in> set idxs. term_szok cg st i"
+    and ev: "interp_term_list d k st idxs = Inr ivs" and iv: "interpret_index_vals ivs = Inr idx"
+  obtains ms2 where "runs ctx ms1 (concat (map fst rs)) ms2 MO_Normal" and "mext ms1 ms2" and "names_ok ms2 s'"
+    and "list_all2 (\<lambda>e i. eval_expr enc ms2 e = Some (MV_U64 i) \<and> stable (FM_Foot fm \<union> new_blocks ms ms2) ms2 e)
+           (map snd rs) idx"
+proof -
+  let ?u = "CoreTy_FiniteInt Unsigned IntBits_64"
+  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext1])
+  have tys: "list_all2 (\<lambda>tm ty. core_term_type (CG_TyEnv cg) NotGhost tm = Some ty) idxs (replicate (length idxs) ?u)"
+    using ityp by (simp add: list_all2_conv_all_nth)
+  from terms_simD[OF IH low fr1 nm1 tys szi ev] obtain ms2 where
+    run2: "runs ctx ms1 (concat (map fst rs)) ms2 MO_Normal" and ext2: "mext ms1 ms2" and nm2: "names_ok ms2 s'"
+    and len1: "length rs = length idxs" and len2: "length ivs = length idxs"
+    and res2: "\<And>i. i < length idxs \<Longrightarrow>
+                 res_ok (FM_Foot fm \<union> new_blocks ms1 ms2) st ms2 (snd (rs ! i)) (replicate (length idxs) ?u ! i) (ivs ! i)"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms2"
+  note ivn = interpret_index_vals_nth[OF iv]
+  have sc: "scalar_ty ?u = Some (CTy_Int Unsigned IntBits_64)" by simp
+  have "list_all2 (\<lambda>e i. eval_expr enc ms2 e = Some (MV_U64 i) \<and> stable ?F ms2 e) (map snd rs) idx"
+  proof (rule list_all2_all_nthI)
+    show "length (map snd rs) = length idx" using len1 len2 ivn by simp
+  next
+    fix i assume "i < length (map snd rs)"
+    then have i: "i < length idxs" using len1 by simp
+    have r: "res_ok ?F st ms2 (snd (rs ! i)) ?u (ivs ! i)"
+      using res_ok_shift[OF ext1 ext2 res2[OF i]] i by simp
+    have vi: "ivs ! i = CV_FiniteInt Unsigned IntBits_64 (idx ! i)" using ivn i len2 by simp
+    from res_ok_scalarD[OF r sc] obtain mv where sv: "scalar_val hmap (ivs ! i) = Some mv"
+      and evi: "eval_expr enc ms2 (snd (rs ! i)) = Some mv" and sti: "stable ?F ms2 (snd (rs ! i))"
+      by blast
+    have mv: "mv = MV_U64 (idx ! i)" using sv unfolding vi by simp
+    show "eval_expr enc ms2 (map snd rs ! i) = Some (MV_U64 (idx ! i)) \<and> stable ?F ms2 (map snd rs ! i)"
+      using evi sti i len1 unfolding mv by simp
+  qed
+  then show thesis by (rule that[OF run2 ext2 nm2])
+qed
 
 (* The place of the array is computed first and the statements of the index
    terms run after it: it has to survive them. *)
 lemma term_sim_ArrayProj:
   assumes IH1: "place_sim k t" and IH2: "terms_sim k idxs"
   shows "term_sim (Suc k) (CoreTm_ArrayProj t idxs)"
-  sorry
+proof (rule term_simI)
+  fix cg s S e s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty v
+  assume low: "lower_term cg (CoreTm_ArrayProj t idxs) s = Inr ((S, e), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_ArrayProj t idxs) = Some ty"
+    and sz: "term_szok cg st (CoreTm_ArrayProj t idxs)"
+    and ev: "interp_term d (Suc k) st (CoreTm_ArrayProj t idxs) = Inr v"
+  from array_proj_typed[OF ty] obtain dims where
+    ty1: "core_term_type (CG_TyEnv cg) NotGhost t = Some (CoreTy_Array ty dims)"
+    and ityp: "\<forall>i \<in> set idxs. core_term_type (CG_TyEnv cg) NotGhost i = Some (CoreTy_FiniteInt Unsigned IntBits_64)"
+    by blast
+  let ?A = "CoreTy_Array ty dims"
+  from low ty1 obtain S1 p s1 rs where low1: "lower_addr cg t s = Inr ((S1, p), s1)"
+    and low2: "cg_mapM (lower_term cg) idxs s1 = Inr (rs, s')"
+    and S: "S = S1 @ concat (map fst rs)"
+    and e: "e = load_at ty (elem_addr (CG_TyEnv cg) ty dims p (map snd rs))"
+    by (auto simp: lower_term.simps ty_of_Inr elim!: cg_bind_InrE split: prod.splits)
+  from ev obtain al sizes elems ivs idx where ev1: "interp_term d k st t = Inr (CV_Array al sizes elems)"
+    and ev2: "interp_term_list d k st idxs = Inr ivs" and iv: "interpret_index_vals ivs = Inr idx"
+    and lk: "fmlookup elems idx = Some v"
+    by (rule interp_ArrayProj_InrE)
+  let ?V = "CV_Array al sizes elems"
+  have sg: "step_get ?V (LVPath_ArrayProj idx) = Some v" using lk by simp
+  note szs = term_all_ArrayProj[OF sz]
+  note sz1 = conjunct1[OF szs]
+  \<comment> \<open>the base\<close>
+  from place_simD[OF IH1 low1 fr nm ty1 sz1 ev1] obtain ms1 where
+    run1: "runs ctx ms S1 ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
+    and po1: "place_ok (FM_Foot fm \<union> new_blocks ms ms1) st ms1 p ?A ?V"
+    by blast
+  \<comment> \<open>the index terms\<close>
+  from index_run[OF IH2 low2 fr ext1 nm1 ityp conjunct2[OF szs] ev2 iv] obtain ms2 where
+    run2: "runs ctx ms1 (concat (map fst rs)) ms2 MO_Normal" and ext2: "mext ms1 ms2" and nm2: "names_ok ms2 s'"
+    and es: "list_all2 (\<lambda>e i. eval_expr enc ms2 e = Some (MV_U64 i) \<and> stable (FM_Foot fm \<union> new_blocks ms ms2) ms2 e)
+               (map snd rs) idx"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms2"
+  have ext: "mext ms ms2" by (rule mext_trans[OF ext1 ext2])
+  have fr2: "frame_rel cg fm st ms2" by (rule frame_rel_mext[OF fr ext])
+  have po: "place_ok ?F st ms2 p ?A ?V" by (rule place_ok_later[OF fr ext1 ext2 po1])
+  from po obtain q1 where evp: "eval_expr enc ms2 p = Some (MV_Ptr q1)"
+    and va: "val_at ?F ms2 q1 (ity st ?A) ?V" and stb: "stable ?F ms2 p"
+    by (rule place_okE)
+  from elem_place[OF fr2 ty1 sz1 evp stb _ subset_refl va es sg term_szok_type[OF sz ty]] obtain q where
+    po': "place_ok ?F st ms2 (elem_addr (CG_TyEnv cg) ty dims p (map snd rs)) ty v"
+    by blast
+  have r: "res_ok ?F st ms2 e ty v" unfolding e by (rule place_ok_load_at[OF po'])
+  have run: "runs ctx ms S ms2 MO_Normal" unfolding S by (rule runs_append[OF run1 run2])
+  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v"
+    using run ext nm2 r by blast
+qed
 
 lemma place_sim_ArrayProj:
   assumes IH1: "place_sim k t" and IH2: "terms_sim k idxs"
   shows "place_sim (Suc k) (CoreTm_ArrayProj t idxs)"
-  sorry
+proof (rule place_simI)
+  fix cg s S a s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty v
+  assume low: "lower_addr cg (CoreTm_ArrayProj t idxs) s = Inr ((S, a), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_ArrayProj t idxs) = Some ty"
+    and sz: "term_szok cg st (CoreTm_ArrayProj t idxs)"
+    and ev: "interp_term d (Suc k) st (CoreTm_ArrayProj t idxs) = Inr v"
+  from array_proj_typed[OF ty] obtain dims where
+    ty1: "core_term_type (CG_TyEnv cg) NotGhost t = Some (CoreTy_Array ty dims)"
+    and ityp: "\<forall>i \<in> set idxs. core_term_type (CG_TyEnv cg) NotGhost i = Some (CoreTy_FiniteInt Unsigned IntBits_64)"
+    by blast
+  let ?A = "CoreTy_Array ty dims"
+  from low ty1 obtain S1 p s1 rs where low1: "lower_addr cg t s = Inr ((S1, p), s1)"
+    and low2: "cg_mapM (lower_term cg) idxs s1 = Inr (rs, s')"
+    and S: "S = S1 @ concat (map fst rs)"
+    and a: "a = elem_addr (CG_TyEnv cg) ty dims p (map snd rs)"
+    by (auto simp: lower_addr.simps ty_of_Inr elim!: cg_bind_InrE split: prod.splits)
+  from ev obtain al sizes elems ivs idx where ev1: "interp_term d k st t = Inr (CV_Array al sizes elems)"
+    and ev2: "interp_term_list d k st idxs = Inr ivs" and iv: "interpret_index_vals ivs = Inr idx"
+    and lk: "fmlookup elems idx = Some v"
+    by (rule interp_ArrayProj_InrE)
+  let ?V = "CV_Array al sizes elems"
+  have sg: "step_get ?V (LVPath_ArrayProj idx) = Some v" using lk by simp
+  note szs = term_all_ArrayProj[OF sz]
+  note sz1 = conjunct1[OF szs]
+  \<comment> \<open>the base: its value is at a set G of blocks, its own unless it is an lvalue\<close>
+  from place_simD[OF IH1 low1 fr nm ty1 sz1 ev1] obtain ms1 where
+    run1: "runs ctx ms S1 ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
+    and po1: "place_ok (FM_Foot fm \<union> new_blocks ms ms1) st ms1 p ?A ?V"
+    and own1: "\<not> is_lvalue t \<Longrightarrow>
+           \<exists>q. eval_expr enc ms1 p = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms1) ms1 q (ity st ?A) ?V"
+    by blast
+  let ?F1 = "FM_Foot fm \<union> new_blocks ms ms1"
+  from place_ok_own[OF po1 own1] obtain G q1 where G1: "G \<subseteq> ?F1"
+    and evp1: "eval_expr enc ms1 p = Some (MV_Ptr q1)" and stb1: "stable ?F1 ms1 p"
+    and va1: "val_at G ms1 q1 (ity st ?A) ?V"
+    and Gown: "\<not> is_lvalue t \<Longrightarrow> G = new_blocks ms ms1"
+    by blast
+  \<comment> \<open>the index terms\<close>
+  from index_run[OF IH2 low2 fr ext1 nm1 ityp conjunct2[OF szs] ev2 iv] obtain ms2 where
+    run2: "runs ctx ms1 (concat (map fst rs)) ms2 MO_Normal" and ext2: "mext ms1 ms2" and nm2: "names_ok ms2 s'"
+    and es: "list_all2 (\<lambda>e i. eval_expr enc ms2 e = Some (MV_U64 i) \<and> stable (FM_Foot fm \<union> new_blocks ms ms2) ms2 e)
+               (map snd rs) idx"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms2"
+  have ext: "mext ms ms2" by (rule mext_trans[OF ext1 ext2])
+  have fr2: "frame_rel cg fm st ms2" by (rule frame_rel_mext[OF fr ext])
+  \<comment> \<open>the place of the array after the statements of the index terms\<close>
+  note pl = ptr_later[OF fr ext1 ext2 stb1 evp1]
+  have G: "G \<subseteq> ?F" using G1 later_sub1[OF ext1 ext2, of fm] by blast
+  have va: "val_at G ms2 q1 (ity st ?A) ?V"
+    by (rule val_at_keeps[OF va1 keeps_mono[OF later_keeps[OF fr ext1 ext2] G1]])
+  from elem_place[OF fr2 ty1 sz1 pl(2) pl(1) _ G va es sg term_szok_type[OF sz ty]] obtain q where
+    eva: "eval_expr enc ms2 a = Some (MV_Ptr q)" and va': "val_at G ms2 q (ity st ty) v"
+    and po': "place_ok ?F st ms2 a ty v"
+    unfolding a by blast
+  have own': "\<not> is_lvalue (CoreTm_ArrayProj t idxs) \<longrightarrow>
+        (\<exists>q. eval_expr enc ms2 a = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms2) ms2 q (ity st ty) v)"
+  proof
+    assume "\<not> is_lvalue (CoreTm_ArrayProj t idxs)"
+    then have "G = new_blocks ms ms1" using Gown by simp
+    then have "G \<subseteq> new_blocks ms ms2" using new_blocks_mono[OF order_refl mext_next[OF ext2], of ms] by simp
+    from val_at_mono[OF va' this] eva
+    show "\<exists>q. eval_expr enc ms2 a = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms2) ms2 q (ity st ty) v"
+      by blast
+  qed
+  have run: "runs ctx ms S ms2 MO_Normal" unfolding S by (rule runs_append[OF run1 run2])
+  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' a ty v
+              \<and> (\<not> is_lvalue (CoreTm_ArrayProj t idxs) \<longrightarrow>
+                   (\<exists>q. eval_expr enc ms' a = Some (MV_Ptr q)
+                        \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v))"
+    using run ext nm2 po' own' by blast
+qed
 
 lemma lvalue_sim_ArrayProj:
   assumes IH1: "lvalue_sim k t" and IH2: "terms_sim k idxs"
   shows "lvalue_sim (Suc k) (CoreTm_ArrayProj t idxs)"
-  sorry
+proof (rule lvalue_simI)
+  fix cg s S a s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty w adr path v
+  assume low: "lower_addr cg (CoreTm_ArrayProj t idxs) s = Inr ((S, a), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_ArrayProj t idxs) = Some ty"
+    and sz: "term_szok cg st (CoreTm_ArrayProj t idxs)"
+    and lv: "interp_lvalue d (Suc k) w st (CoreTm_ArrayProj t idxs) = Inr (adr, path)"
+    and gp: "get_value_at_path (IS_Store st ! adr) path = Inr v"
+  from array_proj_typed[OF ty] obtain dims where
+    ty1: "core_term_type (CG_TyEnv cg) NotGhost t = Some (CoreTy_Array ty dims)"
+    and ityp: "\<forall>i \<in> set idxs. core_term_type (CG_TyEnv cg) NotGhost i = Some (CoreTy_FiniteInt Unsigned IntBits_64)"
+    by blast
+  let ?A = "CoreTy_Array ty dims"
+  from low ty1 obtain S1 p s1 rs where low1: "lower_addr cg t s = Inr ((S1, p), s1)"
+    and low2: "cg_mapM (lower_term cg) idxs s1 = Inr (rs, s')"
+    and S: "S = S1 @ concat (map fst rs)"
+    and a: "a = elem_addr (CG_TyEnv cg) ty dims p (map snd rs)"
+    by (auto simp: lower_addr.simps ty_of_Inr elim!: cg_bind_InrE split: prod.splits)
+  from lv obtain path1 ivs idx where lv1: "interp_lvalue d k w st t = Inr (adr, path1)"
+    and ev2: "interp_term_list d k st idxs = Inr ivs" and iv: "interpret_index_vals ivs = Inr idx"
+    and path: "path = path1 @ [LVPath_ArrayProj idx]"
+    by (rule interp_lvalue_ArrayProj_InrE)
+  from gp[unfolded path get_value_at_path_snoc] obtain v1 where
+    gp1: "get_value_at_path (IS_Store st ! adr) path1 = Inr v1" and sg: "step_get v1 (LVPath_ArrayProj idx) = Some v"
+    by blast
+  note szs = term_all_ArrayProj[OF sz]
+  note sz1 = conjunct1[OF szs]
+  let ?T = "FM_Typing fm ! adr" and ?R = "region_ptr (FM_Regions fm ! adr)"
+  \<comment> \<open>the base\<close>
+  from lvalue_simD[OF IH1 low1 fr nm ty1 sz1 lv1 gp1] obtain ms1 q1 where
+    run1: "runs ctx ms S1 ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
+    and adr: "adr < length (IS_Store st)"
+    and stb1: "stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 p"
+    and evp1: "eval_expr enc ms1 p = Some (MV_Ptr q1)"
+    and pl1: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ?T ?R path1 q1"
+    by blast
+  \<comment> \<open>the index terms\<close>
+  from index_run[OF IH2 low2 fr ext1 nm1 ityp conjunct2[OF szs] ev2 iv] obtain ms2 where
+    run2: "runs ctx ms1 (concat (map fst rs)) ms2 MO_Normal" and ext2: "mext ms1 ms2" and nm2: "names_ok ms2 s'"
+    and es: "list_all2 (\<lambda>e i. eval_expr enc ms2 e = Some (MV_U64 i) \<and> stable (FM_Foot fm \<union> new_blocks ms ms2) ms2 e)
+               (map snd rs) idx"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms2"
+  have ext: "mext ms ms2" by (rule mext_trans[OF ext1 ext2])
+  have fr2: "frame_rel cg fm st ms2" by (rule frame_rel_mext[OF fr ext])
+  \<comment> \<open>the location of the array after the statements of the index terms\<close>
+  note pt = ptr_later[OF fr ext1 ext2 stb1 evp1]
+  have pl: "place_of ?F genv enc (MS_Mem ms2) ?T ?R path1 q1" by (rule place_of_later[OF fr ext1 ext2 pl1])
+  have va: "val_at ?F ms2 q1 (ity st ?A) v1"
+    by (rule lvalue_base_val[OF fr2 ty1 lv1 gp1 _ pl]) simp
+  from elem_place[OF fr2 ty1 sz1 pt(2) pt(1) _ subset_refl va es sg term_szok_type[OF sz ty]] obtain q where
+    eva: "eval_expr enc ms2 a = Some (MV_Ptr q)" and stb': "stable ?F ms2 a"
+    and stp: "step_place ?F genv enc (MS_Mem ms2) (ity st ?A) q1 (LVPath_ArrayProj idx) q"
+    and tp: "type_at_path genv (ity st ?A) [LVPath_ArrayProj idx] = Some (ity st ty)"
+    unfolding a by blast
+  have pl': "place_of ?F genv enc (MS_Mem ms2) ?T ?R path q"
+    unfolding path by (rule place_of_step(1)[OF pl fr_lvalue_typed(2)[OF fr2 ty1 lv1] stp tp])
+  have run: "runs ctx ms S ms2 MO_Normal" unfolding S by (rule runs_append[OF run1 run2])
+  show "\<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> adr < length (IS_Store st)
+              \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
+              \<and> eval_expr enc ms' a = Some (MV_Ptr q)
+              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
+                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+    using run ext nm2 adr stb' eva pl' by blast
+qed
 
 end
 
