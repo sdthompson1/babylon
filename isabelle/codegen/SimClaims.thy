@@ -58,6 +58,25 @@ definition term_sim :: "nat \<Rightarrow> CoreTerm \<Rightarrow> bool" where
        (\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
               \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v))"
 
+(* The same with one more conclusion, for the forms whose result, when it is
+   a place, is storage of the term's own (an array literal, a constructor,
+   a record, a call, a Match, a Sizeof, a Default): the place and what the
+   value reaches are in blocks that the term's statements allocated. For
+   these forms lower_addr gives the result of lower_term, and this is what
+   the place claim says of a term that is not an lvalue. *)
+definition term_sim_own :: "nat \<Rightarrow> CoreTerm \<Rightarrow> bool" where
+  "term_sim_own fuel tm \<longleftrightarrow>
+    (\<forall>cg s S e s' fm (st :: 'w InterpState) ms ty v.
+       lower_term cg tm s = Inr ((S, e), s') \<longrightarrow>
+       frame_rel cg fm st ms \<longrightarrow> names_ok ms s \<longrightarrow>
+       core_term_type (CG_TyEnv cg) NotGhost tm = Some ty \<longrightarrow> term_szok cg st tm \<longrightarrow>
+       interp_term d fuel st tm = Inr v \<longrightarrow>
+       (\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v
+              \<and> (scalar_ty ty = None \<longrightarrow>
+                   (\<exists>q. eval_expr enc ms' e = Some (MV_Ptr q)
+                        \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v))))"
+
 (* A list of terms, as the generator lowers the elements of an array
    literal, the indices of a projection and (in 6c) scalar arguments: all
    the statements first, then the results are used. Every result is valid
@@ -393,6 +412,34 @@ lemma term_simD:
   obtains ms' where "runs ctx ms S ms' MO_Normal" and "mext ms ms'" and "names_ok ms' s'"
     and "res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v"
   using assms unfolding term_sim_def by blast
+
+lemma term_sim_ownI:
+  assumes "\<And>cg s S e s' fm (st :: 'w InterpState) ms ty v.
+       lower_term cg tm s = Inr ((S, e), s') \<Longrightarrow>
+       frame_rel cg fm st ms \<Longrightarrow> names_ok ms s \<Longrightarrow>
+       core_term_type (CG_TyEnv cg) NotGhost tm = Some ty \<Longrightarrow> term_szok cg st tm \<Longrightarrow>
+       interp_term d fuel st tm = Inr v \<Longrightarrow>
+       \<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v
+              \<and> (scalar_ty ty = None \<longrightarrow>
+                   (\<exists>q. eval_expr enc ms' e = Some (MV_Ptr q)
+                        \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v))"
+  shows "term_sim_own fuel tm"
+  unfolding term_sim_own_def using assms by blast
+
+lemma term_sim_ownD:
+  assumes "term_sim_own fuel tm" and "lower_term cg tm s = Inr ((S, e), s')"
+    and "frame_rel cg fm st ms" and "names_ok ms s"
+    and "core_term_type (CG_TyEnv cg) NotGhost tm = Some ty" and "term_szok cg st tm"
+    and "interp_term d fuel st tm = Inr v"
+  obtains ms' where "runs ctx ms S ms' MO_Normal" and "mext ms ms'" and "names_ok ms' s'"
+    and "res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v"
+    and "scalar_ty ty = None \<Longrightarrow>
+           \<exists>q. eval_expr enc ms' e = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v"
+  using assms unfolding term_sim_own_def by blast
+
+lemma term_sim_own_term: "term_sim_own fuel tm \<Longrightarrow> term_sim fuel tm"
+  unfolding term_sim_own_def term_sim_def by blast
 
 lemma terms_simI:
   assumes "\<And>cg s rs s' fm (st :: 'w InterpState) ms tys vs.
