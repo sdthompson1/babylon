@@ -436,7 +436,22 @@ lemma term_sim_ownD:
     and "res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v"
     and "scalar_ty ty = None \<Longrightarrow>
            \<exists>q. eval_expr enc ms' e = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v"
-  using assms unfolding term_sim_own_def by blast
+proof -
+  from assms(1)[unfolded term_sim_own_def, rule_format, OF assms(2-7)] obtain ms' where
+    A: "runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+        \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v
+        \<and> (scalar_ty ty = None \<longrightarrow>
+           (\<exists>q. eval_expr enc ms' e = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v))" ..
+  show thesis
+  proof (rule that[of ms'])
+    show "runs ctx ms S ms' MO_Normal" using A by simp
+    show "mext ms ms'" using A by simp
+    show "names_ok ms' s'" using A by simp
+    show "res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v" using A by simp
+    show "\<exists>q. eval_expr enc ms' e = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v"
+      if "scalar_ty ty = None" using A that by simp
+  qed
+qed
 
 lemma term_sim_own_term: "term_sim_own fuel tm \<Longrightarrow> term_sim fuel tm"
   unfolding term_sim_own_def term_sim_def by blast
