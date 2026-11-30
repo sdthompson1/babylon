@@ -29,20 +29,63 @@ begin
 context codegen_sim
 begin
 
+section \<open>Helpers\<close>
+
+(* p + off in the generator's folded form (CodeGenEnv.ptr_add), for an
+   offset inside a readable range at the pointer. *)
+lemma eval_cg_ptr_add:
+  fixes ms :: "'w MState"
+  assumes "eval_expr enc ms p = Some (MV_Ptr q1)" and "eval_expr enc ms off = Some (MV_U64 (int n))"
+    and "mem_read (MS_Mem ms) q1 k = Some bs" and "n \<le> k"
+  shows "eval_expr enc ms (CodeGenEnv.ptr_add p off) = Some (MV_Ptr (ptr_off q1 n))"
+proof (cases "off = u64_lit 0")
+  case True
+  have "eval_expr enc ms (u64_lit 0) = Some (MV_U64 (int 0))"
+    by (rule eval_u64_lit_Some) simp
+  with assms(2)[unfolded True] have n: "n = 0" by simp
+  show ?thesis unfolding CodeGenEnv.ptr_add_def if_P[OF True] n using assms(1) by simp
+next
+  case False
+  have pa: "MiniCMemory.ptr_add (MS_Mem ms) q1 (int n) = Some (ptr_off q1 n)"
+    by (rule ptr_add_off[OF assms(3,4)])
+  show ?thesis unfolding CodeGenEnv.ptr_add_def if_not_P[OF False] using assms(1,2) pa by simp
+qed
+
+
 section \<open>From a step to a value and to a path\<close>
 
 lemma step_place_val_at:
   assumes "val_at G ms q1 ty1 v1" and "step_place G genv enc (MS_Mem ms) ty1 q1 s q"
     and "type_at_path genv ty1 [s] = Some ty'" and "step_get v1 s = Some v'"
   shows "val_at G ms q ty' v'"
-  sorry
+proof -
+  from assms(1) obtain b off bs where q1: "q1 = MP_Addr b off" and b: "b \<in> G"
+    and rd: "mem_read (MS_Mem ms) q1 (gsz genv enc ty1) = Some bs"
+    and rep: "rep_val genv enc hmap (MS_Mem ms) ty1 v1 bs"
+    and reach: "reach_blocks genv enc (MS_Mem ms) ty1 v1 bs \<subseteq> G"
+    by (rule val_atE)
+  from step_place_sound[OF venc rep rd assms(2,3,4)] obtain bs' where
+    rd': "mem_read (MS_Mem ms) q (gsz genv enc ty') = Some bs'"
+    and rep': "rep_val genv enc hmap (MS_Mem ms) ty' v' bs'"
+    and reach': "reach_blocks genv enc (MS_Mem ms) ty' v' bs'
+                 \<subseteq> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs \<union> G"
+    by blast
+  have pin: "ptr_in G q" using step_place_ptr_in[OF assms(2)] by blast
+  have sub: "reach_blocks genv enc (MS_Mem ms) ty' v' bs' \<subseteq> G" using reach' reach by blast
+  show ?thesis by (rule val_atI[OF pin rd' rep' sub])
+qed
 
 lemma place_of_step:
   assumes "place_of F genv enc (MS_Mem ms) ty0 q0 path q1" and "type_at_path genv ty0 path = Some ty1"
     and "step_place F genv enc (MS_Mem ms) ty1 q1 s q" and "type_at_path genv ty1 [s] = Some ty2"
   shows "place_of F genv enc (MS_Mem ms) ty0 q0 (path @ [s]) q"
     and "type_at_path genv ty0 (path @ [s]) = Some ty2"
-  sorry
+proof -
+  show "place_of F genv enc (MS_Mem ms) ty0 q0 (path @ [s]) q"
+    unfolding place_of_snoc using assms by blast
+  show "type_at_path genv ty0 (path @ [s]) = Some ty2"
+    using assms(2,4) by (simp add: type_at_path_append)
+qed
 
 
 section \<open>A field of a record\<close>
@@ -59,7 +102,37 @@ lemma step_field:
     and "stable F ms (CodeGenEnv.ptr_add p (field_off (CG_TyEnv cg) flds f))"
     and "step_place G genv enc (MS_Mem ms) (ity st (CoreTy_Record flds)) q1 (LVPath_RecordProj f) q"
     and "type_at_path genv (ity st (CoreTy_Record flds)) [LVPath_RecordProj f] = Some (ity st fty)"
-  sorry
+proof -
+  let ?ftys = "map (\<lambda>(n, t). (n, ity st t)) flds"
+  let ?off = "field_offset genv (enc_ptr_size enc) (\<lambda>_. 0) ?ftys f"
+  let ?e = "CodeGenEnv.ptr_add p (field_off (CG_TyEnv cg) flds f)"
+  from assms(8)[unfolded ity_Record] obtain b off bs where q1: "q1 = MP_Addr b off" and bG: "b \<in> G"
+    and rd: "mem_read (MS_Mem ms) q1 (gsz genv enc (CoreTy_Record ?ftys)) = Some bs"
+    by (rule val_atE)
+  have mo: "map_of ?ftys f = Some (ity st fty)" using assms(9) by (induction flds) auto
+  have bound: "?off + gsz genv enc (ity st fty) \<le> gsz genv enc (CoreTy_Record ?ftys)"
+    by (rule field_offset_bound[OF mo])
+  have le: "?off \<le> gsz genv enc (CoreTy_Record ?ftys)" using bound by simp
+  note eo = eval_field_off[OF assms(1,2,3), of f]
+  have ev': "eval_expr enc ms ?e = Some (MV_Ptr (ptr_off q1 ?off))"
+    by (rule eval_cg_ptr_add[OF assms(4) eo(1) rd le])
+  have pinG: "ptr_in G q1" unfolding q1 using bG by simp
+  have pinF: "ptr_in F q1" by (rule ptr_in_mono[OF pinG assms(7)])
+  have st': "stable F ms ?e"
+    by (rule stable_ptr_add[OF assms(5) stable_mono[OF eo(2) assms(6)] assms(4) pinF])
+  have ps: "path_step genv enc (MS_Mem ms) (CoreTy_Record ?ftys) bs (LVPath_RecordProj f)
+            = Some (ity st fty, slice ?off (gsz genv enc (ity st fty)) bs, PL_Here ?off)"
+    using mo by simp
+  have "step_place G genv enc (MS_Mem ms) (CoreTy_Record ?ftys) q1 (LVPath_RecordProj f)
+          (loc_ptr q1 (PL_Here ?off))"
+    by (rule path_step_step_place[OF rd ps pinG]) (simp add: pinG)
+  hence sp: "step_place G genv enc (MS_Mem ms) (ity st (CoreTy_Record flds)) q1 (LVPath_RecordProj f)
+               (ptr_off q1 ?off)"
+    unfolding ity_Record by simp
+  have ty: "type_at_path genv (ity st (CoreTy_Record flds)) [LVPath_RecordProj f] = Some (ity st fty)"
+    unfolding ity_Record using mo by simp
+  show thesis by (rule that[OF ev' st' sp ty])
+qed
 
 
 section \<open>The payload of a variant\<close>
@@ -75,7 +148,51 @@ lemma step_payload:
     and "stable F ms (CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName))"
     and "step_place G genv enc (MS_Mem ms) (ity st (CoreTy_Datatype dtName targs)) q1 (LVPath_VariantProj c) q"
     and "type_at_path genv (ity st (CoreTy_Datatype dtName targs)) [LVPath_VariantProj c] = Some ty'"
-  sorry
+proof -
+  let ?targs = "map (ity st) targs"
+  let ?dty = "CoreTy_Datatype dtName ?targs"
+  let ?n = "tag_size genv dtName"
+  let ?e = "CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName)"
+  have ity: "ity st (CoreTy_Datatype dtName targs) = ?dty" by simp
+  from assms(7) have v1: "v1 = CV_Variant c v'" by (cases v1) (auto split: if_splits)
+  from assms(6)[unfolded ity] obtain b off bs where q1: "q1 = MP_Addr b off" and bG: "b \<in> G"
+    and rd: "mem_read (MS_Mem ms) q1 (gsz genv enc ?dty) = Some bs"
+    and rep: "rep_val genv enc hmap (MS_Mem ms) ?dty v1 bs"
+    by (rule val_atE)
+  have "\<exists>dt args tyvars payloadTy. ?dty = CoreTy_Datatype dt args
+          \<and> fmlookup (TE_DataCtors genv) c = Some (dt, tyvars, payloadTy)"
+    by (rule rep_val_Variant_E[OF rep[unfolded v1]]) (intro exI conjI)
+  then obtain dt args tyvars payloadTy where
+    dty: "?dty = CoreTy_Datatype dt args"
+    and lk0: "fmlookup (TE_DataCtors genv) c = Some (dt, tyvars, payloadTy)"
+    by (elim exE conjE)
+  from dty have dt: "dt = dtName" by simp
+  note lk = lk0[unfolded dt]
+  let ?pty = "apply_subst (fmap_of_list (zip tyvars ?targs)) payloadTy"
+  have ts: "tag_size (CG_TyEnv cg) dtName = ?n"
+    unfolding tag_size_def tag_bits_def dt_ctors_def same_tablesD(3)[OF fr_tables[OF assms(1)]] ..
+  have le: "?n \<le> gsz genv enc ?dty" by (rule tag_size_le_type_size)
+  have lt: "?n < u64_max" using tag_size_le_4[of genv dtName] by (simp add: u64_max_def)
+  have eo: "eval_expr enc ms (tag_off (CG_TyEnv cg) dtName) = Some (MV_U64 (int ?n))"
+    unfolding tag_off_def ts by (rule eval_u64_lit_Some[OF lt])
+  have so: "stable F ms (tag_off (CG_TyEnv cg) dtName)" unfolding tag_off_def by (rule stable_Int)
+  have ev': "eval_expr enc ms ?e = Some (MV_Ptr (ptr_off q1 ?n))"
+    by (rule eval_cg_ptr_add[OF assms(2) eo rd le])
+  have pinG: "ptr_in G q1" unfolding q1 using bG by simp
+  have pinF: "ptr_in F q1" by (rule ptr_in_mono[OF pinG assms(5)])
+  have st': "stable F ms ?e" by (rule stable_ptr_add[OF assms(3) so assms(2) pinF])
+  have ps: "path_step genv enc (MS_Mem ms) ?dty bs (LVPath_VariantProj c)
+            = Some (?pty, slice ?n (gsz genv enc ?pty) bs, PL_Here ?n)"
+    using lk by simp
+  have "step_place G genv enc (MS_Mem ms) ?dty q1 (LVPath_VariantProj c) (loc_ptr q1 (PL_Here ?n))"
+    by (rule path_step_step_place[OF rd ps pinG]) (simp add: pinG)
+  hence sp: "step_place G genv enc (MS_Mem ms) (ity st (CoreTy_Datatype dtName targs)) q1
+               (LVPath_VariantProj c) (ptr_off q1 ?n)"
+    unfolding ity by simp
+  have ty: "type_at_path genv (ity st (CoreTy_Datatype dtName targs)) [LVPath_VariantProj c] = Some ?pty"
+    unfolding ity using lk by simp
+  show thesis by (rule that[OF ev' st' sp ty])
+qed
 
 
 section \<open>An element of an array\<close>

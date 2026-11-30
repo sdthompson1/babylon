@@ -177,7 +177,39 @@ definition ext_frame :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightar
 lemma ext_frame_mext:
   assumes "ext_frame {} {} ms ms'" and "MS_World ms' = MS_World ms"
   shows "mext ms ms'"
-  sorry
+proof -
+  from assms(1) have gl: "MS_Globals ms' = MS_Globals ms" and vl: "vars_le ms ms'"
+    and nx: "MM_Next (MS_Mem ms) \<le> MM_Next (MS_Mem ms')"
+    and fk: "frame_kept {} {} (MS_Mem ms) (MS_Mem ms')"
+    and stk: "\<exists>new. MS_Stack ms' = new @ MS_Stack ms \<and> distinct new
+                \<and> (\<forall>b \<in> set new. MM_Next (MS_Mem ms) \<le> b \<and> b < MM_Next (MS_Mem ms')
+                      \<and> fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None)"
+    and wf: "mem_wf (MS_Mem ms) \<longrightarrow> mem_wf (MS_Mem ms')"
+    unfolding ext_frame_def by blast+
+  (* With no byte range and no block excepted, a live block keeps all its
+     bytes, and a dead block below MM_Next stays dead. *)
+  from fk have live: "\<forall>b data. fmlookup (MM_Blocks (MS_Mem ms)) b = Some data \<longrightarrow>
+                        (\<exists>data'. fmlookup (MM_Blocks (MS_Mem ms')) b = Some data' \<and> length data' = length data
+                           \<and> (\<forall>k < length data. data' ! k = data ! k))"
+    and dead: "\<forall>b < MM_Next (MS_Mem ms). fmlookup (MM_Blocks (MS_Mem ms)) b = None
+                 \<longrightarrow> fmlookup (MM_Blocks (MS_Mem ms')) b = None"
+    unfolding frame_kept_def by simp_all
+  have same: "fmlookup (MM_Blocks (MS_Mem ms')) b = fmlookup (MM_Blocks (MS_Mem ms)) b"
+    if b: "b < MM_Next (MS_Mem ms)" for b
+  proof (cases "fmlookup (MM_Blocks (MS_Mem ms)) b")
+    case None
+    with dead b show ?thesis by simp
+  next
+    case (Some data)
+    with live obtain data' where lk': "fmlookup (MM_Blocks (MS_Mem ms')) b = Some data'"
+      and len: "length data' = length data" and eq: "\<forall>k < length data. data' ! k = data ! k"
+      by blast
+    have "data' = data" by (rule nth_equalityI[OF len]) (use eq len in simp)
+    then show ?thesis using lk' Some by simp
+  qed
+  show ?thesis
+    unfolding mextw_def using gl assms(2) vl nx stk wf by (simp add: same)
+qed
 
 (* The region of a cell, as a byte range, and the regions and the reachable
    blocks of a set of cells. *)
