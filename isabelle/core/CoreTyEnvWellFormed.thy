@@ -66,13 +66,7 @@ definition tyenv_payloads_well_kinded :: "CoreTyEnv \<Rightarrow> bool" where
       fmlookup (TE_DataCtors env) ctorName = Some (dtName, tyVars, payload) \<longrightarrow>
       is_well_kinded (env \<lparr> TE_TypeVars := TE_AbstractTypes env |\<union>| fset_of_list tyVars \<rparr>) payload)"
 
-(* Data constructor payload types are complete (this holds for every datatype,
-   ghost or not). is_complete_type does not look into the payloads of a
-   datatype: for CoreTy_Datatype it asks only that the type arguments be
-   complete. This clause is what makes that right: a declared payload is
-   complete, hence so is the payload at any complete type arguments
-   (tyenv_payload_instance_complete below), and so a value of complete type has no
-   incomplete array anywhere inside it. *)
+(* Data constructor payload types are complete types. *)
 definition tyenv_payloads_complete :: "CoreTyEnv \<Rightarrow> bool" where
   "tyenv_payloads_complete env =
     (\<forall>ctorName dtName tyVars payload.

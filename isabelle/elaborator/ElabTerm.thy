@@ -107,9 +107,6 @@ definition resolve_callee_data_ctor ::
         else if name |\<in>| EE_NullaryDataCtors elabEnv then
           Inl [TyErr_DataCtorNotCallable loc name]
         else
-          \<comment> \<open>Note: The payload is a value position, so in NotGhost code its type must
-              be complete. No check is needed: the declared payload type is complete
-              (tyenv_payloads_complete), and so are the type arguments.\<close>
           (case resolve_type_args env elabEnv ghost loc name tyvars tyArgs next_mv of
             Inl errs \<Rightarrow> Inl errs
           | Inr (newTyArgs, next_mv') \<Rightarrow>
