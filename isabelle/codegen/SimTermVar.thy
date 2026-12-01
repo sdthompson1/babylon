@@ -7,25 +7,429 @@ begin
 (* (minic/DESIGN.md, section 12.5)                                            *)
 (* ========================================================================== *)
 
+(* A variable is read through its representation (read_rep) and its address
+   is taken through it (addr_rep). Both come down to one fact: the address
+   of the representation is a place of the variable's path in the region of
+   the root of its location (a cell, or the global itself). For the three
+   representations that are not lazy the address is an expression with no
+   statements (rep_at_addr, SimRelVars.thy); for a lazy reference the tree
+   is followed node by node, each node being one address step of
+   SimPlace.thy or SimPlaceCast.thy (lazy_addr_sim below). *)
+
+
+section \<open>Helpers: types\<close>
+
+(* A type whose instance is well kinded and has no type variable is well
+   kinded where the instantiated variables are in scope. *)
+lemma wk_of_instance:
+  assumes dt: "TE_Datatypes env = TE_Datatypes env0" and dom: "fmdom \<sigma> = TE_TypeVars env"
+  shows "is_well_kinded env0 (apply_subst \<sigma> ty) \<Longrightarrow> type_tyvars (apply_subst \<sigma> ty) = {}
+         \<Longrightarrow> is_well_kinded env ty"
+proof (induction ty)
+  case (CoreTy_Datatype name args)
+  from CoreTy_Datatype.prems(1) obtain n where lk: "fmlookup (TE_Datatypes env0) name = Some n"
+    and len: "length args = n" and wk: "\<forall>x \<in> set args. is_well_kinded env0 (apply_subst \<sigma> x)"
+    by (auto simp: list_all_iff split: option.splits)
+  from CoreTy_Datatype.prems(2) have tv: "\<forall>x \<in> set args. type_tyvars (apply_subst \<sigma> x) = {}" by simp
+  have "\<forall>x \<in> set args. is_well_kinded env x" using CoreTy_Datatype.IH wk tv by blast
+  then show ?case using lk len by (simp add: dt list_all_iff)
+next
+  case (CoreTy_Record flds)
+  have fst_eq: "fst \<circ> (\<lambda>(name, ty). (name, apply_subst \<sigma> ty)) = fst" by auto
+  from CoreTy_Record.prems(1) have dist: "distinct (map fst flds)"
+    and wk: "\<forall>x \<in> set flds. is_well_kinded env0 (apply_subst \<sigma> (snd x))"
+    by (auto simp: fst_eq list_all_iff case_prod_beta)
+  from CoreTy_Record.prems(2) have tv: "\<forall>x \<in> set flds. type_tyvars (apply_subst \<sigma> (snd x)) = {}"
+    by (auto simp: case_prod_beta)
+  have "\<forall>x \<in> set flds. is_well_kinded env (snd x)"
+  proof
+    fix x assume x: "x \<in> set flds"
+    obtain a b where xe: "x = (a, b)" by (cases x)
+    have "b \<in> Basic_BNFs.snds x" unfolding xe by simp
+    from wk tv x have "is_well_kinded env0 (apply_subst \<sigma> b)" and "type_tyvars (apply_subst \<sigma> b) = {}"
+      unfolding xe by force+
+    from CoreTy_Record.IH[OF x \<open>b \<in> Basic_BNFs.snds x\<close> this] show "is_well_kinded env (snd x)"
+      unfolding xe by simp
+  qed
+  then show ?case using dist by (simp add: list_all_iff)
+next
+  case (CoreTy_Var n)
+  show ?case
+  proof (cases "fmlookup \<sigma> n")
+    case None
+    with CoreTy_Var.prems(2) show ?thesis by simp
+  next
+    case (Some t)
+    then have "n |\<in>| fmdom \<sigma>" by (rule fmdomI)
+    then show ?thesis unfolding dom by simp
+  qed
+qed simp_all
+
+(* The static type of every node of a lazy reference is the type of the
+   path that the node denotes. *)
 context codegen_sim
 begin
 
-section \<open>Variables\<close>
+lemma ll_at_node:
+  "ll_at fm tyargs ms ll (r, ty, path) \<Longrightarrow> node_ok tyargs (ll_type ll) ty path"
+  by (cases ll) auto
 
-(* Reading a variable through its representation (read_rep, over the four
-   kinds of VarRep, with lazy_addr for a lazy reference). *)
-lemma term_sim_Var: "term_sim fuel (CoreTm_Var x)"
+end
+
+
+section \<open>The shape of a lazy reference\<close>
+
+(* What lazy_addr needs of the static types of the nodes, beyond what
+   node_ok says of each node by itself: the type of an index node is the
+   element type of its base as the generator sees it (the element size is
+   computed from the base's type, and that it fits is known of the node's
+   type), and a cast node and its base have the same element type (the two
+   types are the arguments of cast_place). freeze_lvalue builds only such
+   trees (ll_ok, CodeGenTypingInv.thy, has both facts). *)
+fun ll_wf :: "LazyLv \<Rightarrow> bool" where
+  "ll_wf (LL_Base rep sty) = True"
+| "ll_wf (LL_Field ll f sty) = ll_wf ll"
+| "ll_wf (LL_Payload ll c sty) = ll_wf ll"
+| "ll_wf (LL_Index ll vs sty) = (ll_wf ll \<and> (\<exists>dims. ll_type ll = CoreTy_Array sty dims))"
+| "ll_wf (LL_Cast ll sty) =
+     (ll_wf ll \<and> (\<exists>ety dimsF dims. ll_type ll = CoreTy_Array ety dimsF \<and> sty = CoreTy_Array ety dims))"
+
+
+context codegen_sim
+begin
+
+section \<open>Needed from elsewhere\<close>
+
+(* NOT PROVABLE from ll_at as it is defined in SimRel.thy: the relation says
+   of an LL_Index node only that its type sty is the type of the path AT
+   THE INSTANTIATION (node_ok), not that it is the element type of the
+   base node's static type; and of an LL_Cast node only that its type is an
+   array type with the cast's dimensions. lazy_addr computes the element
+   size from the base's static type (elem_addr), and that this type fits
+   (szok, a premise of step_index) follows from nothing in the relation
+   when the base is a descriptor: with sty a type variable instantiated at
+   an array of 2^64 elements of size 0, the node fits and the element type
+   as written does not.
+
+   The fix is in ll_at (SimRel.thy), two conjuncts:
+     LL_Index ll vs sty:  \<and> (\<exists>dims. ll_type ll = CoreTy_Array sty dims)
+     LL_Cast ll sty:      \<and> (\<exists>dimsF. ll_type ll = CoreTy_Array ety dimsF)
+   (ety being the element type that the clause already names). With them
+   this lemma is an induction on ll (each case by the definitions), and
+   rep_at_transfer (SimRelFrame.thy) carries the new conjuncts along
+   unchanged. Stage 6b establishes them from ll_ok when a lazy reference is
+   declared. *)
+lemma ll_at_wf:
+  "ll_at fm tyargs ms ll loc \<Longrightarrow> ll_wf ll"
   sorry
 
-(* The address of a variable (addr_rep) as the place of its value. A
-   variable is an lvalue, so the claim's clause about terms that are not
-   lvalues is vacuous. *)
-lemma place_sim_Var: "place_sim fuel (CoreTm_Var x)"
-  sorry
 
-(* The address of a variable as the location of the lvalue. *)
-lemma lvalue_sim_Var: "lvalue_sim fuel (CoreTm_Var x)"
-  sorry
+section \<open>Helpers: the relation\<close>
+
+(* A type at which a value is typed, as an instance of a static type: the
+   static type is well kinded in the generator's environment. *)
+lemma fr_wk_inst:
+  assumes fr: "frame_rel cg fm st ms" and vt: "value_has_type genv v (ity st ty)"
+  shows "is_well_kinded (CG_TyEnv cg) ty"
+proof -
+  have dom: "fmdom (IS_TyArgs st) = TE_TypeVars (CG_TyEnv cg)"
+    using fr_matches[OF fr] unfolding state_matches_env_def ty_args_well_formed_def by blast
+  show ?thesis
+    by (rule wk_of_instance[OF same_tablesD(1)[OF fr_tables[OF fr]] dom
+               value_has_type_well_kinded[OF vt genv_wf] value_has_type_ground[OF vt]])
+qed
+
+(* The root of a variable's location: the value there is represented in the
+   root's region and typed, and the value of the location is the value at
+   its path. (frame_rel_var without the representation, with the type.) *)
+lemma var_root_typed:
+  assumes fr: "frame_rel cg fm st ms" and vl: "var_loc st x = Some loc"
+    and root: "loc_root fm loc = (r, ty0, path)"
+  obtains v0 where "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0"
+    and "loc_value st loc = get_value_at_path v0 path"
+    and "value_has_type genv v0 ty0"
+proof (cases loc)
+  case (CL_Cell a p)
+  from root have r: "r = FM_Regions fm ! a" and ty0: "ty0 = FM_Typing fm ! a" and p: "p = path"
+    unfolding CL_Cell by simp_all
+  have a: "a < length (IS_Store st)"
+    by (rule var_loc_cell_bound[OF fr_matches[OF fr] vl[unfolded CL_Cell]])
+  have va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 (IS_Store st ! a)"
+    unfolding r ty0 by (rule frame_rel_cell[OF fr a])
+  have "value_has_type (CG_TyEnv cg) (IS_Store st ! a) (FM_Typing fm ! a)"
+    using fr_matches[OF fr] a unfolding state_matches_env_def store_well_typed_def by blast
+  then have vt: "value_has_type genv (IS_Store st ! a) ty0"
+    unfolding ty0 fr_value_has_type_genv[OF fr] .
+  have lv: "loc_value st loc = get_value_at_path (IS_Store st ! a) path" unfolding CL_Cell p by simp
+  show thesis by (rule that[OF va lv vt])
+next
+  case (CL_Global g)
+  from vl obtain v where gv: "fmlookup (IS_Globals st) g = Some v"
+    unfolding CL_Global var_loc_def by (auto split: option.splits)
+  have "fmlookup (TE_GlobalVars (CG_TyEnv cg)) g \<noteq> None"
+    using fr_matches[OF fr] gv unfolding state_matches_env_def no_extra_global_vars_def by auto
+  then obtain gty where gty': "fmlookup (TE_GlobalVars (CG_TyEnv cg)) g = Some gty" by blast
+  have gty: "fmlookup (TE_GlobalVars genv) g = Some gty"
+    using gty' unfolding same_tablesD(5)[OF fr_tables[OF fr]] .
+  from root have r: "r = FM_GRegion fm g" and ty0: "ty0 = gty" and p: "path = []"
+    unfolding CL_Global by (simp_all add: gty)
+  have "global_var_in_state_with_type st (CG_TyEnv cg) g gty"
+    using fr_matches[OF fr] gty' unfolding state_matches_env_def global_vars_exist_in_state_def by blast
+  then have "value_has_type (CG_TyEnv cg) v gty"
+    unfolding global_var_in_state_with_type_def gv by simp
+  then have vt: "value_has_type genv v ty0" unfolding ty0 fr_value_has_type_genv[OF fr] .
+  have va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v"
+    unfolding r ty0
+  proof (rule cell_val_at)
+    show "cell_rep genv enc hmap (MS_Mem ms) gty v (FM_GRegion fm g)"
+      using fr_globals[OF fr] gv gty unfolding globals_rep_def by fastforce
+    show "fst (FM_GRegion fm g) \<in> FM_Foot fm"
+      using fr_foot[OF fr] gv gty unfolding foot_ok_def by blast
+    show "cell_reach genv enc (MS_Mem ms) gty v (FM_GRegion fm g) \<subseteq> FM_Foot fm"
+      using fr_foot[OF fr] gv gty unfolding foot_ok_def by blast
+  qed
+  have lv: "loc_value st loc = get_value_at_path v path" unfolding CL_Global p by (simp add: gv)
+  show thesis by (rule that[OF va lv vt])
+qed
+
+
+section \<open>Lazy references\<close>
+
+(* The base of a node, after the statements of the base have run (from ms
+   to ms1): the value at the base's path is at the base's place, at the
+   instance of the base's static type, which is well kinded and fits. *)
+lemma lazy_base:
+  fixes st :: "'w InterpState" and ms ms1 :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and ext: "mext ms ms1"
+    and va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0" and vt: "value_has_type genv v0 ty0"
+    and la: "ll_at fm (IS_TyArgs st) ms ll (r, ty0, path1)"
+    and gv: "get_value_at_path v0 path1 = Inr v1"
+    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ty0 (region_ptr r) path1 q1"
+  shows "type_at_path genv ty0 path1 = Some (ity st (ll_type ll))"
+    and "val_at (FM_Foot fm \<union> new_blocks ms ms1) ms1 q1 (ity st (ll_type ll)) v1"
+    and "is_well_kinded (CG_TyEnv cg) (ll_type ll)" and "szok st (ll_type ll)"
+proof -
+  note nk = ll_at_node[OF la]
+  show tp: "type_at_path genv ty0 path1 = Some (ity st (ll_type ll))"
+    using nk unfolding node_ok_def by simp
+  show "szok st (ll_type ll)" using nk unfolding node_ok_def szok_def asz_def by simp
+  have va1: "val_at (FM_Foot fm \<union> new_blocks ms ms1) ms1 (region_ptr r) ty0 v0"
+    by (rule val_at_mono[OF val_at_keeps[OF va mext_keeps[OF ext fr_foot_below[OF fr]]]]) simp
+  from place_of_val_at[OF va1 pl gv] obtain ty' where t': "type_at_path genv ty0 path1 = Some ty'"
+    and v': "val_at (FM_Foot fm \<union> new_blocks ms ms1) ms1 q1 ty' v1" by blast
+  from t' tp have "ty' = ity st (ll_type ll)" by simp
+  with v' show "val_at (FM_Foot fm \<union> new_blocks ms ms1) ms1 q1 (ity st (ll_type ll)) v1" by simp
+  have "value_has_type genv v1 (ity st (ll_type ll))" by (rule get_value_at_path_type[OF vt tp gv])
+  then show "is_well_kinded (CG_TyEnv cg) (ll_type ll)" by (rule fr_wk_inst[OF fr])
+qed
+
+(* The index variables of a node hold the frozen indices, also after the
+   statements of the base have run. *)
+lemma lazy_index_vars:
+  fixes st :: "'w InterpState" and ms ms1 :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and ext: "mext ms ms1"
+    and ix: "list_all2 (\<lambda>x i. var_holds (FM_Foot fm) ms x CTy_U64 (MV_U64 i)) vs idx"
+  shows "list_all2 (\<lambda>e i. eval_expr enc ms1 e = Some (MV_U64 i)
+                          \<and> stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 e) (map ME_Var vs) idx"
+proof -
+  have k: "keeps (FM_Foot fm) ms ms1" by (rule mext_keeps[OF ext fr_foot_below[OF fr]])
+  have one: "eval_expr enc ms1 (ME_Var x) = Some (MV_U64 i)
+             \<and> stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 (ME_Var x)"
+    if h: "var_holds (FM_Foot fm) ms x CTy_U64 (MV_U64 i)" for x i
+  proof -
+    have h1: "var_holds (FM_Foot fm \<union> new_blocks ms ms1) ms1 x CTy_U64 (MV_U64 i)"
+      by (rule var_holds_mono[OF var_holds_keeps[OF h k]]) simp
+    show ?thesis using var_holds_eval[OF h1] by simp
+  qed
+  show ?thesis unfolding list_all2_map1 by (rule list_all2_mono[OF ix]) (rule one)
+qed
+
+(* The address of a lazy reference (lazy_addr), by induction on the tree.
+   The statements (those of the casts to a descriptor type, if any) run;
+   afterwards the address is a place of the reference's path, and depends
+   only on the footprint and on the blocks the statements allocated. The
+   path is valid: the value v at it exists. *)
+lemma lazy_addr_sim:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms"
+    and va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0" and vt: "value_has_type genv v0 ty0"
+  shows "(rep :: VarRep) = rep"
+    and "ll_wf ll \<Longrightarrow> lazy_addr cg ll s = Inr ((S, a), s') \<Longrightarrow> names_ok ms s
+         \<Longrightarrow> ll_at fm (IS_TyArgs st) ms ll (r, ty0, path) \<Longrightarrow> get_value_at_path v0 path = Inr v
+         \<Longrightarrow> \<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+               \<and> eval_expr enc ms' a = Some (MV_Ptr q)
+               \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
+               \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms') ty0 (region_ptr r) path q"
+proof (induction rep and ll arbitrary: and s S a s' path v)
+  case (LL_Base rep sty)
+  from LL_Base.prems(4) have ra: "rep_at fm (IS_TyArgs st) ms rep (r, ty0, path)" by simp
+  from LL_Base.prems(2) have ad: "rep_addr rep = Some a" and S: "S = []" and s': "s' = s"
+    by (auto split: option.splits)
+  from va have rF: "fst r \<in> FM_Foot fm" unfolding val_at_def region_ptr_def by simp
+  from rep_at_addr[OF ra ad rF] obtain q where ev: "eval_expr enc ms a = Some (MV_Ptr q)"
+    and stb: "stable (FM_Foot fm) ms a"
+    and pl: "place_of (FM_Foot fm) genv enc (MS_Mem ms) ty0 (region_ptr r) path q"
+    by blast
+  show ?case
+  proof (intro exI[of _ ms] exI[of _ q] conjI)
+    show "runs ctx ms S ms MO_Normal" unfolding S by simp
+    show "mext ms ms" by simp
+    show "names_ok ms s'" unfolding s' by (rule LL_Base.prems(3))
+    show "eval_expr enc ms a = Some (MV_Ptr q)" by (rule ev)
+    show "stable (FM_Foot fm \<union> new_blocks ms ms) ms a" by (rule stable_mono[OF stb]) simp
+    show "place_of (FM_Foot fm \<union> new_blocks ms ms) genv enc (MS_Mem ms) ty0 (region_ptr r) path q"
+      by (rule place_of_mono[OF pl]) simp
+  qed
+next
+  case (LL_Field ll f sty)
+  note wf = LL_Field.prems(1) and low = LL_Field.prems(2) and nm = LL_Field.prems(3)
+    and la = LL_Field.prems(4) and gv = LL_Field.prems(5)
+  from la obtain path1 where path: "path = path1 @ [LVPath_RecordProj f]"
+    and la1: "ll_at fm (IS_TyArgs st) ms ll (r, ty0, path1)"
+    and nk: "node_ok (IS_TyArgs st) sty ty0 path" by auto
+  from wf have wf1: "ll_wf ll" by simp
+  from low obtain p flds where low1: "lazy_addr cg ll s = Inr ((S, p), s')"
+    and lt: "ll_type ll = CoreTy_Record flds"
+    and a: "a = CodeGenEnv.ptr_add p (field_off (CG_TyEnv cg) flds f)"
+    by (auto elim!: cg_bind_InrE split: prod.splits CoreType.splits)
+  from gv[unfolded path get_value_at_path_snoc] obtain v1 where gv1: "get_value_at_path v0 path1 = Inr v1"
+    and sg: "step_get v1 (LVPath_RecordProj f) = Some v" by blast
+  from LL_Field.IH[OF wf1 low1 nm la1 gv1] obtain ms1 q1 where
+    run: "runs ctx ms S ms1 MO_Normal" and ext: "mext ms ms1" and nm1: "names_ok ms1 s'"
+    and ev1: "eval_expr enc ms1 p = Some (MV_Ptr q1)"
+    and stb1: "stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 p"
+    and pl1: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ty0 (region_ptr r) path1 q1"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms1"
+  note b = lazy_base[OF fr ext va vt la1 gv1 pl1, unfolded lt]
+  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext])
+  have "type_at_path genv ty0 (path1 @ [LVPath_RecordProj f]) = Some (ity st sty)"
+    using nk unfolding node_ok_def path by simp
+  then have "type_at_path genv (ity st (CoreTy_Record flds)) [LVPath_RecordProj f] = Some (ity st sty)"
+    unfolding PlaceOf.type_at_path_append b(1) by simp
+  then obtain fty where mo: "map_of flds f = Some fty"
+    by (auto simp: map_of_map split: option.splits)
+  from step_field[OF fr1 b(3) b(4) ev1 stb1 Un_upper1 subset_refl b(2) mo] obtain q where
+    ev': "eval_expr enc ms1 a = Some (MV_Ptr q)" and stb': "stable ?F ms1 a"
+    and stp: "step_place ?F genv enc (MS_Mem ms1) (ity st (CoreTy_Record flds)) q1 (LVPath_RecordProj f) q"
+    and tp': "type_at_path genv (ity st (CoreTy_Record flds)) [LVPath_RecordProj f] = Some (ity st fty)"
+    unfolding a by blast
+  have pl': "place_of ?F genv enc (MS_Mem ms1) ty0 (region_ptr r) path q"
+    unfolding path by (rule place_of_step(1)[OF pl1 b(1) stp tp'])
+  show ?case using run ext nm1 ev' stb' pl' by blast
+next
+  case (LL_Payload ll c sty)
+  note wf = LL_Payload.prems(1) and low = LL_Payload.prems(2) and nm = LL_Payload.prems(3)
+    and la = LL_Payload.prems(4) and gv = LL_Payload.prems(5)
+  from la obtain path1 where path: "path = path1 @ [LVPath_VariantProj c]"
+    and la1: "ll_at fm (IS_TyArgs st) ms ll (r, ty0, path1)" by auto
+  from wf have wf1: "ll_wf ll" by simp
+  from low obtain p dtName targs where low1: "lazy_addr cg ll s = Inr ((S, p), s')"
+    and lt: "ll_type ll = CoreTy_Datatype dtName targs"
+    and a: "a = CodeGenEnv.ptr_add p (tag_off (CG_TyEnv cg) dtName)"
+    by (auto elim!: cg_bind_InrE split: prod.splits CoreType.splits)
+  from gv[unfolded path get_value_at_path_snoc] obtain v1 where gv1: "get_value_at_path v0 path1 = Inr v1"
+    and sg: "step_get v1 (LVPath_VariantProj c) = Some v" by blast
+  from LL_Payload.IH[OF wf1 low1 nm la1 gv1] obtain ms1 q1 where
+    run: "runs ctx ms S ms1 MO_Normal" and ext: "mext ms ms1" and nm1: "names_ok ms1 s'"
+    and ev1: "eval_expr enc ms1 p = Some (MV_Ptr q1)"
+    and stb1: "stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 p"
+    and pl1: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ty0 (region_ptr r) path1 q1"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms1"
+  note b = lazy_base[OF fr ext va vt la1 gv1 pl1, unfolded lt]
+  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext])
+  from step_payload[OF fr1 ev1 stb1 Un_upper1 subset_refl b(2) sg] obtain q ty' where
+    ev': "eval_expr enc ms1 a = Some (MV_Ptr q)" and stb': "stable ?F ms1 a"
+    and stp: "step_place ?F genv enc (MS_Mem ms1) (ity st (CoreTy_Datatype dtName targs)) q1 (LVPath_VariantProj c) q"
+    and tp': "type_at_path genv (ity st (CoreTy_Datatype dtName targs)) [LVPath_VariantProj c] = Some ty'"
+    unfolding a by blast
+  have pl': "place_of ?F genv enc (MS_Mem ms1) ty0 (region_ptr r) path q"
+    unfolding path by (rule place_of_step(1)[OF pl1 b(1) stp tp'])
+  show ?case using run ext nm1 ev' stb' pl' by blast
+next
+  case (LL_Index ll vs sty)
+  note wf = LL_Index.prems(1) and low = LL_Index.prems(2) and nm = LL_Index.prems(3)
+    and la = LL_Index.prems(4) and gv = LL_Index.prems(5)
+  from la obtain path1 idx where path: "path = path1 @ [LVPath_ArrayProj idx]"
+    and la1: "ll_at fm (IS_TyArgs st) ms ll (r, ty0, path1)"
+    and ix: "list_all2 (\<lambda>x i. var_holds (FM_Foot fm) ms x CTy_U64 (MV_U64 i)) vs idx"
+    and nk: "node_ok (IS_TyArgs st) sty ty0 path" by auto
+  from wf obtain dims where wf1: "ll_wf ll" and lt: "ll_type ll = CoreTy_Array sty dims" by auto
+  from low lt obtain p where low1: "lazy_addr cg ll s = Inr ((S, p), s')"
+    and a: "a = elem_addr (CG_TyEnv cg) sty dims p (map ME_Var vs)"
+    by (auto elim!: cg_bind_InrE split: prod.splits)
+  from gv[unfolded path get_value_at_path_snoc] obtain v1 where gv1: "get_value_at_path v0 path1 = Inr v1"
+    and sg: "step_get v1 (LVPath_ArrayProj idx) = Some v" by blast
+  from LL_Index.IH[OF wf1 low1 nm la1 gv1] obtain ms1 q1 where
+    run: "runs ctx ms S ms1 MO_Normal" and ext: "mext ms ms1" and nm1: "names_ok ms1 s'"
+    and ev1: "eval_expr enc ms1 p = Some (MV_Ptr q1)"
+    and stb1: "stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 p"
+    and pl1: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ty0 (region_ptr r) path1 q1"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms1"
+  note b = lazy_base[OF fr ext va vt la1 gv1 pl1, unfolded lt]
+  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext])
+  have sze: "szok st sty" using nk unfolding node_ok_def szok_def asz_def by simp
+  note es = lazy_index_vars[OF fr ext ix]
+  from step_index[OF fr1 b(3) b(4) ev1 stb1 Un_upper1 subset_refl b(2) es sg sze] obtain q where
+    ev': "eval_expr enc ms1 a = Some (MV_Ptr q)" and stb': "stable ?F ms1 a"
+    and stp: "step_place ?F genv enc (MS_Mem ms1) (ity st (CoreTy_Array sty dims)) q1 (LVPath_ArrayProj idx) q"
+    and tp': "type_at_path genv (ity st (CoreTy_Array sty dims)) [LVPath_ArrayProj idx] = Some (ity st sty)"
+    unfolding a by blast
+  have pl': "place_of ?F genv enc (MS_Mem ms1) ty0 (region_ptr r) path q"
+    unfolding path by (rule place_of_step(1)[OF pl1 b(1) stp tp'])
+  show ?case using run ext nm1 ev' stb' pl' by blast
+next
+  case (LL_Cast ll sty)
+  note wf = LL_Cast.prems(1) and low = LL_Cast.prems(2) and nm = LL_Cast.prems(3)
+    and la = LL_Cast.prems(4) and gv = LL_Cast.prems(5)
+  from la obtain path1 ety dims where path: "path = path1 @ [LVPath_ArrayCast dims]"
+    and sty: "sty = CoreTy_Array ety dims"
+    and la1: "ll_at fm (IS_TyArgs st) ms ll (r, ty0, path1)"
+    and nk: "node_ok (IS_TyArgs st) sty ty0 path" by auto
+  from wf sty obtain dimsF where wf1: "ll_wf ll" and lt: "ll_type ll = CoreTy_Array ety dimsF" by auto
+  from low obtain S1 p s1 S2 where low1: "lazy_addr cg ll s = Inr ((S1, p), s1)"
+    and cp: "cast_place cg (ll_type ll) sty p s1 = Inr ((S2, a), s')" and S: "S = S1 @ S2"
+    by (auto elim!: cg_bind_InrE split: prod.splits)
+  from gv[unfolded path get_value_at_path_snoc] obtain v1 where gv1: "get_value_at_path v0 path1 = Inr v1"
+    and sg: "step_get v1 (LVPath_ArrayCast dims) = Some v" by blast
+  from LL_Cast.IH[OF wf1 low1 nm la1 gv1] obtain ms1 q1 where
+    run: "runs ctx ms S1 ms1 MO_Normal" and ext: "mext ms ms1" and nm1: "names_ok ms1 s1"
+    and ev1: "eval_expr enc ms1 p = Some (MV_Ptr q1)"
+    and stb1: "stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 p"
+    and pl1: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ty0 (region_ptr r) path1 q1"
+    by blast
+  let ?F = "FM_Foot fm \<union> new_blocks ms ms1"
+  note b = lazy_base[OF fr ext va vt la1 gv1 pl1, unfolded lt]
+  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext])
+  have tpn: "type_at_path genv ty0 path = Some (ity st sty)" using nk unfolding node_ok_def by simp
+  have vtv: "value_has_type genv v (ity st sty)" by (rule get_value_at_path_type[OF vt tpn gv])
+  have wk': "is_well_kinded (CG_TyEnv cg) (CoreTy_Array ety dims)"
+    using fr_wk_inst[OF fr vtv] unfolding sty .
+  have sz': "szok st (CoreTy_Array ety dims)"
+    using nk unfolding node_ok_def szok_def asz_def sty by simp
+  from step_cast[OF fr1 nm1 cp[unfolded lt sty] b(3) b(4) wk' sz' ev1 stb1 Un_upper1 subset_refl
+                    foot_new_below[OF fr ext] b(2) sg]
+  obtain ms2 q where run2: "runs ctx ms1 S2 ms2 MO_Normal" and ext2: "mext ms1 ms2" and nm2: "names_ok ms2 s'"
+    and ev2: "eval_expr enc ms2 a = Some (MV_Ptr q)"
+    and stb2: "stable (?F \<union> new_blocks ms1 ms2) ms2 a"
+    and stp: "step_place (?F \<union> new_blocks ms1 ms2) genv enc (MS_Mem ms2)
+                (ity st (CoreTy_Array ety dimsF)) q1 (LVPath_ArrayCast dims) q"
+    and tp': "type_at_path genv (ity st (CoreTy_Array ety dimsF)) [LVPath_ArrayCast dims]
+              = Some (ity st (CoreTy_Array ety dims))"
+    by blast
+  have Feq: "?F \<union> new_blocks ms1 ms2 = FM_Foot fm \<union> new_blocks ms ms2"
+    using new_blocks_Un[OF mext_next[OF ext] mext_next[OF ext2]] by auto
+  have pl1': "place_of (FM_Foot fm \<union> new_blocks ms ms2) genv enc (MS_Mem ms2) ty0 (region_ptr r) path1 q1"
+    by (rule place_of_mono[OF place_of_agree[OF keeps_agree[OF later_keeps[OF fr ext ext2]] pl1]
+                              later_sub1[OF ext ext2]])
+  have pl': "place_of (FM_Foot fm \<union> new_blocks ms ms2) genv enc (MS_Mem ms2) ty0 (region_ptr r) path q"
+    unfolding path by (rule place_of_step(1)[OF pl1' b(1) stp[unfolded Feq] tp'])
+  have run': "runs ctx ms S ms2 MO_Normal" unfolding S by (rule runs_append[OF run run2])
+  have ext': "mext ms ms2" by (rule mext_trans[OF ext ext2])
+  show ?case using run' ext' nm2 ev2 stb2[unfolded Feq] pl' by blast
+qed simp_all
 
 end
 
