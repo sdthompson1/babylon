@@ -49,6 +49,11 @@ The theories in this directory:
 | `MiniCPrint.thy` | the (unverified) printer to C, `print_program`; the extern C name clash check `extern_clashes` (section 3.9) |
 | `MiniCExample.thy` | the hand-written example programs, their extern models, their evaluation and typing by `eval`, and the list `minic_examples` the driver exports |
 
+One result of the simulation proof is about Core alone and is in
+`isabelle/interpreter/`: `DeepUnallocated.thy` and
+`NonLvalueUnallocated.thy` (a term that is not an lvalue evaluates to a
+value that is not allocated; section 12.7).
+
 The theories of the code generator proper are in `isabelle/codegen/`:
 
 | Theory | Contents |
@@ -1437,10 +1442,13 @@ region (`let x = a.f in ...`), or a place in a heap block that the base
 cell reaches (`let x = a[i] in ...` with `a: T[*]`), or a place in the
 block of a global.
 
-The statement about the interpreter alone, that in executable code a term
-that is not an lvalue evaluates to a value that is not allocated ("I1"),
-is not proved, and the simulation of terms does not use it (section
-12.7).
+The statement about the interpreter alone, that in executable code a
+well-typed term that is not an lvalue evaluates to a value that is not
+allocated ("I1"), is proved: `non_lvalue_not_allocated`
+(`interpreter/NonLvalueUnallocated.thy`, section 12.7). The simulation of
+terms does not use it: the two facts above are what it needs, and they
+say more (where the place is) and less (a descriptor temporary made by a
+cast of such a term does reach a block, a new one).
 
 *Rejected:* copying by-value aggregates and `Let` values into fresh
 regions, so that no two cells share a region. It would not remove
@@ -2140,10 +2148,12 @@ wherever it could happen:
   `TypeError`. `rep_val`, `reach_blocks`, `val_owned` and `init_value` do
   not read the flag (section 4).
 
-What follows for the generator: a value that passed the check of a value
-position, at a complete type, reaches no heap block
-(`unallocated_reach_empty`, section 12.7), so a byte copy of it
-duplicates no ownership.
+What follows for the generator: in executable code a term that is not an
+lvalue never evaluates to an allocated value ("I1", proved:
+`non_lvalue_not_allocated`, section 12.7), and a value that is not
+allocated, at a complete type, reaches no heap block
+(`unallocated_reach_empty`), so a byte copy of it duplicates no
+ownership.
 The result of a `Let` or `Match` is a value position, so it gets storage
 of its own, which is why `lower_addr` copies the result of a `Let`
 (section 3.3) and why `f(a, let n = 1 in a)` does not pass `a` twice. The
@@ -2234,10 +2244,9 @@ Deferred:
 - `val_owned` preservation (the ownership tree is maintained by updates
   whose new value's blocks are fresh) is stated only as a definition
   (section 4); the simulation proof proves what it needs of it.
-- I1 as a statement about the interpreter (section 4): in executable code
-  a term that is not an lvalue evaluates to a value that is not
-  allocated. The simulation of terms does not need it (section 12.7); the
-  C verifier takes two shortcuts that rest on it.
+- The second half of I1 as first stated, that a term that is not an
+  lvalue has a complete type, looking under any array cast. Nothing needed
+  it (section 12.7).
 - Datatype payloads of incomplete type (section 12.7): Core accepts them
   and the generated code is wrong for them; the simulation assumes there
   are none (`payloads_complete`).
@@ -2556,7 +2565,7 @@ work is in five parts:
 
 | Part | Content | State |
 | --- | --- | --- |
-| 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption | proved |
+| 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
 | 6b | statements without calls | claims stated (provisional), not proved |
 | 6c | Core-to-Core calls: `lower_call`, `lower_function` | claim stated (provisional), not proved |
 | 6d | extern calls, with the fix of `extern_rep` (risk 19) | not started |
@@ -3134,15 +3143,42 @@ every constructor's payload type is complete). It is used in one place,
 `tyenv_well_formed`, or of `is_complete_type`) is open; until then
 `codegen_correct` will have it as a hypothesis.
 
-**What stands in for I1.** No term case needs the statement "a term that
-is not an lvalue evaluates to a value that is not allocated" (I1 of
-section 4) as a fact about the interpreter. What the cases need is on
-the MiniC side, and it is the clause of the place claim about terms that
-are not lvalues: the place and what the value reaches are in blocks that
-the term's statements allocated. It is proved form by form together with
-the claim. At the leaves (the components of a record, a constructor and
-an array literal, the result of a `Let`, a `Match` or a call, a default
-value) it comes from the check that Core made on that very value, through
+**I1, and what the term cases use instead.** I1 is proved as a statement
+about the interpreter and typing alone (`interpreter/NonLvalueUnallocated.thy`,
+which imports no theory of the generator):
+
+    theorem non_lvalue_deep_unallocated:
+      assumes "state_matches_env st env storeTyping" and "tyenv_well_formed env"
+          and "IS_Ghost st = NotGhost"
+          and "core_term_type env NotGhost tm = Some ty"
+          and "interp_term d fuel st tm = Inr v"
+          and "¬ is_lvalue tm"
+      shows "deep_unallocated (IS_ExternAlloc st) v"
+
+with the corollary `non_lvalue_not_allocated` (`¬ is_allocated
+(IS_ExternAlloc st) v`). `deep_unallocated` (`interpreter/DeepUnallocated.thy`)
+is the hereditary form: no part of the value is allocated, looking at
+every entry of every element map. "Not allocated" does not pass from a
+value to its parts by itself (an allocatable array of size zero that still
+had entries would test as not allocated), and a typed value that is not
+allocated is deeply so (`value_has_type_deep_unallocated`). The proof is a
+structural induction on the term whose hypothesis is used only for a
+projection or an array cast of a base that is not an lvalue; every other
+form is settled by its own equation of `interp_term`: the check of a value
+position on the result (`Let`, `Match`, `Default`), the check of
+`call_body` on the result of a call (`call_result_not_allocated`), a value
+built from checked components (`Record`, `VariantCtor`, `LitArray`), or a
+value with nothing allocatable in it. The half of I1 about types (the
+term has a complete type, looking under any array cast) is not proved;
+nothing needed it.
+
+No term case uses I1. What the cases need is on the MiniC side, and it
+is the clause of the place claim about terms that are not lvalues: the
+place and what the value reaches are in blocks that the term's
+statements allocated. It is proved form by form together with the claim.
+At the leaves (the components of a record, a constructor and an array
+literal, the result of a `Let`, a `Match` or a call, a default value) it
+comes from the check that Core made on that very value, through
 
     theorem unallocated_reach_empty:
       assumes "valid_encoding enc" and "payloads_complete env"
@@ -3152,9 +3188,11 @@ value) it comes from the check that Core made on that very value, through
 
 and along a projection or a cast of a term that is not an lvalue it is
 inherited from the base: a sub-place of a temporary is in the temporary.
-The clause is weaker than "reaches no block" there (a descriptor
-temporary made by a cast points at another temporary), and it is all that
-stage 6c needs. I1 itself is not proved.
+There the clause is weaker than "reaches no block" (a descriptor
+temporary made by a cast points at another temporary) and it is all that
+stage 6c needs. I1 with `unallocated_reach_empty` gives the stronger
+"reaches no block" for a term of complete type that is not an lvalue; no
+case needed that form.
 
 **No place is null** (risk 12). `val_at` asks for an address in a block,
 and the place claim concludes it for every term, of any size.
