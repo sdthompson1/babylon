@@ -486,7 +486,11 @@ next
             pattern_compatible (CG_TyEnv cg) pat scrutTy
             \<and> core_term_type (CG_TyEnv cg) NotGhost body = Some resTy \<and> term_szok cg st body"
       using Cons.prems(3) by auto
-    from Cons.IH[OF rest IHt IHc fm' fr0 nm0 tv0 b0 ev'] obtain msj where
+    have "\<exists>ms'. runs ctx ?ms0 (if_chain restL) ms' MO_Normal \<and> mextw b ?ms0 ms'
+           \<and> MiniCSemantics.lookup_var ms' = MiniCSemantics.lookup_var ?ms0
+           \<and> temp_var st ms' resTy res b \<and> val_at {b} ms' (MP_Addr b 0) (ity st resTy) v"
+      by (rule Cons.IH[OF rest _ _ fm' fr0 nm0 tv0 b0 ev']) (rule IHt, assumption, rule IHc, assumption)
+    then obtain msj where
       runj: "runs ctx ?ms0 (if_chain restL) msj MO_Normal" and ej: "mextw b ?ms0 msj"
       and vaj: "val_at {b} msj (MP_Addr b 0) (ity st resTy) v"
       by blast

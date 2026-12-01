@@ -218,7 +218,7 @@ lemma place_sim_assign:
           \<Longrightarrow> \<exists>S1 e s1 tmp decl. lower_term cg tm s = Inr ((S1, e), s1)
                  \<and> temp_for cg ''tmp'' ty s1 = Inr ((tmp, decl), s')
                  \<and> S = S1 @ [decl, MS_Assign tmp e] \<and> a = ME_AddrOf tmp"
-    and scal: "\<And>cg ty. tyenv_well_formed (CG_TyEnv cg)
+    and scal: "\<And>(cg :: CGEnv) ty. tyenv_well_formed (CG_TyEnv cg)
           \<Longrightarrow> core_term_type (CG_TyEnv cg) NotGhost tm = Some ty \<Longrightarrow> is_scalar ty"
   shows "place_sim fuel tm"
 proof (rule place_simI)
@@ -308,8 +308,15 @@ proof -
   from cast_typed[OF assms(1)] obtain fromTy where eq: "ty' = ty"
     and co: "cast_ok env fromTy ty" and rt: "is_runtime_type env ty"
     by blast
-  from co assms(2) have "is_numeric_type ty" by (cases ty) (auto simp: cast_ok_def array_cast_ok_def)
-  from runtime_numeric_finite[OF this rt] obtain sg b where "ty = CoreTy_FiniteInt sg b" .
+  from co have "is_numeric_type ty"
+  proof (cases rule: cast_ok_cases)
+    case Num
+    show ?thesis by (rule Num(2))
+  next
+    case (Array elemTy dims dims')
+    with assms(2) show ?thesis by simp
+  qed
+  from this rt obtain sg b where "ty = CoreTy_FiniteInt sg b" by (rule runtime_numeric_finite)
   then show ?thesis unfolding eq by simp
 qed
 
@@ -367,7 +374,7 @@ proof (rule place_simI)
     vp: "value_position (bind_const_local x v1 st) (interp_term d k (bind_const_local x v1 st) t2) = Inr v"
     by (auto split: sum.splits simp del: bind_const_local.simps)
   have vp': "value_position st (Inr v) = Inr v"
-    using vp by (simp add: value_position_Inr_iff del: bind_const_local.simps) (simp add: Let_def)
+    using vp by (simp add: value_position_Inr_iff del: bind_const_local.simps)
   have vt: "value_has_type genv v (ity st ty)" by (rule fr_term_typed(1)[OF fr ty ev])
   have nr: "reach_blocks genv enc mem (ity st ty) v bs = {}"
     if "rep_val genv enc hmap mem (ity st ty) v bs" for mem bs
@@ -451,7 +458,7 @@ proof (rule place_sim_own[OF assms])
   fix cg s S a s' ty
   assume low: "lower_addr cg (CoreTm_VariantCtor c tys t) s = Inr ((S, a), s')"
     and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_VariantCtor c tys t) = Some ty"
-  from variant_ctor_typed[OF ty] have "scalar_ty ty = None" by auto
+  have "scalar_ty ty = None" by (rule variant_ctor_typed[OF ty]) simp
   with low show "(is_scalar ty \<and> (\<exists>S1 e s1 tmp decl. lower_term cg (CoreTm_VariantCtor c tys t) s = Inr ((S1, e), s1)
                    \<and> temp_for cg ''tmp'' ty s1 = Inr ((tmp, decl), s')
                    \<and> S = S1 @ [decl, MS_Assign tmp e] \<and> a = ME_AddrOf tmp))

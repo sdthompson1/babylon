@@ -274,19 +274,20 @@ next
   from LL_Index.prems obtain path1 idx where p: "path = path1 @ [LVPath_ArrayProj idx]"
     and la: "ll_at fm tyargs ms ll (r, ty, path1)"
     and ix: "list_all2 (\<lambda>x i. var_holds (FM_Foot fm) ms x CTy_U64 (MV_U64 i)) vs idx"
-    and nk: "node_ok tyargs sty ty path"
+    and nk: "node_ok tyargs sty ty path" and bt: "\<exists>dims. ll_type ll = CoreTy_Array sty dims"
     unfolding loc by auto
   have ix': "list_all2 (\<lambda>x i. var_holds (FM_Foot fm') ms' x CTy_U64 (MV_U64 i)) vs idx"
     by (rule list_all2_mono[OF ix]) (rule vh)
-  show ?case unfolding loc using p LL_Index.IH[OF la] ix' nk by auto
+  show ?case unfolding loc using p LL_Index.IH[OF la] ix' nk bt by auto
 next
   case (LL_Cast ll sty)
   obtain r ty path where loc: "loc = (r, ty, path)" by (rule prod_cases3)
   from LL_Cast.prems obtain path1 ety dims where p: "path = path1 @ [LVPath_ArrayCast dims]"
     and sty: "sty = CoreTy_Array ety dims"
     and la: "ll_at fm tyargs ms ll (r, ty, path1)" and nk: "node_ok tyargs sty ty path"
+    and bt: "\<exists>dimsF. ll_type ll = CoreTy_Array ety dimsF"
     unfolding loc by auto
-  show ?case unfolding loc using p sty LL_Cast.IH[OF la] nk by auto
+  show ?case unfolding loc using p sty LL_Cast.IH[OF la] nk bt by auto
 qed
 
 (* A representation in a later state that keeps the footprint. *)

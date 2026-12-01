@@ -510,7 +510,7 @@ lemma record_fields:
     and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
     and wkr: "is_well_kinded (CG_TyEnv cg) (CoreTy_Record fldTys)" and szr: "szok st (CoreTy_Record fldTys)"
     and distT: "distinct (map fst fldTys)" and distF: "distinct (map fst fs)"
-    and typ: "\<And>f t. (f, t) \<in> set fs \<Longrightarrow>
+    and ftyp: "\<And>f t. (f, t) \<in> set fs \<Longrightarrow>
                 \<exists>fty. map_of fldTys f = Some fty \<and> core_term_type (CG_TyEnv cg) NotGhost t = Some fty
                       \<and> is_complete_type fty \<and> term_szok cg st t"
     and ev: "interp_term_list d j st (map snd fs) = Inr vs" and jk: "j \<le> k"
@@ -540,7 +540,7 @@ next
   obtain f t where ft: "ft = (f, t)" by (cases ft)
   note IH = Cons.prems(1) and low = Cons.prems(2) and fr = Cons.prems(3) and nm = Cons.prems(4)
     and wkr = Cons.prems(5) and szr = Cons.prems(6) and distT = Cons.prems(7) and distF = Cons.prems(8)
-    and typ = Cons.prems(9) and ev = Cons.prems(10) and jk = Cons.prems(11) and na = Cons.prems(12)
+    and ftyp = Cons.prems(9) and ev = Cons.prems(10) and jk = Cons.prems(11) and na = Cons.prems(12)
     and lk = Cons.prems(13) and bnx = Cons.prems(14) and foot = Cons.prems(15) and blk = Cons.prems(16)
     and room = Cons.prems(17)
   \<comment> \<open>the lowering\<close>
@@ -552,7 +552,7 @@ next
     and y: "y = S1 @ [store_at cg fty (CodeGenEnv.ptr_add (ME_AddrOf tmp) (field_off (CG_TyEnv cg) fldTys f)) e1]"
     by (auto elim!: cg_bind_InrE simp: cg_lift_Inr split: prod.splits)
   \<comment> \<open>typing\<close>
-  from typ[of f t] mo have tt: "core_term_type (CG_TyEnv cg) NotGhost t = Some fty"
+  from ftyp[of f t] mo have tt: "core_term_type (CG_TyEnv cg) NotGhost t = Some fty"
     and cpl: "is_complete_type fty" and szt: "term_szok cg st t"
     unfolding ft by auto
   have wkf: "is_well_kinded (CG_TyEnv cg) fty" by (rule fr_type_wk[OF fr tt])
@@ -609,12 +609,12 @@ next
   \<comment> \<open>the other fields\<close>
   have IH': "\<And>j t. j < k \<Longrightarrow> t \<in> snd ` set fs \<Longrightarrow> term_sim j t" using IH by auto
   have distF': "distinct (map fst fs)" using distF by simp
-  have typ': "\<And>f t. (f, t) \<in> set fs \<Longrightarrow>
+  have ftyp': "\<And>f t. (f, t) \<in> set fs \<Longrightarrow>
                 \<exists>fty. map_of fldTys f = Some fty \<and> core_term_type (CG_TyEnv cg) NotGhost t = Some fty
                       \<and> is_complete_type fty \<and> term_szok cg st t"
-    using typ by auto
+    using ftyp by auto
   have na': "\<forall>v \<in> set vs'. \<not> is_allocated (IS_ExternAlloc st) v" using na vs by simp
-  from Cons.IH[OF IH' low' fr2 nm2 wkr szr distT distF' typ' ev2 j'k' na' lk2 bnx2 foot blk2' room2]
+  from Cons.IH[OF IH' low' fr2 nm2 wkr szr distT distF' ftyp' ev2 j'k' na' lk2 bnx2 foot blk2' room2]
   obtain ms' data' where run3: "runs ctx ?ms2 (concat rs') ms' MO_Normal" and x23: "mextw b ?ms2 ms'"
     and nm': "names_ok ms' s'"
     and blk': "fmlookup (MM_Blocks (MS_Mem ms')) b = Some data'" and ld': "length data' = length ?data2"
@@ -708,7 +708,7 @@ proof (rule term_sim_ownI)
   define fldTys where "fldTys = zip (map fst flds) tys"
   have rec: "ty = CoreTy_Record fldTys" unfolding fldTys_def by (rule rec0)
   have distT: "distinct (map fst fldTys)" unfolding fldTys_def using dist len by simp
-  have typ: "\<exists>fty. map_of fldTys f = Some fty \<and> core_term_type ?env NotGhost t = Some fty
+  have ftyp: "\<exists>fty. map_of fldTys f = Some fty \<and> core_term_type ?env NotGhost t = Some fty
                       \<and> is_complete_type fty \<and> term_szok cg st t" if ft: "(f, t) \<in> set flds" for f t
   proof -
     from record_field_typed[OF ty[unfolded rec] ft] obtain fty where mo: "map_of fldTys f = Some fty"
@@ -757,7 +757,7 @@ proof (rule term_sim_ownI)
   have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext1])
   have bnx: "?b < MM_Next (MS_Mem ms1)" using nx1 by simp
   \<comment> \<open>the fields\<close>
-  from record_fields[OF IH lm fr1 nm1 wkd[unfolded rec] szd[unfolded rec] distT dist typ evl le_refl na
+  from record_fields[OF IH lm fr1 nm1 wkd[unfolded rec] szd[unfolded rec] distT dist ftyp evl le_refl na
                        lk1 bnx fr_foot_below[OF fr] blk1 le1[unfolded rec]]
   obtain ms2 data2 where run2: "runs ctx ms1 (concat rs) ms2 MO_Normal" and x12: "mextw ?b ms1 ms2"
     and nm2: "names_ok ms2 s'"

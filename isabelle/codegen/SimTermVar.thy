@@ -98,30 +98,39 @@ fun ll_wf :: "LazyLv \<Rightarrow> bool" where
 context codegen_sim
 begin
 
-section \<open>Needed from elsewhere\<close>
+section \<open>The shape of a lazy reference, from the relation\<close>
 
-(* NOT PROVABLE from ll_at as it is defined in SimRel.thy: the relation says
-   of an LL_Index node only that its type sty is the type of the path AT
-   THE INSTANTIATION (node_ok), not that it is the element type of the
-   base node's static type; and of an LL_Cast node only that its type is an
-   array type with the cast's dimensions. lazy_addr computes the element
-   size from the base's static type (elem_addr), and that this type fits
-   (szok, a premise of step_index) follows from nothing in the relation
-   when the base is a descriptor: with sty a type variable instantiated at
-   an array of 2^64 elements of size 0, the node fits and the element type
-   as written does not.
+lemma ll_at_wf_aux:
+  shows "(rep :: VarRep) = rep" and "ll_at fm tyargs ms ll loc \<Longrightarrow> ll_wf ll"
+proof (induction rep and ll arbitrary: and loc)
+  case (LL_Base rep sty)
+  show ?case by simp
+next
+  case (LL_Field ll f sty)
+  obtain r ty path where loc: "loc = (r, ty, path)" by (rule prod_cases3)
+  from LL_Field.prems obtain path1 where "ll_at fm tyargs ms ll (r, ty, path1)" unfolding loc by auto
+  from LL_Field.IH[OF this] show ?case by simp
+next
+  case (LL_Payload ll c sty)
+  obtain r ty path where loc: "loc = (r, ty, path)" by (rule prod_cases3)
+  from LL_Payload.prems obtain path1 where "ll_at fm tyargs ms ll (r, ty, path1)" unfolding loc by auto
+  from LL_Payload.IH[OF this] show ?case by simp
+next
+  case (LL_Index ll vs sty)
+  obtain r ty path where loc: "loc = (r, ty, path)" by (rule prod_cases3)
+  from LL_Index.prems obtain path1 where la: "ll_at fm tyargs ms ll (r, ty, path1)"
+    and bt: "\<exists>dims. ll_type ll = CoreTy_Array sty dims" unfolding loc by auto
+  from LL_Index.IH[OF la] bt show ?case by simp
+next
+  case (LL_Cast ll sty)
+  obtain r ty path where loc: "loc = (r, ty, path)" by (rule prod_cases3)
+  from LL_Cast.prems obtain path1 ety dims where la: "ll_at fm tyargs ms ll (r, ty, path1)"
+    and sty: "sty = CoreTy_Array ety dims" and bt: "\<exists>dimsF. ll_type ll = CoreTy_Array ety dimsF"
+    unfolding loc by auto
+  from LL_Cast.IH[OF la] sty bt show ?case by simp
+qed simp_all
 
-   The fix is in ll_at (SimRel.thy), two conjuncts:
-     LL_Index ll vs sty:  \<and> (\<exists>dims. ll_type ll = CoreTy_Array sty dims)
-     LL_Cast ll sty:      \<and> (\<exists>dimsF. ll_type ll = CoreTy_Array ety dimsF)
-   (ety being the element type that the clause already names). With them
-   this lemma is an induction on ll (each case by the definitions), and
-   rep_at_transfer (SimRelFrame.thy) carries the new conjuncts along
-   unchanged. Stage 6b establishes them from ll_ok when a lazy reference is
-   declared. *)
-lemma ll_at_wf:
-  "ll_at fm tyargs ms ll loc \<Longrightarrow> ll_wf ll"
-  sorry
+lemmas ll_at_wf = ll_at_wf_aux(2)
 
 
 section \<open>Helpers: the relation\<close>
@@ -409,8 +418,17 @@ next
     using fr_wk_inst[OF fr vtv] unfolding sty .
   have sz': "szok st (CoreTy_Array ety dims)"
     using nk unfolding node_ok_def szok_def asz_def sty by simp
+  \<comment> \<open>the cast does not make the array allocatable: the value at the base is typed\<close>
+  have vt1: "value_has_type genv v1 (CoreTy_Array (ity st ety) dimsF)"
+    using get_value_at_path_type[OF vt b(1) gv1] by simp
+  have al: "allocatable_dims dims \<longrightarrow> allocatable_dims dimsF"
+  proof (cases v1)
+    case (CV_Array al sizes elems)
+    from vt1[unfolded CV_Array] have "al = allocatable_dims dimsF" by (rule value_has_type_array_flag)
+    with sg[unfolded CV_Array] show ?thesis by (auto split: if_splits)
+  qed (use sg in simp_all)
   from step_cast[OF fr1 nm1 cp[unfolded lt sty] b(3) b(4) wk' sz' ev1 stb1 Un_upper1 subset_refl
-                    foot_new_below[OF fr ext] b(2) sg]
+                    foot_new_below[OF fr ext] b(2) sg al]
   obtain ms2 q where run2: "runs ctx ms1 S2 ms2 MO_Normal" and ext2: "mext ms1 ms2" and nm2: "names_ok ms2 s'"
     and ev2: "eval_expr enc ms2 a = Some (MV_Ptr q)"
     and stb2: "stable (?F \<union> new_blocks ms1 ms2) ms2 a"
@@ -430,6 +448,24 @@ next
   have ext': "mext ms ms2" by (rule mext_trans[OF ext ext2])
   show ?case using run' ext' nm2 ev2 stb2[unfolded Feq] pl' by blast
 qed simp_all
+
+
+section \<open>Variables\<close>
+
+(* Reading a variable through its representation (read_rep, over the four
+   kinds of VarRep, with lazy_addr for a lazy reference). *)
+lemma term_sim_Var: "term_sim fuel (CoreTm_Var x)"
+  sorry
+
+(* The address of a variable (addr_rep) as the place of its value. A
+   variable is an lvalue, so the claim's clause about terms that are not
+   lvalues is vacuous. *)
+lemma place_sim_Var: "place_sim fuel (CoreTm_Var x)"
+  sorry
+
+(* The address of a variable as the location of the lvalue. *)
+lemma lvalue_sim_Var: "lvalue_sim fuel (CoreTm_Var x)"
+  sorry
 
 end
 

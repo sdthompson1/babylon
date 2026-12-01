@@ -508,7 +508,13 @@ section \<open>Representations of variables\<close>
       variable holding the index that Core froze in it.
    Every node of a lazy reference carries a static type; node_ok says that
    it is the type of the path so far, at the instantiation, and that it
-   fits (the offsets are computed from it). *)
+   fits (the offsets are computed from it). The static types of a node and
+   of its base are related as written, not only at the instantiation: the
+   type of an index node is the element type of its base's type (lazy_addr
+   computes the element size from the base's type), and a cast node and its
+   base have the same element type (the two types are the arguments of
+   cast_place). freeze_lvalue builds only such trees (ll_ok,
+   CodeGenTypingInv.thy). *)
 definition node_ok :: "TypeSubst \<Rightarrow> CoreType \<Rightarrow> CoreType \<Rightarrow> LValuePath list \<Rightarrow> bool" where
   "node_ok tyargs sty ty path \<longleftrightarrow>
      type_at_path genv ty path = Some (apply_subst tyargs sty)
@@ -536,10 +542,11 @@ and ll_at :: "FrameMap \<Rightarrow> TypeSubst \<Rightarrow> 'w MState \<Rightar
 | "ll_at fm tyargs ms (LL_Index ll vs sty) (r, ty, path) =
      (\<exists>path1 idx. path = path1 @ [LVPath_ArrayProj idx] \<and> ll_at fm tyargs ms ll (r, ty, path1)
              \<and> list_all2 (\<lambda>x i. var_holds (FM_Foot fm) ms x CTy_U64 (MV_U64 i)) vs idx
-             \<and> node_ok tyargs sty ty path)"
+             \<and> node_ok tyargs sty ty path \<and> (\<exists>dims. ll_type ll = CoreTy_Array sty dims))"
 | "ll_at fm tyargs ms (LL_Cast ll sty) (r, ty, path) =
      (\<exists>path1 ety dims. path = path1 @ [LVPath_ArrayCast dims] \<and> sty = CoreTy_Array ety dims
-             \<and> ll_at fm tyargs ms ll (r, ty, path1) \<and> node_ok tyargs sty ty path)"
+             \<and> ll_at fm tyargs ms ll (r, ty, path1) \<and> node_ok tyargs sty ty path
+             \<and> (\<exists>dimsF. ll_type ll = CoreTy_Array ety dimsF))"
 
 (* The region, the type and the path of a location. *)
 fun loc_root :: "FrameMap \<Rightarrow> CLoc \<Rightarrow> Region \<times> CoreType \<times> LValuePath list" where

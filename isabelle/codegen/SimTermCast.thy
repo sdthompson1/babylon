@@ -82,6 +82,7 @@ lemma cast_place_ok:
     and foot: "FM_Foot fm \<subseteq> F" and sub: "G \<subseteq> F" and below: "F \<subseteq> {..<MM_Next (MS_Mem ms)}"
     and va: "val_at G ms q1 (ity st (CoreTy_Array elemTy dims)) v1"
     and sg: "step_get v1 (LVPath_ArrayCast dims') = Some v"
+    and al: "allocatable_dims dims' \<longrightarrow> allocatable_dims dims"
   obtains ms' q where "runs ctx ms S ms' MO_Normal" and "mext ms ms'" and "names_ok ms' s'"
     and "eval_expr enc ms' p' = Some (MV_Ptr q)"
     and "stable (F \<union> new_blocks ms ms') ms' p'"
@@ -91,7 +92,7 @@ lemma cast_place_ok:
          = Some (ity st (CoreTy_Array elemTy dims'))"
     and "val_at (G \<union> new_blocks ms ms') ms' q (ity st (CoreTy_Array elemTy dims')) v"
     and "place_ok (F \<union> new_blocks ms ms') st ms' p' (CoreTy_Array elemTy dims') v"
-proof (rule step_cast[OF fr nm cp wk sz wk' sz' ev stb foot sub below va sg])
+proof (rule step_cast[OF fr nm cp wk sz wk' sz' ev stb foot sub below va sg al])
   fix ms' q
   assume run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
     and ev': "eval_expr enc ms' p' = Some (MV_Ptr q)"
@@ -202,7 +203,7 @@ proof (rule term_simI)
     have "\<exists>ms2. runs ctx ms1 S2 ms2 MO_Normal \<and> mext ms1 ms2 \<and> names_ok ms2 s'
                 \<and> place_ok (?F \<union> new_blocks ms1 ms2) st ms2 e (CoreTy_Array ety dims') v"
       by (rule cast_place_ok[OF fr1 nm1 cp[unfolded f c] wk1 so1 wk2 so2 evp stb foot subset_refl below
-                                va[unfolded f] sg])
+                                va[unfolded f] sg cast_ok_alloc_dims[OF co]])
          (intro exI conjI)
     then obtain ms2 where run2: "runs ctx ms1 S2 ms2 MO_Normal" and ext2: "mext ms1 ms2"
       and nm2: "names_ok ms2 s'"
@@ -272,7 +273,7 @@ proof (rule place_simI)
               \<and> val_at (G \<union> new_blocks ms1 ms2) ms2 q (ity st (CoreTy_Array ety dims')) v
               \<and> place_ok (?F \<union> new_blocks ms1 ms2) st ms2 a (CoreTy_Array ety dims') v"
     by (rule cast_place_ok[OF fr1 nm1 cp[unfolded f c] wk1 so1 wk2 so2 evp stb foot G below
-                              va[unfolded f] sg])
+                              va[unfolded f] sg cast_ok_alloc_dims[OF co]])
        (intro exI conjI)
   then obtain ms2 q where run2: "runs ctx ms1 S2 ms2 MO_Normal" and ext2: "mext ms1 ms2"
     and nm2: "names_ok ms2 s'"
@@ -364,7 +365,7 @@ proof (rule lvalue_simI)
               \<and> type_at_path genv (ity st (CoreTy_Array ety dims)) [LVPath_ArrayCast dims']
                  = Some (ity st (CoreTy_Array ety dims'))"
     by (rule cast_place_ok[OF fr1 nm1 cp[unfolded f c] wk1 so1 wk2 so2 evp stb foot subset_refl below
-                              va[unfolded f] sg])
+                              va[unfolded f] sg cast_ok_alloc_dims[OF co]])
        (intro exI conjI)
   then obtain ms2 q where run2: "runs ctx ms1 S2 ms2 MO_Normal" and ext2: "mext ms1 ms2"
     and nm2: "names_ok ms2 s'"
