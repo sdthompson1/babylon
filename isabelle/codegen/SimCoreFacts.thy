@@ -1,6 +1,7 @@
 theory SimCoreFacts
   imports CodeGenTyping RepValDefault "../interpreter/TypeSoundness" "../interpreter/CoreInterpFrame"
           "../interpreter/CoreInterpWorld" "../interpreter/CoreInterpPreservation"
+          "../interpreter/NonLvalueUnallocated"
 begin
 
 (* ========================================================================== *)
@@ -885,35 +886,6 @@ proof -
   then have np: "\<not> FI_Impure info" using ni by (simp add: fun_info_matches_interp_fun_def)
   show ?thesis
     by (rule pure_call_state_purity[OF pure funs_exist_in_state_respect_purity[OF fe] info np call])
-qed
-
-(* R4, read off call_body: a call made in executable mode does not return
-   an allocated value. *)
-lemma call_body_value_position:
-  assumes "call_body run state f refResults valResults preCallState = Inr (state', v)"
-  shows "\<exists>v'. value_position state (Inr v) = Inr v'"
-  using assms
-  by (auto simp: call_body_def Let_def split: sum.splits ExecResult.splits prod.splits)
-
-lemma call_result_not_allocated:
-  fixes state :: "'w InterpState"
-  assumes "interp_function_call d fuel state fnName tyArgs argTms = Inr (state', v)"
-    and "IS_Ghost state = NotGhost"
-  shows "\<not> is_allocated (IS_ExternAlloc state) v"
-proof (cases fuel)
-  case 0
-  with assms(1) show ?thesis by simp
-next
-  case (Suc n)
-  show ?thesis
-  proof (rule interp_function_call_InrE[OF assms(1)[unfolded Suc]])
-    fix f preCallState
-    assume "call_body (interp_statement_list d n) state f
-              (map_args (interp_writable_lvalue d n) state (IF_Args f) argTms)
-              (map_args (interp_term d n) state (IF_Args f) argTms) preCallState = Inr (state', v)"
-    from call_body_value_position[OF this] assms(2) show ?thesis
-      by (auto simp: value_position_Inr_iff)
-  qed
 qed
 
 end
