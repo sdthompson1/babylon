@@ -3013,6 +3013,13 @@ How the cases go:
   place.
 - *`Default`*: zero bytes represent the default value
   (`default_value_rep_zero`) and reach no block (`reach_blocks_zero`).
+- *`Sizeof`*: for a fixed array type the sizes are literals and the
+  operand's statements are not run at all (Core evaluates the operand,
+  which changes nothing); for a descriptor the operand's place is
+  computed and the sizes are read from the descriptor, where the
+  descriptor clause of `rep_val` says they are the sizes of the value.
+  One dimension gives a `u64` value, several a record of them in a buffer
+  temporary.
 - *The place of a term that is not lvalue-shaped* (`SimTermAddr.thy`): the
   forms that are their own place get it from `term_sim_own`; a scalar
   result is assigned to a temporary; the result of a `Let` is copied to a

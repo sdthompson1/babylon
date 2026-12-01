@@ -468,6 +468,357 @@ proof (rule term_sim_ownI)
 qed
 
 
+end
+
+
+section \<open>Sizeof: the type and the value of the sizes\<close>
+
+(* A case distinction on a list with one element, as lower_term makes it on
+   the dimensions. *)
+lemma case_single:
+  "(case xs of [x] \<Rightarrow> f x | _ \<Rightarrow> g) = (if length xs = 1 then f (hd xs) else g)"
+  by (auto split: list.splits)
+
+(* With several dimensions (or none), the sizes are a record of u64. *)
+lemma sizeof_type_several:
+  "length dims \<noteq> 1 \<Longrightarrow> sizeof_type dims
+     = CoreTy_Record (zip (tuple_field_names (length dims)) (replicate (length dims) u64_type))"
+  by (cases dims rule: sizeof_type.cases) simp_all
+
+lemma array_size_several:
+  "length sizes \<noteq> 1 \<Longrightarrow> array_size_to_value sizes
+     = CV_Record (zip (tuple_field_names (length sizes)) (map (CV_FiniteInt Unsigned IntBits_64) sizes))"
+  by (cases sizes rule: array_size_to_value.cases) simp_all
+
+(* The type of the sizes has no type variable. *)
+lemma subst_sizeof_type: "apply_subst \<sigma> (sizeof_type dims) = sizeof_type dims"
+proof (cases "length dims = 1")
+  case True
+  then obtain d0 where "dims = [d0]" by (cases dims) auto
+  then show ?thesis by (simp add: u64_type_def)
+next
+  case False
+  show ?thesis unfolding sizeof_type_several[OF False]
+    by (simp add: zip_map2[symmetric] u64_type_def)
+qed
+
+lemma sizeof_type_complete: "is_complete_type (sizeof_type dims)"
+proof (cases "length dims = 1")
+  case True
+  then obtain d0 where "dims = [d0]" by (cases dims) auto
+  then show ?thesis by (simp add: u64_type_def)
+next
+  case False
+  show ?thesis unfolding sizeof_type_several[OF False]
+    by (auto simp: list_all_iff u64_type_def dest!: set_zip_rightD)
+qed
+
+lemma array_size_not_allocated: "\<not> is_allocated ea (array_size_to_value sizes)"
+proof (cases "length sizes = 1")
+  case True
+  then obtain x where "sizes = [x]" by (cases sizes) auto
+  then show ?thesis by simp
+next
+  case False
+  show ?thesis unfolding array_size_several[OF False]
+    by (auto simp: list_ex_iff dest!: set_zip_rightD)
+qed
+
+(* The layout of a record of u64 fields. *)
+lemma u64_fields_size:
+  assumes "length names = k"
+  shows "sum_list (map (\<lambda>fld. type_size env P' sz (snd fld)) (zip names (replicate k u64_type))) = 8 * k"
+proof -
+  have "map (\<lambda>fld. type_size env P' sz (snd fld)) (zip names (replicate k u64_type))
+        = map (type_size env P' sz) (map snd (zip names (replicate k u64_type)))"
+    by simp
+  also have "\<dots> = replicate k 8" using assms by (simp add: map_snd_zip u64_type_def)
+  finally show ?thesis by (simp add: sum_list_replicate)
+qed
+
+lemma u64_field_offset:
+  assumes len: "length names = k" and dist: "distinct names" and i: "i < k"
+  shows "field_offset env P' sz (zip names (replicate k u64_type)) (names ! i) = 8 * i"
+proof -
+  let ?flds = "zip names (replicate k u64_type)"
+  have lf: "length ?flds = k" using len by simp
+  have fi: "?flds ! i = (names ! i, u64_type)" using i len by simp
+  have split: "?flds = take i ?flds @ (names ! i, u64_type) # drop (Suc i) ?flds"
+    using id_take_nth_drop[of i ?flds] i lf fi by simp
+  have tk: "take i ?flds = zip (take i names) (replicate i u64_type)"
+    using i by (simp add: take_zip min_def)
+  have notin: "names ! i \<notin> fst ` set (take i ?flds)"
+  proof
+    assume "names ! i \<in> fst ` set (take i ?flds)"
+    then have "names ! i \<in> set (take i names)" unfolding tk by (auto dest: set_zip_leftD)
+    then obtain j where j: "j < i" and e: "names ! j = names ! i"
+      using i len by (auto simp: in_set_conv_nth)
+    with dist i len show False by (simp add: nth_eq_iff_index_eq)
+  qed
+  have "field_offset env P' sz ?flds (names ! i)
+        = sum_list (map (\<lambda>fld. type_size env P' sz (snd fld)) (take i ?flds))"
+    by (rule field_offset_split[OF split notin])
+  also have "\<dots> = 8 * i" unfolding tk by (rule u64_fields_size) (use i len in simp)
+  finally show ?thesis .
+qed
+
+context codegen_sim
+begin
+
+lemma gsz_sizeof_several:
+  assumes "length dims \<noteq> 1"
+  shows "gsz genv enc (sizeof_type dims) = 8 * length dims"
+  unfolding sizeof_type_several[OF assms] type_size_simps
+  by (rule u64_fields_size) (simp add: tuple_field_names_def)
+
+(* Bytes that hold the sizes, eight bytes each, represent the record of the
+   sizes. *)
+lemma sizes_record_rep:
+  assumes len: "length bs = 8 * length sizes"
+    and el: "\<And>k. k < length sizes \<Longrightarrow> slice (8 * k) 8 bs = encode_val enc (MV_U64 (sizes ! k))"
+    and sv: "sizes_valid sizes"
+  shows "rep_val genv enc hmap mem
+           (CoreTy_Record (zip (tuple_field_names (length sizes)) (replicate (length sizes) u64_type)))
+           (CV_Record (zip (tuple_field_names (length sizes)) (map (CV_FiniteInt Unsigned IntBits_64) sizes))) bs"
+proof (rule rep_val_Record_I)
+  let ?n = "length sizes"
+  let ?names = "tuple_field_names ?n"
+  let ?ftys = "zip ?names (replicate ?n u64_type)"
+  let ?fvs = "zip ?names (map (CV_FiniteInt Unsigned IntBits_64) sizes)"
+  have ln: "length ?names = ?n" by (simp add: tuple_field_names_def)
+  have dist: "distinct ?names" by (rule distinct_tuple_field_names)
+  show "distinct (map fst ?ftys)" using ln dist by simp
+  show "length bs = gsz genv enc (CoreTy_Record ?ftys)"
+    unfolding len type_size_simps by (rule u64_fields_size[OF ln, symmetric])
+  show "length ?fvs = length ?ftys" using ln by simp
+  fix i assume "i < length ?ftys"
+  then have i: "i < ?n" using ln by simp
+  have fi: "?ftys ! i = (?names ! i, u64_type)" using i ln by simp
+  have vi: "?fvs ! i = (?names ! i, CV_FiniteInt Unsigned IntBits_64 (sizes ! i))" using i ln by simp
+  have off: "field_offset genv (enc_ptr_size enc) (\<lambda>_. 0) ?ftys (?names ! i) = 8 * i"
+    by (rule u64_field_offset[OF ln dist i])
+  have ht: "val_has_ty (MV_U64 (sizes ! i)) CTy_U64"
+    using sv i unfolding sizes_valid_def list_all_length by simp
+  have r: "rep_val genv enc hmap mem u64_type (CV_FiniteInt Unsigned IntBits_64 (sizes ! i))
+             (slice (8 * i) (gsz genv enc u64_type) bs)"
+    using ht by (simp add: u64_type_def el[OF i])
+  show "fst (?fvs ! i) = fst (?ftys ! i)
+        \<and> rep_val genv enc hmap mem (snd (?ftys ! i)) (snd (?fvs ! i))
+            (slice (field_offset genv (enc_ptr_size enc) (\<lambda>_. 0) ?ftys (fst (?ftys ! i)))
+                   (gsz genv enc (snd (?ftys ! i))) bs)"
+    unfolding fi vi fst_conv snd_conv off using r by simp
+qed
+
+(* The buffer of the sizes as a result: when the buffer tmp (a block that
+   the term's statements allocated) holds the sizes, its address is the
+   place of the value of the Sizeof, and the place is the term's own. *)
+lemma sizeof_buf_finish:
+  fixes st :: "'w InterpState" and ms ms2 :: "'w MState"
+  assumes run: "runs ctx ms S ms2 MO_Normal" and ext: "mext ms ms2" and nm2: "names_ok ms2 s'"
+    and bnew: "b \<in> new_blocks ms ms2"
+    and lk: "MiniCSemantics.lookup_var ms2 tmp = Some (MVar_Buf b)"
+    and rd: "mem_read (MS_Mem ms2) (MP_Addr b 0) (8 * length sizes) = Some bs"
+    and el: "\<And>k. k < length sizes \<Longrightarrow> slice (8 * k) 8 bs = encode_val enc (MV_U64 (sizes ! k))"
+    and sv: "sizes_valid sizes" and lenS: "length sizes = length dims" and n1: "length dims \<noteq> 1"
+    and vt: "value_has_type genv (array_size_to_value sizes) (sizeof_type dims)"
+  shows "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' (ME_AddrOf tmp)
+                    (sizeof_type dims) (array_size_to_value sizes)
+              \<and> (scalar_ty (sizeof_type dims) = None \<longrightarrow>
+                   (\<exists>q. eval_expr enc ms' (ME_AddrOf tmp) = Some (MV_Ptr q)
+                        \<and> val_at (new_blocks ms ms') ms' q (ity st (sizeof_type dims))
+                             (array_size_to_value sizes)))"
+proof -
+  let ?ty = "sizeof_type dims" and ?v = "array_size_to_value sizes"
+  have n1': "length sizes \<noteq> 1" using n1 lenS by simp
+  have tyR: "?ty = CoreTy_Record (zip (tuple_field_names (length sizes)) (replicate (length sizes) u64_type))"
+    unfolding sizeof_type_several[OF n1] lenS ..
+  have len: "length bs = 8 * length sizes" by (rule mem_read_length[OF rd])
+  have rep: "rep_val genv enc hmap (MS_Mem ms2) ?ty ?v bs"
+    unfolding tyR array_size_several[OF n1'] by (rule sizes_record_rep[OF len el sv])
+  have nr: "reach_blocks genv enc (MS_Mem ms2) ?ty ?v bs = {}"
+    by (rule unallocated_reach_empty[OF venc payloads rep vt sizeof_type_complete array_size_not_allocated])
+  have gs: "gsz genv enc ?ty = 8 * length sizes" unfolding gsz_sizeof_several[OF n1] lenS ..
+  have va: "val_at (new_blocks ms ms2) ms2 (MP_Addr b 0) ?ty ?v"
+    by (rule val_atI[OF _ rd[folded gs] rep]) (simp_all add: nr bnew)
+  have ity: "ity st ?ty = ?ty" by (rule subst_sizeof_type)
+  have addr: "eval_expr enc ms2 (ME_AddrOf tmp) = Some (MV_Ptr (MP_Addr b 0))" using lk by simp
+  have stb: "stable (FM_Foot fm \<union> new_blocks ms ms2) ms2 (ME_AddrOf tmp)" by (rule stable_AddrOf[OF lk])
+  have sc: "scalar_ty ?ty = None" unfolding tyR by simp
+  have va': "val_at (new_blocks ms ms2) ms2 (MP_Addr b 0) (ity st ?ty) ?v" unfolding ity by (rule va)
+  have po: "place_ok (FM_Foot fm \<union> new_blocks ms ms2) st ms2 (ME_AddrOf tmp) ?ty ?v"
+    by (rule place_okI[OF addr _ stb]) (rule val_at_mono[OF va'], simp)
+  show ?thesis using run ext nm2 res_ok_placeI[OF po sc] addr va' by blast
+qed
+
+
+section \<open>Sizeof: the sizes in a descriptor and in a buffer\<close>
+
+(* The address of the size of dimension k in a descriptor at q. *)
+lemma desc_dim_addr:
+  fixes ms :: "'w MState"
+  assumes ep: "eval_expr enc ms p = Some (MV_Ptr q)" and sp: "stable F ms p" and pin: "ptr_in F q"
+    and rd: "mem_read (MS_Mem ms) q (desc_size (enc_ptr_size enc) n) = Some bs"
+    and fit: "desc_size (enc_ptr_size enc) n < u64_max" and k: "k < n"
+  shows "eval_expr enc ms (CodeGenEnv.ptr_add p (dim_off k))
+         = Some (MV_Ptr (ptr_off q (desc_dim_offset (enc_ptr_size enc) k)))"
+    and "stable F ms (CodeGenEnv.ptr_add p (dim_off k))"
+proof -
+  let ?ps = "enc_ptr_size enc"
+  let ?o = "desc_dim_offset ?ps k"
+  have bnd: "?o + 8 \<le> desc_size ?ps n" by (rule desc_dim_offset_bound[OF k])
+  have lt: "?ps + 8 * k < u64_max" using bnd fit by (simp add: desc_dim_offset_def)
+  have e1: "eval_expr enc ms ME_PtrSize = Some (MV_U64 (int ?ps))" by simp
+  have e2: "eval_expr enc ms (u64_lit (8 * k)) = Some (MV_U64 (int (8 * k)))"
+    by (rule eval_u64_lit_Some) (use lt in simp)
+  have eof: "eval_expr enc ms (dim_off k) = Some (MV_U64 (int ?o))"
+    unfolding dim_off_def desc_dim_offset_def by (rule eval_e_add[OF e1 e2 lt])
+  have sof: "stable F ms (dim_off k)" unfolding dim_off_def e_fold2_def by (simp add: stable_Binop)
+  have le: "?o \<le> desc_size ?ps n" using bnd by simp
+  show "eval_expr enc ms (CodeGenEnv.ptr_add p (dim_off k)) = Some (MV_Ptr (ptr_off q ?o))"
+    by (rule eval_cg_ptr_add[OF ep eof rd le])
+  show "stable F ms (CodeGenEnv.ptr_add p (dim_off k))"
+    by (rule stable_ptr_add[OF sp sof ep pin])
+qed
+
+(* The size of dimension k, loaded from a descriptor at q. *)
+lemma desc_dim_load:
+  fixes ms :: "'w MState"
+  assumes ep: "eval_expr enc ms p = Some (MV_Ptr q)" and sp: "stable F ms p" and pin: "ptr_in F q"
+    and rd: "mem_read (MS_Mem ms) q (desc_size (enc_ptr_size enc) n) = Some bs"
+    and fit: "desc_size (enc_ptr_size enc) n < u64_max"
+    and ddo: "desc_dims_ok enc sizes bs" and sv: "sizes_valid sizes" and len: "length sizes = n"
+    and k: "k < n"
+  shows "eval_expr enc ms (ME_Load CTy_U64 (CodeGenEnv.ptr_add p (dim_off k))) = Some (MV_U64 (sizes ! k))"
+    and "stable F ms (ME_Load CTy_U64 (CodeGenEnv.ptr_add p (dim_off k)))"
+proof -
+  let ?ps = "enc_ptr_size enc"
+  let ?o = "desc_dim_offset ?ps k"
+  note a = desc_dim_addr[OF ep sp pin rd fit k]
+  have k': "k < length sizes" using k len by simp
+  have bnd: "?o + 8 \<le> desc_size ?ps n" by (rule desc_dim_offset_bound[OF k])
+  have rdk: "mem_read (MS_Mem ms) (ptr_off q ?o) 8 = Some (slice ?o 8 bs)"
+    by (rule mem_read_sub[OF rd bnd])
+  have fits: "val_has_ty (MV_U64 (sizes ! k)) CTy_U64"
+    using sv k' unfolding sizes_valid_def list_all_length by simp
+  have sl: "slice ?o 8 bs = encode_val enc (MV_U64 (sizes ! k))"
+    using ddo k' unfolding desc_dims_ok_def by blast
+  have "mem_load enc (MS_Mem ms) CTy_U64 (ptr_off q ?o) = decode_val enc CTy_U64 (slice ?o 8 bs)"
+    unfolding mem_load_def using rdk by simp
+  also have "\<dots> = Some (MV_U64 (sizes ! k))"
+    unfolding sl by (rule decode_val_encode_val[OF venc fits])
+  finally have ld: "mem_load enc (MS_Mem ms) CTy_U64 (ptr_off q ?o) = Some (MV_U64 (sizes ! k))" .
+  show "eval_expr enc ms (ME_Load CTy_U64 (CodeGenEnv.ptr_add p (dim_off k))) = Some (MV_U64 (sizes ! k))"
+    using a(1) ld by simp
+  show "stable F ms (ME_Load CTy_U64 (CodeGenEnv.ptr_add p (dim_off k)))"
+    by (rule stable_Load[OF a(2) a(1)]) (simp add: pin)
+qed
+
+(* The declaration of the buffer of the sizes: one new block of 8 n bytes. *)
+lemma sz_buf_decl:
+  fixes ms :: "'w MState"
+  assumes nm: "names_ok ms s" and fn: "fresh_name (CG_Fun cg) hint s = Inr (tmp, s')"
+    and pos: "0 < n" and fit: "8 * n < u64_max"
+  obtains ms1 where "runs ctx ms [MS_DeclBuf tmp (u64_lit (8 * n))] ms1 MO_Normal"
+    and "mext ms ms1" and "names_ok ms1 s'"
+    and "MM_Next (MS_Mem ms1) = Suc (MM_Next (MS_Mem ms))"
+    and "MiniCSemantics.lookup_var ms1 tmp = Some (MVar_Buf (MM_Next (MS_Mem ms)))"
+    and "fmlookup (MM_Blocks (MS_Mem ms1)) (MM_Next (MS_Mem ms)) = Some (replicate (8 * n) MB_Undef)"
+proof -
+  note f = fresh_name_Inr[OF fn]
+  have fresh: "MiniCSemantics.lookup_var ms tmp = None" by (rule names_ok_fresh[OF nm f(1)])
+  have ev: "eval_expr (MC_Enc ctx) ms (u64_lit (8 * n)) = Some (MV_U64 (int (8 * n)))"
+    by (rule eval_u64_lit_Some[OF fit])
+  have sz: "eval_size (MC_Enc ctx) ms (u64_lit (8 * n)) = Some (8 * n)"
+    unfolding eval_size_def eval_int_def ev by simp
+  have nz: "8 * n \<noteq> 0" using pos by simp
+  let ?ms1 = "declare_var ms tmp MVar_Buf (8 * n)"
+  have run: "runs ctx ms [MS_DeclBuf tmp (u64_lit (8 * n))] ?ms1 MO_Normal"
+    by (rule runs_decl_buf(1)[OF fresh sz nz])
+  show thesis
+    by (rule that[OF run mext_declare[OF fresh] names_ok_declare[OF nm f(2)]])
+       (simp_all add: lookup_var_declare)
+qed
+
+(* The stores of the sizes of a fixed array in the buffer tmp (block b):
+   after the first i of them, the first i sizes are in place. Nothing but
+   block b is written. *)
+lemma sizes_stores_run:
+  fixes ms :: "'w MState"
+  assumes lk: "MiniCSemantics.lookup_var ms tmp = Some (MVar_Buf b)"
+    and rd: "mem_read (MS_Mem ms) (MP_Addr b 0) (8 * length dims) = Some bs"
+    and fit: "8 * length dims < u64_max"
+    and dm: "\<forall>k < length dims. dim_size (dims ! k) < u64_max"
+  shows "i \<le> length dims \<Longrightarrow>
+    \<exists>ms' bs'. runs ctx ms (map (\<lambda>k. MS_Store CTy_U64 (CodeGenEnv.ptr_add (ME_AddrOf tmp) (u64_lit (8 * k)))
+                                             (u64_lit (dim_size (dims ! k)))) [0..<i]) ms' MO_Normal
+       \<and> mextw b ms ms' \<and> MiniCSemantics.lookup_var ms' = MiniCSemantics.lookup_var ms
+       \<and> mem_read (MS_Mem ms') (MP_Addr b 0) (8 * length dims) = Some bs'
+       \<and> (\<forall>k < i. slice (8 * k) 8 bs' = encode_val enc (MV_U64 (int (dim_size (dims ! k)))))"
+proof (induction i)
+  case 0
+  show ?case using rd by (intro exI[of _ ms] exI[of _ bs]) simp
+next
+  case (Suc i)
+  let ?D = "8 * length dims"
+  let ?f = "\<lambda>k. MS_Store CTy_U64 (CodeGenEnv.ptr_add (ME_AddrOf tmp) (u64_lit (8 * k))) (u64_lit (dim_size (dims ! k)))"
+  let ?o = "8 * i"
+  let ?v = "MV_U64 (int (dim_size (dims ! i)))"
+  from Suc.prems have i: "i < length dims" by simp
+  from Suc.IH i obtain ms1 bs1 where run1: "runs ctx ms (map ?f [0..<i]) ms1 MO_Normal"
+    and ext1: "mextw b ms ms1" and lk1: "MiniCSemantics.lookup_var ms1 = MiniCSemantics.lookup_var ms"
+    and rd1: "mem_read (MS_Mem ms1) (MP_Addr b 0) ?D = Some bs1"
+    and dims1: "\<forall>k < i. slice (8 * k) 8 bs1 = encode_val enc (MV_U64 (int (dim_size (dims ! k))))"
+    by auto
+  have len1: "length bs1 = ?D" by (rule mem_read_length[OF rd1])
+  have bnd: "?o + 8 \<le> ?D" using i by simp
+  have lt: "8 * i < u64_max" using bnd fit by simp
+  have ep: "eval_expr enc ms1 (ME_AddrOf tmp) = Some (MV_Ptr (MP_Addr b 0))" using lk lk1 by simp
+  have eof: "eval_expr enc ms1 (u64_lit (8 * i)) = Some (MV_U64 (int ?o))"
+    by (rule eval_u64_lit_Some[OF lt])
+  have le: "?o \<le> ?D" using bnd by simp
+  have "eval_expr enc ms1 (CodeGenEnv.ptr_add (ME_AddrOf tmp) (u64_lit (8 * i)))
+        = Some (MV_Ptr (ptr_off (MP_Addr b 0) ?o))"
+    by (rule eval_cg_ptr_add[OF ep eof rd1 le])
+  hence ea: "eval_expr enc ms1 (CodeGenEnv.ptr_add (ME_AddrOf tmp) (u64_lit (8 * i))) = Some (MV_Ptr (MP_Addr b ?o))"
+    by simp
+  have ev: "eval_expr enc ms1 (u64_lit (dim_size (dims ! i))) = Some ?v"
+    by (rule eval_u64_lit_Some[OF dm[rule_format, OF i]])
+  have ht: "val_has_ty ?v CTy_U64" using dm[rule_format, OF i] by (simp add: u64_max_def)
+  have le8: "?o + ty_width enc CTy_U64 \<le> ?D" using bnd by simp
+  from run_store_buf[OF ea ev ht rd1 le8] obtain m' where
+    run2: "runs1 ctx ms1 (?f i) (ms1 \<lparr> MS_Mem := m' \<rparr>) MO_Normal"
+    and w: "mem_write (MS_Mem ms1) (MP_Addr b ?o) (encode_val enc ?v) = Some m'"
+    and rd2: "mem_read m' (MP_Addr b 0) ?D = Some (splice ?o (encode_val enc ?v) bs1)"
+    by blast
+  let ?ms2 = "ms1 \<lparr> MS_Mem := m' \<rparr>" and ?bs2 = "splice ?o (encode_val enc ?v) bs1"
+  have lenv: "length (encode_val enc ?v) = 8" using length_encode_val[OF venc ht] by simp
+  have run: "runs ctx ms (map ?f [0..<Suc i]) ?ms2 MO_Normal"
+    using runs_snoc[OF run1 run2] by simp
+  have ext: "mextw b ms ?ms2" by (rule mextw_trans'[OF ext1 mextw_write[OF w le_refl]])
+  have lk2: "MiniCSemantics.lookup_var ?ms2 = MiniCSemantics.lookup_var ms" using lk1 by simp
+  have rd2': "mem_read (MS_Mem ?ms2) (MP_Addr b 0) ?D = Some ?bs2" using rd2 by simp
+  have dims2: "\<forall>k < Suc i. slice (8 * k) 8 ?bs2 = encode_val enc (MV_U64 (int (dim_size (dims ! k))))"
+  proof (intro allI impI)
+    fix k assume k: "k < Suc i"
+    show "slice (8 * k) 8 ?bs2 = encode_val enc (MV_U64 (int (dim_size (dims ! k))))"
+    proof (cases "k = i")
+      case True
+      have "slice ?o (length (encode_val enc ?v)) ?bs2 = encode_val enc ?v"
+        by (rule slice_splice_same) (use lenv len1 bnd in simp)
+      thus ?thesis unfolding True lenv .
+    next
+      case False
+      with k have ki: "k < i" by simp
+      have "slice (8 * k) 8 ?bs2 = slice (8 * k) 8 bs1"
+        by (rule slice_splice_before) (use ki len1 bnd in simp_all)
+      thus ?thesis using dims1 ki by simp
+    qed
+  qed
+  show ?case using run ext lk2 rd2' dims2 by blast
+qed
+
+
 section \<open>Sizeof\<close>
 
 (* The sizes of a fixed array are literals; those of a descriptor are loaded
@@ -476,7 +827,240 @@ section \<open>Sizeof\<close>
 lemma term_sim_own_Sizeof:
   assumes IH: "term_sim k t"
   shows "term_sim_own (Suc k) (CoreTm_Sizeof t)"
-  sorry
+proof (rule term_sim_ownI)
+  fix cg s S e s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty v
+  assume low: "lower_term cg (CoreTm_Sizeof t) s = Inr ((S, e), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_Sizeof t) = Some ty"
+    and sz: "term_szok cg st (CoreTm_Sizeof t)"
+    and ev: "interp_term d (Suc k) st (CoreTm_Sizeof t) = Inr v"
+  have "\<exists>ety dims. core_term_type (CG_TyEnv cg) NotGhost t = Some (CoreTy_Array ety dims)
+                   \<and> ty = sizeof_type dims"
+    by (rule sizeof_typed[OF ty]) blast
+  then obtain ety dims where ty1: "core_term_type (CG_TyEnv cg) NotGhost t = Some (CoreTy_Array ety dims)"
+    and tyeq: "ty = sizeof_type dims" by blast
+  let ?aty = "CoreTy_Array ety dims"
+  let ?n = "length dims"
+  let ?ps = "enc_ptr_size enc"
+  note sz1 = term_all_Sizeof[OF sz]
+  from term_all_type[OF sz] ty have szk: "szok st ty" by auto
+  from term_all_type[OF sz1] ty1 have szk1: "szok st ?aty" by auto
+  have wk1: "is_well_kinded (CG_TyEnv cg) ?aty" by (rule fr_type_wk[OF fr ty1])
+  then have wkd: "array_dims_well_kinded dims" by simp
+  then have ne: "dims \<noteq> []" unfolding array_dims_well_kinded_def by simp
+  \<comment> \<open>the value: the sizes of the array\<close>
+  from ev obtain al sizes elems where ev1: "interp_term d k st t = Inr (CV_Array al sizes elems)"
+    and v: "v = array_size_to_value sizes"
+    by (auto split: sum.splits CoreValue.splits)
+  have vt1: "value_has_type genv (CV_Array al sizes elems) (CoreTy_Array (ity st ety) dims)"
+    using fr_term_typed(1)[OF fr ty1 ev1] by simp
+  then have smd: "sizes_match_dims sizes dims" and fms: "fmap_matches_sizes sizes elems" by simp_all
+  have sv: "sizes_valid sizes" using fms unfolding fmap_matches_sizes_def by simp
+  have lenS: "length sizes = ?n" by (rule sizes_match_dims_length[OF smd])
+  have ityeq: "ity st ty = sizeof_type dims" unfolding tyeq by (rule subst_sizeof_type)
+  have vt: "value_has_type genv (array_size_to_value sizes) (sizeof_type dims)"
+    using fr_term_typed(1)[OF fr ty ev] unfolding v ityeq .
+  have fit8: "8 * ?n < u64_max" if n1: "?n \<noteq> 1"
+    using gsz_fits[OF szk] unfolding ityeq gsz_sizeof_several[OF n1] .
+  have pos: "0 < ?n" using ne by simp
+  have main: "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e (sizeof_type dims) (array_size_to_value sizes)
+              \<and> (scalar_ty (sizeof_type dims) = None \<longrightarrow>
+                   (\<exists>q. eval_expr enc ms' e = Some (MV_Ptr q)
+                        \<and> val_at (new_blocks ms ms') ms' q (ity st (sizeof_type dims))
+                             (array_size_to_value sizes)))"
+  proof (cases "dims_all_fixed dims")
+    case fx: True
+    \<comment> \<open>a fixed array: the sizes are those of the type\<close>
+    note fd = fixed_dims_sizes[OF wkd fx]
+    have szs: "sizes = map (\<lambda>d. int (dim_size d)) dims"
+      unfolding fd(1) by (rule sizes_match_dims_fixed[OF smd fx])
+    show ?thesis
+    proof (cases "?n = 1")
+      case True
+      then obtain d0 where d0: "dims = [d0]" by (cases dims) auto
+      from low ty1 fx have S: "S = []" and e: "e = u64_lit (dim_size d0)" and s': "s' = s"
+        unfolding d0 by (auto simp: ty_of_Inr elim!: cg_bind_InrE)
+      have dm: "dim_size d0 < u64_max" using fd(3) unfolding d0 by simp
+      have sc: "scalar_ty (sizeof_type dims) = Some CTy_U64" unfolding d0 by (simp add: u64_type_def)
+      have vv: "array_size_to_value sizes = CV_FiniteInt Unsigned IntBits_64 (int (dim_size d0))"
+        unfolding szs d0 by simp
+      have ht: "val_has_ty (MV_U64 (int (dim_size d0))) CTy_U64" using dm by (simp add: u64_max_def)
+      have r: "res_ok (FM_Foot fm) st ms e (sizeof_type dims) (array_size_to_value sizes)"
+        unfolding e vv
+        by (rule res_ok_scalarI[OF sc _ ht eval_u64_lit_Some[OF dm]]) simp_all
+      from term_res_nil[OF r nm] show ?thesis unfolding S s' using sc by auto
+    next
+      case n1: False
+      \<comment> \<open>several dimensions: a buffer, and one store for each size\<close>
+      from low ty1 fx n1 obtain tmp where fn: "fresh_name (CG_Fun cg) ''sz'' s = Inr (tmp, s')"
+        and S: "S = [MS_DeclBuf tmp (u64_lit (8 * ?n))]
+                    @ map (\<lambda>k. MS_Store CTy_U64 (CodeGenEnv.ptr_add (ME_AddrOf tmp) (u64_lit (8 * k)))
+                                        (u64_lit (dim_size (dims ! k)))) [0..<?n]"
+        and e: "e = ME_AddrOf tmp"
+        by (auto simp: ty_of_Inr case_single elim!: cg_bind_InrE)
+      let ?b = "MM_Next (MS_Mem ms)"
+      from sz_buf_decl[OF nm fn pos fit8[OF n1]] obtain ms1 where
+        run1: "runs ctx ms [MS_DeclBuf tmp (u64_lit (8 * ?n))] ms1 MO_Normal"
+        and ext1: "mext ms ms1" and nm1: "names_ok ms1 s'"
+        and nx1: "MM_Next (MS_Mem ms1) = Suc ?b"
+        and lk1: "MiniCSemantics.lookup_var ms1 tmp = Some (MVar_Buf ?b)"
+        and blk1: "fmlookup (MM_Blocks (MS_Mem ms1)) ?b = Some (replicate (8 * ?n) MB_Undef)"
+        by blast
+      from mem_read_block[OF blk1, of 0 "8 * ?n"] obtain bs0 where
+        rd1: "mem_read (MS_Mem ms1) (MP_Addr ?b 0) (8 * ?n) = Some bs0" by simp
+      from sizes_stores_run[OF lk1 rd1 fit8[OF n1] fd(3) le_refl] obtain ms2 bs2 where
+        run2: "runs ctx ms1 (map (\<lambda>k. MS_Store CTy_U64 (CodeGenEnv.ptr_add (ME_AddrOf tmp) (u64_lit (8 * k)))
+                                        (u64_lit (dim_size (dims ! k)))) [0..<?n]) ms2 MO_Normal"
+        and ext2: "mextw ?b ms1 ms2"
+        and lk2: "MiniCSemantics.lookup_var ms2 = MiniCSemantics.lookup_var ms1"
+        and rd2: "mem_read (MS_Mem ms2) (MP_Addr ?b 0) (8 * ?n) = Some bs2"
+        and el2: "\<forall>k < ?n. slice (8 * k) 8 bs2 = encode_val enc (MV_U64 (int (dim_size (dims ! k))))"
+        by blast
+      have run: "runs ctx ms S ms2 MO_Normal" unfolding S by (rule runs_append[OF run1 run2])
+      have ext: "mext ms ms2" by (rule mextw_trans'[OF ext1 ext2])
+      have nm2: "names_ok ms2 s'" by (rule names_ok_cong[OF nm1 lk2])
+      have bnew: "?b \<in> new_blocks ms ms2" using mextw_next[OF ext2] nx1 by (simp add: new_blocks_def)
+      have lk2': "MiniCSemantics.lookup_var ms2 tmp = Some (MVar_Buf ?b)" unfolding lk2 by (rule lk1)
+      have el: "slice (8 * k) 8 bs2 = encode_val enc (MV_U64 (sizes ! k))" if "k < length sizes" for k
+        using el2 that unfolding szs by simp
+      show ?thesis unfolding e
+        by (rule sizeof_buf_finish[OF run ext nm2 bnew lk2' rd2[folded lenS] el sv lenS n1 vt])
+    qed
+  next
+    case nfx: False
+    \<comment> \<open>a descriptor: the sizes are read at the place of the operand\<close>
+    from low ty1 nfx obtain S1 p s1 where low1: "lower_term cg t s = Inr ((S1, p), s1)"
+      and rest: "(case dims of [d0] \<Rightarrow> cg_return (S1, ME_Load CTy_U64 (CodeGenEnv.ptr_add p (dim_off 0)))
+                  | _ \<Rightarrow> cg_bind (fresh_name (CG_Fun cg) ''sz'')
+                         (\<lambda>tmp. cg_return (S1 @ [MS_DeclBuf tmp (u64_lit (8 * ?n)),
+                                                   MS_Copy (ME_AddrOf tmp) (CodeGenEnv.ptr_add p (dim_off 0))
+                                                           (u64_lit (8 * ?n))],
+                                           ME_AddrOf tmp))) s1 = Inr ((S, e), s')"
+      by (auto simp: ty_of_Inr elim!: cg_bind_InrE split: prod.splits)
+    from term_simD[OF IH low1 fr nm ty1 sz1 ev1] obtain ms1 where
+      run1: "runs ctx ms S1 ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
+      and r1: "res_ok (FM_Foot fm \<union> new_blocks ms ms1) st ms1 p ?aty (CV_Array al sizes elems)"
+      by blast
+    let ?F = "FM_Foot fm \<union> new_blocks ms ms1"
+    have sc1: "scalar_ty ?aty = None" by simp
+    note po1 = res_ok_placeD[OF r1 sc1]
+    have gs: "gsz genv enc (ity st ?aty) = desc_size ?ps ?n" using nfx by simp
+    have dfit: "desc_size ?ps ?n < u64_max" using gsz_fits[OF szk1] unfolding gs .
+    \<comment> \<open>the descriptor, in a state ms2 that keeps what the place depends on\<close>
+    have desc: "\<exists>q bs. eval_expr enc ms2 p = Some (MV_Ptr q) \<and> stable ?F ms2 p \<and> ptr_in ?F q
+                  \<and> mem_read (MS_Mem ms2) q (desc_size ?ps ?n) = Some bs \<and> desc_dims_ok enc sizes bs"
+      if kp: "keeps ?F ms1 ms2" for ms2 :: "'w MState"
+    proof -
+      from place_ok_keeps[OF po1 kp] obtain q where ep: "eval_expr enc ms2 p = Some (MV_Ptr q)"
+        and va: "val_at ?F ms2 q (ity st ?aty) (CV_Array al sizes elems)" and stp: "stable ?F ms2 p"
+        by (rule place_okE)
+      from va obtain bs where pin: "ptr_in ?F q"
+        and rd: "mem_read (MS_Mem ms2) q (gsz genv enc (ity st ?aty)) = Some bs"
+        and rep: "rep_val genv enc hmap (MS_Mem ms2) (ity st ?aty) (CV_Array al sizes elems) bs"
+        unfolding val_at_def by blast
+      have rep': "rep_val genv enc hmap (MS_Mem ms2) (CoreTy_Array (ity st ety) dims) (CV_Array al sizes elems) bs"
+        using rep by simp
+      have ddo: "desc_dims_ok enc sizes bs" by (rule rep_val_Desc_E[OF rep' nfx])
+      show ?thesis using ep stp pin rd[unfolded gs] ddo by blast
+    qed
+    show ?thesis
+    proof (cases "?n = 1")
+      case True
+      then obtain d0 where d0: "dims = [d0]" by (cases dims) auto
+      from rest have S: "S = S1" and e: "e = ME_Load CTy_U64 (CodeGenEnv.ptr_add p (dim_off 0))"
+        and s': "s' = s1"
+        unfolding d0 by simp_all
+      from desc[OF keeps_refl] obtain q bs where ep: "eval_expr enc ms1 p = Some (MV_Ptr q)"
+        and stp: "stable ?F ms1 p" and pin: "ptr_in ?F q"
+        and rd: "mem_read (MS_Mem ms1) q (desc_size ?ps ?n) = Some bs" and ddo: "desc_dims_ok enc sizes bs"
+        by blast
+      note ld = desc_dim_load[OF ep stp pin rd dfit ddo sv lenS pos]
+      from lenS True obtain x where sx: "sizes = [x]" by (cases sizes) auto
+      have sc: "scalar_ty (sizeof_type dims) = Some CTy_U64" unfolding d0 by (simp add: u64_type_def)
+      have vv: "array_size_to_value sizes = CV_FiniteInt Unsigned IntBits_64 x" unfolding sx by simp
+      have ht: "val_has_ty (MV_U64 x) CTy_U64" using sv unfolding sx sizes_valid_def by simp
+      have ex: "eval_expr enc ms1 e = Some (MV_U64 x)" unfolding e using ld(1) unfolding sx by simp
+      have r: "res_ok ?F st ms1 e (sizeof_type dims) (array_size_to_value sizes)"
+        unfolding vv by (rule res_ok_scalarI[OF sc _ ht ex ld(2)[folded e]]) simp
+      show ?thesis using run1[folded S] ext1 nm1[folded s'] r sc by auto
+    next
+      case n1: False
+      \<comment> \<open>several dimensions: the sizes are copied from the descriptor into a buffer\<close>
+      from rest n1 obtain tmp where fn: "fresh_name (CG_Fun cg) ''sz'' s1 = Inr (tmp, s')"
+        and S: "S = S1 @ [MS_DeclBuf tmp (u64_lit (8 * ?n)),
+                          MS_Copy (ME_AddrOf tmp) (CodeGenEnv.ptr_add p (dim_off 0)) (u64_lit (8 * ?n))]"
+        and e: "e = ME_AddrOf tmp"
+        by (auto simp: case_single elim!: cg_bind_InrE)
+      let ?b = "MM_Next (MS_Mem ms1)"
+      from sz_buf_decl[OF nm1 fn pos fit8[OF n1]] obtain ms2 where
+        run2: "runs ctx ms1 [MS_DeclBuf tmp (u64_lit (8 * ?n))] ms2 MO_Normal"
+        and ext2: "mext ms1 ms2" and nm2: "names_ok ms2 s'"
+        and nx2: "MM_Next (MS_Mem ms2) = Suc ?b"
+        and lk2: "MiniCSemantics.lookup_var ms2 tmp = Some (MVar_Buf ?b)"
+        and blk2: "fmlookup (MM_Blocks (MS_Mem ms2)) ?b = Some (replicate (8 * ?n) MB_Undef)"
+        by blast
+      from desc[OF later_keeps[OF fr ext1 ext2]] obtain q bs where ep: "eval_expr enc ms2 p = Some (MV_Ptr q)"
+        and stp: "stable ?F ms2 p" and pin: "ptr_in ?F q"
+        and rd: "mem_read (MS_Mem ms2) q (desc_size ?ps ?n) = Some bs" and ddo: "desc_dims_ok enc sizes bs"
+        by blast
+      \<comment> \<open>the copy\<close>
+      let ?new = "slice ?ps (8 * ?n) bs"
+      have ea: "eval_expr enc ms2 (CodeGenEnv.ptr_add p (dim_off 0)) = Some (MV_Ptr (ptr_off q ?ps))"
+        using desc_dim_addr(1)[OF ep stp pin rd dfit pos] by (simp add: desc_dim_offset_def)
+      have rds: "mem_read (MS_Mem ms2) (ptr_off q ?ps) (8 * ?n) = Some ?new"
+        by (rule mem_read_sub[OF rd]) (simp add: desc_size_def)
+      have lnew: "length ?new = 8 * ?n" by (rule mem_read_length[OF rds])
+      have le: "length ?new \<le> length (replicate (8 * ?n) MB_Undef)" using lnew by simp
+      from buf_fill[OF blk2 le] obtain m' where
+        wr: "mem_write (MS_Mem ms2) (MP_Addr ?b 0) ?new = Some m'"
+        and rd3: "mem_read m' (MP_Addr ?b 0) (length ?new) = Some ?new"
+        by blast
+      let ?ms3 = "ms2 \<lparr> MS_Mem := m' \<rparr>"
+      have dp: "eval_ptr (MC_Enc ctx) ms2 (ME_AddrOf tmp) = Some (MP_Addr ?b 0)"
+        unfolding ctx_enc eval_ptr_def using lk2 by simp
+      have sp: "eval_ptr (MC_Enc ctx) ms2 (CodeGenEnv.ptr_add p (dim_off 0)) = Some (ptr_off q ?ps)"
+        unfolding ctx_enc eval_ptr_def ea by simp
+      have evn: "eval_expr (MC_Enc ctx) ms2 (u64_lit (8 * ?n)) = Some (MV_U64 (int (8 * ?n)))"
+        by (rule eval_u64_lit_Some[OF fit8[OF n1]])
+      have szc: "eval_size (MC_Enc ctx) ms2 (u64_lit (8 * ?n)) = Some (8 * ?n)"
+        unfolding eval_size_def eval_int_def evn by simp
+      have run3: "runs1 ctx ms2 (MS_Copy (ME_AddrOf tmp) (CodeGenEnv.ptr_add p (dim_off 0)) (u64_lit (8 * ?n)))
+                    ?ms3 MO_Normal"
+        by (rule runs1_Copy[OF dp sp szc rds wr])
+      have run: "runs ctx ms S ?ms3 MO_Normal"
+        unfolding S using runs_append[OF run1 runs_append[OF run2 runs_single[OF run3]]] by simp
+      have ext: "mext ms ?ms3"
+      proof -
+        have a: "mext ms ms2" by (rule mext_trans[OF ext1 ext2])
+        have b: "mextw (MM_Next (MS_Mem ms)) ms2 ?ms3" by (rule mextw_write[OF wr mext_next[OF ext1]])
+        show ?thesis by (rule mextw_trans'[OF a b])
+      qed
+      have nm3: "names_ok ?ms3 s'" by (rule names_ok_cong[OF nm2]) simp
+      have bnew: "?b \<in> new_blocks ms ?ms3"
+        using mext_next[OF ext1] mextw_next[OF mextw_write[OF wr le_refl]] nx2 by (simp add: new_blocks_def)
+      have lk3: "MiniCSemantics.lookup_var ?ms3 tmp = Some (MVar_Buf ?b)" using lk2 by simp
+      have rd3': "mem_read (MS_Mem ?ms3) (MP_Addr ?b 0) (8 * length sizes) = Some ?new"
+        using rd3 unfolding lnew lenS by simp
+      have el: "slice (8 * k) 8 ?new = encode_val enc (MV_U64 (sizes ! k))" if kk: "k < length sizes" for k
+      proof -
+        have "slice (8 * k) 8 ?new = slice (?ps + 8 * k) 8 bs"
+          by (rule slice_slice) (use kk lenS in simp)
+        also have "\<dots> = encode_val enc (MV_U64 (sizes ! k))"
+          using ddo kk unfolding desc_dims_ok_def desc_dim_offset_def by blast
+        finally show ?thesis .
+      qed
+      show ?thesis unfolding e
+        by (rule sizeof_buf_finish[OF run ext nm3 bnew lk3 rd3' el sv lenS n1 vt])
+    qed
+  qed
+  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v
+              \<and> (scalar_ty ty = None \<longrightarrow>
+                   (\<exists>q. eval_expr enc ms' e = Some (MV_Ptr q)
+                        \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v))"
+    unfolding tyeq v by (rule main)
+qed
 
 end
 
