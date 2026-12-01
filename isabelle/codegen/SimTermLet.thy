@@ -637,7 +637,7 @@ proof -
   have rep: "rep_val genv enc hmap (MS_Mem ms2) ?ty ?v bs"
     unfolding tyR array_size_several[OF n1'] by (rule sizes_record_rep[OF len el sv])
   have nr: "reach_blocks genv enc (MS_Mem ms2) ?ty ?v bs = {}"
-    by (rule unallocated_reach_empty[OF venc payloads rep vt sizeof_type_complete array_size_not_allocated])
+    by (rule unallocated_reach_empty[OF venc genv_wf rep vt sizeof_type_complete array_size_not_allocated])
   have gs: "gsz genv enc ?ty = 8 * length sizes" unfolding gsz_sizeof_several[OF n1] lenS ..
   have va: "val_at (new_blocks ms ms2) ms2 (MP_Addr b 0) ?ty ?v"
     by (rule val_atI[OF _ rd[folded gs] rep]) (simp_all add: nr bnew)

@@ -188,6 +188,7 @@ proof -
     and a6: "tyenv_return_type_complete env"
     and a7: "tyenv_ctors_consistent env"
     and a8: "tyenv_payloads_well_kinded env"
+    and a8cp: "tyenv_payloads_complete env"
     and a9: "tyenv_ctor_tyvars_distinct env"
     and a10: "tyenv_ctor_tyvars_fresh env"
     and a11: "tyenv_ctors_by_type_consistent env"
@@ -324,6 +325,16 @@ proof -
     note d = ctorD[OF lkE]
     show "distinct tvs"
       using a9 d unfolding tyenv_ctor_tyvars_distinct_def by blast
+  qed
+
+  have c8cp: "tyenv_payloads_complete ?E"
+    unfolding tyenv_payloads_complete_def
+  proof (intro allI impI)
+    fix c dt tvs p
+    assume lkE: "fmlookup (TE_DataCtors ?E) c = Some (dt, tvs, p)"
+    note d = ctorD[OF lkE]
+    show "is_complete_type p"
+      using a8cp d unfolding tyenv_payloads_complete_def by blast
   qed
 
   have c10: "tyenv_ctor_tyvars_fresh ?E"
@@ -505,7 +516,7 @@ proof -
 
   show ?thesis
     unfolding tyenv_well_formed_def
-    using c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16 c17 c18 c19
+    using c1 c2 c3 c4 c5 c6 c7 c8 c8cp c9 c10 c11 c12 c13 c14 c15 c16 c17 c18 c19
     by blast
 qed
 

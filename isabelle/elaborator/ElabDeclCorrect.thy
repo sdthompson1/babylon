@@ -354,6 +354,7 @@ proof -
     ret_cp: "tyenv_return_type_complete env" and
     ctors_cons: "tyenv_ctors_consistent env" and
     pay_wk: "tyenv_payloads_well_kinded env" and
+    pay_cp: "tyenv_payloads_complete env" and
     ctor_dist: "tyenv_ctor_tyvars_distinct env" and
     bytype: "tyenv_ctors_by_type_consistent env" and
     fun_wk: "tyenv_fun_types_well_kinded env" and
@@ -432,6 +433,8 @@ proof -
     using ghost_sub unfolding tyenv_ghost_vars_subset_def by simp
   have ctors_cons': "tyenv_ctors_consistent ?env'"
     using ctors_cons unfolding tyenv_ctors_consistent_def by simp
+  have pay_cp': "tyenv_payloads_complete ?env'"
+    using pay_cp unfolding tyenv_payloads_complete_def by simp
   have ctor_dist': "tyenv_ctor_tyvars_distinct ?env'"
     using ctor_dist unfolding tyenv_ctor_tyvars_distinct_def by simp
   have bytype': "tyenv_ctors_by_type_consistent ?env'"
@@ -610,7 +613,7 @@ proof -
 
   show ?thesis
     unfolding tyenv_well_formed_def
-    using vars_wk' vars_rt' ghost_sub' ret_wk' ret_rt' ctors_cons' pay_wk' ctor_dist'
+    using vars_wk' vars_rt' ghost_sub' ret_wk' ret_rt' ctors_cons' pay_wk' pay_cp' ctor_dist'
           bytype' fun_wk' fun_dist' fun_ghost' ctor_fresh' fun_fresh' rtv_sub' abs_sub' dt_ne'
           ret_cp' fun_cp'
     by blast
@@ -1470,6 +1473,7 @@ proof -
    and rrc: "tyenv_return_type_complete env"
    and cons: "tyenv_ctors_consistent env"
    and pwk: "tyenv_payloads_well_kinded env"
+   and pcp: "tyenv_payloads_complete env"
    and ctd: "tyenv_ctor_tyvars_distinct env"
    and cbt: "tyenv_ctors_by_type_consistent env"
    and fwk: "tyenv_fun_types_well_kinded env"
@@ -1556,6 +1560,9 @@ proof -
   have pwk': "tyenv_payloads_well_kinded ?env'"
     using pwk unfolding tyenv_payloads_well_kinded_def
     by (simp add: proj wk_cong)
+  have pcp': "tyenv_payloads_complete ?env'"
+    using pcp unfolding tyenv_payloads_complete_def
+    by (simp add: tyenv_add_global_def)
   have ctd': "tyenv_ctor_tyvars_distinct ?env'"
     using ctd unfolding tyenv_ctor_tyvars_distinct_def
     by (simp add: tyenv_add_global_def)
@@ -1593,7 +1600,7 @@ proof -
     using rrc unfolding tyenv_return_type_complete_def by (simp add: proj)
   show ?thesis
     unfolding tyenv_well_formed_def
-    using vwk' vrt' gvs' rwk' rrt' cons' pwk' ctd' cbt' fwk' ftd' fgc' ctf'
+    using vwk' vrt' gvs' rwk' rrt' cons' pwk' pcp' ctd' cbt' fwk' ftd' fgc' ctf'
           ftf' rts' ats' dne' rrc' frc'
     by blast
 qed
@@ -2476,6 +2483,7 @@ proof -
    and rrc: "tyenv_return_type_complete env"
    and cons: "tyenv_ctors_consistent env"
    and pwk: "tyenv_payloads_well_kinded env"
+   and pcp: "tyenv_payloads_complete env"
    and ctd: "tyenv_ctor_tyvars_distinct env"
    and cbt: "tyenv_ctors_by_type_consistent env"
    and fwk: "tyenv_fun_types_well_kinded env"
@@ -2530,6 +2538,9 @@ proof -
   have pwk': "tyenv_payloads_well_kinded ?env'"
     using pwk unfolding tyenv_payloads_well_kinded_def
     by (simp add: proj wk_cong)
+  have pcp': "tyenv_payloads_complete ?env'"
+    using pcp unfolding tyenv_payloads_complete_def
+    by (simp add: tyenv_add_function_def)
   have ctd': "tyenv_ctor_tyvars_distinct ?env'"
     using ctd unfolding tyenv_ctor_tyvars_distinct_def
     by (simp add: tyenv_add_function_def)
@@ -2664,7 +2675,7 @@ proof -
     using rrc unfolding tyenv_return_type_complete_def by (simp add: proj)
   show ?thesis
     unfolding tyenv_well_formed_def
-    using vwk' vrt' gvs' rwk' rrt' cons' pwk' ctd' cbt' fwk' ftd' fgc' ctf'
+    using vwk' vrt' gvs' rwk' rrt' cons' pwk' pcp' ctd' cbt' fwk' ftd' fgc' ctf'
           ftf' rts' ats' dne' rrc' frc'
     by blast
 qed
@@ -7120,7 +7131,7 @@ proof -
 qed
 
 (* Registering a datatype with fresh names, nonempty distinct constructors
-   and well-kinded payloads preserves tyenv_well_formed. The payload
+   and well-kinded, complete payloads preserves tyenv_well_formed. The payload
    hypothesis is phrased over exactly the env in which the elaborator
    kind-checked them; the datatype's type parameters must not shadow an
    abstract type (the binder-capture check). Whether the new datatype is
@@ -7137,6 +7148,7 @@ lemma tyenv_well_formed_add_datatype:
       and wk_p: "\<And>cn payload. (cn, payload) \<in> set ctors \<Longrightarrow>
                    is_well_kinded (env \<lparr> TE_TypeVars := TE_AbstractTypes env
                                             |\<union>| fset_of_list tyvars \<rparr>) payload"
+      and cp_p: "\<And>cn payload. (cn, payload) \<in> set ctors \<Longrightarrow> is_complete_type payload"
   shows "tyenv_well_formed (tyenv_add_datatype name tyvars ctors env)"
 proof -
   let ?env' = "tyenv_add_datatype name tyvars ctors env"
@@ -7148,6 +7160,7 @@ proof -
    and rrc: "tyenv_return_type_complete env"
    and cons: "tyenv_ctors_consistent env"
    and pwk: "tyenv_payloads_well_kinded env"
+   and pcp: "tyenv_payloads_complete env"
    and ctd: "tyenv_ctor_tyvars_distinct env"
    and cbt: "tyenv_ctors_by_type_consistent env"
    and fwk: "tyenv_fun_types_well_kinded env"
@@ -7392,6 +7405,14 @@ proof -
       then show ?thesis by (simp add: proj)
     qed
   qed
+  have pcp': "tyenv_payloads_complete ?env'"
+    unfolding tyenv_payloads_complete_def
+  proof (intro allI impI)
+    fix cn dtName tyVars payload
+    assume "fmlookup (TE_DataCtors ?env') cn = Some (dtName, tyVars, payload)"
+    from entry_cases[OF this] show "is_complete_type payload"
+      using pcp cp_p unfolding tyenv_payloads_complete_def by blast
+  qed
   have ctd': "tyenv_ctor_tyvars_distinct ?env'"
     unfolding tyenv_ctor_tyvars_distinct_def
   proof (intro allI impI)
@@ -7604,7 +7625,7 @@ proof -
     using rrc unfolding tyenv_return_type_complete_def by (simp add: proj)
   show ?thesis
     unfolding tyenv_well_formed_def
-    using vwk' vrt' gvs' rwk' rrt' cons' pwk' ctd' cbt' fwk' ftd' fgc' ctf'
+    using vwk' vrt' gvs' rwk' rrt' cons' pwk' pcp' ctd' cbt' fwk' ftd' fgc' ctf'
           ftf' rts' ats' dne' rrc' frc'
     by blast
 qed
@@ -7649,7 +7670,7 @@ next
 qed
 
 (* elab_data_ctors returns the declared constructor names in order, and each
-   payload type is well-kinded (in the env it elaborated in); a constructor
+   payload type is well-kinded (in the env it elaborated in) and complete; a constructor
    declared without a payload (isNullary) gets the unit payload CoreTy_Record []
    (the shape nullary_data_ctors_consistent requires). *)
 lemma elab_data_ctors_correct:
@@ -7659,6 +7680,7 @@ lemma elab_data_ctors_correct:
   shows "map fst ctorInfo = map (\<lambda>(_, n, _). n) dcs
          \<and> (\<forall>cn pay isNullary. (cn, pay, isNullary) \<in> set ctorInfo \<longrightarrow>
               is_well_kinded penv pay
+              \<and> is_complete_type pay
               \<and> (isNullary \<longrightarrow> pay = CoreTy_Record []))"
   using ec
 proof (induction dcs arbitrary: ctorInfo)
@@ -7700,11 +7722,13 @@ next
   have tail_names: "map fst rest' = map (\<lambda>(_, n, _). n) rest"
    and tail_all: "\<forall>cn pay isNullary. (cn, pay, isNullary) \<in> set rest' \<longrightarrow>
                     is_well_kinded penv pay
+                    \<and> is_complete_type pay
                     \<and> (isNullary \<longrightarrow> pay = CoreTy_Record [])"
     using Cons.IH[OF er] by blast+
-  \<comment> \<open>The head payload is well-kinded, and a payload-less declaration elaborates
-     to the unit payload.\<close>
+  \<comment> \<open>The head payload is well-kinded and complete, and a payload-less
+     declaration elaborates to the unit payload.\<close>
   have head_wk: "is_well_kinded penv payloadTy"
+   and head_cp: "is_complete_type payloadTy"
    and head_shape: "payloadOpt = None \<longrightarrow> payloadTy = CoreTy_Record []"
     using elab_ctor_payload_correct[OF wf td pt] by blast+
   show ?case
@@ -7714,6 +7738,7 @@ next
   next
     show "\<forall>cn pay isNullary. (cn, pay, isNullary) \<in> set ctorInfo \<longrightarrow>
             is_well_kinded penv pay
+            \<and> is_complete_type pay
             \<and> (isNullary \<longrightarrow> pay = CoreTy_Record [])"
     proof (intro allI impI)
       fix cn pay isNullary
@@ -7723,10 +7748,11 @@ next
         | (tl) "(cn, pay, isNullary) \<in> set rest'"
         by (auto simp: info_eq)
       then show "is_well_kinded penv pay
+                 \<and> is_complete_type pay
                  \<and> (isNullary \<longrightarrow> pay = CoreTy_Record [])"
       proof cases
         case hd
-        then show ?thesis using head_wk head_shape by simp
+        then show ?thesis using head_wk head_cp head_shape by simp
       next
         case tl
         then show ?thesis using tail_all by blast
@@ -7830,6 +7856,7 @@ lemma elab_decls_invariant_add_datatype:
       and wk_p: "\<And>cn pay v. (cn, pay, v) \<in> set ctorInfo \<Longrightarrow>
                    is_well_kinded (env \<lparr> TE_TypeVars := TE_AbstractTypes env
                                             |\<union>| fset_of_list tyvars \<rparr>) pay"
+      and cp_p: "\<And>cn pay v. (cn, pay, v) \<in> set ctorInfo \<Longrightarrow> is_complete_type pay"
       and shape: "\<And>cn pay. (cn, pay, True) \<in> set ctorInfo \<Longrightarrow> pay = CoreTy_Record []"
   shows "elab_decls_invariant env0 ownAbstract ctxGlobals
            (tyenv_add_datatype name tyvars (map (\<lambda>(cn, pay, _). (cn, pay)) ctorInfo) env)
@@ -7914,9 +7941,15 @@ proof -
                                         |\<union>| fset_of_list tyvars \<rparr>) pay"
       by (rule wk_p)
   qed
+  have cp_p': "\<And>cn pay. (cn, pay) \<in> set ?ctors \<Longrightarrow> is_complete_type pay"
+  proof -
+    fix cn pay assume "(cn, pay) \<in> set ?ctors"
+    then obtain ar where "(cn, pay, ar) \<in> set ctorInfo" using ctors_mem by blast
+    then show "is_complete_type pay" by (rule cp_p)
+  qed
   have wf': "tyenv_well_formed ?env'"
     using tyenv_well_formed_add_datatype[OF wf fresh_dt fresh_dc nonempty' dist_names'
-                                            dist_tvs tvs_abs wk_p'] .
+                                            dist_tvs tvs_abs wk_p' cp_p'] .
   \<comment> \<open>Folded projections of the changed and unchanged fields.\<close>
   have dt_new: "TE_Datatypes ?env' = fmupd name (length tyvars) (TE_Datatypes env)"
    and dc_new: "TE_DataCtors ?env'
@@ -8223,6 +8256,7 @@ proof -
   have names_eq: "map fst ctorInfo = map (\<lambda>(_, n, _). n) dcs"
    and all_facts: "\<forall>cn pay isNullary. (cn, pay, isNullary) \<in> set ctorInfo \<longrightarrow>
                      is_well_kinded ?pEnv pay
+                     \<and> is_complete_type pay
                      \<and> (isNullary \<longrightarrow> pay = CoreTy_Record [])"
     using elab_data_ctors_correct[OF wf_p td_p ec] by blast+
   have nonempty: "ctorInfo \<noteq> []"
@@ -8262,11 +8296,13 @@ proof -
                                    |\<union>| fset_of_list tyvars \<rparr>) pay"
       using w cong by simp
   qed
+  have cp_p: "\<And>cn pay v. (cn, pay, v) \<in> set ctorInfo \<Longrightarrow> is_complete_type pay"
+    using all_facts by blast
   have shape: "\<And>cn pay. (cn, pay, True) \<in> set ctorInfo \<Longrightarrow> pay = CoreTy_Record []"
     using all_facts by blast
   show ?thesis
     by (rule elab_decls_invariant_add_datatype[OF inv fresh_dt nonempty dist_names
-              fresh_ctors dist_tvs nocap wk_p shape])
+              fresh_ctors dist_tvs nocap wk_p cp_p shape])
 qed
 
 (* A datatype without parameters binds no new type variables, so a

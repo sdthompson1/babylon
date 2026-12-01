@@ -78,7 +78,7 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/CodeGenTyping.thy` | global values, parameters, functions, the generated `main`, and `codegen_well_typed` (section 8) |
 | `codegen/SimOps.thy` | Core's operators, casts and short-circuit rules against MiniC's (section 12.2) |
 | `codegen/PlaceOf.thy` | `place_of`, the place of a path, with casts that change category; its frame, its soundness and its agreement with `path_loc`; `rep_val_FixedArray_I`, `rep_val_Desc_I` (section 12.3) |
-| `codegen/RepValUnalloc.thy` | `payloads_complete`; `rep_val` and `reach_blocks` do not read the flag of an array; `unallocated_reach_empty` (section 12.7) |
+| `codegen/RepValUnalloc.thy` | `rep_val` and `reach_blocks` do not read the flag of an array; `unallocated_reach_empty` (section 12.7) |
 | `codegen/SimCoreFacts.thy` | facts about the Core side: `term_all`, the environment and state of a `Let`, a pure call returns the state it was given, the result of a call is not allocated |
 | `codegen/SimLower.thy` | lowering only adds names to `CS_Used` |
 | `codegen/SimRel.thy`, `SimRelFrame.thy`, `SimRelVars.thy`, `SimRelBind.thy` | the locale `codegen_sim`, the frame map, the per-frame relation `frame_rel`, results (`val_at`, `stable`, `res_ok`), and the interface lemmas of the relation (section 12.3) |
@@ -1871,9 +1871,7 @@ result. Non-termination, `TypeError`, `RuntimeError` and
 `InsufficientFuel` of the Core run are out of scope. The match patterns
 must be flat for the simulation; whether that is a hypothesis
 (`core_module_flat m`) or follows from another one is for the proof to
-settle. The proof so far adds one hypothesis that is not listed above,
-`payloads_complete (CM_TyEnv m)`: no constructor has a payload of
-incomplete type (section 12.7).
+settle.
 
 *The mode.* The interpreter's state has a field `IS_Ghost`, and `NotGhost`
 there means that executable code is being run; it is in that mode that
@@ -2247,9 +2245,6 @@ Deferred:
 - The second half of I1 as first stated, that a term that is not an
   lvalue has a complete type, looking under any array cast. Nothing needed
   it (section 12.7).
-- Datatype payloads of incomplete type (section 12.7): Core accepts them
-  and the generated code is wrong for them; the simulation assumes there
-  are none (`payloads_complete`).
 - The definitions `store_owned`, `globals_owned`, `writable_unshared` and
   `state_rep_store` of `StateRep.thy` are not used (section 4).
 - `extern_rep` should classify parameters and results by the declared
@@ -2587,10 +2582,9 @@ program `prog` with `codegen_module cnames mainName m = Inr prog`, the
 hypotheses of `codegen_well_typed`, the encoding `enc` with `valid_encoding
 enc` and `enc_ptr_size enc ≤ P`, the handle map with `hmap 0 = MP_Null` and
 `inj hmap`, the depth `d` of the Core interpreter (it never changes in
-executable code), the MiniC context `ctx` of the program and the encoding,
-and one assumption that the theorems of section 8 do not have,
-`payloads_complete (CM_TyEnv m)` (section 12.7). `extern_rep` and the
-models of the extern functions are not in the locale.
+executable code), and the MiniC context `ctx` of the program and the
+encoding. `extern_rep` and the models of the extern functions are not in
+the locale.
 
 The statement claims are not used by `term_step`: a term reaches a function
 body only through a call.
@@ -3067,6 +3061,31 @@ does not change. The relation will need a way to say "heap block" (a
 block that is on no stack list), for instance a field of the frame map
 with the blocks that extern calls allocated, and `stmt_inv` the clause
 that every cell reaches only such blocks and blocks older than itself.
+The notion is to be chosen with a later theorem in mind, which is not part
+of stage 6: that the generated program does not leak memory (under
+suitable assumptions, no heap block is still allocated when it ends). That
+theorem needs the heap blocks as a set it can count: the live blocks that
+extern calls allocated and have not freed, recorded in the frame map,
+rather than "a block that is on no stack list"; it could then say that
+every block of the set is reached by a cell (`cell_owned` already makes
+what a mutable cell reaches a tree) and that the set is empty at the end.
+
+*A `ref` declaration whose base is read-only, when the reference is lazy.*
+Core copies the value into a new const cell (`bind_const_local`), whose
+location is that cell with the empty path. The generator does not look at
+whether the base is read-only: when `needs_lazy` holds it binds the
+variable to `VR_Lazy ll`, the tree of the lvalue with its indices frozen
+(`ref r = a[1];` with `a` a by-value parameter of type `i32[*]`). The
+generated code is right, because the base is not written while the
+reference is live (section 3.5). But `vars_rel` asks that the
+representation denote the variable's own location, and `ll_at` of an
+`LL_Index` or `LL_Field` node needs a path that ends in that step, so the
+relation as stated cannot hold after such a declaration. `vars_rel` (or
+`rep_at`) has to accept a representation that denotes another location,
+read-only, whose place is the region of the variable's cell and which
+holds the same value. A reference to a read-only base that is not lazy
+is a pointer to the place of the lvalue, which is the region of the new
+cell, as for an aggregate `Let` (`frame_rel_bind_const`).
 
 *`Return`.* The value of the term is a result (`term_sim`, or `place_sim`
 for `RK_Buf`). `RK_Scalar`: `MS_Return (Some e)`, and `ret_ok` is the
@@ -3107,11 +3126,33 @@ the same fact about freed blocks as at a scope exit. `ret_ok` gives
 `call_res_ok`.
 
 Where the call claim is weakest. The sharing conditions are at the
-granularity of blocks: a by-value parameter of type `T[]` that is a view
-of one field of a record, next to a `ref` to another field of the same
-record, reaches the block that the `ref` writes, and the aliasing check
-accepts the call. `stmt_inv` as stated is false for that callee, and
-`reach_blocks` would have to become byte ranges for the data of a view.
+granularity of blocks, and sharing inside one block is legal Babylon, so
+`stmt_inv` has to be revised to cover it (it is not to be excluded by a
+hypothesis). Every statement case is proved against `stmt_inv`, so the
+revision is cheapest before those cases. Which shapes are affected:
+
+- Two `ref` arguments into disjoint parts of one record (`g(r.n,
+  r.a[1])`) are not: both targets are places of one mutable cell,
+  `stmt_inv` puts no condition between the places of `frame_writes`, and
+  what the call case needs is the lemma above about two paths of one owned
+  cell.
+- A by-value aggregate of complete type next to a `ref` into the same
+  record (`f(r.n, r.p)`) is not either: the const cell's region is the
+  place of `r.p`, which is apart from the place of `r.n` as a byte range,
+  and it reaches heap blocks only.
+- A by-value parameter of type `T[]` that is a view of one field of a
+  record, next to a `ref` to another field of the same record (`f(r.n,
+  r.a)` with `b: i32[]`; likewise `h(m[0], m[1])` for two rows of an array
+  of arrays), is: the const cell is a descriptor whose data pointer points
+  into the block that the `ref` writes, so the cell *reaches* the block of
+  the written place, which the last conjunct of the sharing clause
+  forbids. The aliasing check accepts the call, rightly, and the
+  generated code is right (the bytes are apart). `stmt_inv` as stated is
+  false for that callee, and `reach_blocks` would have to become byte
+  ranges for the data of a view.
+
+`test/cases/codegen/ViewAlias.b` runs these shapes.
+
 And `call_res_ok` says that the returned aggregate reaches only new
 blocks, which holds for a Core callee (the result is not allocated, at a
 complete type) and needs another argument for an extern function whose
@@ -3129,26 +3170,29 @@ and the statement and call parts of the step; `term_szok` and
 
 ### 12.7 What the term proof found
 
-**A mismatch at the level of Core: payloads of incomplete type.**
-`is_complete_type` does not look into the payloads of a datatype, and
-`tyenv_well_formed` does not require them to be complete. With
+**Datatype payloads are complete.** `is_complete_type` does not look into
+the payloads of a datatype: for `CoreTy_Datatype` it asks only that the
+type arguments be complete. That is right because a well-formed
+environment has complete payload types: `tyenv_payloads_complete`
+(`core/CoreTyEnvWellFormed.thy`), a clause of `tyenv_well_formed`, says
+that every entry of `TE_DataCtors` has a complete payload type, for ghost
+datatypes too (the rule of the language reference: "Datatype payloads
+must always be complete types"). So a constructor's payload type at
+complete type arguments is complete (`tyenv_payload_instance_complete`),
+and a value of complete type has no incomplete array anywhere inside it.
+The simulation uses the clause in one place, the constructor case of
+`unallocated_reach_empty`, and is false without it. Were
 
     datatype D = C(i32[]);        const g: D = C([1, 2, 3]);
     var x: D = g;   x.C[0] = 5;
 
-Core copies the value of `g` into `x` (it is not allocated, and `D` is a
-complete type), and the assignment leaves `g` alone. The generated code
-copies the bytes of `g`, which are a descriptor whose data pointer points
-at the data of `g`, so the assignment changes `g`. The same happens with
-an extern function that returns such a value. No Babylon program is
-affected: the front end rejects the datatype ("an incomplete array type
-cannot be used here"). This was read off the definitions and not run, as
-the driver takes no hand-built Core. The simulation excludes it by the
-locale assumption `payloads_complete (CM_TyEnv m)` (`RepValUnalloc.thy`:
-every constructor's payload type is complete). It is used in one place,
-`unallocated_reach_empty`. Which side to change (a clause of
-`tyenv_well_formed`, or of `is_complete_type`) is open; until then
-`codegen_correct` will have it as a hypothesis.
+accepted, Core would copy the value of `g` into `x` (it is not allocated,
+and `D` is a complete type) and the assignment would leave `g` alone,
+while the generated code would copy the bytes of `g`, which are a
+descriptor whose data pointer points at the data of `g`, so that the
+assignment would change `g`; likewise for an extern function returning
+such a value. (This was read off the definitions and not run: the driver
+takes no hand-built Core, and the elaborator rejects the datatype.)
 
 **I1, and what the term cases use instead.** I1 is proved as a statement
 about the interpreter and typing alone (`interpreter/NonLvalueUnallocated.thy`,
@@ -3188,7 +3232,7 @@ literal, the result of a `Let`, a `Match` or a call, a default value) it
 comes from the check that Core made on that very value, through
 
     theorem unallocated_reach_empty:
-      assumes "valid_encoding enc" and "payloads_complete env"
+      assumes "valid_encoding enc" and "tyenv_well_formed env"
           and "rep_val env enc hmap mem ty v bs" and "value_has_type env v ty"
           and "is_complete_type ty" and "¬ is_allocated extAlloc v"
       shows "reach_blocks env enc mem ty v bs = {}"

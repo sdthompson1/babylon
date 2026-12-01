@@ -106,11 +106,6 @@ definition resolve_callee_data_ctor ::
           Inl [TyErr_GhostVariableInNonGhost loc name]
         else if name |\<in>| EE_NullaryDataCtors elabEnv then
           Inl [TyErr_DataCtorNotCallable loc name]
-        else if ghost = NotGhost \<and> \<not> is_complete_type payloadTy then
-          \<comment> \<open>Note: this error shouldn't occur, because elab_ctor_payload only accepts
-              complete payload types. However, tyenv_well_formed doesn't record this fact,
-              so we check again here.\<close>
-          Inl [TyErr_IncompleteArrayType loc]
         else
           (case resolve_type_args env elabEnv ghost loc name tyvars tyArgs next_mv of
             Inl errs \<Rightarrow> Inl errs
