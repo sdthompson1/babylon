@@ -3061,6 +3061,14 @@ does not change. The relation will need a way to say "heap block" (a
 block that is on no stack list), for instance a field of the frame map
 with the blocks that extern calls allocated, and `stmt_inv` the clause
 that every cell reaches only such blocks and blocks older than itself.
+The notion is to be chosen with a later theorem in mind, which is not part
+of stage 6: that the generated program does not leak memory (under
+suitable assumptions, no heap block is still allocated when it ends). That
+theorem needs the heap blocks as a set it can count: the live blocks that
+extern calls allocated and have not freed, recorded in the frame map,
+rather than "a block that is on no stack list"; it could then say that
+every block of the set is reached by a cell (`cell_owned` already makes
+what a mutable cell reaches a tree) and that the set is empty at the end.
 
 *`Return`.* The value of the term is a result (`term_sim`, or `place_sim`
 for `RK_Buf`). `RK_Scalar`: `MS_Return (Some e)`, and `ret_ok` is the
@@ -3101,11 +3109,33 @@ the same fact about freed blocks as at a scope exit. `ret_ok` gives
 `call_res_ok`.
 
 Where the call claim is weakest. The sharing conditions are at the
-granularity of blocks: a by-value parameter of type `T[]` that is a view
-of one field of a record, next to a `ref` to another field of the same
-record, reaches the block that the `ref` writes, and the aliasing check
-accepts the call. `stmt_inv` as stated is false for that callee, and
-`reach_blocks` would have to become byte ranges for the data of a view.
+granularity of blocks, and sharing inside one block is legal Babylon, so
+`stmt_inv` has to be revised to cover it (it is not to be excluded by a
+hypothesis). Every statement case is proved against `stmt_inv`, so the
+revision is cheapest before those cases. Which shapes are affected:
+
+- Two `ref` arguments into disjoint parts of one record (`g(r.n,
+  r.a[1])`) are not: both targets are places of one mutable cell,
+  `stmt_inv` puts no condition between the places of `frame_writes`, and
+  what the call case needs is the lemma above about two paths of one owned
+  cell.
+- A by-value aggregate of complete type next to a `ref` into the same
+  record (`f(r.n, r.p)`) is not either: the const cell's region is the
+  place of `r.p`, which is apart from the place of `r.n` as a byte range,
+  and it reaches heap blocks only.
+- A by-value parameter of type `T[]` that is a view of one field of a
+  record, next to a `ref` to another field of the same record (`f(r.n,
+  r.a)` with `b: i32[]`; likewise `h(m[0], m[1])` for two rows of an array
+  of arrays), is: the const cell is a descriptor whose data pointer points
+  into the block that the `ref` writes, so the cell *reaches* the block of
+  the written place, which the last conjunct of the sharing clause
+  forbids. The aliasing check accepts the call, rightly, and the
+  generated code is right (the bytes are apart). `stmt_inv` as stated is
+  false for that callee, and `reach_blocks` would have to become byte
+  ranges for the data of a view.
+
+`test/cases/codegen/ViewAlias.b` runs these shapes.
+
 And `call_res_ok` says that the returned aggregate reaches only new
 blocks, which holds for a Core callee (the result is not allocated, at a
 complete type) and needs another argument for an extern function whose

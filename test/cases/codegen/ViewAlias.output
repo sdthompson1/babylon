@@ -1,0 +1,8 @@
+1       // f(r.n, r.a)
+5       // r.n
+7       // r.n after g
+8       // r.a[1] after g
+6       // h(m[0], m[1])
+9       // m[0][2]
+3       // k(s.n, s.p)
+5       // s.n
