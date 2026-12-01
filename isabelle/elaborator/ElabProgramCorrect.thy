@@ -493,7 +493,8 @@ proof -
               tyenv_ghost_vars_subset_def tyenv_return_type_well_kinded_def
               tyenv_return_type_runtime_def tyenv_return_type_complete_def
               tyenv_ctors_consistent_def
-              tyenv_payloads_well_kinded_def tyenv_ctor_tyvars_distinct_def
+              tyenv_payloads_well_kinded_def tyenv_payloads_complete_def
+              tyenv_ctor_tyvars_distinct_def
               tyenv_ctors_by_type_consistent_def tyenv_fun_types_well_kinded_def
               tyenv_fun_tyvars_distinct_def tyenv_fun_ghost_constraint_def
               tyenv_fun_return_types_complete_def

@@ -78,7 +78,7 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/CodeGenTyping.thy` | global values, parameters, functions, the generated `main`, and `codegen_well_typed` (section 8) |
 | `codegen/SimOps.thy` | Core's operators, casts and short-circuit rules against MiniC's (section 12.2) |
 | `codegen/PlaceOf.thy` | `place_of`, the place of a path, with casts that change category; its frame, its soundness and its agreement with `path_loc`; `rep_val_FixedArray_I`, `rep_val_Desc_I` (section 12.3) |
-| `codegen/RepValUnalloc.thy` | `payloads_complete`; `rep_val` and `reach_blocks` do not read the flag of an array; `unallocated_reach_empty` (section 12.7) |
+| `codegen/RepValUnalloc.thy` | `rep_val` and `reach_blocks` do not read the flag of an array; `unallocated_reach_empty` (section 12.7) |
 | `codegen/SimCoreFacts.thy` | facts about the Core side: `term_all`, the environment and state of a `Let`, a pure call returns the state it was given, the result of a call is not allocated |
 | `codegen/SimLower.thy` | lowering only adds names to `CS_Used` |
 | `codegen/SimRel.thy`, `SimRelFrame.thy`, `SimRelVars.thy`, `SimRelBind.thy` | the locale `codegen_sim`, the frame map, the per-frame relation `frame_rel`, results (`val_at`, `stable`, `res_ok`), and the interface lemmas of the relation (section 12.3) |
@@ -1871,9 +1871,7 @@ result. Non-termination, `TypeError`, `RuntimeError` and
 `InsufficientFuel` of the Core run are out of scope. The match patterns
 must be flat for the simulation; whether that is a hypothesis
 (`core_module_flat m`) or follows from another one is for the proof to
-settle. The proof so far adds one hypothesis that is not listed above,
-`payloads_complete (CM_TyEnv m)`: no constructor has a payload of
-incomplete type (section 12.7).
+settle.
 
 *The mode.* The interpreter's state has a field `IS_Ghost`, and `NotGhost`
 there means that executable code is being run; it is in that mode that
@@ -2247,9 +2245,6 @@ Deferred:
 - The second half of I1 as first stated, that a term that is not an
   lvalue has a complete type, looking under any array cast. Nothing needed
   it (section 12.7).
-- Datatype payloads of incomplete type (section 12.7): Core accepts them
-  and the generated code is wrong for them; the simulation assumes there
-  are none (`payloads_complete`).
 - The definitions `store_owned`, `globals_owned`, `writable_unshared` and
   `state_rep_store` of `StateRep.thy` are not used (section 4).
 - `extern_rep` should classify parameters and results by the declared
@@ -2587,10 +2582,9 @@ program `prog` with `codegen_module cnames mainName m = Inr prog`, the
 hypotheses of `codegen_well_typed`, the encoding `enc` with `valid_encoding
 enc` and `enc_ptr_size enc ≤ P`, the handle map with `hmap 0 = MP_Null` and
 `inj hmap`, the depth `d` of the Core interpreter (it never changes in
-executable code), the MiniC context `ctx` of the program and the encoding,
-and one assumption that the theorems of section 8 do not have,
-`payloads_complete (CM_TyEnv m)` (section 12.7). `extern_rep` and the
-models of the extern functions are not in the locale.
+executable code), and the MiniC context `ctx` of the program and the
+encoding. `extern_rep` and the models of the extern functions are not in
+the locale.
 
 The statement claims are not used by `term_step`: a term reaches a function
 body only through a call.
@@ -3129,26 +3123,29 @@ and the statement and call parts of the step; `term_szok` and
 
 ### 12.7 What the term proof found
 
-**A mismatch at the level of Core: payloads of incomplete type.**
-`is_complete_type` does not look into the payloads of a datatype, and
-`tyenv_well_formed` does not require them to be complete. With
+**Datatype payloads are complete.** `is_complete_type` does not look into
+the payloads of a datatype: for `CoreTy_Datatype` it asks only that the
+type arguments be complete. That is right because a well-formed
+environment has complete payload types: `tyenv_payloads_complete`
+(`core/CoreTyEnvWellFormed.thy`), a clause of `tyenv_well_formed`, says
+that every entry of `TE_DataCtors` has a complete payload type, for ghost
+datatypes too (the rule of the language reference: "Datatype payloads
+must always be complete types"). So a constructor's payload type at
+complete type arguments is complete (`tyenv_payload_instance_complete`),
+and a value of complete type has no incomplete array anywhere inside it.
+The simulation uses the clause in one place, the constructor case of
+`unallocated_reach_empty`, and is false without it. Were
 
     datatype D = C(i32[]);        const g: D = C([1, 2, 3]);
     var x: D = g;   x.C[0] = 5;
 
-Core copies the value of `g` into `x` (it is not allocated, and `D` is a
-complete type), and the assignment leaves `g` alone. The generated code
-copies the bytes of `g`, which are a descriptor whose data pointer points
-at the data of `g`, so the assignment changes `g`. The same happens with
-an extern function that returns such a value. No Babylon program is
-affected: the front end rejects the datatype ("an incomplete array type
-cannot be used here"). This was read off the definitions and not run, as
-the driver takes no hand-built Core. The simulation excludes it by the
-locale assumption `payloads_complete (CM_TyEnv m)` (`RepValUnalloc.thy`:
-every constructor's payload type is complete). It is used in one place,
-`unallocated_reach_empty`. Which side to change (a clause of
-`tyenv_well_formed`, or of `is_complete_type`) is open; until then
-`codegen_correct` will have it as a hypothesis.
+accepted, Core would copy the value of `g` into `x` (it is not allocated,
+and `D` is a complete type) and the assignment would leave `g` alone,
+while the generated code would copy the bytes of `g`, which are a
+descriptor whose data pointer points at the data of `g`, so that the
+assignment would change `g`; likewise for an extern function returning
+such a value. (This was read off the definitions and not run: the driver
+takes no hand-built Core, and the elaborator rejects the datatype.)
 
 **I1, and what the term cases use instead.** I1 is proved as a statement
 about the interpreter and typing alone (`interpreter/NonLvalueUnallocated.thy`,
@@ -3188,7 +3185,7 @@ literal, the result of a `Let`, a `Match` or a call, a default value) it
 comes from the check that Core made on that very value, through
 
     theorem unallocated_reach_empty:
-      assumes "valid_encoding enc" and "payloads_complete env"
+      assumes "valid_encoding enc" and "tyenv_well_formed env"
           and "rep_val env enc hmap mem ty v bs" and "value_has_type env v ty"
           and "is_complete_type ty" and "¬ is_allocated extAlloc v"
       shows "reach_blocks env enc mem ty v bs = {}"

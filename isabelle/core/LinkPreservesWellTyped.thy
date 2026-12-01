@@ -2604,6 +2604,18 @@ proof -
       qed
     qed
   next
+    show "tyenv_payloads_complete ?envM"
+      unfolding tyenv_payloads_complete_def
+    proof (intro allI impI)
+      fix ctorName dtName tyVars payload
+      assume lk: "fmlookup (TE_DataCtors ?envM) ctorName = Some (dtName, tyVars, payload)"
+      from dc_cases[OF lk] obtain p0 where
+        p0_cp: "is_complete_type p0" and p_eq: "payload = apply_subst ?\<sigma> p0"
+        using wfA wfB unfolding tyenv_well_formed_def tyenv_payloads_complete_def by blast
+      show "is_complete_type payload"
+        unfolding p_eq by (rule apply_subst_preserves_complete[OF p0_cp cp])
+    qed
+  next
     show "tyenv_ctor_tyvars_distinct ?envM"
       unfolding tyenv_ctor_tyvars_distinct_def
     proof (intro allI impI)

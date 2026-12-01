@@ -356,11 +356,7 @@ section \<open>The setting\<close>
    generated from it, under the hypotheses of codegen_well_typed; a valid
    encoding whose pointer size is within the bound of the size check; the
    handle map; the depth of the Core interpreter, which executable code
-   never changes; the MiniC context.
-
-   payloads_complete is not a hypothesis of the design (DESIGN.md section
-   8). It is here because the simulation is false without it, for a module
-   that the elaborator cannot produce: see DESIGN.md section 12.7. *)
+   never changes; the MiniC context. *)
 locale codegen_sim =
   fixes m :: CoreModule and cnames :: "(string, string) fmap" and mainName :: string
     and prog :: MProgram and enc :: MEncoding and P :: nat and hmap :: "nat \<Rightarrow> MPtr"
@@ -372,7 +368,6 @@ locale codegen_sim =
     and venc: "valid_encoding enc" and ptr_le: "enc_ptr_size enc \<le> P"
     and hmap0: "hmap 0 = MP_Null" and hmap_inj: "inj hmap"
     and ctx_enc: "MC_Enc ctx = enc" and ctx_prog: "MC_Prog ctx = prog"
-    and payloads: "payloads_complete (CM_TyEnv m)"
 begin
 
 abbreviation genv :: CoreTyEnv where "genv \<equiv> CM_TyEnv m"

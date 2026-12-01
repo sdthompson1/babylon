@@ -2972,6 +2972,7 @@ proof -
    and wf_ret_cp: "tyenv_return_type_complete env"
    and wf_ctors_cons: "tyenv_ctors_consistent env"
    and wf_payloads: "tyenv_payloads_well_kinded env"
+   and wf_payloads_cp: "tyenv_payloads_complete env"
    and wf_ctor_dist: "tyenv_ctor_tyvars_distinct env"
    and wf_ctors_bt: "tyenv_ctors_by_type_consistent env"
    and wf_fun_wk: "tyenv_fun_types_well_kinded env"
@@ -3402,6 +3403,24 @@ proof -
       using apply_subst_preserves_complete[OF _ cp] by (simp add: i_eq)
   qed
 
+  \<comment> \<open>Clause 7cp: payload types stay complete (the substitution's range is
+      complete).\<close>
+  have c7cp: "tyenv_payloads_complete ?me"
+    unfolding tyenv_payloads_complete_def
+  proof (intro allI impI)
+    fix ctorName dtName tyVars payload
+    assume "fmlookup (TE_DataCtors ?me) ctorName = Some (dtName, tyVars, payload)"
+    then obtain payload0 where
+      dc0: "fmlookup (TE_DataCtors env) ctorName = Some (dtName, tyVars, payload0)" and
+      p_eq: "payload = apply_subst subst payload0"
+      by (cases "fmlookup (TE_DataCtors env) ctorName")
+         (auto simp: apply_subst_to_datactor_def split: prod.splits)
+    have "is_complete_type payload0"
+      using wf_payloads_cp dc0 unfolding tyenv_payloads_complete_def by blast
+    thus "is_complete_type payload"
+      unfolding p_eq by (rule apply_subst_preserves_complete[OF _ cp])
+  qed
+
   \<comment> \<open>Clauses 13 and 14: the type parameters of constructors and functions
       (unchanged by the substitution) avoid the abstract types of targetEnv,
       which are among env's.\<close>
@@ -3444,7 +3463,7 @@ proof -
 
   show ?thesis
     unfolding tyenv_well_formed_def
-    using c1 c2 c3 c4 c5 c5cp c6 c7 c8 c9 c10 c11 c12 c12cp c13 c14 c15 c16 c17
+    using c1 c2 c3 c4 c5 c5cp c6 c7 c7cp c8 c9 c10 c11 c12 c12cp c13 c14 c15 c16 c17
     by blast
 qed
 

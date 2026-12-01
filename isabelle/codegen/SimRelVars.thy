@@ -376,7 +376,7 @@ proof -
   have na: "\<not> is_allocated (IS_ExternAlloc st) v"
     using assms(2) fr_mode[OF assms(1)] by (simp add: value_position_Inr_iff)
   show "reach_blocks genv enc mem (ity st ty) v bs = {}"
-    by (rule unallocated_reach_empty[OF venc payloads assms(5,3) fr_ity_complete[OF assms(1,4)] na])
+    by (rule unallocated_reach_empty[OF venc genv_wf assms(5,3) fr_ity_complete[OF assms(1,4)] na])
 qed
 
 end

@@ -66,6 +66,19 @@ definition tyenv_payloads_well_kinded :: "CoreTyEnv \<Rightarrow> bool" where
       fmlookup (TE_DataCtors env) ctorName = Some (dtName, tyVars, payload) \<longrightarrow>
       is_well_kinded (env \<lparr> TE_TypeVars := TE_AbstractTypes env |\<union>| fset_of_list tyVars \<rparr>) payload)"
 
+(* Data constructor payload types are complete (this holds for every datatype,
+   ghost or not). is_complete_type does not look into the payloads of a
+   datatype: for CoreTy_Datatype it asks only that the type arguments be
+   complete. This clause is what makes that right: a declared payload is
+   complete, hence so is the payload at any complete type arguments
+   (tyenv_payload_instance_complete below), and so a value of complete type has no
+   incomplete array anywhere inside it. *)
+definition tyenv_payloads_complete :: "CoreTyEnv \<Rightarrow> bool" where
+  "tyenv_payloads_complete env =
+    (\<forall>ctorName dtName tyVars payload.
+      fmlookup (TE_DataCtors env) ctorName = Some (dtName, tyVars, payload) \<longrightarrow>
+      is_complete_type payload)"
+
 (* Data constructor type arguments (type variables) are distinct *)
 definition tyenv_ctor_tyvars_distinct :: "CoreTyEnv \<Rightarrow> bool" where
   "tyenv_ctor_tyvars_distinct env =
@@ -170,6 +183,7 @@ definition tyenv_well_formed :: "CoreTyEnv \<Rightarrow> bool" where
      tyenv_return_type_complete env \<and>
      tyenv_ctors_consistent env \<and>
      tyenv_payloads_well_kinded env \<and>
+     tyenv_payloads_complete env \<and>
      tyenv_ctor_tyvars_distinct env \<and>
      tyenv_ctor_tyvars_fresh env \<and>
      tyenv_ctors_by_type_consistent env \<and>
@@ -350,6 +364,7 @@ proof -
     and ret_rt: "tyenv_return_type_runtime env"
     and ret_cp: "tyenv_return_type_complete env"
     and fun_ret_cp: "tyenv_fun_return_types_complete env"
+    and pcp: "tyenv_payloads_complete env"
     and rest: "tyenv_ctors_consistent env"
               "tyenv_payloads_well_kinded env"
               "tyenv_ctor_tyvars_distinct env"
@@ -441,6 +456,8 @@ proof -
   moreover have "tyenv_payloads_well_kinded ?env'"
     using rest(2) unfolding tyenv_payloads_well_kinded_def
     by (simp add: wk_scope_eq abs_eq)
+  moreover have "tyenv_payloads_complete ?env'" using pcp
+    unfolding tyenv_payloads_complete_def by simp
   moreover have "tyenv_ctor_tyvars_distinct ?env'" using rest(3)
     unfolding tyenv_ctor_tyvars_distinct_def by simp
   moreover have "tyenv_ctor_tyvars_fresh ?env'" using rest(4)
@@ -518,7 +535,7 @@ proof -
     tyenv_ghost_vars_subset_def tyenv_return_type_well_kinded_def
     tyenv_return_type_runtime_def tyenv_return_type_complete_def
     tyenv_ctors_consistent_def
-    tyenv_payloads_well_kinded_def
+    tyenv_payloads_well_kinded_def tyenv_payloads_complete_def
     tyenv_ctor_tyvars_distinct_def tyenv_ctors_by_type_consistent_def
     tyenv_fun_types_well_kinded_def
     tyenv_fun_tyvars_distinct_def
@@ -617,6 +634,7 @@ proof -
     and ret_cp: "tyenv_return_type_complete env"
     and ctors_cons: "tyenv_ctors_consistent env"
     and payloads_wk: "tyenv_payloads_well_kinded env"
+    and payloads_cp: "tyenv_payloads_complete env"
     and ctor_tyvars_distinct: "tyenv_ctor_tyvars_distinct env"
     and ctors_by_type: "tyenv_ctors_by_type_consistent env"
     and fun_types_wk: "tyenv_fun_types_well_kinded env"
@@ -740,6 +758,8 @@ proof -
   moreover have "tyenv_payloads_well_kinded ?env'"
     using payloads_wk unfolding tyenv_payloads_well_kinded_def
     by (simp add: wk_drop_rtv abs_eq)
+  moreover have "tyenv_payloads_complete ?env'"
+    using payloads_cp unfolding tyenv_payloads_complete_def by simp
   moreover have "tyenv_ctor_tyvars_distinct ?env'"
     using ctor_tyvars_distinct unfolding tyenv_ctor_tyvars_distinct_def by simp
   moreover have "tyenv_ctor_tyvars_fresh ?env'"
@@ -806,6 +826,27 @@ proof -
   have "ctorName \<in> set (ctorName # ctors)" by simp
   with cons lookup show ?thesis
     unfolding tyenv_ctors_by_type_consistent_def by blast
+qed
+
+(* A constructor's payload type at complete type arguments is complete. *)
+lemma tyenv_payload_instance_complete:
+  assumes wf: "tyenv_well_formed env"
+      and lk: "fmlookup (TE_DataCtors env) ctorName = Some (dtName, tyVars, payload)"
+      and args: "list_all is_complete_type tyArgs"
+  shows "is_complete_type (apply_subst (fmap_of_list (zip tyVars tyArgs)) payload)"
+proof (rule apply_subst_preserves_complete)
+  show "is_complete_type payload"
+    using wf lk unfolding tyenv_well_formed_def tyenv_payloads_complete_def by blast
+  show "\<forall>t \<in> fmran' (fmap_of_list (zip tyVars tyArgs)). is_complete_type t"
+  proof
+    fix t assume "t \<in> fmran' (fmap_of_list (zip tyVars tyArgs))"
+    then obtain v where "fmlookup (fmap_of_list (zip tyVars tyArgs)) v = Some t"
+      by (auto simp: fmran'_def)
+    hence "(v, t) \<in> set (zip tyVars tyArgs)"
+      by (simp add: fmlookup_of_list map_of_SomeD)
+    hence "t \<in> set tyArgs" by (rule set_zip_rightD)
+    thus "is_complete_type t" using args by (simp add: list_all_iff)
+  qed
 qed
 
 end

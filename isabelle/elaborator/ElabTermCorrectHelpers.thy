@@ -782,9 +782,10 @@ definition callee_info_valid_function ::
 
 (* Validity predicate for a data constructor callee: the constructor exists,
    satisfies ghost constraints, type args are well-kinded/runtime/complete,
-   expArgTypes is the singleton substituted payload type, and in an executable
-   call the declared payload type is complete (the payload is a value
-   position). *)
+   and expArgTypes is the singleton substituted payload type. (The payload is
+   a value position, so in an executable call its type must be complete; that
+   follows from the type args being complete, as the declared payload type
+   is complete in a well-formed env.) *)
 definition callee_info_valid_data_ctor ::
   "CoreTyEnv \<Rightarrow> GhostOrNot \<Rightarrow> string \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreType list \<Rightarrow> bool" where
   "callee_info_valid_data_ctor env ghost ctorName dtName tyArgs expArgTypes =
@@ -795,8 +796,7 @@ definition callee_info_valid_data_ctor ::
      \<and> list_all (is_well_kinded env) tyArgs
      \<and> (ghost = NotGhost \<longrightarrow> list_all (is_runtime_type env) tyArgs)
      \<and> list_all is_complete_type tyArgs
-     \<and> expArgTypes = [apply_subst (fmap_of_list (zip tyvars tyArgs)) payloadTy]
-     \<and> complete_if_executable ghost payloadTy)"
+     \<and> expArgTypes = [apply_subst (fmap_of_list (zip tyvars tyArgs)) payloadTy])"
 
 (* Combined validity predicate: dispatches to the appropriate sub-predicate. *)
 definition callee_info_valid :: "CoreTyEnv \<Rightarrow> GhostOrNot \<Rightarrow> CalleeInfo \<Rightarrow> CoreType list \<Rightarrow> bool" where
@@ -852,7 +852,6 @@ next
     "ghost = NotGhost \<longrightarrow> list_all (is_runtime_type ?env1) tyArgs"
     "list_all is_complete_type tyArgs"
     "expArgTypes = [apply_subst (fmap_of_list (zip tyvars tyArgs)) payloadTy]"
-    "complete_if_executable ghost payloadTy"
     unfolding callee_info_valid_def callee_info_valid_data_ctor_def by auto
   have dc_eq: "fmlookup (TE_DataCtors ?env2) ctorName = Some (dtName, tyvars, payloadTy)"
     using props(1) by (simp add: extend_env_with_tyvars_def)
@@ -864,7 +863,7 @@ next
   have rt: "ghost = NotGhost \<longrightarrow> list_all (is_runtime_type ?env2) tyArgs"
     using props(5) by (auto simp: list_all_iff
             intro: is_runtime_type_extend_env_with_tyvars_mono[OF _ assms(2,3)])
-  show ?thesis using CI_DataCtor dc_eq ghost_eq props(3,6,7,8) wk rt
+  show ?thesis using CI_DataCtor dc_eq ghost_eq props(3,6,7) wk rt
     unfolding callee_info_valid_def callee_info_valid_data_ctor_def by auto
 qed
 
@@ -1030,8 +1029,7 @@ proof -
     by (auto simp: resolve_callee_data_ctor_def resolve_type_args_def Let_def
              split: option.splits if_splits sum.splits prod.splits)
   from assms(1) ctor_lookup have
-    ghost_ok: "ghost = NotGhost \<longrightarrow> dtName \<notin> ghost_datatypes env" and
-    payload_cp: "complete_if_executable ghost payloadTy"
+    ghost_ok: "ghost = NotGhost \<longrightarrow> dtName \<notin> ghost_datatypes env"
     by (auto simp: resolve_callee_data_ctor_def split: if_splits sum.splits prod.splits)
 
   from assms(1) ctor_lookup ghost_ok
@@ -1063,7 +1061,7 @@ proof -
 
   have civ: "callee_info_valid_data_ctor ?env' ghost name dtName newTyArgs expArgTypes"
     unfolding callee_info_valid_data_ctor_def
-    using ctor_lookup' ghost_ok' rta expArg_eq payload_cp by auto
+    using ctor_lookup' ghost_ok' rta expArg_eq by auto
 
   \<comment> \<open>expArgTypes well-kinded\<close>
   have wf': "tyenv_well_formed ?env'"
@@ -1418,9 +1416,10 @@ next
     tyargs_wk: "list_all (is_well_kinded env') tyArgs" and
     tyargs_rt: "ghost = NotGhost \<longrightarrow> list_all (is_runtime_type env') tyArgs" and
     tyargs_cp: "list_all is_complete_type tyArgs" and
-    expArg_eq: "expArgTypes = [apply_subst (fmap_of_list (zip tyvars tyArgs)) payloadTy]" and
-    payload_cp: "complete_if_executable ghost payloadTy"
+    expArg_eq: "expArgTypes = [apply_subst (fmap_of_list (zip tyvars tyArgs)) payloadTy]"
     unfolding callee_info_valid_def callee_info_valid_data_ctor_def by auto
+  have payload_cp: "is_complete_type payloadTy"
+    using wf' ctor_lookup unfolding tyenv_well_formed_def tyenv_payloads_complete_def by blast
 
   \<comment> \<open>Final type args well-kinded, runtime and complete\<close>
   have finalTyArgs_wk: "list_all (is_well_kinded env') ?finalTyArgs"

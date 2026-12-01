@@ -15,18 +15,14 @@ begin
    the copy shares no block with the original. *)
 
 
-section \<open>Complete payloads\<close>
+section \<open>Complete types\<close>
 
 (* is_complete_type does not look into the payloads of a datatype: it asks
-   only that the type arguments be complete. So "complete" says that a type
-   has no incomplete array anywhere inside only if the declared payload types
-   are complete too. The elaborator rejects a datatype with an incomplete
-   array in a payload, but Core's typing (tyenv_well_formed) does not, so
-   this is a condition on the type environment of its own. *)
-definition payloads_complete :: "CoreTyEnv \<Rightarrow> bool" where
-  "payloads_complete env =
-    (\<forall>ctor dt tyvars payloadTy. fmlookup (TE_DataCtors env) ctor = Some (dt, tyvars, payloadTy)
-       \<longrightarrow> is_complete_type payloadTy)"
+   only that the type arguments be complete. "Complete" still says that a
+   type has no incomplete array anywhere inside, because a well-formed
+   environment has complete payload types (tyenv_payloads_complete, a clause
+   of tyenv_well_formed; tyenv_payload_instance_complete gives the payload
+   type at complete arguments). *)
 
 (* A complete type under a substitution by complete types is complete. *)
 lemma is_complete_type_subst:
@@ -183,11 +179,12 @@ section \<open>Values that are not allocated\<close>
 (* The step from "not allocated" to "reaches no block". The value has its
    type (value_has_type fixes the allocatable flag of every array in it from
    the type, which is what is_allocated reads), the type is complete, and
-   the payloads of the datatypes are complete. An allocatable array that is
+   the payloads of the datatypes are complete (the environment is well
+   formed). An allocatable array that is
    not allocated has a dimension of size zero, hence no elements, hence a
    null data pointer (the descriptor clause of rep_val). *)
 theorem unallocated_reach_empty:
-  assumes "valid_encoding enc" and "payloads_complete env"
+  assumes "valid_encoding enc" and "tyenv_well_formed env"
     and "rep_val env enc hmap mem ty v bs" and "value_has_type env v ty"
     and "is_complete_type ty"
     and "\<not> is_allocated extAlloc v"
@@ -244,16 +241,9 @@ next
   have t: "value_has_type env payload ?pty"
     using CV_Variant.prems(2)[unfolded ty] by (simp add: lk)
   \<comment> \<open>The payload type is complete: the declared one is, and so are the arguments.\<close>
-  have pc: "is_complete_type payloadTy"
-    using assms(2) lk unfolding payloads_complete_def by blast
   have ac: "list_all is_complete_type args" using CV_Variant.prems(3)[unfolded ty] by simp
   have c: "is_complete_type ?pty"
-  proof (rule is_complete_type_subst[OF pc])
-    fix a t assume "fmlookup (fmap_of_list (zip tyvars args)) a = Some t"
-    hence "(a, t) \<in> set (zip tyvars args)" by (simp add: fmlookup_of_list map_of_SomeD)
-    hence "t \<in> set args" by (rule set_zip_rightD)
-    thus "is_complete_type t" using ac by (simp add: list_all_iff)
-  qed
+    by (rule tyenv_payload_instance_complete[OF assms(2) lk ac])
   have na: "\<not> is_allocated extAlloc payload" using CV_Variant.prems(4) by simp
   show ?case unfolding ty reach_blocks_Variant_payload[OF lk]
     by (rule CV_Variant.IH[OF r t c na])

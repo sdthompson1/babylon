@@ -437,6 +437,10 @@ proof -
         using pwk[OF lk_c] by simp
     qed
   next
+    show "tyenv_payloads_complete ?be"
+      using wf unfolding tyenv_well_formed_def tyenv_payloads_complete_def
+      by (simp add: module_body_env_for_def)
+  next
     show "tyenv_ctor_tyvars_distinct ?be"
       using wf unfolding tyenv_well_formed_def tyenv_ctor_tyvars_distinct_def
       by (simp add: module_body_env_for_def)
