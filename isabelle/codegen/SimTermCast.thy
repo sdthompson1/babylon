@@ -337,13 +337,13 @@ proof (rule lvalue_simI)
     and sg: "step_get v1 (LVPath_ArrayCast dims') = Some v"
     by blast
   note sz1 = term_all_Cast[OF sz]
-  let ?T = "FM_Typing fm ! adr" and ?R = "region_ptr (FM_Regions fm ! adr)"
-  from lvalue_simD[OF IH low1 fr nm ty1 sz1 lv1 gp1] obtain ms1 q1 where
+  let ?T = "cell_ty fm adr" and ?R = "cell_ptr fm adr" and ?P = "cell_pfx fm adr"
+  from lvalue_simD[OF IH low1 fr nm ty1 sz1 lv1 gp1, unfolded lv_place_def] obtain ms1 q1 where
     run1: "runs ctx ms S1 ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
     and adr: "adr < length (IS_Store st)"
     and stb: "stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 p"
     and evp: "eval_expr enc ms1 p = Some (MV_Ptr q1)"
-    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ?T ?R path1 q1"
+    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ?T ?R (?P @ path1) q1"
     by blast
   let ?F = "FM_Foot fm \<union> new_blocks ms ms1"
   have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext1])
@@ -379,20 +379,20 @@ proof (rule lvalue_simI)
   note Feq = new_blocks_foot_Un(1)[OF ext1 ext2, of fm]
   let ?F2 = "FM_Foot fm \<union> new_blocks ms ms2"
   have stb'': "stable ?F2 ms2 a" by (rule stb'[unfolded Feq])
-  have pl1: "place_of ?F2 genv enc (MS_Mem ms2) ?T ?R path1 q1"
+  have pl1: "place_of ?F2 genv enc (MS_Mem ms2) ?T ?R (?P @ path1) q1"
     by (rule place_of_later[OF fr ext1 ext2 pl])
-  have tp1: "type_at_path genv ?T path1 = Some (ity st (CoreTy_Array ety dims))"
-    by (rule fr_lvalue_typed(2)[OF fr ty1[unfolded f] lv1])
-  have pl': "place_of ?F2 genv enc (MS_Mem ms2) ?T ?R path q"
-    unfolding path by (rule place_of_step(1)[OF pl1 tp1 stp[unfolded Feq] tp])
+  have tp1: "type_at_path genv ?T (?P @ path1) = Some (ity st (CoreTy_Array ety dims))"
+    by (rule fr_lvalue_typed(3)[OF fr ty1[unfolded f] lv1])
+  have pl': "lv_place ?F2 fm ms2 adr path q"
+    unfolding path lv_place_def append_assoc[symmetric]
+    by (rule place_of_step(1)[OF pl1 tp1 stp[unfolded Feq] tp])
   have run: "runs ctx ms S ms2 MO_Normal" unfolding S by (rule runs_append[OF run1 run2])
   have ext: "mext ms ms2" by (rule mext_trans[OF ext1 ext2])
   show "\<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
               \<and> adr < length (IS_Store st)
               \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
               \<and> eval_expr enc ms' a = Some (MV_Ptr q)
-              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+              \<and> lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q"
     using run ext nm2 adr stb'' eva pl' by blast
 qed
 

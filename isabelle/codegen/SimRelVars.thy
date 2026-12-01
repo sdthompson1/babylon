@@ -73,6 +73,132 @@ lemma fr_no_extra_local:
   unfolding state_matches_env_def no_extra_local_vars_def by blast+
 
 
+(* A cell that has bytes of its own, as a value at its region. *)
+lemma frame_rel_cell:
+  assumes "frame_rel cg fm st ms" and "a < length (IS_Store st)" and "FM_Alias fm a = None"
+  shows "val_at (FM_Foot fm) ms (region_ptr (FM_Regions fm ! a)) (FM_Typing fm ! a) (IS_Store st ! a)"
+proof (rule cell_val_at)
+  show "cell_rep genv enc hmap (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+    by (rule cells_rep_cell[OF fr_cells[OF assms(1)] assms(2,3)])
+  show "fst (FM_Regions fm ! a) \<in> FM_Foot fm"
+    using fr_foot[OF assms(1)] assms(2,3) unfolding foot_ok_def by blast
+  show "cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<subseteq> FM_Foot fm"
+    using fr_foot[OF assms(1)] assms(2,3) unfolding foot_ok_def by blast
+qed
+
+(* A global, as a value at its region. *)
+lemma frame_rel_global:
+  assumes "frame_rel cg fm st ms" and "fmlookup (IS_Globals st) g = Some v"
+    and "fmlookup (TE_GlobalVars genv) g = Some ty"
+  shows "val_at (FM_Foot fm) ms (region_ptr (FM_GRegion fm g)) ty v"
+proof (rule cell_val_at)
+  show "cell_rep genv enc hmap (MS_Mem ms) ty v (FM_GRegion fm g)"
+    using fr_globals[OF assms(1)] assms(2,3) unfolding globals_rep_def by fastforce
+  show "fst (FM_GRegion fm g) \<in> FM_Foot fm"
+    using fr_foot[OF assms(1)] assms(2,3) unfolding foot_ok_def by blast
+  show "cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g) \<subseteq> FM_Foot fm"
+    using fr_foot[OF assms(1)] assms(2,3) unfolding foot_ok_def by blast
+qed
+
+(* The value of a cell has the cell's type, and the value of a global the
+   global's. *)
+lemma cell_typed:
+  assumes fr: "frame_rel cg fm st ms" and a: "a < length (IS_Store st)"
+  shows "value_has_type genv (IS_Store st ! a) (FM_Typing fm ! a)"
+proof -
+  have "value_has_type (CG_TyEnv cg) (IS_Store st ! a) (FM_Typing fm ! a)"
+    using fr_matches[OF fr] a unfolding state_matches_env_def store_well_typed_def by blast
+  then show ?thesis unfolding fr_value_has_type_genv[OF fr] .
+qed
+
+lemma global_typed:
+  assumes fr: "frame_rel cg fm st ms" and gv: "fmlookup (IS_Globals st) g = Some v"
+    and gty: "fmlookup (TE_GlobalVars genv) g = Some gty"
+  shows "value_has_type genv v gty"
+proof -
+  have gty': "fmlookup (TE_GlobalVars (CG_TyEnv cg)) g = Some gty"
+    unfolding same_tablesD(5)[OF fr_tables[OF fr]] by (rule gty)
+  have "global_var_in_state_with_type st (CG_TyEnv cg) g gty"
+    using fr_matches[OF fr] gty' unfolding state_matches_env_def global_vars_exist_in_state_def by blast
+  then have "value_has_type (CG_TyEnv cg) v gty"
+    unfolding global_var_in_state_with_type_def gv by simp
+  then show ?thesis unfolding fr_value_has_type_genv[OF fr] .
+qed
+
+(* Any cell, through its location (cell_loc): the base of the location is a
+   region that holds a value v0 of type ty0, the location of the cell with a
+   path is the path pfx @ path in it, and the cell's value and type are
+   those at pfx. For a cell with bytes of its own pfx is empty and the base
+   is the cell; for an alias cell the base is the const cell or the global
+   that it is a name for. *)
+lemma frame_rel_cell_loc:
+  assumes fr: "frame_rel cg fm st ms" and a: "a < length (IS_Store st)"
+  obtains r ty0 pfx v0 where "\<And>path. cell_loc fm a path = (r, ty0, pfx @ path)"
+    and "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0"
+    and "get_value_at_path v0 pfx = Inr (IS_Store st ! a)"
+    and "type_at_path genv ty0 pfx = Some (FM_Typing fm ! a)"
+    and "value_has_type genv v0 ty0"
+proof (cases "FM_Alias fm a")
+  case None
+  show thesis
+  proof (rule that[of "FM_Regions fm ! a" "FM_Typing fm ! a" "[]" "IS_Store st ! a"])
+    show "cell_loc fm a path = (FM_Regions fm ! a, FM_Typing fm ! a, [] @ path)" for path
+      by (simp add: cell_loc_plain[OF None])
+    show "val_at (FM_Foot fm) ms (region_ptr (FM_Regions fm ! a)) (FM_Typing fm ! a) (IS_Store st ! a)"
+      by (rule frame_rel_cell[OF fr a None])
+    show "value_has_type genv (IS_Store st ! a) (FM_Typing fm ! a)" by (rule cell_typed[OF fr a])
+  qed simp_all
+next
+  case (Some x)
+  obtain r ty p where x: "x = (r, ty, p)" by (rule prod_cases3)
+  note al = Some[unfolded x]
+  from fr_alias[OF fr] a al have tp: "type_at_path genv ty p = Some (FM_Typing fm ! a)"
+    and ex: "\<exists>v0. get_value_at_path v0 p = Inr (IS_Store st ! a)
+             \<and> ((\<exists>c < a. FM_Alias fm c = None \<and> c \<notin> FM_Mut fm
+                         \<and> r = FM_Regions fm ! c \<and> ty = FM_Typing fm ! c \<and> v0 = IS_Store st ! c)
+                \<or> (\<exists>g. fmlookup (IS_Globals st) g = Some v0 \<and> fmlookup (TE_GlobalVars genv) g = Some ty
+                       \<and> r = FM_GRegion fm g))"
+    unfolding alias_ok_def by blast+
+  from ex obtain v0 where gv: "get_value_at_path v0 p = Inr (IS_Store st ! a)"
+    and base: "(\<exists>c < a. FM_Alias fm c = None \<and> c \<notin> FM_Mut fm
+                         \<and> r = FM_Regions fm ! c \<and> ty = FM_Typing fm ! c \<and> v0 = IS_Store st ! c)
+                \<or> (\<exists>g. fmlookup (IS_Globals st) g = Some v0 \<and> fmlookup (TE_GlobalVars genv) g = Some ty
+                       \<and> r = FM_GRegion fm g)"
+    by blast
+  have va: "val_at (FM_Foot fm) ms (region_ptr r) ty v0 \<and> value_has_type genv v0 ty"
+    using base
+  proof
+    assume "\<exists>c < a. FM_Alias fm c = None \<and> c \<notin> FM_Mut fm
+                         \<and> r = FM_Regions fm ! c \<and> ty = FM_Typing fm ! c \<and> v0 = IS_Store st ! c"
+    then obtain c where c: "c < a" and cn: "FM_Alias fm c = None" and r: "r = FM_Regions fm ! c"
+      and ty: "ty = FM_Typing fm ! c" and v0: "v0 = IS_Store st ! c" by blast
+    have c': "c < length (IS_Store st)" using c a by simp
+    show ?thesis unfolding r ty v0 by (rule conjI[OF frame_rel_cell[OF fr c' cn] cell_typed[OF fr c']])
+  next
+    assume "\<exists>g. fmlookup (IS_Globals st) g = Some v0 \<and> fmlookup (TE_GlobalVars genv) g = Some ty
+                       \<and> r = FM_GRegion fm g"
+    then obtain g where g: "fmlookup (IS_Globals st) g = Some v0" and gt: "fmlookup (TE_GlobalVars genv) g = Some ty"
+      and r: "r = FM_GRegion fm g" by blast
+    show ?thesis unfolding r by (rule conjI[OF frame_rel_global[OF fr g gt] global_typed[OF fr g gt]])
+  qed
+  show thesis
+  proof (rule that[of r ty p v0])
+    show "cell_loc fm a path = (r, ty, p @ path)" for path by (rule cell_loc_alias[OF al])
+    show "val_at (FM_Foot fm) ms (region_ptr r) ty v0" by (rule conjunct1[OF va])
+    show "get_value_at_path v0 p = Inr (IS_Store st ! a)" by (rule gv)
+    show "type_at_path genv ty p = Some (FM_Typing fm ! a)" by (rule tp)
+    show "value_has_type genv v0 ty" by (rule conjunct2[OF va])
+  qed
+qed
+
+(* The value and the type at a path of a cell, in the base of its location. *)
+lemma cell_loc_path:
+  assumes "get_value_at_path v0 pfx = Inr va" and "type_at_path genv ty0 pfx = Some tya"
+  shows "get_value_at_path v0 (pfx @ path) = get_value_at_path va path"
+    and "type_at_path genv ty0 (pfx @ path) = type_at_path genv tya path"
+  using assms by (simp_all add: get_value_at_path_append type_at_path_append)
+
+
 section \<open>Interface: variables\<close>
 
 (* A variable that the generator has a representation for: its location,
@@ -123,18 +249,21 @@ proof -
     qed
     then obtain a path where loc: "loc = CL_Cell a path" and a: "a < length (IS_Store st)"
       and tp: "type_at_path ?env (FM_Typing fm ! a) path = Some (ity st sty)" by blast
-    have root: "loc_root fm loc = (FM_Regions fm ! a, FM_Typing fm ! a, path)" unfolding loc by simp
-    have lval: "loc_value st loc = get_value_at_path (IS_Store st ! a) path" unfolding loc by simp
-    have tp': "type_at_path genv (FM_Typing fm ! a) path = Some (ity st sty)"
-      unfolding fr_type_at_path_genv[OF assms(1)] by (rule tp)
-    have va: "val_at (FM_Foot fm) ms (region_ptr (FM_Regions fm ! a)) (FM_Typing fm ! a) (IS_Store st ! a)"
-    proof (rule cell_val_at)
-      show "cell_rep genv enc hmap (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
-        using fr_store[OF assms(1)] a unfolding store_rep_def by blast
-      show "fst (FM_Regions fm ! a) \<in> FM_Foot fm"
-        using fr_foot[OF assms(1)] a unfolding foot_ok_def by blast
-      show "cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<subseteq> FM_Foot fm"
-        using fr_foot[OF assms(1)] a unfolding foot_ok_def by blast
+    from frame_rel_cell_loc[OF assms(1) a] obtain r ty0 pfx v0 where
+      cl: "\<And>path. cell_loc fm a path = (r, ty0, pfx @ path)"
+      and va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0"
+      and gv: "get_value_at_path v0 pfx = Inr (IS_Store st ! a)"
+      and tb: "type_at_path genv ty0 pfx = Some (FM_Typing fm ! a)"
+      and vt0: "value_has_type genv v0 ty0" by blast
+    have root: "loc_root fm loc = (r, ty0, pfx @ path)" unfolding loc by (simp add: cl)
+    have lval: "loc_value st loc = get_value_at_path v0 (pfx @ path)"
+      unfolding loc cell_loc_path(1)[OF gv tb] by simp
+    have tp': "type_at_path genv ty0 (pfx @ path) = Some (ity st sty)"
+    proof -
+      have "type_at_path genv ty0 (pfx @ path) = type_at_path genv (FM_Typing fm ! a) path"
+        by (rule cell_loc_path(2)[OF gv tb])
+      also have "\<dots> = Some (ity st sty)" unfolding fr_type_at_path_genv[OF assms(1)] by (rule tp)
+      finally show ?thesis .
     qed
     show thesis by (rule that[OF vl root ra[unfolded root] va lval tp' rk])
   next
@@ -156,29 +285,9 @@ proof -
     have tp: "type_at_path genv sty [] = Some (ity st sty)"
       unfolding genv_global_closed[OF gty] by simp
     have va: "val_at (FM_Foot fm) ms (region_ptr (FM_GRegion fm x)) sty v"
-    proof (rule cell_val_at)
-      show "cell_rep genv enc hmap (MS_Mem ms) sty v (FM_GRegion fm x)"
-        using fr_globals[OF assms(1)] gv gty unfolding globals_rep_def by fastforce
-      show "fst (FM_GRegion fm x) \<in> FM_Foot fm"
-        using fr_foot[OF assms(1)] gv gty unfolding foot_ok_def by blast
-      show "cell_reach genv enc (MS_Mem ms) sty v (FM_GRegion fm x) \<subseteq> FM_Foot fm"
-        using fr_foot[OF assms(1)] gv gty unfolding foot_ok_def by blast
-    qed
+      by (rule frame_rel_global[OF assms(1) gv gty])
     show thesis by (rule that[OF vl root ra[unfolded root] va lval tp rk])
   qed
-qed
-
-(* The same for a cell and a path, as interp_lvalue gives them. *)
-lemma frame_rel_cell:
-  assumes "frame_rel cg fm st ms" and "a < length (IS_Store st)"
-  shows "val_at (FM_Foot fm) ms (region_ptr (FM_Regions fm ! a)) (FM_Typing fm ! a) (IS_Store st ! a)"
-proof (rule cell_val_at)
-  show "cell_rep genv enc hmap (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
-    using fr_store[OF assms(1)] assms(2) unfolding store_rep_def by blast
-  show "fst (FM_Regions fm ! a) \<in> FM_Foot fm"
-    using fr_foot[OF assms(1)] assms(2) unfolding foot_ok_def by blast
-  show "cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<subseteq> FM_Foot fm"
-    using fr_foot[OF assms(1)] assms(2) unfolding foot_ok_def by blast
 qed
 
 (* interp_lvalue on a variable gives the cell and the path of its location

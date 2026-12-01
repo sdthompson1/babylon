@@ -1,5 +1,5 @@
 theory SimClaims
-  imports SimRelBind
+  imports SimRelBind RepValRanges
 begin
 
 (* ========================================================================== *)
@@ -34,9 +34,14 @@ begin
    runs: it is unrelated to the Core fuel (DESIGN.md section 9, risk 6).
 
    The term, term-list, place and lvalue claims are proved in stage 6a. The
-   statement and call claims are stated here and not proved: they are
-   provisional, and stages 6b and 6c may revise them. The call claim is
-   used in 6a, as an assumption, by the case of a call inside a term. *)
+   statement claims are proved in stage 6b (SimStmt*.thy), for the
+   statements without calls. The call claim is stated here and not proved:
+   it is provisional, and stage 6c may revise it. It is used, as an
+   assumption, by the case of a call inside a term. *)
+
+(* What a frame can write is made of pieces: its own mutable cells, and the
+   targets of its ref parameters. A piece is named by a tag. *)
+datatype WrTag = WT_Cell nat | WT_Target nat "LValuePath list" MPtr
 
 context codegen_sim
 begin
@@ -127,7 +132,27 @@ definition place_sim :: "nat \<Rightarrow> CoreTerm \<Rightarrow> bool" where
    address computation for an invalid path can be undefined (pointer
    arithmetic outside the block), hence the premise. Every consumer has it:
    an assignment and a swap write through the path, and a ref declaration
-   and a ref argument evaluate the term as an rvalue too. *)
+   and a ref argument evaluate the term as an rvalue too.
+
+   The place is in the location of the cell (cell_loc, SimRel.thy): for a
+   cell with bytes of its own, the path in the cell's region at the cell's
+   type; for an alias cell, which has no region, the path of the cell's
+   location followed by the path, in the region of its base. *)
+definition lv_place :: "nat set \<Rightarrow> FrameMap \<Rightarrow> 'w MState \<Rightarrow> nat \<Rightarrow> LValuePath list \<Rightarrow> MPtr \<Rightarrow> bool" where
+  "lv_place G fm ms adr path q \<longleftrightarrow>
+     place_of G genv enc (MS_Mem ms) (cell_ty fm adr) (cell_ptr fm adr) (cell_pfx fm adr @ path) q"
+
+lemma lv_place_plain:
+  "FM_Alias fm adr = None \<Longrightarrow>
+   lv_place G fm ms adr path q
+   = place_of G genv enc (MS_Mem ms) (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+  unfolding lv_place_def by (simp add: cell_parts_plain)
+
+lemma lv_place_loc:
+  "(\<And>path. cell_loc fm adr path = (r, ty0, p @ path)) \<Longrightarrow>
+   lv_place G fm ms adr path q = place_of G genv enc (MS_Mem ms) ty0 (region_ptr r) (p @ path) q"
+  unfolding lv_place_def by (simp add: cell_parts_loc)
+
 definition lvalue_sim :: "nat \<Rightarrow> CoreTerm \<Rightarrow> bool" where
   "lvalue_sim fuel tm \<longleftrightarrow>
     (\<forall>cg s S a s' fm (st :: 'w InterpState) ms ty w adr path v.
@@ -140,8 +165,7 @@ definition lvalue_sim :: "nat \<Rightarrow> CoreTerm \<Rightarrow> bool" where
               \<and> adr < length (IS_Store st)
               \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
               \<and> eval_expr enc ms' a = Some (MV_Ptr q)
-              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q))"
+              \<and> lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q))"
 
 
 section \<open>What a statement or a call leaves alone\<close>
@@ -211,23 +235,101 @@ proof -
     unfolding mextw_def using gl assms(2) vl nx stk wf by (simp add: same)
 qed
 
-(* The region of a cell, as a byte range, and the regions and the reachable
-   blocks of a set of cells. *)
+(* The region of a cell, as a byte range. *)
 definition cell_range :: "FrameMap \<Rightarrow> nat \<Rightarrow> MPtr \<times> nat" where
   "cell_range fm a = (region_ptr (FM_Regions fm ! a), gsz genv enc (FM_Typing fm ! a))"
 
-definition cells_reach :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> nat set \<Rightarrow> nat set" where
-  "cells_reach fm st ms W =
-     (\<Union>a \<in> W. cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a))"
+
+section \<open>What a frame can write\<close>
+
+(* What can be written through a place q of type ty that holds the bytes bs
+   of the value v. At a complete type: the bytes themselves, and every
+   block that the value reaches may be changed in any way (they are heap
+   blocks that the value owns: an assignment drops them, an extern call
+   frees or replaces them). At an incomplete type, which for a location
+   inside a mutable cell is T[] with T complete (the cell's type is
+   complete, and an array cast keeps the element type): not the
+   descriptor, which is a view and cannot be assigned, but the data it
+   points to, and what the elements reach. *)
+definition wr_range :: "CoreType \<Rightarrow> MPtr \<Rightarrow> MByte list \<Rightarrow> MPtr \<times> nat" where
+  "wr_range ty q bs =
+     (if is_complete_type ty then (q, gsz genv enc ty)
+      else (case ty of
+              CoreTy_Array elemTy dims \<Rightarrow>
+                (case (desc_ptr enc bs, desc_sizes enc (length dims) bs) of
+                   (Some p, Some sizes) \<Rightarrow> (p, gsz genv enc elemTy * sizes_count sizes)
+                 | _ \<Rightarrow> (MP_Null, 0))
+            | _ \<Rightarrow> (MP_Null, 0)))"
+
+definition wr_reach :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> MByte list \<Rightarrow> nat set" where
+  "wr_reach mem ty v bs =
+     (if is_complete_type ty then reach_blocks genv enc mem ty v bs
+      else reach_blocks genv enc mem ty v bs
+           - (case desc_ptr enc bs of Some (MP_Addr blk off) \<Rightarrow> {blk} | _ \<Rightarrow> {}))"
+
+(* The frame's own mutable cells: the ones it made, in scope or shadowed. *)
+definition fm_own :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> nat set" where
+  "fm_own fm st = {a. FM_StoreBase fm \<le> a \<and> a < length (IS_Store st) \<and> a \<in> FM_Mut fm}"
+
+(* The pieces that a frame can write: its own mutable cells, whole; and the
+   targets of its ref parameters (FM_Wr), each at the place that the
+   parameter holds. A piece has a byte range and a set of blocks that it
+   reaches. A target whose path is not valid at the moment is no piece:
+   using it is a RuntimeError in Core. *)
+definition wr_tags :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> WrTag set" where
+  "wr_tags fm st = WT_Cell ` fm_own fm st \<union> {WT_Target a p q | a p q. (a, p, q) \<in> FM_Wr fm}"
+
+definition piece :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> WrTag \<Rightarrow> ((MPtr \<times> nat) \<times> nat set) option" where
+  "piece fm st ms t =
+     (case t of
+        WT_Cell a \<Rightarrow>
+          Some (cell_range fm a,
+                cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a))
+      | WT_Target a p q \<Rightarrow>
+          (case type_at_path genv (FM_Typing fm ! a) p of
+             None \<Rightarrow> None
+           | Some ty \<Rightarrow>
+               (case get_value_at_path (IS_Store st ! a) p of
+                  Inl _ \<Rightarrow> None
+                | Inr v \<Rightarrow>
+                    (case mem_read (MS_Mem ms) q (gsz genv enc ty) of
+                       None \<Rightarrow> None
+                     | Some bs \<Rightarrow> Some (wr_range ty q bs, wr_reach (MS_Mem ms) ty v bs)))))"
+
+(* The frame's write set: the byte ranges it may write, and the blocks it
+   may change in any way. *)
+definition frame_R :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> (MPtr \<times> nat) set" where
+  "frame_R fm st ms = {rg. \<exists>t \<in> wr_tags fm st. \<exists>X. piece fm st ms t = Some (rg, X)}"
+
+definition frame_X :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> nat set" where
+  "frame_X fm st ms = \<Union> {X. \<exists>t \<in> wr_tags fm st. \<exists>rg. piece fm st ms t = Some (rg, X)}"
+
+(* A byte range is inside a write set: inside one of its ranges, or in one
+   of its blocks. *)
+definition range_in :: "MPtr \<times> nat \<Rightarrow> (MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> bool" where
+  "range_in rg R X \<longleftrightarrow>
+     (\<exists>b off. fst rg = MP_Addr b off
+        \<and> (b \<in> X \<or> (\<exists>off' n'. (MP_Addr b off', n') \<in> R \<and> off' \<le> off \<and> off + snd rg \<le> off' + n')))"
+
+(* A location (a cell and a path, as interp_lvalue gives them) is covered by
+   a write set: wherever the location is found to be, in the state or in a
+   state that the statements of a term lead to (its place may be a
+   descriptor that those statements build), what can be written through it
+   is inside the write set or in a new block. This is what a store through
+   the location needs, and what a call needs of its ref arguments. *)
+definition loc_covered :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> nat \<Rightarrow> LValuePath list
+                            \<Rightarrow> (MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> bool" where
+  "loc_covered fm st ms a path R X \<longleftrightarrow>
+     (\<forall>ms1 q ty v bs.
+        mext ms ms1 \<longrightarrow> lv_place UNIV fm ms1 a path q \<longrightarrow>
+        type_at_path genv (cell_ty fm a) (cell_pfx fm a @ path) = Some ty \<longrightarrow>
+        get_value_at_path (IS_Store st ! a) path = Inr v \<longrightarrow>
+        mem_read (MS_Mem ms1) q (gsz genv enc ty) = Some bs \<longrightarrow>
+        range_in (wr_range ty q bs) R (X \<union> new_blocks ms ms1)
+        \<and> wr_reach (MS_Mem ms1) ty v bs \<subseteq> X \<union> new_blocks ms ms1)"
 
 
 section \<open>Calls\<close>
-
-(* The cells that the ref arguments of a call are based on. *)
-definition ref_roots :: "'w InterpState \<Rightarrow> FunInfo \<Rightarrow> CoreTerm list \<Rightarrow> nat set" where
-  "ref_roots st info args =
-     {a. \<exists>i path fuel. i < length args \<and> fst (snd (FI_TmArgs info ! i)) = Ref
-           \<and> interp_lvalue d fuel True st (args ! i) = Inr (a, path)}"
 
 (* The result of a call, as lower_call gives it (CallRes), for the declared
    return type rty of the callee and the value v: a scalar declared type
@@ -253,20 +355,17 @@ definition call_res_ok :: "nat set \<Rightarrow> 'w InterpState \<Rightarrow> 'w
    The call's statements declare the return buffer or the result variable,
    evaluate the arguments and execute the MS_Call. Afterwards the relation
    holds between the state that Core returns and the MiniC state, with a
-   frame map that differs from the old one in the footprint only (the
-   caller's store has the same cells: restore_scope cuts the callee's
-   off). On the MiniC side the call may have written the cells that its ref
-   arguments are based on, and changed, freed or replaced the heap blocks
-   that those cells reach; nothing else that existed before.
+   frame map that differs from the old one in the footprint and in the heap
+   blocks only (the caller's store has the same cells: restore_scope cuts
+   the callee's off; an extern call may have allocated and freed heap
+   blocks).
 
-   For a call with no ref parameter (every call inside a term), that frame
-   clause and the equal worlds give mext (ext_frame_mext), which is what
-   the term claim needs.
-
-   The clause is at the granularity of whole cells, which is enough for
-   what it is used for: the caller's own cells are described by the
-   relation in the conclusion, and the frame clause protects the blocks
-   that are not cells (pending temporaries). *)
+   The frame clause: the call wrote only through its ref arguments. It is
+   stated against any write set that covers the locations of the ref
+   arguments (loc_covered), so that the caller can take its own write set
+   (a ref argument is a writable lvalue of the caller), and a call with no
+   ref parameter (every call inside a term) can take the empty one, which
+   with the equal worlds gives mext (ext_frame_mext). *)
 definition call_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreTerm list \<Rightarrow> bool" where
   "call_sim fuel f tys args \<longleftrightarrow>
     (\<forall>cg s S res s' fm (st :: 'w InterpState) ms info st' v.
@@ -278,84 +377,173 @@ definition call_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType list \<R
        (\<forall>t \<in> set args. term_szok cg st t) \<longrightarrow> (\<forall>ty \<in> set tys. szok st ty) \<longrightarrow>
        szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) \<longrightarrow>
        interp_function_call d fuel st f tys args = Inr (st', v) \<longrightarrow>
-       (\<exists>ms' F'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame (cell_range fm ` ref_roots st info args)
-                          (cells_reach fm st ms (ref_roots st info args)) ms ms'
+       (\<exists>ms' F' H'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
+                            interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
+                            loc_covered fm st ms a path R X)
+                       \<longrightarrow> ext_frame R X ms ms')
               \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
-              \<and> frame_rel cg (fm \<lparr> FM_Foot := F' \<rparr>) st' ms'
+              \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+              \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
               \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
                     (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v))"
 
 
 section \<open>Statements\<close>
 
-(* The places that the frame can write at a statement boundary: its own
-   mutable locals, whole; and the targets of its refs (ref parameters and
-   ref locals), each a place of the reference's path with the blocks that
-   the value there reaches. A reference whose path is not valid at the
-   moment has no entry: using it is a RuntimeError in Core. *)
-definition frame_writes :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> (MPtr \<times> nat \<times> nat set) set" where
-  "frame_writes fm st ms =
-     {(q, n, X). \<exists>x a. fmlookup (IS_Locals st) x = Some a \<and> x |\<notin>| IS_ConstLocals st
-                  \<and> (q, n) = cell_range fm a
-                  \<and> X = cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)}
-     \<union> {(q, n, X). \<exists>x a path ty' v' bs'. fmlookup (IS_Refs st) x = Some (a, path)
-                  \<and> place_of (FM_Foot fm) genv enc (MS_Mem ms) (FM_Typing fm ! a)
-                       (region_ptr (FM_Regions fm ! a)) path q
-                  \<and> type_at_path genv (FM_Typing fm ! a) path = Some ty' \<and> n = gsz genv enc ty'
-                  \<and> get_value_at_path (IS_Store st ! a) path = Inr v'
-                  \<and> mem_read (MS_Mem ms) q n = Some bs'
-                  \<and> X = reach_blocks genv enc (MS_Mem ms) ty' v' bs'}"
+(* The statement invariant holds between statements and not inside a term.
+   Apart from two clauses (the first and the fifth) it does not depend on
+   which variables are visible: it is about the frame's write set, which is
+   read off the frame map and the store. So it is the same statement inside
+   a nested scope as outside, and survives a variable being shadowed.
 
-(* The cells those places are in. *)
-definition frame_write_cells :: "'w InterpState \<Rightarrow> nat set" where
-  "frame_write_cells st =
-     {a. (\<exists>x. fmlookup (IS_Locals st) x = Some a \<and> x |\<notin>| IS_ConstLocals st)
-         \<or> (\<exists>x path. fmlookup (IS_Refs st) x = Some (a, path))}"
+   1. What the frame's variables can write is in the write set: a local
+      that is not const is one of the frame's own mutable cells, and a
+      reference points into one of them, or its path extends the path of a
+      target. *)
+definition env_wr :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
+  "env_wr fm st \<longleftrightarrow>
+     (\<forall>x a. fmlookup (IS_Locals st) x = Some a \<longrightarrow> x |\<notin>| IS_ConstLocals st \<longrightarrow> a \<in> fm_own fm st)
+     \<and> (\<forall>x a path. fmlookup (IS_Refs st) x = Some (a, path) \<longrightarrow>
+          a \<in> fm_own fm st \<or> (\<exists>p q rest. (a, p, q) \<in> FM_Wr fm \<and> path = p @ rest))"
 
-(* The invariant that holds between statements and not inside a term
-   (provisional; stage 6b):
-    - the cells that the frame can write are mutable cells (FM_Mut), which
-      is where the relation has ownership (mut_owned);
-    - every other cell of the store (the const cells of this frame and of
-      its callers: by-value parameters and refs to read-only bases) shares
-      nothing with what the frame can write: its region is apart from the
-      place and in no block that the place reaches, and it reaches neither
-      a block that the place reaches nor the block of the place. (Inside
-      the body of `let x = a in ...` the cell of x is the place of a, which
-      is why this is not part of frame_rel. A by-value parameter shares
-      with the caller's storage, which the callee cannot write except
-      through its ref parameters; the aliasing check of the call keeps
-      those apart.) The conditions on reachable blocks are at the
-      granularity of blocks, as reach_blocks is; a parameter of incomplete
-      type T[] that is a view of part of a cell, passed next to a ref into
-      another part of the same cell, needs byte ranges (stage 6c;
-      DESIGN.md section 12.6);
-    - the frame's blocks and cells are above its bases;
-    - a function that returns through a buffer has the pointer ret$ to it:
-      a writable region of the size of the return type, in a block older
-      than the frame, that no cell and no global is in or reaches. *)
+(* 2. The targets: each is a location in a mutable cell of a caller, at a
+      place in memory older than the frame; its path is valid; its type is
+      complete, or T[] with T complete. Two targets do not alias (the
+      aliasing check of the call: lvalues_alias). *)
+definition targets_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
+  "targets_ok fm st \<longleftrightarrow>
+     (\<forall>(a, p, q) \<in> FM_Wr fm.
+        a < FM_StoreBase fm \<and> a \<in> FM_Mut fm \<and> ptr_in {..<FM_Base fm} q
+        \<and> (\<exists>ty v. type_at_path genv (FM_Typing fm ! a) p = Some ty
+              \<and> (is_complete_type ty
+                  \<or> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                                   \<and> is_complete_type elemTy))
+              \<and> get_value_at_path (IS_Store st ! a) p = Inr v))
+     \<and> (\<forall>a p q p' q'. (a, p, q) \<in> FM_Wr fm \<longrightarrow> (a, p', q') \<in> FM_Wr fm \<longrightarrow> (p, q) \<noteq> (p', q') \<longrightarrow>
+          \<not> lvalues_alias (a, p) (a, p'))"
+
+(* 3. The pieces are apart from each other: two of them have disjoint
+      ranges and reach disjoint blocks, and none is in a block that a piece
+      reaches. What a piece reaches is heap blocks. *)
+definition pieces_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "pieces_ok fm st ms \<longleftrightarrow>
+     (\<forall>t \<in> wr_tags fm st. \<forall>rg X. piece fm st ms t = Some (rg, X) \<longrightarrow>
+        X \<subseteq> FM_Heap fm \<and> \<not> ptr_in (frame_X fm st ms) (fst rg))
+     \<and> (\<forall>t1 \<in> wr_tags fm st. \<forall>t2 \<in> wr_tags fm st. t1 \<noteq> t2 \<longrightarrow>
+          (\<forall>rg1 X1 rg2 X2. piece fm st ms t1 = Some (rg1, X1) \<longrightarrow> piece fm st ms t2 = Some (rg2, X2) \<longrightarrow>
+             ptr_regions_disjoint rg1 rg2 \<and> X1 \<inter> X2 = {}))"
+
+(* 4. Sharing. A const cell holds a copy in Core and may be a pointer to
+      the original in MiniC, so it must not be written under its reader:
+      every const cell that has bytes of its own, and every global, is
+      apart from the write set. Its bytes, and the byte ranges that its
+      representation reads (reach_ranges: for a descriptor, the data it
+      points to), are disjoint from every range of the write set; it is in
+      no block of the write set and reaches none. (The ranges are compared
+      as bytes: a parameter of type T[] can be a view of one part of a
+      block while a ref parameter is another part of the same block,
+      DESIGN.md section 12.6.) *)
+definition cell_ranges :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> (MPtr \<times> nat) set" where
+  "cell_ranges mem ty v r =
+     (case region_bytes genv enc mem ty r of
+        Some bs \<Rightarrow> reach_ranges genv enc mem ty v bs
+      | None \<Rightarrow> {})"
+
+definition prot_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> bool" where
+  "prot_ok fm st ms ty v r \<longleftrightarrow>
+     (\<forall>rg \<in> frame_R fm st ms.
+         ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg
+         \<and> (\<forall>rg' \<in> cell_ranges (MS_Mem ms) ty v r. ptr_regions_disjoint rg' rg))
+     \<and> fst r \<notin> frame_X fm st ms
+     \<and> cell_reach genv enc (MS_Mem ms) ty v r \<inter> frame_X fm st ms = {}"
+
+definition share_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "share_ok fm st ms \<longleftrightarrow>
+     (\<forall>c < length (IS_Store st). c \<notin> FM_Mut fm \<longrightarrow> FM_Alias fm c = None \<longrightarrow>
+        prot_ok fm st ms (FM_Typing fm ! c) (IS_Store st ! c) (FM_Regions fm ! c))
+     \<and> (\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
+          prot_ok fm st ms ty v (FM_GRegion fm g))"
+
+(* The byte range of the return buffer, which a `return` writes. *)
+definition ret_range :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> (MPtr \<times> nat) set" where
+  "ret_range cg fm st =
+     (case FM_Ret fm of
+        None \<Rightarrow> {}
+      | Some r \<Rightarrow> {(region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))})"
+
+(* 5. What the frame's variables say stays true under every write that the
+      frame may make. aux_rel is the part of the relation that is about the
+      MiniC variables of the frame and not about the cells: the
+      representations of the variables in scope (which, for a pointer or a
+      lazy reference, read pointer and index variables and descriptors),
+      the size parameters, the pointer to the return buffer, and the places
+      of the targets (with the descriptor of a target of type T[], which
+      gives its data range). The clause says that it holds in every state
+      that the frame clause of a statement allows (ext_frame with the
+      frame's write set), so in particular now.
+
+      This is how the relation of an enclosing scope comes back when a
+      nested scope is left, also for a variable that the nested scope
+      shadowed: the body's frame clause is inside the write set of the
+      scope's entry, and the representations do not read the store. *)
+definition aux_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "aux_rel cg fm st ms ms' \<longleftrightarrow>
+     vars_rel cg fm st ms' \<and> sizes_rel cg fm st ms'
+     \<and> (CG_Ret cg = RK_Buf \<longrightarrow>
+          (\<exists>r. FM_Ret fm = Some r
+               \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))))
+     \<and> (\<forall>(a, p, q) \<in> FM_Wr fm.
+          place_of (FM_Foot fm) genv enc (MS_Mem ms') (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q
+          \<and> (\<forall>ty. type_at_path genv (FM_Typing fm ! a) p = Some ty \<longrightarrow> \<not> is_complete_type ty \<longrightarrow>
+                mem_read (MS_Mem ms') q (gsz genv enc ty) = mem_read (MS_Mem ms) q (gsz genv enc ty)))"
+
+definition aux_stable :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "aux_stable cg fm st ms \<longleftrightarrow>
+     (\<forall>ms'. ext_frame (frame_R fm st ms \<union> ret_range cg fm st) (frame_X fm st ms) ms ms'
+            \<longrightarrow> aux_rel cg fm st ms ms')"
+
+(* 6. A function that returns through a buffer has the region of the
+      buffer: writable, of the size of the return type, in a block older
+      than the frame that is no heap block, and that no cell, no piece and
+      no global is in or reaches. (That ret$ points to it is part of
+      aux_rel.) *)
+definition ret_buf_ok :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "ret_buf_ok cg fm st ms \<longleftrightarrow>
+     (CG_Ret cg = RK_Buf \<longrightarrow>
+        (\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm
+            \<and> ptr_range_ok (MS_Mem ms) (region_ptr r)
+                 (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))
+            \<and> (\<forall>a < length (IS_Store st). FM_Alias fm a = None \<longrightarrow>
+                  ptr_regions_disjoint (cell_range fm a)
+                    (region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))
+                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a)
+                                 (FM_Regions fm ! a))
+            \<and> (\<forall>rg \<in> frame_R fm st ms.
+                  ptr_regions_disjoint rg (region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))))
+            \<and> (\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
+                  fst (FM_GRegion fm g) \<noteq> fst r
+                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g))))"
+
+(* The statement invariant: the six clauses; the frame's blocks and cells
+   are above its bases; and no block of the stack list of the current scope
+   is a heap block (so that the scope exit frees no block that a cell may
+   still reach: heap_ok, SimRel.thy). *)
 definition stmt_inv :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "stmt_inv cg fm st ms \<longleftrightarrow>
-     frame_write_cells st \<subseteq> FM_Mut fm
-     \<and> (\<forall>a < length (IS_Store st). a \<notin> FM_Mut fm \<longrightarrow>
-        (\<forall>(q, n, X) \<in> frame_writes fm st ms.
-           ptr_regions_disjoint (cell_range fm a) (q, n)
-           \<and> fst (FM_Regions fm ! a) \<notin> X
-           \<and> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<inter> X = {}
-           \<and> \<not> ptr_in (cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)) q))
+     env_wr fm st \<and> targets_ok fm st \<and> pieces_ok fm st ms \<and> share_ok fm st ms
+     \<and> aux_stable cg fm st ms \<and> ret_buf_ok cg fm st ms
      \<and> FM_Base fm \<le> MM_Next (MS_Mem ms) \<and> FM_StoreBase fm \<le> length (IS_Store st)
-     \<and> (CG_Ret cg = RK_Buf \<longrightarrow>
-          (\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm
-              \<and> var_holds (FM_Foot fm) ms ret_param CTy_CharPtr (MV_Ptr (region_ptr r))
-              \<and> ptr_range_ok (MS_Mem ms) (region_ptr r)
-                   (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))
-              \<and> (\<forall>a < length (IS_Store st).
-                    ptr_regions_disjoint (cell_range fm a)
-                      (region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))
-                    \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a)
-                                   (FM_Regions fm ! a))
-              \<and> (\<forall>g v. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fst (FM_GRegion fm g) \<noteq> fst r)))"
+     \<and> (\<forall>b \<in> set (MS_Stack ms). b < MM_Next (MS_Mem ms) \<and> b \<notin> FM_Heap fm)"
+
+lemma stmt_invD:
+  assumes "stmt_inv cg fm st ms"
+  shows si_env: "env_wr fm st" and si_targets: "targets_ok fm st" and si_pieces: "pieces_ok fm st ms"
+    and si_share: "share_ok fm st ms" and si_aux: "aux_stable cg fm st ms"
+    and si_ret: "ret_buf_ok cg fm st ms"
+    and si_base: "FM_Base fm \<le> MM_Next (MS_Mem ms)" and si_store_base: "FM_StoreBase fm \<le> length (IS_Store st)"
+    and si_stack: "\<forall>b \<in> set (MS_Stack ms). b < MM_Next (MS_Mem ms) \<and> b \<notin> FM_Heap fm"
+  using assms unfolding stmt_inv_def by blast+
 
 (* How a function hands back the value v (the three RetKinds): as the MiniC
    return value; as nothing; or in the return buffer, with MO_Return None. *)
@@ -375,22 +563,28 @@ definition stmt_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreSt
 definition stmts_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreStatement list \<Rightarrow> bool" where
   "stmts_szok cg st stmts \<longleftrightarrow> (\<exists>tys. stmts_types (CG_TyEnv cg) stmts = Some tys \<and> (\<forall>ty \<in> set tys. szok st ty))"
 
-(* The byte range of the return buffer, which a `return` writes. *)
-definition ret_range :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> (MPtr \<times> nat) set" where
-  "ret_range cg fm st =
-     (case FM_Ret fm of
-        None \<Rightarrow> {}
-      | Some r \<Rightarrow> {(region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))})"
-
 (* What a statement keeps of the frame map: the function, the bases, the
-   return region and the regions of the globals; and, for the n cells that
-   existed before, the type, the region and whether the cell is mutable. *)
+   return region, the regions of the globals and the targets; the footprint
+   does not shrink (a block that a scope exit frees stays in it); and, for
+   the n cells that existed before, the type, the region, the bound,
+   whether the cell is an alias and whether it is mutable. *)
 definition fm_kept :: "FrameMap \<Rightarrow> FrameMap \<Rightarrow> nat \<Rightarrow> bool" where
   "fm_kept fm fm' n \<longleftrightarrow>
      FM_Fun fm' = FM_Fun fm \<and> FM_Base fm' = FM_Base fm \<and> FM_StoreBase fm' = FM_StoreBase fm
-     \<and> FM_Ret fm' = FM_Ret fm \<and> FM_GRegion fm' = FM_GRegion fm
+     \<and> FM_Ret fm' = FM_Ret fm \<and> FM_GRegion fm' = FM_GRegion fm \<and> FM_Wr fm' = FM_Wr fm
+     \<and> FM_Foot fm \<subseteq> FM_Foot fm'
      \<and> (\<forall>a < n. FM_Typing fm' ! a = FM_Typing fm ! a \<and> FM_Regions fm' ! a = FM_Regions fm ! a
+                 \<and> FM_Bound fm' ! a = FM_Bound fm ! a \<and> FM_Alias fm' a = FM_Alias fm a
                  \<and> (a \<in> FM_Mut fm' \<longleftrightarrow> a \<in> FM_Mut fm))"
+
+(* The write set after a statement is inside the write set before it, up to
+   new blocks: every range is a range of before or lies in a block that
+   was allocated since, and so is every block. This is what makes the frame
+   clauses of two statements compose. *)
+definition wr_le :: "'w MState \<Rightarrow> (MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> (MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> bool" where
+  "wr_le ms R' X' R X \<longleftrightarrow>
+     X' \<subseteq> X \<union> {MM_Next (MS_Mem ms)..}
+     \<and> (\<forall>rg \<in> R'. rg \<in> R \<or> ptr_in {MM_Next (MS_Mem ms)..} (fst rg))"
 
 (* The conclusion of the two statement claims, for a statement or a list
    lowered to S with the new environment cg' and run by Core to res.
@@ -405,30 +599,34 @@ definition fm_kept :: "FrameMap \<Rightarrow> FrameMap \<Rightarrow> nat \<Right
    has not become shorter (a scope that is left drops the cells it made,
    not older ones), and the frame map is kept for the cells that existed
    before (fm_kept): a declaration adds a cell with its type and region, a
-   scope exit drops cells.
+   scope exit drops cells. A heap block that is new to the frame map is a
+   new block.
 
    The frame clause says what the statements did to the memory that existed
-   before: they wrote only places that the frame can write, and the return
-   buffer (a `return` in a function that returns through one). *)
+   before: they wrote only inside the frame's write set, and the return
+   buffer (a `return` in a function that returns through one). And the
+   write set has not grown, except by new blocks (wr_le). *)
 definition stmt_post :: "CGEnv \<Rightarrow> CGState \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> MStmt list
                           \<Rightarrow> 'w ExecResult \<Rightarrow> bool" where
   "stmt_post cg' s' fm st ms S res \<longleftrightarrow>
      (\<exists>ms' out fm'.
         runs ctx ms S ms' out \<and> names_ok ms' s'
-        \<and> ext_frame (cell_range fm ` frame_write_cells st \<union> ret_range cg' fm st)
-                    (cells_reach fm st ms (frame_write_cells st)) ms ms'
+        \<and> ext_frame (frame_R fm st ms \<union> ret_range cg' fm st) (frame_X fm st ms) ms ms'
         \<and> fm_kept fm fm' (length (IS_Store st))
+        \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
         \<and> (case res of
              Continue st' \<Rightarrow> out = MO_Normal \<and> length (IS_Store st) \<le> length (IS_Store st')
                     \<and> frame_rel cg' fm' st' ms' \<and> stmt_inv cg' fm' st' ms'
+                    \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
            | Return st' v \<Rightarrow>
                (\<exists>mv cg''. out = MO_Return mv \<and> length (IS_Store st) \<le> length (IS_Store st')
                     \<and> CG_Ret cg'' = CG_Ret cg'
                     \<and> TE_ReturnType (CG_TyEnv cg'') = TE_ReturnType (CG_TyEnv cg')
                     \<and> frame_rel cg'' fm' st' ms' \<and> stmt_inv cg'' fm' st' ms'
+                    \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
                     \<and> ret_ok cg'' fm' st' ms' v mv)))"
 
-(* The statement claims (provisional; stage 6b). *)
+(* The statement claims. *)
 definition stmt_sim :: "nat \<Rightarrow> CoreStatement \<Rightarrow> bool" where
   "stmt_sim fuel stmt \<longleftrightarrow>
     (\<forall>cg s S cg' s' fm (st :: 'w InterpState) ms env' res.
@@ -579,8 +777,7 @@ lemma lvalue_simI:
               \<and> adr < length (IS_Store st)
               \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
               \<and> eval_expr enc ms' a = Some (MV_Ptr q)
-              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+              \<and> lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q"
   shows "lvalue_sim fuel tm"
   unfolding lvalue_sim_def using assms by blast
 
@@ -594,8 +791,7 @@ lemma lvalue_simD:
     and "adr < length (IS_Store st)"
     and "stable (FM_Foot fm \<union> new_blocks ms ms') ms' a"
     and "eval_expr enc ms' a = Some (MV_Ptr q)"
-    and "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-           (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+    and "lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q"
   using assms unfolding lvalue_sim_def by blast
 
 lemma call_simD:
@@ -607,14 +803,62 @@ lemma call_simD:
     and "\<forall>t \<in> set args. term_szok cg st t" and "\<forall>ty \<in> set tys. szok st ty"
     and "szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info))"
     and "interp_function_call d fuel st f tys args = Inr (st', v)"
-  obtains ms' F' where "runs ctx ms S ms' MO_Normal" and "names_ok ms' s'"
-    and "ext_frame (cell_range fm ` ref_roots st info args)
-                   (cells_reach fm st ms (ref_roots st info args)) ms ms'"
+  obtains ms' F' H' where "runs ctx ms S ms' MO_Normal" and "names_ok ms' s'"
+    and "\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
+                    interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
+                    loc_covered fm st ms a path R X)
+               \<longrightarrow> ext_frame R X ms ms'"
     and "FM_Foot fm \<subseteq> F'" and "F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'"
-    and "frame_rel cg (fm \<lparr> FM_Foot := F' \<rparr>) st' ms'"
+    and "H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'"
+    and "frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'"
     and "call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
            (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
-  using assms unfolding call_sim_def by blast
+proof -
+  from assms(1)[unfolded call_sim_def, rule_format, OF assms(2-6) assms(7)[rule_format] assms(8)[rule_format]
+         assms(9)[rule_format] assms(10,11)]
+  have "\<exists>ms' F' H'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+        \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
+                      interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
+                      loc_covered fm st ms a path R X)
+                 \<longrightarrow> ext_frame R X ms ms')
+        \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
+        \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+        \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
+        \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+              (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" .
+  then obtain ms' where "\<exists>F' H'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+        \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
+                      interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
+                      loc_covered fm st ms a path R X)
+                 \<longrightarrow> ext_frame R X ms ms')
+        \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
+        \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+        \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
+        \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+              (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
+  then obtain F' where "\<exists>H'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+        \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
+                      interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
+                      loc_covered fm st ms a path R X)
+                 \<longrightarrow> ext_frame R X ms ms')
+        \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
+        \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+        \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
+        \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+              (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
+  then obtain H' where
+    A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+        \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
+                      interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
+                      loc_covered fm st ms a path R X)
+                 \<longrightarrow> ext_frame R X ms ms')
+        \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
+        \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+        \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
+        \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+              (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
+  show thesis by (rule that[of ms' F' H']) (use A in blast)+
+qed
 
 end
 

@@ -93,7 +93,6 @@ proof (rule term_sim_ownI)
   qed
   have wr: "\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue ?env (args ! i)"
     using noref by blast
-  have roots: "ref_roots st info args = {}" unfolding ref_roots_def using noref by blast
   \<comment> \<open>the sizes\<close>
   note szs = term_all_FunctionCall[OF sz]
   have szr: "szok st ?irty"
@@ -128,15 +127,18 @@ proof (rule term_sim_ownI)
             = Inr ((S, e), s')"
     using k1' unfolding r1 by simp
   \<comment> \<open>the call claim\<close>
-  from call_simD[OF IH lc fr nm info ct(1) wr conjunct1[OF szs] conjunct2[OF szs] szr call]
-  obtain ms1 F' where run1: "runs ctx ms S1 ms1 MO_Normal" and nm1: "names_ok ms1 s1"
-    and ef0: "ext_frame (cell_range fm ` ref_roots st info args)
-                        (cells_reach fm st ms (ref_roots st info args)) ms ms1"
+  obtain ms1 F' H' where run1: "runs ctx ms S1 ms1 MO_Normal" and nm1: "names_ok ms1 s1"
+    and ef0: "\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
+                    interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
+                    loc_covered fm st ms a path R X)
+               \<longrightarrow> ext_frame R X ms ms1"
     and "FM_Foot fm \<subseteq> F'" and "F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms1"
-    and fr1: "frame_rel cg (fm \<lparr> FM_Foot := F' \<rparr>) st' ms1"
+    and "H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms1"
+    and fr1: "frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms1"
     and cr: "call_res_ok (FM_Foot fm \<union> new_blocks ms ms1) st ms ms1 (FI_ReturnType info) ?irty res v"
-    by blast
-  have ef: "ext_frame {} {} ms ms1" using ef0 unfolding roots cells_reach_def by simp
+    by (rule call_simD[OF IH lc fr nm info ct(1) wr conjunct1[OF szs] conjunct2[OF szs] szr call])
+       (rule that; assumption)
+  have ef: "ext_frame {} {} ms ms1" by (rule ef0[rule_format]) (use noref in blast)
   have w: "MS_World ms1 = MS_World ms"
     using fr_world[OF fr1] fr_world[OF fr] unfolding st' by simp
   have ext1: "mext ms ms1" by (rule ext_frame_mext[OF ef w])

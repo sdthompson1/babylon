@@ -57,8 +57,7 @@ proof (rule lvalue_simI)
               \<and> adr < length (IS_Store st)
               \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
               \<and> eval_expr enc ms' a = Some (MV_Ptr q)
-              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q" ..
+              \<and> lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q" ..
 qed
 
 

@@ -261,12 +261,21 @@ lemma fr_lvalue_typed:
   assumes fr: "frame_rel cg fm st ms" and ty: "core_term_type (CG_TyEnv cg) NotGhost tm = Some ty"
     and lv: "interp_lvalue d fuel w st tm = Inr (adr, path)"
   shows "adr < length (IS_Store st)" and "type_at_path genv (FM_Typing fm ! adr) path = Some (ity st ty)"
+    and "type_at_path genv (cell_ty fm adr) (cell_pfx fm adr @ path) = Some (ity st ty)"
 proof -
   note r = interp_lvalue_path_type[OF fr_matches[OF fr] fr_wf[OF fr] lv ty]
-  show "adr < length (IS_Store st)" using r by simp
+  show a: "adr < length (IS_Store st)" using r by simp
   have "type_at_path genv (FM_Typing fm ! adr) path = type_at_path (CG_TyEnv cg) (FM_Typing fm ! adr) path"
     by (rule type_at_path_cong_env[OF same_tablesD(2)[OF fr_tables[OF fr]]])
-  then show "type_at_path genv (FM_Typing fm ! adr) path = Some (ity st ty)" using r by simp
+  then show t: "type_at_path genv (FM_Typing fm ! adr) path = Some (ity st ty)" using r by simp
+  from frame_rel_cell_loc[OF fr a] obtain r0 ty0 pfx v0 where
+    cl: "\<And>path. cell_loc fm adr path = (r0, ty0, pfx @ path)"
+    and va: "val_at (FM_Foot fm) ms (region_ptr r0) ty0 v0"
+    and gv: "get_value_at_path v0 pfx = Inr (IS_Store st ! adr)"
+    and tb: "type_at_path genv ty0 pfx = Some (FM_Typing fm ! adr)"
+    and vt: "value_has_type genv v0 ty0" by blast
+  show "type_at_path genv (cell_ty fm adr) (cell_pfx fm adr @ path) = Some (ity st ty)"
+    unfolding cell_parts_loc[OF cl] cell_loc_path(2)[OF gv tb] by (rule t)
 qed
 
 (* The value at the place of an lvalue whose path is valid. *)
@@ -275,16 +284,25 @@ lemma lvalue_base_val:
     and lv: "interp_lvalue d k w st t = Inr (adr, path)"
     and gp: "get_value_at_path (IS_Store st ! adr) path = Inr v1"
     and sub: "FM_Foot fm \<subseteq> F"
-    and po: "place_of F genv enc (MS_Mem ms) (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q1"
+    and po: "place_of F genv enc (MS_Mem ms) (cell_ty fm adr) (cell_ptr fm adr) (cell_pfx fm adr @ path) q1"
   shows "val_at F ms q1 (ity st ty) v1"
 proof -
   note lt = fr_lvalue_typed[OF fr ty lv]
-  have c: "val_at F ms (region_ptr (FM_Regions fm ! adr)) (FM_Typing fm ! adr) (IS_Store st ! adr)"
-    by (rule val_at_mono[OF frame_rel_cell[OF fr lt(1)] sub])
-  from place_of_val_at[OF c po gp] obtain ty' where
-    t': "type_at_path genv (FM_Typing fm ! adr) path = Some ty'" and va: "val_at F ms q1 ty' v1"
+  from frame_rel_cell_loc[OF fr lt(1)] obtain r0 ty0 pfx v0 where
+    cl: "\<And>path. cell_loc fm adr path = (r0, ty0, pfx @ path)"
+    and va0: "val_at (FM_Foot fm) ms (region_ptr r0) ty0 v0"
+    and gv: "get_value_at_path v0 pfx = Inr (IS_Store st ! adr)"
+    and tb: "type_at_path genv ty0 pfx = Some (FM_Typing fm ! adr)"
+    and vt: "value_has_type genv v0 ty0" by blast
+  note parts = cell_parts_loc[OF cl]
+  have c: "val_at F ms (cell_ptr fm adr) (cell_ty fm adr) v0"
+    unfolding parts by (rule val_at_mono[OF va0 sub])
+  have gp': "get_value_at_path v0 (cell_pfx fm adr @ path) = Inr v1"
+    unfolding parts cell_loc_path(1)[OF gv tb] by (rule gp)
+  from place_of_val_at[OF c po gp'] obtain ty' where
+    t': "type_at_path genv (cell_ty fm adr) (cell_pfx fm adr @ path) = Some ty'" and va: "val_at F ms q1 ty' v1"
     by blast
-  from t' lt(2) have "ty' = ity st ty" by simp
+  from t' lt(3) have "ty' = ity st ty" by simp
   with va show ?thesis by simp
 qed
 
@@ -485,13 +503,13 @@ proof (rule lvalue_simI)
     gp1: "get_value_at_path (IS_Store st ! adr) path1 = Inr v1" and sg: "step_get v1 (LVPath_RecordProj f) = Some v"
     by blast
   note sz1 = term_all_RecordProj[OF sz]
-  let ?T = "FM_Typing fm ! adr" and ?R = "region_ptr (FM_Regions fm ! adr)"
-  from lvalue_simD[OF IH low1 fr nm ty1 sz1 lv1 gp1] obtain ms' q1 where
+  let ?T = "cell_ty fm adr" and ?R = "cell_ptr fm adr" and ?P = "cell_pfx fm adr"
+  from lvalue_simD[OF IH low1 fr nm ty1 sz1 lv1 gp1, unfolded lv_place_def] obtain ms' q1 where
     run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
     and adr: "adr < length (IS_Store st)"
     and stb: "stable (FM_Foot fm \<union> new_blocks ms ms') ms' p"
     and evp: "eval_expr enc ms' p = Some (MV_Ptr q1)"
-    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms') ?T ?R path1 q1"
+    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms') ?T ?R (?P @ path1) q1"
     by blast
   let ?F = "FM_Foot fm \<union> new_blocks ms ms'"
   have fr': "frame_rel cg fm st ms'" by (rule frame_rel_mext[OF fr ext])
@@ -502,14 +520,14 @@ proof (rule lvalue_simI)
     and stp: "step_place ?F genv enc (MS_Mem ms') (ity st (CoreTy_Record flds)) q1 (LVPath_RecordProj f) q"
     and tp: "type_at_path genv (ity st (CoreTy_Record flds)) [LVPath_RecordProj f] = Some (ity st ty)"
     unfolding a by blast
-  have pl': "place_of ?F genv enc (MS_Mem ms') ?T ?R path q"
-    unfolding path by (rule place_of_step(1)[OF pl fr_lvalue_typed(2)[OF fr' ty1 lv1] stp tp])
+  have pl': "lv_place ?F fm ms' adr path q"
+    unfolding path lv_place_def append_assoc[symmetric]
+    by (rule place_of_step(1)[OF pl fr_lvalue_typed(3)[OF fr' ty1 lv1] stp tp])
   show "\<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
               \<and> adr < length (IS_Store st)
               \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
               \<and> eval_expr enc ms' a = Some (MV_Ptr q)
-              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+              \<and> lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q"
     using run ext nm' adr stb' eva pl' by blast
 qed
 
@@ -671,14 +689,14 @@ proof (rule lvalue_simI)
     gp1: "get_value_at_path (IS_Store st ! adr) path1 = Inr v1" and sg: "step_get v1 (LVPath_VariantProj c) = Some v"
     by blast
   note sz1 = term_all_VariantProj[OF sz]
-  let ?T = "FM_Typing fm ! adr" and ?R = "region_ptr (FM_Regions fm ! adr)"
+  let ?T = "cell_ty fm adr" and ?R = "cell_ptr fm adr" and ?P = "cell_pfx fm adr"
   let ?D = "CoreTy_Datatype dtName args"
-  from lvalue_simD[OF IH low1 fr nm ty1 sz1 lv1 gp1] obtain ms' q1 where
+  from lvalue_simD[OF IH low1 fr nm ty1 sz1 lv1 gp1, unfolded lv_place_def] obtain ms' q1 where
     run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
     and adr: "adr < length (IS_Store st)"
     and stb: "stable (FM_Foot fm \<union> new_blocks ms ms') ms' p"
     and evp: "eval_expr enc ms' p = Some (MV_Ptr q1)"
-    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms') ?T ?R path1 q1"
+    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms') ?T ?R (?P @ path1) q1"
     by blast
   let ?F = "FM_Foot fm \<union> new_blocks ms ms'"
   have fr': "frame_rel cg fm st ms'" by (rule frame_rel_mext[OF fr ext])
@@ -689,14 +707,14 @@ proof (rule lvalue_simI)
     and stp: "step_place ?F genv enc (MS_Mem ms') (ity st ?D) q1 (LVPath_VariantProj c) q"
     and tp: "type_at_path genv (ity st ?D) [LVPath_VariantProj c] = Some (ity st ty)"
     unfolding a by blast
-  have pl': "place_of ?F genv enc (MS_Mem ms') ?T ?R path q"
-    unfolding path by (rule place_of_step(1)[OF pl fr_lvalue_typed(2)[OF fr' ty1 lv1] stp tp])
+  have pl': "lv_place ?F fm ms' adr path q"
+    unfolding path lv_place_def append_assoc[symmetric]
+    by (rule place_of_step(1)[OF pl fr_lvalue_typed(3)[OF fr' ty1 lv1] stp tp])
   show "\<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
               \<and> adr < length (IS_Store st)
               \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
               \<and> eval_expr enc ms' a = Some (MV_Ptr q)
-              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+              \<and> lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q"
     using run ext nm' adr stb' eva pl' by blast
 qed
 
@@ -943,14 +961,14 @@ proof (rule lvalue_simI)
     by blast
   note szs = term_all_ArrayProj[OF sz]
   note sz1 = conjunct1[OF szs]
-  let ?T = "FM_Typing fm ! adr" and ?R = "region_ptr (FM_Regions fm ! adr)"
+  let ?T = "cell_ty fm adr" and ?R = "cell_ptr fm adr" and ?P = "cell_pfx fm adr"
   \<comment> \<open>the base\<close>
-  from lvalue_simD[OF IH1 low1 fr nm ty1 sz1 lv1 gp1] obtain ms1 q1 where
+  from lvalue_simD[OF IH1 low1 fr nm ty1 sz1 lv1 gp1, unfolded lv_place_def] obtain ms1 q1 where
     run1: "runs ctx ms S1 ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
     and adr: "adr < length (IS_Store st)"
     and stb1: "stable (FM_Foot fm \<union> new_blocks ms ms1) ms1 p"
     and evp1: "eval_expr enc ms1 p = Some (MV_Ptr q1)"
-    and pl1: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ?T ?R path1 q1"
+    and pl1: "place_of (FM_Foot fm \<union> new_blocks ms ms1) genv enc (MS_Mem ms1) ?T ?R (?P @ path1) q1"
     by blast
   \<comment> \<open>the index terms\<close>
   from index_run[OF IH2 low2 fr ext1 nm1 ityp conjunct2[OF szs] ev2 iv] obtain ms2 where
@@ -963,7 +981,7 @@ proof (rule lvalue_simI)
   have fr2: "frame_rel cg fm st ms2" by (rule frame_rel_mext[OF fr ext])
   \<comment> \<open>the location of the array after the statements of the index terms\<close>
   note pt = ptr_later[OF fr ext1 ext2 stb1 evp1]
-  have pl: "place_of ?F genv enc (MS_Mem ms2) ?T ?R path1 q1" by (rule place_of_later[OF fr ext1 ext2 pl1])
+  have pl: "place_of ?F genv enc (MS_Mem ms2) ?T ?R (?P @ path1) q1" by (rule place_of_later[OF fr ext1 ext2 pl1])
   have va: "val_at ?F ms2 q1 (ity st ?A) v1"
     by (rule lvalue_base_val[OF fr2 ty1 lv1 gp1 _ pl]) simp
   from elem_place[OF fr2 ty1 sz1 pt(2) pt(1) _ subset_refl va es sg term_szok_type[OF sz ty]] obtain q where
@@ -971,15 +989,15 @@ proof (rule lvalue_simI)
     and stp: "step_place ?F genv enc (MS_Mem ms2) (ity st ?A) q1 (LVPath_ArrayProj idx) q"
     and tp: "type_at_path genv (ity st ?A) [LVPath_ArrayProj idx] = Some (ity st ty)"
     unfolding a by blast
-  have pl': "place_of ?F genv enc (MS_Mem ms2) ?T ?R path q"
-    unfolding path by (rule place_of_step(1)[OF pl fr_lvalue_typed(2)[OF fr2 ty1 lv1] stp tp])
+  have pl': "lv_place ?F fm ms2 adr path q"
+    unfolding path lv_place_def append_assoc[symmetric]
+    by (rule place_of_step(1)[OF pl fr_lvalue_typed(3)[OF fr2 ty1 lv1] stp tp])
   have run: "runs ctx ms S ms2 MO_Normal" unfolding S by (rule runs_append[OF run1 run2])
   show "\<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
               \<and> adr < length (IS_Store st)
               \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
               \<and> eval_expr enc ms' a = Some (MV_Ptr q)
-              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+              \<and> lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q"
     using run ext nm2 adr stb' eva pl' by blast
 qed
 

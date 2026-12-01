@@ -111,13 +111,27 @@ section \<open>The frame map\<close>
     - FM_Foot: the footprint, the set of blocks that the relation reads.
     - FM_Mut: the cells that can be written (made by bind_mutable_local, in
       this frame or in a caller's).
-   The remaining three fields are read only by the statement and call
-   claims (SimClaims.thy):
+    - FM_Heap: the heap blocks, that is the blocks that extern calls
+      allocated and have not freed. They are on no stack list, and a scope
+      exit frees none of them.
+    - FM_Bound: for every cell, MM_Next when the cell was bound. A cell
+      reaches heap blocks and blocks below its bound only, so that the
+      blocks of a scope that was entered after the cell was bound are
+      not reached by it.
+    - FM_Alias: the cells that have no bytes of their own and are names
+      for a read-only location (the cell that Core makes for a lazy ref to
+      a read-only base): the region and the type of the base, which is a
+      const cell or a global, and the path of the location in it.
+   The remaining fields are read only by the statement and call claims
+   (SimClaims.thy):
     - FM_Base: the first block of this frame (MM_Next when the function was
       entered); older blocks belong to the callers.
     - FM_StoreBase: the length of IS_Store when the function was entered.
     - FM_Ret: the region of the return buffer, for a function that returns
-      through one. *)
+      through one.
+    - FM_Wr: the targets of the frame's ref parameters, each a cell of a
+      caller with a path, and the pointer that the parameter holds. With
+      the frame's own mutable cells they are what the frame can write. *)
 record FrameMap =
   FM_Fun       :: string
   FM_Typing    :: "CoreType list"
@@ -128,6 +142,63 @@ record FrameMap =
   FM_Base      :: nat
   FM_StoreBase :: nat
   FM_Ret       :: "Region option"
+  FM_Heap      :: "nat set"
+  FM_Bound     :: "nat list"
+  FM_Alias     :: "nat \<Rightarrow> (Region \<times> CoreType \<times> LValuePath list) option"
+  FM_Wr        :: "(nat \<times> LValuePath list \<times> MPtr) set"
+
+(* Where a cell is: its region and its type, with the path into it; or, for
+   an alias cell, the region and the type of its base with the path of the
+   cell's location followed by the path. *)
+definition cell_loc :: "FrameMap \<Rightarrow> nat \<Rightarrow> LValuePath list \<Rightarrow> Region \<times> CoreType \<times> LValuePath list" where
+  "cell_loc fm a path =
+     (case FM_Alias fm a of
+        None \<Rightarrow> (FM_Regions fm ! a, FM_Typing fm ! a, path)
+      | Some (r, ty, p) \<Rightarrow> (r, ty, p @ path))"
+
+lemma cell_loc_plain: "FM_Alias fm a = None \<Longrightarrow> cell_loc fm a path = (FM_Regions fm ! a, FM_Typing fm ! a, path)"
+  by (simp add: cell_loc_def)
+
+lemma cell_loc_alias: "FM_Alias fm a = Some (r, ty, p) \<Longrightarrow> cell_loc fm a path = (r, ty, p @ path)"
+  by (simp add: cell_loc_def)
+
+(* The three parts of the location of a cell: the type and the pointer of
+   its base, and the path of the cell in the base (empty for a cell with
+   bytes of its own). *)
+definition cell_ty :: "FrameMap \<Rightarrow> nat \<Rightarrow> CoreType" where
+  "cell_ty fm a = fst (snd (cell_loc fm a []))"
+
+definition cell_ptr :: "FrameMap \<Rightarrow> nat \<Rightarrow> MPtr" where
+  "cell_ptr fm a = region_ptr (fst (cell_loc fm a []))"
+
+definition cell_pfx :: "FrameMap \<Rightarrow> nat \<Rightarrow> LValuePath list" where
+  "cell_pfx fm a = snd (snd (cell_loc fm a []))"
+
+lemma cell_parts_plain:
+  assumes "FM_Alias fm a = None"
+  shows "cell_ty fm a = FM_Typing fm ! a" and "cell_ptr fm a = region_ptr (FM_Regions fm ! a)"
+    and "cell_pfx fm a = []"
+  using assms by (simp_all add: cell_ty_def cell_ptr_def cell_pfx_def cell_loc_def)
+
+lemma cell_parts_loc:
+  assumes "\<And>path. cell_loc fm a path = (r, ty, p @ path)"
+  shows "cell_ty fm a = ty" and "cell_ptr fm a = region_ptr r" and "cell_pfx fm a = p"
+  using assms[of "[]"] by (simp_all add: cell_ty_def cell_ptr_def cell_pfx_def)
+
+(* The location of a cell with a path is that of the cell with the path
+   appended. *)
+lemma cell_loc_split: "\<exists>r ty p. \<forall>path. cell_loc fm a path = (r, ty, p @ path)"
+proof (cases "FM_Alias fm a")
+  case None
+  then have "\<forall>path. cell_loc fm a path = (FM_Regions fm ! a, FM_Typing fm ! a, [] @ path)"
+    by (simp add: cell_loc_def)
+  then show ?thesis by blast
+next
+  case (Some x)
+  obtain r ty p where x: "x = (r, ty, p)" by (rule prod_cases3)
+  have "\<forall>path. cell_loc fm a path = (r, ty, p @ path)" using Some x by (simp add: cell_loc_def)
+  then show ?thesis by blast
+qed
 
 
 section \<open>Decoded bytes\<close>
@@ -545,7 +616,7 @@ and ll_at :: "FrameMap \<Rightarrow> TypeSubst \<Rightarrow> 'w MState \<Rightar
 
 (* The region, the type and the path of a location. *)
 fun loc_root :: "FrameMap \<Rightarrow> CLoc \<Rightarrow> Region \<times> CoreType \<times> LValuePath list" where
-  "loc_root fm (CL_Cell a path) = (FM_Regions fm ! a, FM_Typing fm ! a, path)"
+  "loc_root fm (CL_Cell a path) = cell_loc fm a path"
 | "loc_root fm (CL_Global g) = (FM_GRegion fm g, the (fmlookup (TE_GlobalVars genv) g), [])"
 
 
@@ -578,11 +649,22 @@ definition sizes_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSta
         var_holds (FM_Foot fm) ms (size_param T) CTy_U64 (MV_U64 (int (asz st T)))
         \<and> asz st T \<le> fun_bound P m (FM_Fun fm) T)"
 
+(* Every cell of the store that has bytes of its own (that is not an alias
+   cell) is represented in its region, at its type. The frame map has a
+   type, a region and a bound for every cell. (This is store_rep of
+   StateRep.thy, without the alias cells.) *)
+definition cells_rep :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "cells_rep fm st ms \<longleftrightarrow>
+     length (FM_Regions fm) = length (IS_Store st) \<and> length (FM_Typing fm) = length (IS_Store st)
+     \<and> length (FM_Bound fm) = length (IS_Store st)
+     \<and> (\<forall>a < length (IS_Store st). FM_Alias fm a = None \<longrightarrow>
+          cell_rep genv enc hmap (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a))"
+
 (* The cells and the globals are in the footprint, with what they reach. *)
 definition foot_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "foot_ok fm st ms \<longleftrightarrow>
      FM_Foot fm \<subseteq> {..<MM_Next (MS_Mem ms)}
-     \<and> (\<forall>a < length (IS_Store st).
+     \<and> (\<forall>a < length (IS_Store st). FM_Alias fm a = None \<longrightarrow>
           fst (FM_Regions fm ! a) \<in> FM_Foot fm
           \<and> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<subseteq> FM_Foot fm)
      \<and> (\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
@@ -590,14 +672,17 @@ definition foot_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MS
           \<and> cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g) \<subseteq> FM_Foot fm)"
 
 (* Ownership of the cells that can be written (DESIGN.md section 4): each
-   owns its heap blocks as a tree (cell_owned), two of them have disjoint
+   has bytes of its own and a complete type, owns its heap blocks as a tree
+   (cell_owned) and reaches heap blocks only; two of them have disjoint
    regions and reach disjoint blocks, and none of them lies in, or reaches,
    the block of a global or the region of another. Const cells are not
    mentioned: they may share with anything. *)
 definition mut_owned :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "mut_owned fm st ms \<longleftrightarrow>
      (\<forall>a \<in> FM_Mut fm. a < length (IS_Store st)
+        \<and> FM_Alias fm a = None \<and> is_complete_type (FM_Typing fm ! a)
         \<and> cell_owned genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)
+        \<and> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<subseteq> FM_Heap fm
         \<and> (\<forall>g v. fmlookup (IS_Globals st) g = Some v \<longrightarrow>
               fst (FM_Regions fm ! a) \<noteq> fst (FM_GRegion fm g)
               \<and> fst (FM_GRegion fm g)
@@ -610,6 +695,44 @@ definition mut_owned :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w 
           \<and> fst (FM_Regions fm ! a)
               \<notin> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a') (IS_Store st ! a') (FM_Regions fm ! a'))"
 
+(* The heap blocks, and what a cell may reach. The heap blocks exist (they
+   are below MM_Next). A cell reaches heap blocks and blocks that are older
+   than the cell (below its bound, which is at most MM_Next): a mutable
+   cell reaches heap blocks only (mut_owned), and a const cell reaches what
+   it reached when it was bound. A global, with what it reaches, is older
+   than the frame. So when a scope is left, no cell that survives reaches
+   a block that the exit frees: those blocks are on the scope's stack list,
+   hence no heap blocks, and they were allocated after the scope was
+   entered, when every surviving cell was already bound. *)
+definition heap_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "heap_ok fm st ms \<longleftrightarrow>
+     FM_Heap fm \<subseteq> {..<MM_Next (MS_Mem ms)}
+     \<and> (\<forall>a < length (IS_Store st). FM_Bound fm ! a \<le> MM_Next (MS_Mem ms)
+          \<and> (FM_Alias fm a = None \<longrightarrow>
+               cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)
+               \<subseteq> FM_Heap fm \<union> {..<FM_Bound fm ! a}))
+     \<and> (\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
+          fst (FM_GRegion fm g) < FM_Base fm
+          \<and> cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g) \<subseteq> {..<FM_Base fm})"
+
+(* An alias cell is a name for a location that is never written: the path p
+   in the value of an older const cell that has bytes of its own, or in the
+   value of a global. Its value is the value at that location, and its
+   type the type there. (Core copies the value when a ref to a read-only
+   base is declared; the generated code, when the reference is lazy,
+   computes the address in the base at every use, and for a reference that
+   ends in a cast to a descriptor type it builds a new descriptor each
+   time, so that there are no bytes that could be the cell's own.) *)
+definition alias_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
+  "alias_ok fm st \<longleftrightarrow>
+     (\<forall>a r ty p. a < length (IS_Store st) \<longrightarrow> FM_Alias fm a = Some (r, ty, p) \<longrightarrow>
+        type_at_path genv ty p = Some (FM_Typing fm ! a)
+        \<and> (\<exists>v0. get_value_at_path v0 p = Inr (IS_Store st ! a)
+             \<and> ((\<exists>c < a. FM_Alias fm c = None \<and> c \<notin> FM_Mut fm
+                         \<and> r = FM_Regions fm ! c \<and> ty = FM_Typing fm ! c \<and> v0 = IS_Store st ! c)
+                \<or> (\<exists>g. fmlookup (IS_Globals st) g = Some v0 \<and> fmlookup (TE_GlobalVars genv) g = Some ty
+                       \<and> r = FM_GRegion fm g))))"
+
 (* The per-frame relation. Clause by clause:
     1. the environment of the generator is well formed, has the tables of
        the module, and is that of a function that is not ghost;
@@ -620,13 +743,15 @@ definition mut_owned :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w 
        no mathematical types (they are type arguments of executable calls);
     4. the worlds are equal;
     5. the memory is well formed, and the footprint is below MM_Next;
-    6. every cell of the store is represented in its region, at its type
-       (store_rep, StateRep.thy), and every global in its region;
+    6. every cell of the store that has bytes of its own is represented in
+       its region, at its type, and every global in its region;
     7. the cells, the globals and what they reach are in the footprint;
     8. the cells that can be written own what they reach;
     9. every variable's representation denotes its location;
    10. the size parameters hold the sizes, within the static bound;
-   11. CG_Ret is the kind of the function's return type. *)
+   11. CG_Ret is the kind of the function's return type;
+   12. what a cell reaches is a heap block or older than the cell;
+   13. an alias cell holds the value of the location it is a name for. *)
 definition frame_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "frame_rel cg fm st ms \<longleftrightarrow>
      tyenv_well_formed (CG_TyEnv cg) \<and> same_tables (CG_TyEnv cg)
@@ -636,13 +761,15 @@ definition frame_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSta
      \<and> (\<forall>ty \<in> fmran' (IS_TyArgs st). math_free ty)
      \<and> IS_World st = MS_World ms
      \<and> mem_wf (MS_Mem ms)
-     \<and> store_rep genv enc hmap (MS_Mem ms) (IS_Store st) (FM_Typing fm) (FM_Regions fm)
+     \<and> cells_rep fm st ms
      \<and> globals_rep genv enc hmap (MS_Mem ms) (IS_Globals st) (FM_GRegion fm)
      \<and> foot_ok fm st ms
      \<and> mut_owned fm st ms
      \<and> vars_rel cg fm st ms
      \<and> sizes_rel cg fm st ms
-     \<and> CG_Ret cg = ret_kind (TE_ReturnType (CG_TyEnv cg))"
+     \<and> CG_Ret cg = ret_kind (TE_ReturnType (CG_TyEnv cg))
+     \<and> heap_ok fm st ms
+     \<and> alias_ok fm st"
 
 lemma frame_relD:
   assumes "frame_rel cg fm st ms"
@@ -653,14 +780,26 @@ lemma frame_relD:
     and fr_tyargs_math_free: "\<forall>ty \<in> fmran' (IS_TyArgs st). math_free ty"
     and fr_world: "IS_World st = MS_World ms"
     and fr_mem_wf: "mem_wf (MS_Mem ms)"
-    and fr_store: "store_rep genv enc hmap (MS_Mem ms) (IS_Store st) (FM_Typing fm) (FM_Regions fm)"
+    and fr_cells: "cells_rep fm st ms"
     and fr_globals: "globals_rep genv enc hmap (MS_Mem ms) (IS_Globals st) (FM_GRegion fm)"
     and fr_foot: "foot_ok fm st ms"
     and fr_owned: "mut_owned fm st ms"
     and fr_vars: "vars_rel cg fm st ms"
     and fr_sizes: "sizes_rel cg fm st ms"
     and fr_ret: "CG_Ret cg = ret_kind (TE_ReturnType (CG_TyEnv cg))"
+    and fr_heap: "heap_ok fm st ms"
+    and fr_alias: "alias_ok fm st"
   using assms unfolding frame_rel_def by blast+
+
+(* The parts of cells_rep. *)
+lemma cells_repD:
+  assumes "cells_rep fm st ms"
+  shows cells_rep_regions: "length (FM_Regions fm) = length (IS_Store st)"
+    and cells_rep_typing: "length (FM_Typing fm) = length (IS_Store st)"
+    and cells_rep_bound: "length (FM_Bound fm) = length (IS_Store st)"
+    and cells_rep_cell: "\<And>a. a < length (IS_Store st) \<Longrightarrow> FM_Alias fm a = None \<Longrightarrow>
+          cell_rep genv enc hmap (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+  using assms unfolding cells_rep_def by blast+
 
 
 section \<open>Interface: results\<close>
