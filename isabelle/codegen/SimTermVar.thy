@@ -450,22 +450,278 @@ next
 qed simp_all
 
 
+section \<open>The address of a variable\<close>
+
+(* The value of a cell has the cell's type. *)
+lemma cell_typed:
+  assumes fr: "frame_rel cg fm st ms" and a: "a < length (IS_Store st)"
+  shows "value_has_type genv (IS_Store st ! a) (FM_Typing fm ! a)"
+proof -
+  have "value_has_type (CG_TyEnv cg) (IS_Store st ! a) (FM_Typing fm ! a)"
+    using fr_matches[OF fr] a unfolding state_matches_env_def store_well_typed_def by blast
+  then show ?thesis unfolding fr_value_has_type_genv[OF fr] .
+qed
+
+(* The address of a variable through its representation (addr_rep): the
+   statements (none, unless the representation is a lazy reference with a
+   cast to a descriptor type) run, and afterwards the address is a place
+   of the variable's path in the region of its root. The path is valid:
+   the value v at it exists. *)
+lemma var_addr:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ad: "addr_rep cg rep s = Inr ((S, a), s')"
+    and ra: "rep_at fm (IS_TyArgs st) ms rep (r, ty0, path)"
+    and va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0" and vt: "value_has_type genv v0 ty0"
+    and gv: "get_value_at_path v0 path = Inr v"
+  shows "\<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+           \<and> eval_expr enc ms' a = Some (MV_Ptr q)
+           \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
+           \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms') ty0 (region_ptr r) path q"
+proof (cases "\<exists>ll. rep = VR_Lazy ll")
+  case True
+  then obtain ll where rep: "rep = VR_Lazy ll" by blast
+  from ad have la: "lazy_addr cg ll s = Inr ((S, a), s')" unfolding rep addr_rep_def by simp
+  from ra have at: "ll_at fm (IS_TyArgs st) ms ll (r, ty0, path)" unfolding rep by simp
+  show ?thesis by (rule lazy_addr_sim(2)[OF fr va vt ll_at_wf[OF at] la nm at gv])
+next
+  case False
+  then obtain a0 where ra0: "rep_addr rep = Some a0" by (cases rep) auto
+  from ad False ra0 have S: "S = []" and a: "a = a0" and s': "s' = s"
+    unfolding addr_rep_def by (cases rep; simp add: cg_return_def)+
+  from va have rF: "fst r \<in> FM_Foot fm" unfolding val_at_def region_ptr_def by simp
+  from rep_at_addr[OF ra ra0 rF] obtain q where ev: "eval_expr enc ms a0 = Some (MV_Ptr q)"
+    and stb: "stable (FM_Foot fm) ms a0"
+    and pl: "place_of (FM_Foot fm) genv enc (MS_Mem ms) ty0 (region_ptr r) path q"
+    by blast
+  show ?thesis
+  proof (intro exI[of _ ms] exI[of _ q] conjI)
+    show "runs ctx ms S ms MO_Normal" unfolding S by simp
+    show "mext ms ms" by simp
+    show "names_ok ms s'" unfolding s' by (rule nm)
+    show "eval_expr enc ms a = Some (MV_Ptr q)" unfolding a by (rule ev)
+    show "stable (FM_Foot fm \<union> new_blocks ms ms) ms a" unfolding a by (rule stable_mono[OF stb]) simp
+    show "place_of (FM_Foot fm \<union> new_blocks ms ms) genv enc (MS_Mem ms) ty0 (region_ptr r) path q"
+      by (rule place_of_mono[OF pl]) simp
+  qed
+qed
+
+(* The same, with the value at the place: the address is the place of the
+   variable's value. *)
+lemma var_place:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ad: "addr_rep cg rep s = Inr ((S, a), s')"
+    and ra: "rep_at fm (IS_TyArgs st) ms rep (r, ty0, path)"
+    and va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0" and vt: "value_has_type genv v0 ty0"
+    and gv: "get_value_at_path v0 path = Inr v"
+    and tp: "type_at_path genv ty0 path = Some (ity st ty)"
+  shows "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+           \<and> place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' a ty v"
+proof -
+  from var_addr[OF fr nm ad ra va vt gv] obtain ms' q where
+    run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
+    and ev: "eval_expr enc ms' a = Some (MV_Ptr q)"
+    and stb: "stable (FM_Foot fm \<union> new_blocks ms ms') ms' a"
+    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms') ty0 (region_ptr r) path q"
+    by blast
+  have va1: "val_at (FM_Foot fm \<union> new_blocks ms ms') ms' (region_ptr r) ty0 v0"
+    by (rule val_at_mono[OF val_at_keeps[OF va mext_keeps[OF ext fr_foot_below[OF fr]]]]) simp
+  from place_of_val_at[OF va1 pl gv] obtain ty' where t': "type_at_path genv ty0 path = Some ty'"
+    and v': "val_at (FM_Foot fm \<union> new_blocks ms ms') ms' q ty' v" by blast
+  from t' tp have "ty' = ity st ty" by simp
+  with v' have v'': "val_at (FM_Foot fm \<union> new_blocks ms ms') ms' q (ity st ty) v" by simp
+  have "place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' a ty v" by (rule place_okI[OF ev v'' stb])
+  with run ext nm' show ?thesis by blast
+qed
+
+(* A variable that evaluates: its representation denotes a location in the
+   region of a root whose value is represented there and typed; the value
+   of the variable is the value at the path, at the instance of the
+   variable's static type. *)
+lemma var_eval:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and lk: "fmlookup (CG_Vars cg) x = Some rep"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_Var x) = Some ty"
+    and ev: "interp_term d fuel st (CoreTm_Var x) = Inr v"
+  shows "\<exists>r ty0 path v0. rep_at fm (IS_TyArgs st) ms rep (r, ty0, path)
+           \<and> val_at (FM_Foot fm) ms (region_ptr r) ty0 v0 \<and> value_has_type genv v0 ty0
+           \<and> get_value_at_path v0 path = Inr v
+           \<and> type_at_path genv ty0 path = Some (ity st ty) \<and> rep_kind_ok ty rep"
+proof -
+  note tv = var_typed[OF ty]
+  from ev obtain k where fuel: "fuel = Suc k" by (cases fuel) simp_all
+  from ev[unfolded fuel interp_term_Var_loc] obtain loc where vl: "var_loc st x = Some loc"
+    and lv: "loc_value st loc = Inr v" by (auto split: option.splits)
+  from frame_rel_var[OF fr lk tv] obtain loc' r ty0 path v0' where vl': "var_loc st x = Some loc'"
+    and root': "loc_root fm loc' = (r, ty0, path)"
+    and ra: "rep_at fm (IS_TyArgs st) ms rep (r, ty0, path)"
+    and va': "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0'"
+    and lval': "loc_value st loc' = get_value_at_path v0' path"
+    and tp: "type_at_path genv ty0 path = Some (ity st ty)"
+    and rk: "rep_kind_ok ty rep"
+    by blast
+  from vl vl' have loc: "loc' = loc" by simp
+  note root = root'[unfolded loc]
+  from var_root_typed[OF fr vl root] obtain v0 where va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0"
+    and lval: "loc_value st loc = get_value_at_path v0 path" and vt: "value_has_type genv v0 ty0"
+    by blast
+  have gv: "get_value_at_path v0 path = Inr v" using lv lval by simp
+  show ?thesis using ra va vt gv tp rk by blast
+qed
+
+
 section \<open>Variables\<close>
 
 (* Reading a variable through its representation (read_rep, over the four
-   kinds of VarRep, with lazy_addr for a lazy reference). *)
+   kinds of VarRep, with lazy_addr for a lazy reference). A scalar variable
+   is read directly; a buffer is its own place; a pointer or a lazy
+   reference gives the place, which is loaded from when the type is
+   scalar (load_at). *)
 lemma term_sim_Var: "term_sim fuel (CoreTm_Var x)"
-  sorry
+proof (rule term_simI)
+  fix cg s S e s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty v
+  assume low: "lower_term cg (CoreTm_Var x) s = Inr ((S, e), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_Var x) = Some ty"
+    and sz: "term_szok cg st (CoreTm_Var x)"
+    and ev: "interp_term d fuel st (CoreTm_Var x) = Inr v"
+  from low ty obtain rep where lk: "fmlookup (CG_Vars cg) x = Some rep"
+    and rr: "read_rep cg rep ty s = Inr ((S, e), s')"
+    by (auto simp: lower_term.simps ty_of_Inr lookup_var_Inr elim!: cg_bind_InrE)
+  from var_eval[OF fr lk ty ev] obtain r ty0 path v0 where
+    ra: "rep_at fm (IS_TyArgs st) ms rep (r, ty0, path)"
+    and va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0" and vt: "value_has_type genv v0 ty0"
+    and gv: "get_value_at_path v0 path = Inr v"
+    and tp: "type_at_path genv ty0 path = Some (ity st ty)" and rk: "rep_kind_ok ty rep"
+    by blast
+  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v"
+  proof (cases rep)
+    case (VR_Scalar n cty)
+    from rr have S: "S = []" and e: "e = ME_Var n" and s': "s' = s"
+      unfolding VR_Scalar read_rep_def by (simp_all add: cg_return_def)
+    from rk have sc: "scalar_ty ty = Some cty" unfolding VR_Scalar by simp
+    from rep_at_scalar_read[OF ra[unfolded VR_Scalar] va] obtain mv where
+      sv: "scalar_val hmap v0 = Some mv" and ht: "val_has_ty mv cty"
+      and evn: "eval_expr enc ms (ME_Var n) = Some mv" and stb: "stable (FM_Foot fm) ms (ME_Var n)"
+      and path: "path = []" and sc0: "scalar_ty ty0 = Some cty"
+      by blast
+    from gv have v: "v0 = v" unfolding path by simp
+    have stb': "stable (FM_Foot fm \<union> new_blocks ms ms) ms (ME_Var n)" by (rule stable_mono[OF stb]) simp
+    have r: "res_ok (FM_Foot fm \<union> new_blocks ms ms) st ms e ty v"
+      unfolding e by (rule res_ok_scalarI[OF sc sv[unfolded v] ht evn stb'])
+    have run: "runs ctx ms S ms MO_Normal" unfolding S by simp
+    have nm': "names_ok ms s'" unfolding s' by (rule nm)
+    have ext: "mext ms ms" by simp
+    show ?thesis using run ext nm' r by blast
+  next
+    case (VR_Buf n)
+    from rr have S: "S = []" and e: "e = ME_AddrOf n" and s': "s' = s"
+      unfolding VR_Buf read_rep_def by (simp_all add: cg_return_def)
+    from rk have sc: "scalar_ty ty = None" unfolding VR_Buf by simp
+    have ad: "addr_rep cg rep s = Inr ((S, e), s')"
+      unfolding VR_Buf addr_rep_def S e s' by (simp add: cg_return_def)
+    from var_place[OF fr nm ad ra va vt gv tp] obtain ms' where
+      run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
+      and po: "place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e ty v"
+      by blast
+    show ?thesis using run ext nm' res_ok_placeI[OF po sc] by blast
+  next
+    case (VR_Ptr n)
+    from rr have S: "S = []" and e: "e = load_at ty (ME_Var n)" and s': "s' = s"
+      unfolding VR_Ptr read_rep_def by (simp_all add: cg_return_def)
+    have ad: "addr_rep cg rep s = Inr ((S, ME_Var n), s')"
+      unfolding VR_Ptr addr_rep_def S s' by (simp add: cg_return_def)
+    from var_place[OF fr nm ad ra va vt gv tp] obtain ms' where
+      run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
+      and po: "place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' (ME_Var n) ty v"
+      by blast
+    show ?thesis using run ext nm' place_ok_load_at[OF po, folded e] by blast
+  next
+    case (VR_Lazy ll)
+    from rr obtain a where la: "lazy_addr cg ll s = Inr ((S, a), s')" and e: "e = load_at ty a"
+      unfolding VR_Lazy read_rep_def by (auto simp: cg_return_def elim!: cg_bind_InrE split: prod.splits)
+    have ad: "addr_rep cg rep s = Inr ((S, a), s')" unfolding VR_Lazy addr_rep_def using la by simp
+    from var_place[OF fr nm ad ra va vt gv tp] obtain ms' where
+      run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
+      and po: "place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' a ty v"
+      by blast
+    show ?thesis using run ext nm' place_ok_load_at[OF po, folded e] by blast
+  qed
+qed
 
 (* The address of a variable (addr_rep) as the place of its value. A
    variable is an lvalue, so the claim's clause about terms that are not
    lvalues is vacuous. *)
 lemma place_sim_Var: "place_sim fuel (CoreTm_Var x)"
-  sorry
+proof (rule place_simI)
+  fix cg s S a s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty v
+  assume low: "lower_addr cg (CoreTm_Var x) s = Inr ((S, a), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_Var x) = Some ty"
+    and sz: "term_szok cg st (CoreTm_Var x)"
+    and ev: "interp_term d fuel st (CoreTm_Var x) = Inr v"
+  from low obtain rep where lk: "fmlookup (CG_Vars cg) x = Some rep"
+    and ad: "addr_rep cg rep s = Inr ((S, a), s')"
+    by (auto simp: lower_addr.simps lookup_var_Inr elim!: cg_bind_InrE)
+  from var_eval[OF fr lk ty ev] obtain r ty0 path v0 where
+    ra: "rep_at fm (IS_TyArgs st) ms rep (r, ty0, path)"
+    and va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0" and vt: "value_has_type genv v0 ty0"
+    and gv: "get_value_at_path v0 path = Inr v"
+    and tp: "type_at_path genv ty0 path = Some (ity st ty)" and rk: "rep_kind_ok ty rep"
+    by blast
+  from var_place[OF fr nm ad ra va vt gv tp] obtain ms' where
+    run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
+    and po: "place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' a ty v"
+    by blast
+  have lv: "is_lvalue (CoreTm_Var x)" by simp
+  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> place_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' a ty v
+              \<and> (\<not> is_lvalue (CoreTm_Var x) \<longrightarrow>
+                   (\<exists>q. eval_expr enc ms' a = Some (MV_Ptr q)
+                        \<and> val_at (new_blocks ms ms') ms' q (ity st ty) v))"
+    using run ext nm' po lv by blast
+qed
 
-(* The address of a variable as the location of the lvalue. *)
+(* The address of a variable as the location of the lvalue: interp_lvalue
+   gives the cell and the path of the variable's location, which is what
+   the representation denotes. *)
 lemma lvalue_sim_Var: "lvalue_sim fuel (CoreTm_Var x)"
-  sorry
+proof (rule lvalue_simI)
+  fix cg s S a s' fm and st :: "'w InterpState" and ms :: "'w MState" and ty w adr path v
+  assume low: "lower_addr cg (CoreTm_Var x) s = Inr ((S, a), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_Var x) = Some ty"
+    and sz: "term_szok cg st (CoreTm_Var x)"
+    and lvl: "interp_lvalue d fuel w st (CoreTm_Var x) = Inr (adr, path)"
+    and gp: "get_value_at_path (IS_Store st ! adr) path = Inr v"
+  from low obtain rep where lk: "fmlookup (CG_Vars cg) x = Some rep"
+    and ad: "addr_rep cg rep s = Inr ((S, a), s')"
+    by (auto simp: lower_addr.simps lookup_var_Inr elim!: cg_bind_InrE)
+  note fl = frame_rel_lvalue_Var[OF fr lvl]
+  from fr_vars[OF fr] lk obtain loc where vl: "var_loc st x = Some loc"
+    and ra0: "rep_at fm (IS_TyArgs st) ms rep (loc_root fm loc)"
+    unfolding vars_rel_def by blast
+  from vl fl(1) have loc: "loc = CL_Cell adr path" by simp
+  have ra: "rep_at fm (IS_TyArgs st) ms rep (FM_Regions fm ! adr, FM_Typing fm ! adr, path)"
+    using ra0 unfolding loc by simp
+  note va = frame_rel_cell[OF fr fl(2)] and vt = cell_typed[OF fr fl(2)]
+  from var_addr[OF fr nm ad ra va vt gp] obtain ms' q where
+    run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
+    and ev: "eval_expr enc ms' a = Some (MV_Ptr q)"
+    and stb: "stable (FM_Foot fm \<union> new_blocks ms ms') ms' a"
+    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
+               (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+    by blast
+  show "\<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> adr < length (IS_Store st)
+              \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
+              \<and> eval_expr enc ms' a = Some (MV_Ptr q)
+              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
+                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+    using run ext nm' fl(2) stb ev pl by blast
+qed
 
 end
 

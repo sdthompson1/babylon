@@ -508,6 +508,26 @@ qed
 
 section \<open>Match\<close>
 
+(* The result of a Match is in a value position: its type is complete. *)
+lemma match_typed_complete:
+  assumes "core_term_type env NotGhost (CoreTm_Match s arms) = Some resTy"
+  shows "is_complete_type resTy"
+  using assms by (auto simp: Let_def split: option.splits if_splits)
+
+(* The lowering of the arms only adds names. *)
+lemma arms_used_le:
+  assumes "cg_mapM (\<lambda>(pat, body). cg_bind (arm_cond cg scrutTy tag pat)
+                    (\<lambda>c. cg_bind (lower_term cg body)
+                      (\<lambda>(Sb, eb). cg_return (c, Sb @ [temp_store cg resTy res eb])))) arms s = Inr (armsL, s')"
+  shows "used_le s s'"
+proof -
+  have "cg_grows (cg_mapM (\<lambda>(pat, body). cg_bind (arm_cond cg scrutTy tag pat)
+                    (\<lambda>c. cg_bind (lower_term cg body)
+                      (\<lambda>(Sb, eb). cg_return (c, Sb @ [temp_store cg resTy res eb])))) arms)"
+    by (intro cg_grows_intros lower_grows)
+  from cg_growsD[OF this assms] show ?thesis .
+qed
+
 (* The scrutinee, its tag (match_tag), the result temporary (temp_for), and
    the chain of arms (arm_cond, if_chain): the arm that Core chooses
    (find_matching_arm) is the one whose statements run, in a nested scope,
@@ -515,7 +535,109 @@ section \<open>Match\<close>
 lemma term_sim_own_Match:
   assumes IH1: "term_sim k s" and IH2: "\<And>pat body. (pat, body) \<in> set arms \<Longrightarrow> term_sim k body"
   shows "term_sim_own (Suc k) (CoreTm_Match s arms)"
-  sorry
+proof (rule term_sim_ownI)
+  fix cg s0 S e s' fm and st :: "'w InterpState" and ms :: "'w MState" and resTy v
+  assume low: "lower_term cg (CoreTm_Match s arms) s0 = Inr ((S, e), s')"
+    and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s0"
+    and ty: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_Match s arms) = Some resTy"
+    and sz: "term_szok cg st (CoreTm_Match s arms)"
+    and ev: "interp_term d (Suc k) st (CoreTm_Match s arms) = Inr v"
+  \<comment> \<open>typing\<close>
+  from match_typed[OF ty] obtain scrutTy where
+    tys: "core_term_type (CG_TyEnv cg) NotGhost s = Some scrutTy"
+    and armsT: "\<forall>(p, body) \<in> set arms. pattern_compatible (CG_TyEnv cg) p scrutTy
+                  \<and> core_term_type (CG_TyEnv cg) NotGhost body = Some resTy"
+    by blast
+  have cmp: "is_complete_type resTy" by (rule match_typed_complete[OF ty])
+  note sza = term_all_Match[OF sz]
+  have szs: "term_szok cg st s" using sza by blast
+  have armsOK: "pattern_compatible (CG_TyEnv cg) pat scrutTy
+                \<and> core_term_type (CG_TyEnv cg) NotGhost body = Some resTy \<and> term_szok cg st body"
+    if "(pat, body) \<in> set arms" for pat body
+    using armsT sza that by blast
+  have wkr: "is_well_kinded (CG_TyEnv cg) resTy" by (rule fr_type_wk[OF fr ty])
+  from term_all_type[OF sz] ty have szr: "szok st resTy" by auto
+  \<comment> \<open>the lowering\<close>
+  from low tys ty obtain Ss es s1 St tag s2 res decl s3 armsL where
+    low1: "lower_term cg s s0 = Inr ((Ss, es), s1)"
+    and mt: "match_tag cg scrutTy es s1 = Inr ((St, tag), s2)"
+    and tf: "temp_for cg ''res'' resTy s2 = Inr ((res, decl), s3)"
+    and lowA: "cg_mapM (\<lambda>(pat, body). cg_bind (arm_cond cg scrutTy tag pat)
+                    (\<lambda>c. cg_bind (lower_term cg body)
+                      (\<lambda>(Sb, eb). cg_return (c, Sb @ [temp_store cg resTy res eb])))) arms s3 = Inr (armsL, s')"
+    and S: "S = Ss @ St @ [decl] @ if_chain armsL" and e: "e = temp_result resTy res"
+    by (auto simp: lower_term.simps ty_of_Inr simp del: core_term_type.simps
+             elim!: cg_bind_InrE split: prod.splits)
+  \<comment> \<open>the evaluation: the scrutinee, the arm that is chosen, its checked result\<close>
+  from ev obtain sv armTm where evs: "interp_term d k st s = Inr sv"
+    and fa: "find_matching_arm sv arms = Inr armTm"
+    and vp: "value_position st (interp_term d k st armTm) = Inr v"
+    by (auto split: sum.splits)
+  \<comment> \<open>the scrutinee\<close>
+  from term_simD[OF IH1 low1 fr nm tys szs evs] obtain ms1 where
+    run1: "runs ctx ms Ss ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
+    and r1: "res_ok (FM_Foot fm \<union> new_blocks ms ms1) st ms1 es scrutTy sv"
+    by blast
+  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext1])
+  have vts: "value_has_type genv sv (ity st scrutTy)" by (rule fr_term_typed(1)[OF fr tys evs])
+  \<comment> \<open>the tag\<close>
+  from match_tag_run[OF fr1 nm1 mt r1 vts] obtain ms2 tv where
+    run2: "runs ctx ms1 St ms2 MO_Normal" and ext2: "mext ms1 ms2" and nm2: "names_ok ms2 s2"
+    and evt: "eval_expr enc ms2 tag = Some tv" and tg: "tag_val scrutTy sv tv"
+    by blast
+  have fr2: "frame_rel cg fm st ms2" by (rule frame_rel_mext[OF fr1 ext2])
+  have ext02: "mext ms ms2" by (rule mext_trans[OF ext1 ext2])
+  \<comment> \<open>the result temporary\<close>
+  let ?b = "MM_Next (MS_Mem ms2)"
+  from temp_for_decl[OF fr2 nm2 tf wkr szr] obtain ms3 where
+    run3: "runs ctx ms2 [decl] ms3 MO_Normal" and ext3: "mext ms2 ms3" and nm3: "names_ok ms3 s3"
+    and nx3: "MM_Next (MS_Mem ms3) = Suc ?b" and tv3: "temp_var st ms3 resTy res ?b"
+    by blast
+  have fr3: "frame_rel cg fm st ms3" by (rule frame_rel_mext[OF fr2 ext3])
+  have ext03: "mext ms ms3" by (rule mext_trans[OF ext02 ext3])
+  have evt3: "eval_expr enc ms3 tag = Some tv" by (rule eval_expr_mext[OF ext3 fr_mem_wf[OF fr2] evt])
+  have b3: "?b < MM_Next (MS_Mem ms3)" unfolding nx3 by simp
+  have le02: "MM_Next (MS_Mem ms) \<le> ?b" by (rule mext_next[OF ext02])
+  have bF: "?b \<notin> FM_Foot fm" using fr_foot_below[OF fr] le02 by auto
+  \<comment> \<open>the chain of arms\<close>
+  have "\<exists>ms'. runs ctx ms3 (if_chain armsL) ms' MO_Normal \<and> mextw ?b ms3 ms'
+           \<and> MiniCSemantics.lookup_var ms' = MiniCSemantics.lookup_var ms3
+           \<and> temp_var st ms' resTy res ?b \<and> val_at {?b} ms' (MP_Addr ?b 0) (ity st resTy) v"
+    by (rule arms_run[OF cmp tg bF vp lowA _ _ fa fr3 nm3 tv3 b3 evt3])
+       (rule IH2, assumption, rule armsOK, assumption)
+  then obtain ms4 where run4: "runs ctx ms3 (if_chain armsL) ms4 MO_Normal"
+    and ext4: "mextw ?b ms3 ms4"
+    and lv4: "MiniCSemantics.lookup_var ms4 = MiniCSemantics.lookup_var ms3"
+    and tv4: "temp_var st ms4 resTy res ?b"
+    and va4: "val_at {?b} ms4 (MP_Addr ?b 0) (ity st resTy) v"
+    by blast
+  \<comment> \<open>together\<close>
+  have run: "runs ctx ms S ms4 MO_Normal"
+    unfolding S by (rule runs_append[OF run1 runs_append[OF run2 runs_append[OF run3 run4]]])
+  have ext: "mext ms ms4"
+    by (rule mextw_mext_trans[OF ext03 mextw_mono[OF ext4 le02]])
+  have nm4: "names_ok ms4 s'"
+    by (rule names_ok_cong[OF names_ok_used_le[OF nm3 arms_used_le[OF lowA]] lv4])
+  have bnew: "?b \<in> new_blocks ms ms4"
+    using le02 b3 mextw_next[OF ext4] by (simp add: new_blocks_def)
+  have bU: "?b \<in> FM_Foot fm \<union> new_blocks ms ms4" using bnew by simp
+  note tr = temp_val_res[OF tv4 va4 bU]
+  have r: "res_ok (FM_Foot fm \<union> new_blocks ms ms4) st ms4 e resTy v" unfolding e by (rule tr(1))
+  have own: "\<exists>q. eval_expr enc ms4 e = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms4) ms4 q (ity st resTy) v"
+    if sc: "scalar_ty resTy = None"
+  proof -
+    have e': "e = ME_AddrOf res" unfolding e temp_result_def sc by simp
+    have "val_at (new_blocks ms ms4) ms4 (MP_Addr ?b 0) (ity st resTy) v"
+      by (rule val_at_mono[OF va4]) (use bnew in simp)
+    then show ?thesis using tr(2) unfolding e' by blast
+  qed
+  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+              \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e resTy v
+              \<and> (scalar_ty resTy = None \<longrightarrow>
+                   (\<exists>q. eval_expr enc ms' e = Some (MV_Ptr q)
+                        \<and> val_at (new_blocks ms ms') ms' q (ity st resTy) v))"
+    by (intro exI[of _ ms4] conjI impI run ext nm4 r own)
+qed
 
 end
 
