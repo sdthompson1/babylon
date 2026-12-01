@@ -315,26 +315,35 @@ definition frame_write_cells :: "'w InterpState \<Rightarrow> nat set" where
 
 (* The invariant that holds between statements and not inside a term
    (provisional; stage 6b):
-    - the const cells that the frame can see share nothing with what the
-      frame can write. (Inside the body of `let x = a in ...` the cell of x
-      is the place of a, which is why this is not part of frame_rel. A
-      by-value parameter shares with the caller's storage, which the callee
-      cannot write except through its ref parameters; the aliasing check of
-      the call keeps those apart.) The condition on reachable blocks is at
-      the granularity of blocks, as reach_blocks is; a parameter of
-      incomplete type T[] that is a view of part of a cell, passed next to
-      a ref into another part of the same cell, needs byte ranges (stage
-      6c; DESIGN.md section 12.6);
+    - the cells that the frame can write are mutable cells (FM_Mut), which
+      is where the relation has ownership (mut_owned);
+    - every other cell of the store (the const cells of this frame and of
+      its callers: by-value parameters and refs to read-only bases) shares
+      nothing with what the frame can write: its region is apart from the
+      place and in no block that the place reaches, and it reaches neither
+      a block that the place reaches nor the block of the place. (Inside
+      the body of `let x = a in ...` the cell of x is the place of a, which
+      is why this is not part of frame_rel. A by-value parameter shares
+      with the caller's storage, which the callee cannot write except
+      through its ref parameters; the aliasing check of the call keeps
+      those apart.) The conditions on reachable blocks are at the
+      granularity of blocks, as reach_blocks is; a parameter of incomplete
+      type T[] that is a view of part of a cell, passed next to a ref into
+      another part of the same cell, needs byte ranges (stage 6c;
+      DESIGN.md section 12.6);
     - the frame's blocks and cells are above its bases;
     - a function that returns through a buffer has the pointer ret$ to it:
       a writable region of the size of the return type, in a block older
       than the frame, that no cell and no global is in or reaches. *)
 definition stmt_inv :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "stmt_inv cg fm st ms \<longleftrightarrow>
-     (\<forall>x a. fmlookup (IS_Locals st) x = Some a \<longrightarrow> x |\<in>| IS_ConstLocals st \<longrightarrow>
+     frame_write_cells st \<subseteq> FM_Mut fm
+     \<and> (\<forall>a < length (IS_Store st). a \<notin> FM_Mut fm \<longrightarrow>
         (\<forall>(q, n, X) \<in> frame_writes fm st ms.
            ptr_regions_disjoint (cell_range fm a) (q, n)
-           \<and> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<inter> X = {}))
+           \<and> fst (FM_Regions fm ! a) \<notin> X
+           \<and> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<inter> X = {}
+           \<and> \<not> ptr_in (cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)) q))
      \<and> FM_Base fm \<le> MM_Next (MS_Mem ms) \<and> FM_StoreBase fm \<le> length (IS_Store st)
      \<and> (CG_Ret cg = RK_Buf \<longrightarrow>
           (\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm
@@ -366,6 +375,23 @@ definition stmt_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreSt
 definition stmts_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreStatement list \<Rightarrow> bool" where
   "stmts_szok cg st stmts \<longleftrightarrow> (\<exists>tys. stmts_types (CG_TyEnv cg) stmts = Some tys \<and> (\<forall>ty \<in> set tys. szok st ty))"
 
+(* The byte range of the return buffer, which a `return` writes. *)
+definition ret_range :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> (MPtr \<times> nat) set" where
+  "ret_range cg fm st =
+     (case FM_Ret fm of
+        None \<Rightarrow> {}
+      | Some r \<Rightarrow> {(region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))})"
+
+(* What a statement keeps of the frame map: the function, the bases, the
+   return region and the regions of the globals; and, for the n cells that
+   existed before, the type, the region and whether the cell is mutable. *)
+definition fm_kept :: "FrameMap \<Rightarrow> FrameMap \<Rightarrow> nat \<Rightarrow> bool" where
+  "fm_kept fm fm' n \<longleftrightarrow>
+     FM_Fun fm' = FM_Fun fm \<and> FM_Base fm' = FM_Base fm \<and> FM_StoreBase fm' = FM_StoreBase fm
+     \<and> FM_Ret fm' = FM_Ret fm \<and> FM_GRegion fm' = FM_GRegion fm
+     \<and> (\<forall>a < n. FM_Typing fm' ! a = FM_Typing fm ! a \<and> FM_Regions fm' ! a = FM_Regions fm ! a
+                 \<and> (a \<in> FM_Mut fm' \<longleftrightarrow> a \<in> FM_Mut fm))"
+
 (* The conclusion of the two statement claims, for a statement or a list
    lowered to S with the new environment cg' and run by Core to res.
 
@@ -375,26 +401,29 @@ definition stmts_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreS
    hold again, for the state that Core gives: for the environment after the
    statement if Core continues, and for some environment if it returns (a
    return leaves the rest of a list undone, so the generator's final
-   environment describes more variables than the state has). The frame map
-   may differ in everything except the function, the bases and the return
-   region: a declaration adds a cell with its type and region, a scope
-   exit drops cells.
+   environment describes more variables than the state has). The store
+   has not become shorter (a scope that is left drops the cells it made,
+   not older ones), and the frame map is kept for the cells that existed
+   before (fm_kept): a declaration adds a cell with its type and region, a
+   scope exit drops cells.
 
    The frame clause says what the statements did to the memory that existed
-   before: they wrote only places that the frame can write. *)
+   before: they wrote only places that the frame can write, and the return
+   buffer (a `return` in a function that returns through one). *)
 definition stmt_post :: "CGEnv \<Rightarrow> CGState \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> MStmt list
                           \<Rightarrow> 'w ExecResult \<Rightarrow> bool" where
   "stmt_post cg' s' fm st ms S res \<longleftrightarrow>
      (\<exists>ms' out fm'.
         runs ctx ms S ms' out \<and> names_ok ms' s'
-        \<and> ext_frame (cell_range fm ` frame_write_cells st)
+        \<and> ext_frame (cell_range fm ` frame_write_cells st \<union> ret_range cg' fm st)
                     (cells_reach fm st ms (frame_write_cells st)) ms ms'
-        \<and> FM_Fun fm' = FM_Fun fm \<and> FM_Base fm' = FM_Base fm \<and> FM_StoreBase fm' = FM_StoreBase fm
-        \<and> FM_Ret fm' = FM_Ret fm
+        \<and> fm_kept fm fm' (length (IS_Store st))
         \<and> (case res of
-             Continue st' \<Rightarrow> out = MO_Normal \<and> frame_rel cg' fm' st' ms' \<and> stmt_inv cg' fm' st' ms'
+             Continue st' \<Rightarrow> out = MO_Normal \<and> length (IS_Store st) \<le> length (IS_Store st')
+                    \<and> frame_rel cg' fm' st' ms' \<and> stmt_inv cg' fm' st' ms'
            | Return st' v \<Rightarrow>
-               (\<exists>mv cg''. out = MO_Return mv \<and> CG_Ret cg'' = CG_Ret cg'
+               (\<exists>mv cg''. out = MO_Return mv \<and> length (IS_Store st) \<le> length (IS_Store st')
+                    \<and> CG_Ret cg'' = CG_Ret cg'
                     \<and> TE_ReturnType (CG_TyEnv cg'') = TE_ReturnType (CG_TyEnv cg')
                     \<and> frame_rel cg'' fm' st' ms' \<and> stmt_inv cg'' fm' st' ms'
                     \<and> ret_ok cg'' fm' st' ms' v mv)))"
