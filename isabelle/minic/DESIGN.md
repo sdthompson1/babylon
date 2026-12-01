@@ -15,16 +15,21 @@ What exists:
 - The typing theorem `codegen_well_typed`: the generator's output is a
   well-formed, well-typed MiniC program. Proved (section 8).
 - The representation relation between Core values and bytes, with its
-  lemmas (section 4). The store-level relation, the ownership invariant and
-  the hypothesis about extern functions (sections 4 and 6.2) are defined,
-  with almost nothing proved about them yet.
+  lemmas (section 4), and the hypothesis about extern functions (section
+  6.2), which is defined with almost nothing proved about it yet.
+- The first part of the simulation proof (section 12): the fuel-free
+  execution layer of MiniC, the relation between a Core state and a MiniC
+  state, the claims of the simulation, and the proof of the claims about
+  terms (`term_step`), with the claim about calls as an assumption.
 
-What does not exist: the simulation theorem `codegen_correct`, which says
-that the generated program does what the Core interpreter does. Section 8
-states it as it is expected to be proved. In the project's plan that proof
-is "stage 6"; this document calls it the simulation proof. Section 9 lists
-what it has to establish, and section 10 the rules of Core that exist
-because of it.
+What does not exist: the rest of the simulation proof (statements, calls,
+extern functions, global initialisation) and with it the theorem
+`codegen_correct`, which says that the generated program does what the
+Core interpreter does. Section 8 states it as it is expected to be
+proved. In the project's plan the proof is "stage 6"; this document calls
+it the simulation proof. Section 9 lists what it has to establish, section
+10 the rules of Core that exist because of it, and section 12 describes
+the proof as far as it goes.
 
 Each of sections 3.1 to 3.9 describes a part of the compilation scheme and
 ends with an "As definitions" paragraph that names the functions which
@@ -39,6 +44,7 @@ The theories in this directory:
 | `MiniCMemoryLemmas.thy` | slices and splices of byte lists, `ptr_off`, `mem_read`/`mem_write`/`mem_load`/`mem_store` on sub-ranges |
 | `MiniCSemantics.thy` | states, extern models, pure expression evaluation, the fuelled statement interpreter, `run_program` |
 | `MiniCFuelMono.thy` | fuel monotonicity |
+| `MiniCExec.thy` | the fuel-free execution judgements `runs1`/`runs`/`runs_scope`/`calls` and their rules, `mem_wf`, the relations `keeps`, `mextw` and `mext` between states, and the frame lemmas (section 12.2) |
 | `MiniCTyping.thy` | the typing judgement `program_well_typed`, and `expr_type_sound` |
 | `MiniCPrint.thy` | the (unverified) printer to C, `print_program`; the extern C name clash check `extern_clashes` (section 3.9) |
 | `MiniCExample.thy` | the hand-written example programs, their extern models, their evaluation and typing by `eval`, and the list `minic_examples` the driver exports |
@@ -65,6 +71,16 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/CodeGenTypingTerm.thy` | one lemma per term form and the term theorem `lower_ok` (terms, addresses, calls) |
 | `codegen/CodeGenTypingStmt.thy` | size facts of statements, the proof-top-level flag, one lemma per statement form and `lower_stmt_ok_all` |
 | `codegen/CodeGenTyping.thy` | global values, parameters, functions, the generated `main`, and `codegen_well_typed` (section 8) |
+| `codegen/SimOps.thy` | Core's operators, casts and short-circuit rules against MiniC's (section 12.2) |
+| `codegen/PlaceOf.thy` | `place_of`, the place of a path, with casts that change category; its frame, its soundness and its agreement with `path_loc`; `rep_val_FixedArray_I`, `rep_val_Desc_I` (section 12.3) |
+| `codegen/RepValUnalloc.thy` | `payloads_complete`; `rep_val` and `reach_blocks` do not read the flag of an array; `unallocated_reach_empty` (section 12.7) |
+| `codegen/SimCoreFacts.thy` | facts about the Core side: `term_all`, the environment and state of a `Let`, a pure call returns the state it was given, the result of a call is not allocated |
+| `codegen/SimLower.thy` | lowering only adds names to `CS_Used` |
+| `codegen/SimRel.thy`, `SimRelFrame.thy`, `SimRelVars.thy`, `SimRelBind.thy` | the locale `codegen_sim`, the frame map, the per-frame relation `frame_rel`, results (`val_at`, `stable`, `res_ok`), and the interface lemmas of the relation (section 12.3) |
+| `codegen/SimClaims.thy` | the claims of the simulation (section 12.4) |
+| `codegen/SimTermBase.thy`, `SimTermStore.thy`, `SimPlace.thy`, `SimPlaceCast.thy` | steps common to the term cases: declarations, scopes, stores into temporaries, the address computations as steps of `place_of` |
+| `codegen/SimTerm1.thy`, `SimTermVar.thy`, `SimTermProj.thy`, `SimTermCast.thy`, `SimTermCtl.thy`, `SimTermMatch.thy`, `SimTermLet.thy`, `SimTermCall.thy`, `SimTermAgg.thy`, `SimTermArr.thy`, `SimTermAddr.thy` | the term cases, one lemma per equation of `lower_term` and `lower_addr` (section 12.5) |
+| `codegen/SimTermStep.thy` | `term_step`, the term part of the induction step (section 12.1) |
 
 All of them are part of the main `Babylon` session (`isabelle/ROOT`). To
 iterate on one theory without rebuilding the session, use
@@ -385,18 +401,16 @@ form is determined by the layout (a record literal *is* a sequence of
 byte copies at offsets), and an ANF-style Core IL would still need a
 semantics and a typing theorem of its own, plus a pass proof. The
 simulation proof is organised by Core term form either way. The lemma
-shape expected for terms is
+shape for terms is
 
-    interp_term d fuel st tm = Inr v  ∧  state_rep R st mem ∧ tm lowers to (stmts, e)
-      ⟹ ∃mem'. exec_stmts (stmts) from mem reaches mem' normally
-             ∧ mem' extends mem (changes only fresh blocks)
-             ∧ e evaluates in mem' to a value/pointer representing v
+    interp_term d fuel st tm = Inr v  ∧  frame_rel cg fm st ms ∧ tm lowers to (stmts, e)
+      ⟹ ∃ms'. stmts run from ms to ms' normally
+             ∧ ms' extends ms (changes only fresh blocks)
+             ∧ e evaluates in ms' to a value/pointer representing v
 
 which is a one-level simulation with a frame condition, the same shape for
-every form (`state_rep`, the relation between the two states, does not
-exist yet: section 8). The decision is reversible: if the proof finds the
-term cases too large, the lowering of terms to statements can be split off
-without changing MiniC.
+every form. It is the claim `term_sim` of section 12.4, and it is proved
+for every term form (section 12.5).
 
 **As definitions (`codegen/CodeGenEnv.thy`, `CodeGenTerm.thy`,
 `CodeGen.thy`).** `CGEnv` is a record of plain data: `CG_TyEnv`, the Core
@@ -552,7 +566,8 @@ a size below `2^64`: every size the expression computes on the way must
 be below `2^64` too (a fixed array with no elements has size 0 whatever
 its element type, but the expression still computes the element size).
 
-**Dynamic part (not proved; it belongs to the simulation proof):** "in
+**Dynamic part (not proved; it belongs to the simulation proof, whose
+relation carries the bound as the clause `sizes_rel`, section 12.3):** "in
 every state of a Core run from `main`, `IS_TyArgs` of the running function
 `f` is bounded by `B_f`" is an induction over the interpreter whose only
 interesting case is the call (`calleeTyArgs` in `interp_function_call`):
@@ -775,9 +790,11 @@ argument or with a local of the caller, since neither side writes them
 during the call. A by-value argument that is not an lvalue shares nothing
 with the caller's variables: its place is storage of its own (`lower_addr`,
 section 3.3), and its value is not allocated, so it reaches none of the
-caller's heap blocks. The second half is the statement I1 of section 4,
-which follows from the place/value rules (section 10) and is expected to
-hold but is not yet proved.
+caller's heap blocks. Both halves are a conclusion of the place claim of
+the simulation, which is proved for every term (`place_sim`, section
+12.4): the place of a term that is not an lvalue, and every block that
+its value reaches, are in blocks that the term's own statements
+allocated.
 
 **Passes must keep lvalues.** The check looks only at arguments that are
 lvalues, so no pass between the elaborator and the generator may turn an
@@ -1334,90 +1351,96 @@ block is not among the reachable heap blocks". `store_rep env enc hmap mem
 store storeTyping regions`: one region per cell of `IS_Store`, typed by
 `storeTyping` exactly as `state_matches_env`'s `store_well_typed`;
 `globals_rep ... globals gregion`: every global of `IS_Globals` is
-represented at `gregion g` with its `TE_GlobalVars` type. `state_rep_store
-env enc hmap st storeTyping ms regions gregion root` is their conjunction
-with equal worlds (`IS_World st = MS_World ms`) and the ownership
-conditions below; `regions`, `gregion` and `root` are parameters that the
-per-frame relation, which does not exist yet (section 8), is to supply
-(the generator's environment knows which block each variable lives in),
-and so are the facts about `IS_Locals`,
-`IS_Refs` and `IS_TyArgs`: a mutable local maps to the region of its block,
-a `ref` to a pointer variable whose value is `loc_ptr` of the cell's region
-and `path_loc` of its path (or to a lazy term), a type parameter to a size
-variable holding `|T|` (section 3.5). MiniC may have any number of extra
-blocks (temporaries; dead frames' leftovers do not exist, since scopes free
-them).
+represented at `gregion g` with its `TE_GlobalVars` type. The per-frame
+relation `frame_rel` (section 12.3) is built on these two: its frame map
+supplies the store typing, the regions and the regions of the globals,
+and its other clauses are the facts about `IS_Locals`, `IS_Refs` and
+`IS_TyArgs`: a mutable local maps to the region of its block, a `ref` to a
+pointer variable that holds a place of its path in the cell's region (or
+to a lazy term), a type parameter to a size variable holding `|T|`
+(section 3.5). MiniC may have any number of extra blocks (temporaries;
+dead frames' leftovers do not exist, since scopes free them).
 
-*Ownership* (`store_owned`, `globals_owned`, `writable_unshared`). These
-are definitions only: nothing is proved about them, and the simulation
-proof may have to change them. Core makes an allocated value in a value
-position a `RuntimeError` (the place/value rules of section 10), so a
-normal Core run never has two *mutable* cells holding the same allocated
-array; dropping one (leaving a scope) is a leak in C and harmless to the
-theorem (the block simply stays live and unreferenced).
-`store_owned env enc mem store storeTyping regions root` states ownership
-as: every cell is `cell_owned`, and for cells `i ≠ j` with different roots
-the regions are disjoint (`regions_disjoint`, byte ranges in the same block
-do not overlap) and the reachable heap blocks are disjoint. The *root map*
-`root :: nat ⇒ nat` is the exception for sharing. Where Core copies, the
+*Ownership.* Core makes an allocated value in a value position a
+`RuntimeError` (the place/value rules of section 10), so a normal Core run
+never has two *mutable* cells holding the same allocated array; dropping
+one (leaving a scope) is a leak in C and harmless to the theorem (the
+block simply stays live and unreferenced). Where Core copies, the
 generated code may share: a cell created by `bind_const_local` (a by-value
 parameter, a `Let` variable, a `ref` to a read-only base) holds a copy of a
 value in Core, and in MiniC it is a pointer to the place of the term it
 was bound to. When that term is an lvalue, the cell shares its region and
-heap blocks with the cell the lvalue is based on, and has that cell's
-root; every other cell is its own root. `globals_owned` gives the globals
-their own blocks (offset 0), distinct from each other, from every cell's
-region and from every reachable heap block. Sharing is sound because such
-a const cell and its origin are never written while both are live: a `Let`
+its heap blocks with the cell the lvalue is based on, or with a global
+constant, which is an lvalue with no cell. Sharing is sound because such a
+const cell and its origin are never written while both are live: a `Let`
 body is pure; a by-value parameter's origin belongs to a suspended caller
 and, by the aliasing check, is not reachable through the callee's `ref`
-parameters; a read-only base is never written. The invariant intended for
-the simulation is `writable_unshared root W n`: every cell in `W` (the set
-of locations writable from the current frame: its mutable cells and its
-`ref` targets) is its own root and no other cell has it as root.
+parameters; a read-only base and a global are never written.
 
-*One root per cell* is expected to be enough, because a const cell has at
-most one origin. That rests on two facts about terms that are not lvalues:
+The simulation states ownership by saying which cells can be *written*,
+and nothing about which cells share:
 
-- In executable code, a term that is not an lvalue evaluates to a value
-  that is not allocated, and it has a complete type, looking under any
-  array cast ("I1"). The fields of a record, the payload of a
-  constructor, the elements of an array literal, the body of a `Let` and
-  the arms of a `Match` are value positions, where Core checks the value
-  (`value_position`) and typing requires a complete type, and the result
-  of a call is checked in `call_body`. A value of complete type that is
-  not allocated reaches no heap block: every allocatable array in it has
-  no elements, a descriptor with no elements has a null data pointer
-  (above), and `reach_blocks` gives the empty set for it (read off the
-  definition; not a lemma). Without this, the temporary of `{f = a, g =
-  b}` would be a byte copy of two descriptors, a const cell bound to it
-  would share heap blocks with two cells, and no assignment of roots
-  would satisfy `store_owned`.
+- The relation has a set `FM_Mut` of mutable cells, and its clause
+  `mut_owned` (section 12.3) is about them only: each owns its heap blocks
+  as a tree (`cell_owned`), two of them are disjoint in regions and in
+  reachable blocks, and none is in or reaches the block of a global. A
+  const cell is constrained by nothing but the footprint. So the cell of
+  `x` in `let x = a in ...` may be the place of `a`, a const cell may be
+  bound to a global record (`let x = g in ...` puts the place of `g` in a
+  pointer variable), and a parameter of type `T[]` may be a descriptor
+  temporary whose data pointer points into another cell or into the block
+  of a global: its `cell_reach` contains that block (at every descriptor
+  type `reach_blocks` counts the block that the data pointer points into,
+  whatever kind of block it is), and no clause forbids it.
+- What keeps a const cell from being changed under its reader is an
+  invariant that holds between statements and not inside a term,
+  `stmt_inv` (section 12.4): every cell that is not mutable shares
+  nothing with a place that the current frame can write. It is not part
+  of the relation because it fails while the body of `let x = a in ...`
+  is evaluated, when the cell of `x` is the place of the writable `a`;
+  inside a term nothing is written, so nothing is needed. It is
+  provisional: the statement and call cases, which have to maintain it,
+  are not proved (section 12.6 says where it is known to be too coarse).
+
+The definitions `store_owned`, `globals_owned`, `writable_unshared` and
+`state_rep_store` of `StateRep.thy` state ownership with a *root map*
+(cells with the same root may share, others are disjoint). The relation
+does not use them, and nothing is proved about them. One root per cell is
+not enough for the shapes above: a `T[]` view has a region of its own and
+reaches another cell's block, `store_owned` compares the reach of two
+cells with each other and their regions with each other and never the
+reach of one with the region of the other, and `globals_owned` forbids
+every cell that lies in or reaches the block of a global.
+
+Two facts about terms that are not lvalues make the sharing above the
+only sharing there is. Both are conclusions of the place claim, proved
+for every term (section 12.4):
+
 - The place that `lower_addr` gives for a term that is not an lvalue is
-  never inside the storage of a variable (section 3.3).
+  in a block that the term's own statements allocated (a temporary or a
+  return buffer), never inside the storage of a variable.
+- Every block that its value reaches is such a block too. For a value
+  that Core checked in a value position (the fields of a record, the
+  payload of a constructor, the elements of an array literal, the result
+  of a `Let`, a `Match` or a call) the set is empty: a value of complete
+  type that is not allocated reaches no heap block
+  (`unallocated_reach_empty`, section 12.7; every allocatable array in it
+  has no elements, and a descriptor with no elements has a null data
+  pointer). Without this, the temporary of `{f = a, g = b}` would be a
+  byte copy of two descriptors and would share heap blocks with two
+  cells.
 
-So a const cell bound to a term that is not an lvalue is bound to a
-temporary, shares with no other cell, and can be its own root. A const
-cell bound to an lvalue is a name for the place of that lvalue, and an
-lvalue has one base cell: that cell is the root. The region is in
-general a sub-range of the root's (`let x = a.f in ...`) or lies in a
-heap block that the root reaches (`let x = a[i] in ...` with `a: T[*]`).
-What is not established:
+So a const cell bound to a term that is not an lvalue is bound to storage
+that no older cell shares, and a const cell bound to an lvalue is a name
+for the place of that lvalue: in general a sub-range of the base cell's
+region (`let x = a.f in ...`), or a place in a heap block that the base
+cell reaches (`let x = a[i] in ...` with `a: T[*]`), or a place in the
+block of a global.
 
-- I1 is not proved. For a constructor, a `Let`, a `Match` or a call it
-  follows from the run itself, since the check was made on that very
-  value. For a projection or a cast of a term that is not an lvalue it
-  needs an induction over the evaluation, and it needs the values to be
-  well formed (`value_has_type`: an allocatable array of size zero that
-  still had entries in its element map would test as not allocated).
-- A view of incomplete type has not been examined. A cast from a fixed
-  type to `T[]` makes a descriptor temporary whose data pointer points
-  into the cell of the lvalue that was cast, or into another temporary
-  (`g([1, 2, 3])`). A const cell bound to it has a region of its own and
-  yet reads bytes of another cell's region.
-- `writable_unshared`, read literally, fails while the body of `let x = a
-  in ...` is evaluated: the cell of `x` has root `a`, and `a` is
-  writable. It may have to hold at statement boundaries only.
+The statement about the interpreter alone, that in executable code a term
+that is not an lvalue evaluates to a value that is not allocated ("I1"),
+is not proved, and the simulation of terms does not use it (section
+12.7).
 
 *Rejected:* copying by-value aggregates and `Let` values into fresh
 regions, so that no two cells share a region. It would not remove
@@ -1742,9 +1765,10 @@ printed, compiled and run.
 ## 8. The two target theorems
 
 The typing theorem is proved (`codegen/CodeGenTyping.thy`). The simulation
-theorem is not; it is written out below as it is expected to be stated.
-`state_rep` (the per-frame part on top of `state_rep_store`) does not exist
-yet. `rep_val`, `extern_rep` and `hmap` are those of sections 4 and 6.2;
+theorem is not; it is written out below as it is expected to be stated,
+and section 12 describes the part of its proof that exists (the relation
+between the two states, the claims, and the claims about terms).
+`rep_val`, `extern_rep` and `hmap` are those of sections 4 and 6.2;
 `datatypes_acyclic` (every datatype is non-recursive) and
 `core_module_sizeable P m` are those of section 3.2 (the static size bound
 at pointer size `P`, which includes acyclicity of the call graph and of the
@@ -1786,8 +1810,9 @@ lvalues: every node well kinded and of fitting size, the index variables
 `uint64_t`), `CG_Ret` is the kind of the context's return type with `ret$`
 in `E` when it is `RK_Buf`, the return type fits, every datatype's tags
 fit, and the program has every function of the signature table with the
-prototype of section 3.4 (`prog_ok`). This is the static half of the
-per-frame relation that the simulation proof needs. `scope_ok prog sc st`
+prototype of section 3.4 (`prog_ok`). The simulation's relation
+(`frame_rel`, section 12.3) does not contain it: its clauses describe the
+MiniC state directly. `scope_ok prog sc st`
 says that every name of the MiniC scope `sc`, and every function name, is
 in `CS_Used st`, so that every fresh name can be declared. `lowered_ok prog
 rt sc st S st' sc'` is the conclusion every lowering lemma has: `stmts_ok`
@@ -1838,7 +1863,9 @@ result. Non-termination, `TypeError`, `RuntimeError` and
 `InsufficientFuel` of the Core run are out of scope. The match patterns
 must be flat for the simulation; whether that is a hypothesis
 (`core_module_flat m`) or follows from another one is for the proof to
-settle.
+settle. The proof so far adds one hypothesis that is not listed above,
+`payloads_complete (CM_TyEnv m)`: no constructor has a payload of
+incomplete type (section 12.7).
 
 *The mode.* The interpreter's state has a field `IS_Ghost`, and `NotGhost`
 there means that executable code is being run; it is in that mode that
@@ -1849,8 +1876,8 @@ it was started in (`interp_statement_static`,
 `interp_function_call_static`), and the mode is raised only by a statement
 with a ghost flag or by the argument of a ghost parameter, neither of
 which a ghost-free module has (`GhostFree.thy`; read off the definitions,
-not a lemma). The per-frame relation has to say `IS_Ghost st = NotGhost`
-all the same, for two reasons. The term parts of `type_soundness` assume
+not a lemma). The per-frame relation says `IS_Ghost st = NotGhost`
+(clause 3 of `frame_rel`, section 12.3), for two reasons. The term parts of `type_soundness` assume
 that the state is in the mode the term is typed in, and its statement
 parts that a state in `NotGhost` mode runs a function that is not ghost.
 And a simulation claim starts from a normal Core result, so in `NotGhost`
@@ -1881,16 +1908,20 @@ numbers are referred to from elsewhere and do not change.
    executable function over the module (`SizeBound.thy`), and its static
    soundness is proved (the bounds are consistent along every call site,
    every type fits at the bounds). Open: the dynamic part, that every
-   instantiation a Core run performs respects the bounds, which is one
-   case (the call) of the simulation's invariant.
+   instantiation a Core run performs respects the bounds. The relation
+   carries it (`sizes_rel`, section 12.3), and the case that has to
+   establish it, the call, is not proved.
 3. **Sharing between const cells and their origins** (sections 3.5, 4). The
    representation relation cannot be a plain injection from cells to
-   regions. `store_owned` takes a root map (cells with the same root may
-   share, others are disjoint in regions and heap blocks) and
-   `writable_unshared` states the intended invariant (`StateRep.thy`).
-   Open: both are definitions with nothing proved, and whether one root
-   per cell is enough rests on facts that are not established (section 4,
-   "One root per cell").
+   regions. The relation of the simulation constrains the mutable cells
+   only (`mut_owned`), lets a const cell share with anything, and leaves
+   the protection of const cells to an invariant between statements
+   (`stmt_inv`). Settled for terms: every term case is proved against it,
+   the aliasing `Let` included, and a term that is not an lvalue is proved
+   to have storage of its own that reaches no older block (section 12.4).
+   Open: the statement and call cases, which have to maintain `stmt_inv`;
+   it is known to be too coarse for a `T[]` view of a part of a cell
+   passed next to a `ref` into another part (section 12.6).
 4. **Undefined payload bytes of variants.** A model that made every read of
    an undefined byte UB would break at the first variant copy. Settled:
    `MB_Undef` is copyable and only decoding is UB (section 2.1), the
@@ -1903,12 +1934,16 @@ numbers are referred to from elsewhere and do not change.
    Core freezes them; `LazyLv`, `needs_lazy`, `freeze_lvalue` and
    `lazy_addr` are defined and typed (`ll_ok`); and the path lemmas
    (`path_loc_sound_conj`, `path_update_sound`, section 4) are proved, in
-   place and through descriptors, for reads and updates. Open: the
-   semantic correspondence itself.
+   place and through descriptors, for reads and updates. The relation
+   says what a lazy tree denotes (`ll_at`, section 12.3), and the use of
+   one is proved: `lazy_addr` computes a place of the reference's path
+   (`lazy_addr_sim`). Open: the declaration (`freeze_lvalue`), which has
+   to establish `ll_at`, is a statement case.
 6. **Fuel.** Core and MiniC fuel are unrelated. The theorem is existential
-   in the MiniC fuel, `MiniCFuelMono.thy` gives monotonicity, and the
-   simulation lemmas are to be stated as "for some fuel" and combined by
-   monotonicity.
+   in the MiniC fuel, and `MiniCFuelMono.thy` gives monotonicity. Settled:
+   the simulation is stated with the fuel-free judgements `runs1`, `runs`,
+   `runs_scope` and `calls` of `MiniCExec.thy` ("for some fuel"), whose
+   rules hide the monotonicity argument (section 12.2).
 7. **Extern hypothesis strength** (section 6.2). Too weak and the array
    lemmas fail (without the frame condition a `print` could clobber a
    local); too strong and `Array.c` does not satisfy it (for example by
@@ -1966,14 +2001,20 @@ numbers are referred to from elsewhere and do not change.
     one construct that could make it so is the cast from an empty
     descriptor to a fixed array type with a zero dimension, which
     therefore gives the address of the descriptor and not its null data
-    pointer (`cast_place`, section 3.3). Open: that no place is null is a
-    claim, not a lemma.
+    pointer (`cast_place`, section 3.3). Settled for terms: the place
+    claim concludes, for every term and every size, that the place is an
+    address in a live block (`val_at`, section 12.3). The places that
+    statements and calls make (a variable, a parameter, a return buffer)
+    are for the cases that are not proved yet.
 13. **A `ref` with an invalid path** (for example into a variant that has
     been re-tagged). Reading it is a `RuntimeError` in Core
     (`CoreTm_Var`), and declaring it is one too (section 3.5), so such
-    runs are excluded. Open: the proof must show that the generated load
-    is executed only where Core resolves the path, which holds because the
-    lowering reads through the pointer exactly there.
+    runs are excluded. Settled for terms: the `Var` case loads through
+    the reference only from a normal result of `interp_term`, which is
+    `get_value_at_path` of the cell, so the path is valid there (section
+    12.5); and the lvalue claim has the validity of the path as a premise.
+    Open: the consumers of the lvalue claim (assignment, swap, `ref`
+    declaration, `ref` argument) have to supply that premise.
 14. **Extern handles.** `hmap` must be a single injection for the whole
     run, so that an extern cannot return the same handle as a different
     pointer. Settled: `hmap` is a parameter of the theorem, shared by all
@@ -2099,9 +2140,10 @@ wherever it could happen:
   `TypeError`. `rep_val`, `reach_blocks`, `val_owned` and `init_value` do
   not read the flag (section 4).
 
-What follows for the generator: in executable code a term that is not an
-lvalue never evaluates to an allocated value ("I1"; expected, not proved,
-see section 4), so a byte copy of such a value duplicates no ownership.
+What follows for the generator: a value that passed the check of a value
+position, at a complete type, reaches no heap block
+(`unallocated_reach_empty`, section 12.7), so a byte copy of it
+duplicates no ownership.
 The result of a `Let` or `Match` is a value position, so it gets storage
 of its own, which is why `lower_addr` copies the result of a `Let`
 (section 3.3) and why `f(a, let n = 1 in a)` does not pass `a` twice. The
@@ -2192,8 +2234,15 @@ Deferred:
 - `val_owned` preservation (the ownership tree is maintained by updates
   whose new value's blocks are fresh) is stated only as a definition
   (section 4); the simulation proof proves what it needs of it.
-- I1 (section 4), and with it the question whether one root per cell is
-  enough.
+- I1 as a statement about the interpreter (section 4): in executable code
+  a term that is not an lvalue evaluates to a value that is not
+  allocated. The simulation of terms does not need it (section 12.7); the
+  C verifier takes two shortcuts that rest on it.
+- Datatype payloads of incomplete type (section 12.7): Core accepts them
+  and the generated code is wrong for them; the simulation assumes there
+  are none (`payloads_complete`).
+- The definitions `store_owned`, `globals_owned`, `writable_unshared` and
+  `state_rep_store` of `StateRep.thy` are not used (section 4).
 - `extern_rep` should classify parameters and results by the declared
   types (risk 19), and no allocating extern model has been shown to
   satisfy it (section 6.2).
@@ -2491,3 +2540,634 @@ nothing on the Isabelle side verifies).
 
 A second oracle, running the generated MiniC in the interpreter, does not
 exist; section 10 records what it needs.
+
+
+## 12. The simulation proof (stage 6)
+
+### 12.1 The plan, and what is proved
+
+`codegen_correct` (section 8) is proved by one induction on the fuel of the
+Core interpreter, for its six functions together, in the manner of the
+match compiler's simulation (`core_passes/MatchCompilePassSimTerms.thy`).
+There are seven *claims*, each a predicate on the fuel (section 12.4);
+every case of the induction step is a lemma that takes the claims it needs
+at lower fuel as assumptions; one induction ties the knot at the end. The
+work is in five parts:
+
+| Part | Content | State |
+| --- | --- | --- |
+| 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption | proved |
+| 6b | statements without calls | claims stated (provisional), not proved |
+| 6c | Core-to-Core calls: `lower_call`, `lower_function` | claim stated (provisional), not proved |
+| 6d | extern calls, with the fix of `extern_rep` (risk 19) | not started |
+| 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
+
+What 6a proves is the theorem `term_step` (`SimTermStep.thy`):
+
+    theorem term_step:
+      assumes "⋀j tm. j < n ⟹ term_sim j tm"
+          and "⋀j tms. j < n ⟹ terms_sim j tms"
+          and "⋀j tm. j < n ⟹ place_sim j tm"
+          and "⋀j tm. j < n ⟹ lvalue_sim j tm"
+          and "⋀j f tys args. j < n ⟹ call_sim j f tys args"
+      shows "term_sim n tm" and "terms_sim n tms"
+        and "place_sim n tm" and "lvalue_sim n tm"
+
+in the locale `codegen_sim` (`SimRel.thy`), which fixes the module `m`, the
+program `prog` with `codegen_module cnames mainName m = Inr prog`, the
+hypotheses of `codegen_well_typed`, the encoding `enc` with `valid_encoding
+enc` and `enc_ptr_size enc ≤ P`, the handle map with `hmap 0 = MP_Null` and
+`inj hmap`, the depth `d` of the Core interpreter (it never changes in
+executable code), the MiniC context `ctx` of the program and the encoding,
+and one assumption that the theorems of section 8 do not have,
+`payloads_complete (CM_TyEnv m)` (section 12.7). `extern_rep` and the
+models of the extern functions are not in the locale.
+
+The statement claims are not used by `term_step`: a term reaches a function
+body only through a call.
+
+### 12.2 The execution layer (`MiniCExec.thy`)
+
+*Fuel-free judgements.* `runs1 ctx ms s ms' out`, `runs ctx ms S ms' out`,
+`runs_scope ctx ms S ms' out` and `calls ctx ms f vals ms' ret` say that
+`exec_stmt`, `exec_stmts`, `exec_scope` and `call_fun` give that result
+for some fuel. Their rules are derived from the fuelled definitions with
+the monotonicity lemmas (risk 6): the empty list, cons and append
+(`runs_Cons`, `runs_append`, `runs_snoc`, and the forms for an abrupt
+outcome), each simple statement (`runs1_DeclScalar`, `runs1_DeclBuf`,
+`runs1_Assign`, `runs1_Store`, `runs1_Copy`, `runs1_Zero`, `runs1_Uninit`),
+`runs1_If` with its two special cases, `runs1_Block` over `runs_scope_I`
+(the body runs with an empty stack list, and `scope_exit` frees what it
+allocated), the loop one iteration at a time (`runs1_Loop_continue`,
+`runs1_Loop_break`, `runs1_Loop_return`), `runs1_Call_None`/`_Some` over
+`calls`, with `calls_fun` and `calls_extern`, and the two `return` rules.
+
+*Later states.* Three relations between MiniC states are used, each
+reflexive and transitive:
+
+- `keeps F ms ms'`: every variable of `ms` has the same binding in `ms'`
+  (`vars_le`), and every block of the set `F` is the same in both memories
+  (`mem_agree`). This is the frame condition of a *result*: an expression
+  or a representation that depends on the blocks of `F` only is unchanged
+  by anything that `keeps F`.
+- `mextw n ms ms'`: what the execution of generated statements does when
+  the only old blocks it writes are at or above `n`. The globals and the
+  world are unchanged; every variable keeps its binding; `MM_Next` only
+  grows; the blocks below `n` are unchanged; a block below the old
+  `MM_Next` keeps its liveness and its length; the stack list of the
+  current scope grew by blocks that are new, live and distinct (so that
+  the enclosing `scope_exit` can free them); a well-formed memory stays
+  well formed.
+- `mext ms ms'` is `mextw (MM_Next (MS_Mem ms)) ms ms'`: no old block was
+  written. It is the "extends" of the term claim: the statements of a term
+  write only blocks that they allocate.
+
+`mextw` with a smaller `n` is what happens *inside* a term: the arms of a
+`Match` and the right operand of a short-circuit operator run in a nested
+scope and assign to a temporary that the enclosing term declared before
+the scope was entered. `mextw_scope_exit` is the rule for leaving a scope:
+if the body takes the state with an empty stack list to a state that
+`mextw n` it, the exit succeeds and the state after it `mextw n` the state
+before the scope (the blocks freed are exactly the ones the body
+allocated, and they are new). `mextw_keeps` turns `mextw n` into `keeps F`
+for `F` below `n`.
+
+`mem_wf mem` says that every live block is below `MM_Next`, so that a
+fresh block is fresh (`mem_wf_fresh`); allocation, writes and frees
+preserve it.
+
+*Frame lemmas.* An expression that evaluates in a state evaluates to the
+same value in every `mext` of it (`eval_expr_mext`, `eval_exprs_mext`,
+`eval_size_mext`, `eval_ptr_mext`, and the same for `mem_read` and
+`mem_load`); a declaration with a fresh name is a `mext` (`mext_declare`);
+a write or a store to a block at or above `n` is a `mextw n`
+(`mextw_write`, `mextw_store`) and `keeps` every set of blocks that does
+not contain the block written (`keeps_write`).
+
+Preservation of `env_matches` by the execution of well-typed statements is
+not proved (section 1.2 still says so). The simulation does not need it:
+the relation gives the kinds and blocks of the variables directly
+(section 12.3), and the claims carry what the generator's naming needs.
+
+`SimOps.thy` has the correspondence of the operators, which does not
+depend on the relation: `unop_sim_typed`, `binop_sim_typed` (every operator
+with `binop_of op = Some cop`, on finite integers and, for `==` and `!=`,
+on booleans; `%` is an error on both sides when the quotient does not fit),
+`cast_sim_typed`, and for the three short-circuit operators
+`short_circuit_sim` with `logical_binop_rhs`. Each starts from the typing
+of the Core term in `NotGhost` mode, which leaves only finite integers and
+booleans (`runtime_numeric_finite`). `c_tdiv = tdiv` and `c_tmod = tmod`.
+
+### 12.3 The per-frame relation (`SimRel.thy`)
+
+`frame_rel cg fm st ms` relates the Core state `st` and the MiniC state
+`ms` for the function that is being executed, whose generator environment
+is `cg`. The *frame map* `fm` holds what the relation needs and neither
+state has:
+
+| Field | Content |
+| --- | --- |
+| `FM_Fun` | the Core function being executed (for the dynamic size bound) |
+| `FM_Typing` | the store typing of `state_matches_env` |
+| `FM_Regions` | the region (block and offset) of every cell of `IS_Store` |
+| `FM_GRegion` | the region of every global constant |
+| `FM_Foot` | the *footprint*: the set of blocks that the relation reads |
+| `FM_Mut` | the cells that can be written (made by `bind_mutable_local`, in this frame or in a caller's) |
+| `FM_Base`, `FM_StoreBase`, `FM_Ret` | the first block and the first cell of this frame, and the region of the return buffer; read only by the statement and call claims |
+
+The clauses, with the reason for each:
+
+1. `tyenv_well_formed (CG_TyEnv cg)`, `same_tables (CG_TyEnv cg)` (the
+   datatype, constructor, function and global tables are those of the
+   module's environment `genv`, so that sizes and representations can be
+   taken in `genv`, which is closed) and `TE_FunctionGhost (CG_TyEnv cg) =
+   NotGhost`.
+2. `state_matches_env st (CG_TyEnv cg) (FM_Typing fm)`. It makes the Core
+   values typed, which the type-directed `rep_val` needs, and it is the
+   hypothesis of `type_soundness`.
+3. `IS_Ghost st = NotGhost` (section 8), and the types that the type
+   variables are instantiated at are complete and free of mathematical
+   types (`typesubst_complete`, `math_free`): they are type arguments of
+   executable calls. The mode is what makes `value_position` a source of
+   facts: the claims start from a normal result, so every value that was
+   in a value position is known not to be allocated.
+4. `IS_World st = MS_World ms`.
+5. `mem_wf (MS_Mem ms)`.
+6. `store_rep` and `globals_rep` (`StateRep.thy`): every cell of the store
+   is represented in its region at its type, and every global in its.
+7. `foot_ok`: the footprint is below `MM_Next`, and it contains the block
+   of every cell and of every global and every block that their
+   representations reach (`cell_reach`). The footprint is what a later
+   state has to keep for the relation to survive (`frame_rel_keeps`), and
+   it is the first half of the set of blocks that a result may depend on
+   (section 12.4).
+8. `mut_owned`: every cell of `FM_Mut` owns its heap blocks as a tree
+   (`cell_owned`); two of them have disjoint regions and reach disjoint
+   blocks, and neither is in a block the other reaches; none is in, or
+   reaches, the block of a global. The cells outside `FM_Mut` (the const
+   cells) are not mentioned: they may overlap anything. Section 4 says why
+   this replaces the root map of `store_owned`.
+9. `vars_rel`: every Core variable `x` that the generator has a
+   representation for is at a location of the Core state (`var_loc`: a
+   cell with a path, for a local or a `ref`; or a global), and the
+   representation denotes that location: `rep_at fm tyargs ms rep (r, ty,
+   path)`, where `(r, ty, path)` is the region and the type of the cell or
+   global and the path (`loc_root`). Kind by kind (the table of section
+   3.5): for `VR_Scalar n cty` and `VR_Buf n`, the path is empty and the
+   block of the MiniC variable `n` is the region; for `VR_Ptr n`, the
+   pointer variable holds a *place* of the path in the region (`place_of`,
+   below; for a const cell or a by-value parameter the path is empty and
+   the place is the region itself); for `VR_Lazy ll`, the tree spells the
+   path, each `LL_Index` node's variables holding the indices that Core
+   froze, and every node's static type is the type of the path so far at
+   the instantiation and fits (`node_ok`). The static types of a node and
+   of its base are also related as written: the type of an `LL_Index` node
+   is the element type of its base's type, and an `LL_Cast` node and its
+   base have the same element type. (`lazy_addr` computes the element size
+   and the cast from the base's static type; at the instantiation alone, a
+   type variable instantiated at an array type would not give that the
+   element type as written fits.) The kind of the representation goes with
+   the *static* type of the variable (`rep_kind_ok`): `VR_Scalar` when
+   `scalar_ty` of it is `Some`, and never when it is a type variable.
+10. `sizes_rel`: for every type variable `T` in scope, the MiniC variable
+    `size$T` holds `asz st T`, the size of the type that `T` is
+    instantiated at, and that size is at most `fun_bound P m (FM_Fun fm) T`
+    (the dynamic size bound of section 3.2).
+11. `CG_Ret cg` is the kind of the function's return type.
+
+The relation has no MiniC typing environment and does not contain `cg_ok`
+(section 8): its clauses give the kinds and the blocks of the variables
+directly. It does not read `MS_Stack` either, so it holds unchanged inside
+a nested scope (`frame_rel_stack`). That every name of the MiniC state is
+in `CS_Used` is not a clause of the relation but a premise and a conclusion
+of every claim (`names_ok ms s`), because it is about the generator's
+state `s`, which changes with every lowering.
+
+*Places* (`PlaceOf.thy`). `place_of G env enc mem ty q0 path q` says that
+the pointer `q` is a place of the path `path` in a value of type `ty` whose
+bytes are at `q0`, each address on the way being in a block of `G`. It is
+the notion of "where an lvalue is" for the relation and for the lvalue
+claim, in place of `loc_ptr` of `path_loc` (section 4), because `path_loc`
+has no location for a cast that changes category. One step
+(`step_place`): a field or a payload is at its offset; an element of a
+fixed array is at its offset, and an element of a descriptor is at its
+offset from the data pointer that memory holds; a cast within a category
+is the same address; a cast from a descriptor to a fixed type is the data
+pointer, or the same address when the fixed type has no elements; and a
+cast from a fixed type to a descriptor type is *any* pointer at which
+memory holds a descriptor of the array (`view_desc`: the dimensions, and
+the address of the array as data pointer, or null when the array has no
+elements). So `place_of` is a relation and not a function. It agrees with
+`path_loc` where that is defined (`place_of_path_loc`), it depends on the
+blocks of `G` only (`place_of_agree`), and the bytes at a place represent
+the value at the path (`place_of_sound`).
+
+*Results.* `val_at F ms q gty v`: `q` is an address in a block of `F`, the
+`|gty|` bytes there are readable and represent `v` at the closed type
+`gty`, and every block that the representation reaches is in `F`. So a
+place is never the null pointer, also when the size is 0 (risk 12).
+`stable F ms e`: `e` has the same value in every state that `keeps F`.
+`res_ok F st ms e ty v` is the result clause of the term claim. Whether a
+result is a value or a place is decided by the *static* type: if
+`scalar_ty ty = Some cty`, `e` is `stable F` and evaluates to `scalar_val`
+of `v`, of C type `cty`; otherwise (a type variable included) `place_ok`:
+`e` is `stable F` and evaluates to a pointer `q` with `val_at F ms q (ity st
+ty) v`, where `ity st ty` is the type instantiated with `IS_TyArgs st`.
+
+*The interface.* The term cases are proved against these lemmas and do not
+unfold the relation:
+
+- later states: `frame_rel_mext` (the relation survives the statements of
+  a term), `frame_rel_mextw` (and statements that write blocks above the
+  footprint), `frame_rel_keeps`, `frame_rel_stack`, `frame_rel_foot` (a
+  larger footprint, below `MM_Next`);
+- results: `res_ok_keeps`, `res_ok_mono`, `place_ok_keeps`, `val_at_keeps`,
+  `val_at_mono`, `stable_keeps` and the rules that build `stable` for each
+  expression form; `res_ok_scalarI/D`, `res_ok_placeI/D`, `place_okI/E`;
+  `place_ok_load_at` (the value at a place, as a result);
+- variables: `frame_rel_var` (the location of a variable, its
+  representation, the value at the root and the type at the path),
+  `frame_rel_cell` (a cell as `val_at`), `frame_rel_lvalue_Var`,
+  `rep_at_addr` (the address of a representation that is not lazy, as a
+  `place_of`), `rep_at_scalar_read`, `place_of_val_at`;
+- typing: `fr_term_typed` and `fr_terms_typed` (type soundness, for the
+  value of a term at the instantiated type), `fr_type_wk`,
+  `fr_ity_complete`;
+- values that are not allocated: `value_position_reach` (a value that
+  passed the check of a value position, at a complete static type, reaches
+  no block);
+- sizes: `eval_cg_size` (the expression `cg_size cg ty` evaluates to
+  `|ity st ty|` and is `stable` in the footprint), `eval_field_off`,
+  `eval_buf_size`, `gsz_fits`;
+- binding: `frame_rel_bind_const` (the relation after `bind_const_local`,
+  for a `Let`: the new cell has the region of the right-hand side's place,
+  the footprint grows by the blocks that place is in and reaches, and the
+  new variable's representation is a scalar variable or a pointer
+  variable).
+
+### 12.4 The claims (`SimClaims.thy`)
+
+All seven are about a Core run in `NotGhost` mode from a state related to
+the MiniC state, of a term or statement that is typed in `NotGhost` mode
+in the generator's environment, all of whose types fit at the actual sizes
+(`term_szok cg st tm`: every type in `term_types` satisfies `size_fits` at
+`enc_ptr_size enc` under the size assignment `asz st`; stage 6e gets it
+from `sizeable_fun_type_fits` and the dynamic bound), and whose lowering
+succeeded. Each concludes that the generated statements *run* (`runs`, so
+some MiniC fuel suffices and there is no undefined behaviour) to a state
+that the claim describes.
+
+**`term_sim fuel tm`.** If `lower_term cg tm s = Inr ((S, e), s')`,
+`frame_rel cg fm st ms`, `names_ok ms s`, `core_term_type (CG_TyEnv cg)
+NotGhost tm = Some ty`, `term_szok cg st tm` and `interp_term d fuel st tm =
+Inr v`, then there is `ms'` with `runs ctx ms S ms' MO_Normal`, `mext ms
+ms'`, `names_ok ms' s'` and
+
+    res_ok (FM_Foot fm ∪ new_blocks ms ms') st ms' e ty v
+
+where `new_blocks ms ms'` are the blocks from the old `MM_Next` to the new.
+The relation after the statements is not a conclusion: a term does not
+change the Core state, and `frame_rel_mext` gives the relation for `st` and
+`ms'`.
+
+The result is described by *the value at the state after the statements,
+and the set of blocks it depends on*: the footprint and the blocks that
+the statements allocated. It stays valid in every later state that keeps
+those blocks. This is what an array literal needs: it declares the array
+temporary first, then runs the statements of all the elements, then
+stores them all, so the result of element `k` must survive the stores of
+the elements before it into a block that is *older* than element `k`'s
+own statements. That block is in neither part of the set, so the stores
+keep it. (A formulation "valid in every extension of the state after the
+statements" would not do.)
+
+**`term_sim_own fuel tm`** is the same with one more conclusion, for the
+forms that are their own place (an array literal, a constructor, a record,
+a call, a `Match`, a `Sizeof`, a `Default`): when the type is not scalar,
+`e` evaluates to a pointer `q` with `val_at (new_blocks ms ms') ms' q (ity
+st ty) v`. The place *and everything the value reaches* are in blocks that
+the term's own statements allocated.
+
+**`terms_sim fuel tms`**, for `cg_mapM (lower_term cg) tms`: all the
+statements run, one list after the other, and every result is `res_ok` in
+the state after all of them, with the footprint and all the new blocks.
+
+**`place_sim fuel tm`** is the first reading of `lower_addr`, the place of
+a value: under the premises of `term_sim` with `lower_addr` for
+`lower_term`, the address `a` satisfies `place_ok (FM_Foot fm ∪ new_blocks
+ms ms') st ms' a ty v`, whatever the term is and whatever its type (a
+scalar is materialised in a temporary). If moreover `tm` is not an lvalue
+(`is_lvalue`), the place is `val_at (new_blocks ms ms')`, as in
+`term_sim_own`. This is the clause that stage 6c needs of a by-value
+argument that is not an lvalue: its storage and everything it reaches are
+apart from every cell and from every block that existed before, so no
+`ref` argument can alias it.
+
+**`lvalue_sim fuel tm`** is the second reading, the location of an
+lvalue: if `interp_lvalue d fuel w st tm = Inr (adr, path)` (in either
+mode `w`) and the path is valid, `get_value_at_path (IS_Store st ! adr)
+path = Inr v`, then `adr` is a cell of the store and the address is
+`stable` and evaluates to a pointer `q` with
+
+    place_of (FM_Foot fm ∪ new_blocks ms ms') genv enc (MS_Mem ms')
+             (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q
+
+`interp_lvalue` does not check that the path it returns is valid, and the
+address computation for an invalid path can be undefined, hence the
+premise. Every consumer has it: an assignment and a swap write through
+the path, and a `ref` declaration and a `ref` argument evaluate the term
+as an rvalue too (section 10).
+
+**`call_sim fuel f tys args`** (provisional) is about `lower_call` against
+`interp_function_call`, with the typing of the call taken apart
+(`call_args_typed`, the `ref` arguments writable lvalues) so that it
+serves a pure call inside a term and an impure call in a statement. Its
+conclusion: the statements run to some `ms'` with `names_ok`; `ext_frame R
+X ms ms'`, where `R` is the byte ranges of the cells that the `ref`
+arguments are based on (`ref_roots`) and `X` the blocks those cells reach;
+the relation holds between the state that Core returns and `ms'`, for the
+frame map with a footprint `F'` between the old one and the old one with
+the new blocks; and `call_res_ok`: a scalar declared return type comes
+back as a stable expression with the value, the unit type as nothing with
+`v = CV_Record []`, anything else as a pointer into the return buffer with
+`val_at (new_blocks ms ms')` at the instantiated return type.
+
+`ext_frame R X ms ms'` is the frame clause of the statement and call
+claims on the MiniC side. A statement or a call writes cells and frees
+and allocates heap blocks, so it cannot be `mext`. Outside the byte ranges
+`R` and the blocks `X`, every block that was live is live with the same
+bytes, and a dead block stays dead; the globals and the old variable
+bindings are kept; the stack list grew by new live blocks; a well-formed
+memory stays well formed. The world may change. With `R = X = {}` and
+equal worlds it is `mext` (`ext_frame_mext`). This clause is what
+protects the pending temporaries of an enclosing term (the value of `f(x)`
+while `g(y)` runs in `f(x) + g(y)`), about which the relation says nothing.
+
+**`stmt_sim fuel stmt`** and **`stmts_sim fuel stmts`** (provisional) are
+about `lower_stmt` and `lower_stmts`. Their premises add the *statement
+invariant* `stmt_inv cg fm st ms`, which holds between statements and not
+inside a term:
+
+- the cells that the frame can write (`frame_write_cells`: its mutable
+  locals and the cells its `ref`s point into) are in `FM_Mut`;
+- every cell outside `FM_Mut` shares nothing with a place that the frame
+  can write (`frame_writes`: the mutable locals, whole, and the place of
+  every `ref` whose path is valid, each with the blocks reachable from
+  it): the regions are disjoint, the cell is in no block the place
+  reaches, and the cell reaches neither a block that the place reaches
+  nor the block of the place;
+- the frame's blocks and cells are above `FM_Base` and `FM_StoreBase`;
+- a function that returns through a buffer (`RK_Buf`) has `ret$` pointing
+  at the return region `FM_Ret`, which is writable, of the size of the
+  return type, in a block older than the frame, and which no cell and no
+  global is in or reaches.
+
+Their conclusion `stmt_post`: the statements run to `MO_Normal` if Core
+continues and to `MO_Return` if it returns; `ext_frame` with `R` the
+ranges of `frame_write_cells` and the return region, and `X` the blocks
+those cells reach; the store has not become shorter and the frame map is
+unchanged for the cells that existed before (`fm_kept`); the relation and
+the invariant hold for the state that Core gives (with the environment
+after the statement, or with some environment of the same return kind
+after a return); and after a return `ret_ok`: the MiniC return value is
+the scalar, or there is none, or the return region holds the value
+(`val_at` in the block of the region).
+
+### 12.5 The term cases
+
+One lemma per equation, each taking the claims of the subterms at fuel `k`
+and concluding its claim at `Suc k`. `SimTermStep.thy` assembles them.
+
+| Theory | Cases |
+| --- | --- |
+| `SimTermBase.thy`, `SimTermStore.thy` | the common steps: a declaration followed by an assignment; a result in a later state (`res_ok_later`); a scope (`runs_scope_mextw`); `store_at` (`runs_store_at`), `temp_for` and `temp_store` (`temp_for_decl`, `runs_temp_store`) |
+| `SimTerm1.thy` | `LitBool`, `LitInt`, `Unop`, an ordinary `Binop`, and the list claim |
+| `SimPlace.thy`, `SimPlaceCast.thy` | the address computations of the generator as steps of `place_of`: `step_field`, `step_payload`, `step_index` (with the evaluation of `elem_offset_raw`), `step_cast` (with `build_desc`) |
+| `SimTermVar.thy` | `Var`, in the three claims, over the four representations; `lazy_addr_sim` |
+| `SimTermProj.thy` | `RecordProj`, `VariantProj`, `ArrayProj` on a fixed array and on a descriptor, each in the three claims |
+| `SimTermCast.thy` | `Cast`: the numeric cast, and the array cast in the three claims |
+| `SimTermCtl.thy` | the three short-circuit operators |
+| `SimTermMatch.thy` | `Match` |
+| `SimTermLet.thy` | `Let`, `Default`, `Sizeof` |
+| `SimTermCall.thy` | `FunctionCall`, from the call claim |
+| `SimTermAgg.thy`, `SimTermArr.thy` | `VariantCtor`, `Record`; `LitArray` |
+| `SimTermAddr.thy` | fuel 0; `Quantifier` and `Allocated` (no type in `NotGhost` mode, so the claims are vacuous); the place claim of the forms that are not lvalue-shaped; the lvalue claim of the forms that `interp_lvalue` rejects |
+
+How the cases go:
+
+- *A value operand* (`Unop`, `Binop`, the numeric `Cast`, an index): the
+  subterm is in a value position, and its result is carried over the
+  statements of the next operand by `res_ok_later`.
+- *`Var`*: the relation gives the location and the representation
+  (`frame_rel_var`). A scalar variable is read; a buffer is its own place;
+  a pointer variable and a lazy reference give a place of the path, by
+  `rep_at_addr` or by `lazy_addr_sim`, which follows the tree node by node
+  with the address steps of `SimPlace.thy`. The value is loaded only where
+  Core resolved the path: the claim starts from `interp_term ... = Inr v`,
+  which for a `ref` is `get_value_at_path` of the cell, so the path is
+  valid and `place_of_val_at` gives the bytes (risk 13).
+- *Projections and array casts*: the base is in a place position, so the
+  place claim gives its place whether it is an lvalue or not; the result
+  is one `step_place` further. For a base that is not an lvalue, the place
+  claim's clause carries over: a sub-place of storage that the term's
+  statements allocated is in that storage, and so is what it reaches.
+- *The short-circuit operators and `Match`*: the enclosing term declares
+  the result temporary; a nested scope runs the right operand, or the
+  chosen arm, and assigns to it (`mextw` below the temporary's block is
+  kept; the scope exit frees the inner blocks); the result is the
+  temporary. The arm that runs is the one `find_matching_arm` chose,
+  because the conditions of the earlier arms are false (`arm_cond_decides`
+  over the tag that `match_tag` loaded).
+- *`Let`*: the right-hand side is in a place position. For a scalar type
+  the generator declares a variable and assigns the value; for any other
+  type it declares a pointer to the place. In both cases
+  `frame_rel_bind_const` gives the relation for `bind_const_local x v1 st`
+  and the same MiniC state with the new variable, with a footprint that
+  now contains the place and what it reaches; the claim of the body is
+  then used with that frame map. The const cell *aliases* the place of the
+  right-hand side: nothing has to be said about sharing, because the
+  relation constrains the mutable cells only.
+- *`LitArray`, `Record`, `VariantCtor`*: a buffer temporary, and
+  `store_at` of each component at its offset. The components are in value
+  positions, so each value is not allocated and its bytes reach no block
+  (`value_position_reach`); the representation of the whole is assembled
+  from the pieces (`rep_val_FixedArray_I`, and the record and variant
+  clauses of `rep_val`), and it reaches no block either. The bytes of a
+  variant after its payload are left undefined (`MS_Uninit`), which the
+  representation allows (risk 4).
+- *`FunctionCall`*: the callee is pure, so the state that the call returns
+  is the state before it (`pure_call_state`: equal locals, refs, type
+  arguments, store and world, by the frame, world and static-parts lemmas
+  of the interpreter), the call claim's `ext_frame` has nothing to write
+  and is `mext`, and its relation for the returned state is the relation
+  for `st`. The result is `call_res_ok`; a unit result is given a dummy
+  place.
+- *`Default`*: zero bytes represent the default value
+  (`default_value_rep_zero`) and reach no block (`reach_blocks_zero`).
+- *The place of a term that is not lvalue-shaped* (`SimTermAddr.thy`): the
+  forms that are their own place get it from `term_sim_own`; a scalar
+  result is assigned to a temporary; the result of a `Let` is copied to a
+  temporary by `temp_store` whatever its type, and since the body of a
+  `Let` is a value position, the copy reaches no block.
+
+### 12.6 The statement and call claims: how the hard cases are to use them
+
+These are sketches. The statement and call claims are provisional, and
+this section says where each sketch leans on something that the claims do
+not yet give.
+
+*An assignment through a path* (`lv = t`). `term_sim` gives the value of
+`t` as a result in `ms1`; `frame_rel_mext` gives the relation there;
+`lvalue_sim` for `lv`, whose path is valid because `update_value_at_path`
+succeeded, gives the place `q` of the path in `ms2`; the result of `t`
+survives the statements of `lv` (`res_ok_later`). The cell is in
+`frame_write_cells`, hence in `FM_Mut` (`stmt_inv`), so it is
+`cell_owned`. The store writes `|ty'|` bytes at `q`; `place_of_path_loc`
+turns the place into `loc_ptr` of `path_loc`, and `path_update_sound`
+(section 4), with `update_at` for a location in place or in the heap,
+gives `rep_val` of the whole cell for the updated value. Its premise
+`path_casts_ok` holds because the assigned type is complete (risk 15).
+The other cells: a mutable cell is apart from this one and from what it
+reaches (`mut_owned`), and a cell that is not mutable is apart from the
+place written (`stmt_inv`), so `rep_val_frame_write` keeps their
+representations. The value stored is not allocated at a complete type
+(`value_position`), so the cell reaches no more than before, and
+`cell_owned` and the footprint are kept. The frame clause holds because
+the place is inside the cell's range or in a block the cell reaches.
+Not covered: a path through a cast from a fixed type to a descriptor type
+and then an index (`(a as T[])[i] = v`) has a `place_of` and no
+`path_loc`; `path_update_sound` needs a form over `place_of` for it.
+
+*Leaving a scope* (a block, a loop body, a match arm). The body's claim
+gives `ext_frame`, whose stack clause says that the scope's stack list
+holds new live blocks, so `scope_exit` succeeds; Core's `restore_scope`
+truncates the store to its old length. The cells that survive are the
+ones that existed before, and `fm_kept` says they have the regions they
+had, which are in blocks older than the scope. What the claims do not yet
+give is that no surviving cell *reaches* a block of the scope. It is true:
+a mutable cell reaches heap blocks only (what is assigned to it is not
+allocated, and a swap exchanges what two cells reach), and a const cell
+does not change. The relation will need a way to say "heap block" (a
+block that is on no stack list), for instance a field of the frame map
+with the blocks that extern calls allocated, and `stmt_inv` the clause
+that every cell reaches only such blocks and blocks older than itself.
+
+*`Return`.* The value of the term is a result (`term_sim`, or `place_sim`
+for `RK_Buf`). `RK_Scalar`: `MS_Return (Some e)`, and `ret_ok` is the
+scalar clause of the result. `RK_Unit`: `MS_Return None`. `RK_Buf`: a copy
+of `|rty|` bytes from the place to `ret$`, then `MS_Return None`;
+`stmt_inv` gives the pointer and a writable region apart from every cell
+and global, so the copy keeps the relation, and the bytes represent the
+value in the buffer because a returned value is in a value position and
+reaches no block. The write is admitted by the frame clause (`ret_range`).
+
+*Setting up and leaving a callee's frame* (stage 6c). The call's
+statements declare the return buffer or result variable, evaluate the
+arguments (a scalar by value by `term_sim`, an aggregate by value by
+`place_sim`, a `ref` by `lvalue_sim`; the size arguments by
+`eval_cg_size`) and execute `MS_Call`. `calls_fun` declares the
+parameters. The callee's relation is built like `frame_rel_bind_const`,
+once per parameter: a by-value scalar is a new cell in the parameter's
+own block; a by-value aggregate is a new const cell whose region is the
+place of the argument (`VR_Ptr`, with the empty path); a `ref` parameter
+is an entry of `IS_Refs` and a pointer variable holding the `place_of`
+that `lvalue_sim` gave, which is the `VR_Ptr` clause of `rep_at` as it
+stands. `sizes_rel` for the callee needs the dynamic size bound: the
+callee's instantiation is the call site's type arguments under the
+caller's, and the static soundness of `core_module_sizeable` bounds it by
+`fun_bound` of the callee. The callee's `stmt_inv`: its writable places
+are the targets of its `ref` parameters, which are places the caller
+could write, so the caller's invariant keeps them apart from every older
+const cell; the new const cells are apart from them because an lvalue
+argument passed the aliasing check (`call_args_alias`; this needs a lemma
+that two valid paths of one cell, neither a prefix of the other, have
+disjoint places and reach disjoint blocks, from `cell_owned`) and an
+argument that is not an lvalue is in new blocks with everything it
+reaches (`place_sim`). The body runs by `stmts_sim`. On return,
+`call_fun` frees the callee's blocks and restores the caller's variables;
+`restore_scope` cuts the store back; the caller's relation follows from
+the callee's (which is about the whole store), from `fm_kept`, and from
+the same fact about freed blocks as at a scope exit. `ret_ok` gives
+`call_res_ok`.
+
+Where the call claim is weakest. The sharing conditions are at the
+granularity of blocks: a by-value parameter of type `T[]` that is a view
+of one field of a record, next to a `ref` to another field of the same
+record, reaches the block that the `ref` writes, and the aliasing check
+accepts the call. `stmt_inv` as stated is false for that callee, and
+`reach_blocks` would have to become byte ranges for the data of a view.
+And `call_res_ok` says that the returned aggregate reaches only new
+blocks, which holds for a Core callee (the result is not allocated, at a
+complete type) and needs another argument for an extern function whose
+return type is incomplete.
+
+*An extern call* (stage 6d). `calls_extern` runs the model; `extern_rep`
+(section 6.2) relates the arguments at their regions, gives the frame
+condition and the representation of the results. For `ext_frame` it has
+to say also that `MM_Next` does not decrease, that `mem_wf` is kept and
+that a dead block stays dead, which it does not say now.
+
+*Tying the knot* (stage 6e). The induction on the fuel uses `term_step`
+and the statement and call parts of the step; `term_szok` and
+`stmt_szok` come from `sizeable_fun_type_fits` and `sizes_rel`.
+
+### 12.7 What the term proof found
+
+**A mismatch at the level of Core: payloads of incomplete type.**
+`is_complete_type` does not look into the payloads of a datatype, and
+`tyenv_well_formed` does not require them to be complete. With
+
+    datatype D = C(i32[]);        const g: D = C([1, 2, 3]);
+    var x: D = g;   x.C[0] = 5;
+
+Core copies the value of `g` into `x` (it is not allocated, and `D` is a
+complete type), and the assignment leaves `g` alone. The generated code
+copies the bytes of `g`, which are a descriptor whose data pointer points
+at the data of `g`, so the assignment changes `g`. The same happens with
+an extern function that returns such a value. No Babylon program is
+affected: the front end rejects the datatype ("an incomplete array type
+cannot be used here"). This was read off the definitions and not run, as
+the driver takes no hand-built Core. The simulation excludes it by the
+locale assumption `payloads_complete (CM_TyEnv m)` (`RepValUnalloc.thy`:
+every constructor's payload type is complete). It is used in one place,
+`unallocated_reach_empty`. Which side to change (a clause of
+`tyenv_well_formed`, or of `is_complete_type`) is open; until then
+`codegen_correct` will have it as a hypothesis.
+
+**What stands in for I1.** No term case needs the statement "a term that
+is not an lvalue evaluates to a value that is not allocated" (I1 of
+section 4) as a fact about the interpreter. What the cases need is on
+the MiniC side, and it is the clause of the place claim about terms that
+are not lvalues: the place and what the value reaches are in blocks that
+the term's statements allocated. It is proved form by form together with
+the claim. At the leaves (the components of a record, a constructor and
+an array literal, the result of a `Let`, a `Match` or a call, a default
+value) it comes from the check that Core made on that very value, through
+
+    theorem unallocated_reach_empty:
+      assumes "valid_encoding enc" and "payloads_complete env"
+          and "rep_val env enc hmap mem ty v bs" and "value_has_type env v ty"
+          and "is_complete_type ty" and "¬ is_allocated extAlloc v"
+      shows "reach_blocks env enc mem ty v bs = {}"
+
+and along a projection or a cast of a term that is not an lvalue it is
+inherited from the base: a sub-place of a temporary is in the temporary.
+The clause is weaker than "reaches no block" there (a descriptor
+temporary made by a cast points at another temporary), and it is all that
+stage 6c needs. I1 itself is not proved.
+
+**No place is null** (risk 12). `val_at` asks for an address in a block,
+and the place claim concludes it for every term, of any size.
+
+**An array cast and the flag.** `rep_val` and `reach_blocks` do not read
+the flag of an array value (`rep_val_Array_flag`,
+`reach_blocks_Array_flag`), so a cast changes no byte. The address step
+of a cast needs one fact about the flag all the same, that the cast does
+not make the array allocatable (`step_get` checks it): the typing of a
+cast gives it (`cast_ok_alloc_dims`), and for a lazy reference the type of
+the value at the base does.
+
+**Lazy references** need the two clauses about the static types of
+neighbouring nodes that section 12.3 describes. `ll_ok` (section 8) has
+both, so stage 6b can establish them where `freeze_lvalue` builds the
+tree.
