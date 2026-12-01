@@ -2809,10 +2809,10 @@ unfold the relation:
   `|ity st ty|` and is `stable` in the footprint), `eval_field_off`,
   `eval_buf_size`, `gsz_fits`;
 - binding: `frame_rel_bind_const` (the relation after `bind_const_local`,
-  for a `Let`: the new cell has the region of the right-hand side's place,
-  the footprint grows by the blocks that place is in and reaches, and the
-  new variable's representation is a scalar variable or a pointer
-  variable).
+  for a `Let`: the region of the new cell is the block of the new scalar
+  variable, or the place of the right-hand side, which a new pointer
+  variable holds; the footprint grows by the blocks that the region is in
+  and that the value reaches).
 
 ### 12.4 The claims (`SimClaims.thy`)
 
