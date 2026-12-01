@@ -3070,6 +3070,23 @@ rather than "a block that is on no stack list"; it could then say that
 every block of the set is reached by a cell (`cell_owned` already makes
 what a mutable cell reaches a tree) and that the set is empty at the end.
 
+*A `ref` declaration whose base is read-only, when the reference is lazy.*
+Core copies the value into a new const cell (`bind_const_local`), whose
+location is that cell with the empty path. The generator does not look at
+whether the base is read-only: when `needs_lazy` holds it binds the
+variable to `VR_Lazy ll`, the tree of the lvalue with its indices frozen
+(`ref r = a[1];` with `a` a by-value parameter of type `i32[*]`). The
+generated code is right, because the base is not written while the
+reference is live (section 3.5). But `vars_rel` asks that the
+representation denote the variable's own location, and `ll_at` of an
+`LL_Index` or `LL_Field` node needs a path that ends in that step, so the
+relation as stated cannot hold after such a declaration. `vars_rel` (or
+`rep_at`) has to accept a representation that denotes another location,
+read-only, whose place is the region of the variable's cell and which
+holds the same value. A reference to a read-only base that is not lazy
+is a pointer to the place of the lvalue, which is the region of the new
+cell, as for an aggregate `Let` (`frame_rel_bind_const`).
+
 *`Return`.* The value of the term is a result (`term_sim`, or `place_sim`
 for `RK_Buf`). `RK_Scalar`: `MS_Return (Some e)`, and `ret_ok` is the
 scalar clause of the result. `RK_Unit`: `MS_Return None`. `RK_Buf`: a copy
