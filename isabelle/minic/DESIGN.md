@@ -434,7 +434,7 @@ Every failure is a value of the structured type `CGError`
 (`CGE_MainMissing`, `CGE_MainWrongType`, `CGE_FunctionNamedMain`,
 `CGE_DollarName`, `CGE_NameIsFunction`, `CGE_GlobalIsFunction`,
 `CGE_DuplicateParam`, `CGE_ParamCount`, `CGE_GlobalHandle`, `CGE_Ghost`,
-`CGE_Internal f msg`), which `cg_error_to_strings` in `CodeExport.thy`
+`CGE_RefCast f x`, `CGE_Internal f msg`), which `cg_error_to_strings` in `CodeExport.thy`
 turns into a message in the user's terms. The lowering functions are
 `lower_term`, `lower_addr` and `lower_call` (mutually recursive,
 `CodeGenTerm.thy`; `lower_addr` gives the address of a term: of the lvalue
@@ -877,11 +877,23 @@ array the pointer points into except through its own `ref` parameters,
 which the aliasing check makes disjoint, so the pointer stays valid
 for the whole call.
 
-Refs through a variant payload (`ref r = v.C`) or through an array cast
-are stable pointers: the bytes do not move. If the variant is re-tagged
-during `r`'s lifetime, Core raises `RuntimeError` on the next use, so no
-correspondence is required; if it is overwritten with the same constructor,
-both sides read the new payload.
+Refs through a variant payload (`ref r = v.C`) or through a cast of an
+array of fixed size are stable pointers: the bytes do not move. If the
+variant is re-tagged during `r`'s lifetime, Core raises `RuntimeError` on
+the next use, so no correspondence is required; if it is overwritten with
+the same constructor, both sides read the new payload.
+
+*Not implemented: a `ref` local, not lazy, through a cast of an array
+with an allocatable dimension* (`ref r = (x as T[])[i]`, or `ref r = (x
+as T[3])`, with `x: T[*]`). The cast has a type without an allocatable
+dimension, so the rule above does not make the reference lazy, and a
+pointer would point into the data of `x`, which moves when `x` is
+reallocated or swapped with another array, while Core resolves the path
+again. The generator refuses the declaration (`CGE_RefCast`, a "not
+implemented" error: the Core program is not wrong). The elaborator does
+not produce it: the surface language has no array cast, and a `ref`
+declaration takes no coercion. A lazy reference through such a cast is
+generated: it reads the descriptor at every use.
 
 *A `ref` local is valid where it is declared.* The non-lazy lowering
 computes the address at the declaration (`lower_addr`), and pointer
@@ -930,7 +942,10 @@ base variable's *representation* rather than its Core name (which a nested
 scope could shadow; the MiniC name is unique, section 3.1). `needs_lazy`
 is `needs_lazy_ref` of `codegen.c`: the lvalue passes through an
 `ArrayProj` of a type with an allocatable dimension (`has_alloc_dim`) or
-through a variable that is itself lazy. `freeze_lvalue` evaluates each
+through a variable that is itself lazy. `casts_alloc` is the test for
+`CGE_RefCast`: the lvalue has, somewhere on its spine, a cast of a term
+whose static type has an allocatable dimension; `lower_stmt` makes it for
+a `ref` declaration that is not lazy. `freeze_lvalue` evaluates each
 index once into a fresh `uint64_t` local `idx$n` and builds the `LazyLv`;
 `lazy_addr` recomputes the address at every use (through the descriptor
 for an allocatable array, which may have been reallocated since).
@@ -945,7 +960,7 @@ representation of a global is `global_rep` (section 3.7), of a parameter
 | --- | --- |
 | `VarDecl NotGhost x Var ty t` | declare `x` as in section 3.5; `⟦t⟧`; `MS_Assign x e` (scalar) or `MS_Copy (ME_AddrOf x) e |ty|` (aggregate) |
 | `VarDeclCall x ty cast f tys args` | declare `x`; the call of section 3.4; apply the cast (an integer cast of the scalar result, or an array cast of the result place as in section 3.3); copy/assign into `x` |
-| `VarDecl NotGhost r Ref ty lv` | section 3.5: either `MS_DeclScalar r CharPtr; r = address(lv)`, or (lazy) freeze the indices of `lv` into fresh locals and record the term |
+| `VarDecl NotGhost r Ref ty lv` | section 3.5: either `MS_DeclScalar r CharPtr; r = address(lv)`, or (lazy) freeze the indices of `lv` into fresh locals and record the term. Not lazy and through a cast of an array with an allocatable dimension: refused, `CGE_RefCast` |
 | `Assign NotGhost lv t` | `ty` is the type of `lv`; `⟦t⟧`; `a = address(lv)`; `MS_Store ty a e` (scalar) or `MS_Copy a e |ty|` (aggregate; `memmove`, since `lv` and `t` may overlap, e.g. `x := x`). The right-hand side is in a value position, where Core makes an allocated value a `RuntimeError` (`value_position`, section 10), so the byte copy never duplicates ownership of a heap block |
 | `AssignCall lv cast f tys args` | the call of section 3.4 (a completed `MS_Call` statement, its result in a fresh variable or in the return buffer); the cast; and only then `a = address(lv)` and the store/copy, exactly as for `Assign`. So the lhs is resolved *after* the call, in the state the call leaves: this is Core's order (rhs first, as the verifier assumes; section 10), and it also covers a call that reallocates an array the lvalue goes through |
 | `Swap NotGhost lv1 lv2` | `p1 = address(lv1); p2 = address(lv2)`, each in a fresh `char *` variable; `MS_DeclBuf/DeclScalar tmp`; `tmp := *p1; *p1 := *p2; *p2 := tmp` as three copies/stores through the two pointers. So both lvalues are resolved in the state *before* the swap, as Core resolves them (section 10): the address expression of one may read what the other holds (`swap i, a[i]`), and must not be evaluated again after a store. The lvalues are of the same type and either identical or disjoint. Ownership of allocated values moves with the bytes |
@@ -3274,11 +3289,10 @@ a read-only base Core makes a const cell; when the reference is not lazy
 its region is the place of the lvalue, as for an aggregate `Let`
 (`frame_rel_bind_const`), and `share_ok` for the new cell follows from
 that of the base, of which it is a part; when it is lazy the cell is an
-alias cell (section 12.3). One shape is outside what the generated code
-does right, if the elaborator can produce it: `needs_lazy` looks at the
-static type of the base of an index, so `ref r = (x as T[])[i]` with `x:
-T[*]` mutable is not lazy, and `r` is a pointer into the data of `x` that
-a reallocation of `x` leaves dangling, while Core resolves the path again.
+alias cell (section 12.3). A reference that is not lazy does not pass
+through a cast of an array with an allocatable dimension: the generator
+refuses that declaration (`CGE_RefCast`, section 3.5), because the pointer
+would not be stable (a swap of two allocatable arrays moves their data).
 
 *`Swap`.* Both operands are resolved before anything is written
 (`bind_addr`); two places of the same type are identical or disjoint (in

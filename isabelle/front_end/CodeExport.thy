@@ -90,6 +90,9 @@ fun cg_error_to_strings :: "CGError \<Rightarrow> string list" where
      [''the global '' @ quote g @ '' holds a non-null value of an extern type'']"
 | "cg_error_to_strings (CGE_Ghost f) =
      [''internal compiler error: a ghost construct survived erasure in function '' @ quote f]"
+| "cg_error_to_strings (CGE_RefCast f x) =
+     [''not implemented: in function '' @ quote f @ '', the reference '' @ quote x
+      @ '' goes through a cast of an array with an allocatable dimension'']"
 | "cg_error_to_strings (CGE_Internal f msg) =
      [''internal compiler error: in '' @ quote f @ '': '' @ msg]"
 
