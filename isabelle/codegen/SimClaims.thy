@@ -546,15 +546,26 @@ lemma stmt_invD:
   using assms unfolding stmt_inv_def by blast+
 
 (* How a function hands back the value v (the three RetKinds): as the MiniC
-   return value; as nothing; or in the return buffer, with MO_Return None. *)
+   return value; as nothing; or in the return buffer, with MO_Return None.
+
+   For the buffer the clause is about its bytes only: they are bytes that
+   represent the value, in some memory. Core makes no check at a `return`
+   (a function may return a value that holds an allocated array; the check
+   is made when the call returns, call_body), so the value may reach blocks
+   outside the buffer, and a scope that the `return` leaves may free some
+   of them. The caller (stage 6c) has the check: a value that passed it
+   reaches no block, and then bytes that represent it in one memory
+   represent it in every memory. *)
 definition ret_ok :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> CoreValue \<Rightarrow> MVal option \<Rightarrow> bool" where
   "ret_ok cg fm st ms v mv \<longleftrightarrow>
      (case CG_Ret cg of
         RK_Scalar cty \<Rightarrow> (\<exists>x. mv = Some x \<and> scalar_val hmap v = Some x \<and> val_has_ty x cty)
       | RK_Unit \<Rightarrow> mv = None
       | RK_Buf \<Rightarrow> mv = None
-          \<and> (\<exists>r. FM_Ret fm = Some r
-                 \<and> val_at {fst r} ms (region_ptr r) (ity st (TE_ReturnType (CG_TyEnv cg))) v))"
+          \<and> (\<exists>r bs mem0. FM_Ret fm = Some r
+                 \<and> mem_read (MS_Mem ms) (region_ptr r)
+                       (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))) = Some bs
+                 \<and> rep_val genv enc hmap mem0 (ity st (TE_ReturnType (CG_TyEnv cg))) v bs))"
 
 (* Every type of a statement fits at the actual sizes. *)
 definition stmt_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreStatement \<Rightarrow> bool" where

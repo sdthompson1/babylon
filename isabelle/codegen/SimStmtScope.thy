@@ -1045,11 +1045,15 @@ next
   then show ?thesis using ro unfolding ret_ok_def rk by simp
 next
   case RK_Buf
+  let ?rty = "ity str (TE_ReturnType (CG_TyEnv cg))"
   from ro[unfolded ret_ok_def rk RK_Buf]
-  have "mv = None \<and> (\<exists>r. FM_Ret fm' = Some r
-          \<and> val_at {fst r} ms' (region_ptr r) (ity st' (TE_ReturnType (CG_TyEnv cg'))) v)" by simp
-  then obtain r where mv: "mv = None" and r: "FM_Ret fm' = Some r"
-    and va: "val_at {fst r} ms' (region_ptr r) (ity str (TE_ReturnType (CG_TyEnv cg))) v"
+  have "mv = None \<and> (\<exists>r bs mem0. FM_Ret fm' = Some r
+          \<and> mem_read (MS_Mem ms') (region_ptr r)
+                (gsz genv enc (ity st' (TE_ReturnType (CG_TyEnv cg')))) = Some bs
+          \<and> rep_val genv enc hmap mem0 (ity st' (TE_ReturnType (CG_TyEnv cg'))) v bs)" by simp
+  then obtain r bs mem0 where mv: "mv = None" and r: "FM_Ret fm' = Some r"
+    and rd: "mem_read (MS_Mem ms') (region_ptr r) (gsz genv enc ?rty) = Some bs"
+    and rv: "rep_val genv enc hmap mem0 ?rty v bs"
     unfolding sx_ret_ty by blast
   have rkb: "CG_Ret cg' = RK_Buf" using RK_Buf rk by simp
   from si_ret[OF si', unfolded ret_buf_ok_def, rule_format, OF rkb] obtain r' where
@@ -1058,8 +1062,12 @@ next
   from r r' rb' have rb: "fst r < FM_Base fm'" by simp
   have ag: "mem_agree {fst r} (MS_Mem ms') (MS_Mem ms2)"
     by (rule mem_agree_mono[OF sx_agree]) (use rb sx_base in auto)
-  from val_at_agree[OF va ag] mv r show ?thesis
-    unfolding ret_ok_def RK_Buf by (simp add: sx_fmc)
+  have rd2: "mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc ?rty) = Some bs"
+    using mem_read_agree[OF ag, of "fst r" "snd r" "gsz genv enc ?rty"] rd
+    by (cases r) (simp add: region_ptr_def)
+  have r2: "FM_Ret fmc = Some r" using r by (simp add: sx_fmc)
+  show ?thesis
+    unfolding ret_ok_def RK_Buf using mv r2 rd2 rv by auto
 qed
 
 end
