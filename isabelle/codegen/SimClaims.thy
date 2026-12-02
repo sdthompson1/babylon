@@ -505,25 +505,18 @@ definition aux_stable :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSt
 
 (* 6. A function that returns through a buffer has the region of the
       buffer: writable, of the size of the return type, in a block older
-      than the frame that is no heap block, and that no cell, no piece and
-      no global is in or reaches. (That ret$ points to it is part of
-      aux_rel.) *)
+      than the frame that is no heap block and is outside the footprint.
+      Nothing that the relation or the invariant reads is in the buffer
+      (the cells, the globals and what they reach are in the footprint:
+      foot_ok; so are the pieces of the write set and the blocks of the
+      frame's variables), so a `return` can write it. (That ret$ points to
+      it is part of aux_rel.) *)
 definition ret_buf_ok :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "ret_buf_ok cg fm st ms \<longleftrightarrow>
      (CG_Ret cg = RK_Buf \<longrightarrow>
-        (\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm
+        (\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
             \<and> ptr_range_ok (MS_Mem ms) (region_ptr r)
-                 (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))
-            \<and> (\<forall>a < length (IS_Store st). FM_Alias fm a = None \<longrightarrow>
-                  ptr_regions_disjoint (cell_range fm a)
-                    (region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a)
-                                 (FM_Regions fm ! a))
-            \<and> (\<forall>rg \<in> frame_R fm st ms.
-                  ptr_regions_disjoint rg (region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))))
-            \<and> (\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                  fst (FM_GRegion fm g) \<noteq> fst r
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g))))"
+                 (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))))"
 
 (* The statement invariant: the six clauses; the frame's blocks and cells
    are above its bases; and no block of the stack list of the current scope

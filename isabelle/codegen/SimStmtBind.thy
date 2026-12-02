@@ -740,48 +740,14 @@ proof -
     let ?rr = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
     from si_ret[OF si1, unfolded ret_buf_ok_def, rule_format, OF True] obtain r where
       r1: "FM_Ret fm = Some r" and r2: "fst r < FM_Base fm" and r3: "fst r \<notin> FM_Heap fm"
+      and r3f: "fst r \<notin> FM_Foot fm"
       and r4: "ptr_range_ok (MS_Mem ms') (region_ptr r) ?rr"
-      and r5: "\<forall>a < ?N. FM_Alias fm a = None \<longrightarrow>
-                  ptr_regions_disjoint (cell_range fm a) (region_ptr r, ?rr)
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a)
-                                 (FM_Regions fm ! a)"
-      and r6: "\<forall>rg \<in> frame_R fm st ms'. ptr_regions_disjoint rg (region_ptr r, ?rr)"
-      and r7: "\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                  fst (FM_GRegion fm g) \<noteq> fst r
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') ty v (FM_GRegion fm g)"
       by (elim exE conjE)
     have rb_ne: "fst r \<noteq> b" using r2 base_le by simp
-    have djr: "ptr_regions_disjoint ?rg (region_ptr r, ?rr)"
-      by (rule bm_other_block_disjoint(1)) (use rb_ne in \<open>auto simp: region_ptr_def\<close>)
     have rt_eq: "gsz genv enc (ity st' (TE_ReturnType (CG_TyEnv cg'))) = ?rr" by (simp add: sA rty')
-    have c5: "\<forall>a < length (IS_Store st'). FM_Alias fm' a = None \<longrightarrow>
-                  ptr_regions_disjoint (cell_range fm' a) (region_ptr r, ?rr)
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') (FM_Typing fm' ! a) (IS_Store st' ! a)
-                                 (FM_Regions fm' ! a)"
-    proof (intro allI impI)
-      fix a assume a: "a < length (IS_Store st')" and al: "FM_Alias fm' a = None"
-      show "ptr_regions_disjoint (cell_range fm' a) (region_ptr r, ?rr)
-            \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') (FM_Typing fm' ! a) (IS_Store st' ! a)
-                          (FM_Regions fm' ! a)"
-      proof (cases "a = ?N")
-        case True
-        show ?thesis unfolding True cr_new reach_new using djr by simp
-      next
-        case False
-        with a have lt: "a < ?N" by (simp add: sS)
-        from al lt have al0: "FM_Alias fm a = None" by (simp add: oA)
-        have cre: "cell_range fm' a = cell_range fm a" by (simp add: cell_range_def oT[OF lt] oR[OF lt])
-        from r5[rule_format, OF lt al0] show ?thesis unfolding cre oT[OF lt] oR[OF lt] oS[OF lt] .
-      qed
-    qed
-    have c6: "\<forall>rg \<in> frame_R fm' st' ms'. ptr_regions_disjoint rg (region_ptr r, ?rr)"
-      unfolding R' using r6 djr by blast
-    have c7: "\<forall>g v ty. fmlookup (IS_Globals st') g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                  fst (FM_GRegion fm' g) \<noteq> fst r
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') ty v (FM_GRegion fm' g)"
-      unfolding sG fG by (rule r7)
-    show ?thesis unfolding ret_buf_ok_def fRet fBase fH rt_eq
-      by (intro impI, rule exI[of _ r], intro conjI) (rule r1 r2 r3 r4 c5 c6 c7)+
+    have r3f': "fst r \<notin> insert b (FM_Foot fm)" using r3f rb_ne by simp
+    show ?thesis unfolding ret_buf_ok_def fRet fBase fH fF rt_eq
+      by (intro impI, rule exI[of _ r], intro conjI) (rule r1 r2 r3 r3f' r4)+
   qed
 
   have B1: "FM_Base fm' \<le> MM_Next (MS_Mem ms')" using si_base[OF si1] by (simp add: fBase)

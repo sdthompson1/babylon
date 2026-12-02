@@ -1058,48 +1058,15 @@ proof -
     let ?n = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
     from si_ret[OF si, unfolded ret_buf_ok_def, rule_format, OF rk] obtain r where
       r: "FM_Ret fm = Some r" and rb: "fst r < FM_Base fm" and rh: "fst r \<notin> FM_Heap fm"
+      and rf: "fst r \<notin> FM_Foot fm"
       and ok: "ptr_range_ok (MS_Mem ms) (region_ptr r) ?n"
-      and cells: "\<forall>a < length (IS_Store st). FM_Alias fm a = None \<longrightarrow>
-                  ptr_regions_disjoint (cell_range fm a) (region_ptr r, ?n)
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a)
-                                 (FM_Regions fm ! a)"
-      and rgs: "\<forall>rg \<in> frame_R fm st ms. ptr_regions_disjoint rg (region_ptr r, ?n)"
-      and gl: "\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                  fst (FM_GRegion fm g) \<noteq> fst r
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g)"
       by (elim exE conjE)
     have "fst r < MM_Next (MS_Mem ms)" using rb si_base[OF si] by simp
     from mextw_below[OF mx this] ok
     have ok': "ptr_range_ok (MS_Mem ms') (region_ptr r) ?n" by (simp add: ptr_range_ok_def region_ptr_def)
-    have cells': "\<forall>a < length (IS_Store st). FM_Alias fm a = None \<longrightarrow>
-                  ptr_regions_disjoint (cell_range fm a) (region_ptr r, ?n)
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a)
-                                 (FM_Regions fm ! a)"
-    proof (intro allI impI)
-      fix a assume a: "a < length (IS_Store st)" and al: "FM_Alias fm a = None"
-      show "ptr_regions_disjoint (cell_range fm a) (region_ptr r, ?n)
-            \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
-        unfolding creach'[OF a al] using cells a al by blast
-    qed
-    have gl': "\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                  fst (FM_GRegion fm g) \<noteq> fst r
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') ty v (FM_GRegion fm g)"
-    proof (intro allI impI)
-      fix g v ty assume g: "fmlookup (IS_Globals st) g = Some v" "fmlookup (TE_GlobalVars genv) g = Some ty"
-      show "fst (FM_GRegion fm g) \<noteq> fst r \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') ty v (FM_GRegion fm g)"
-        unfolding greach'[OF g] using gl g by blast
-    qed
-    show "\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm
-            \<and> ptr_range_ok (MS_Mem ms') (region_ptr r) ?n
-            \<and> (\<forall>a < length (IS_Store st). FM_Alias fm a = None \<longrightarrow>
-                  ptr_regions_disjoint (cell_range fm a) (region_ptr r, ?n)
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a)
-                                 (FM_Regions fm ! a))
-            \<and> (\<forall>rg \<in> frame_R fm st ms'. ptr_regions_disjoint rg (region_ptr r, ?n))
-            \<and> (\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                  fst (FM_GRegion fm g) \<noteq> fst r
-                  \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') ty v (FM_GRegion fm g))"
-      unfolding Req using r rb rh ok' cells' rgs gl' by (intro exI[of _ r] conjI)
+    show "\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
+            \<and> ptr_range_ok (MS_Mem ms') (region_ptr r) ?n"
+      using r rb rh rf ok' by (intro exI[of _ r] conjI)
   qed
   have base: "FM_Base fm \<le> MM_Next (MS_Mem ms')" using si_base[OF si] nx by simp
   show ?thesis

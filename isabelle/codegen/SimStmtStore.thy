@@ -1959,53 +1959,14 @@ proof (intro impI)
   let ?n = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
   from si_ret[OF si, unfolded ret_buf_ok_def, rule_format, OF rk] obtain r where
     r: "FM_Ret fm = Some r" and rb: "fst r < FM_Base fm" and rh: "fst r \<notin> FM_Heap fm"
+    and rf: "fst r \<notin> FM_Foot fm"
     and ok: "ptr_range_ok (MS_Mem ms) (region_ptr r) ?n"
-    and cells: "\<forall>a < length (IS_Store st). FM_Alias fm a = None \<longrightarrow>
-                ptr_regions_disjoint (cell_range fm a) (region_ptr r, ?n)
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a)
-                               (FM_Regions fm ! a)"
-    and rgs: "\<forall>rg \<in> frame_R fm st ms. ptr_regions_disjoint rg (region_ptr r, ?n)"
-    and gl: "\<forall>g v ty. fmlookup (IS_Globals st) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                fst (FM_GRegion fm g) \<noteq> fst r
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g)"
     by (elim exE conjE)
   have ok': "ptr_range_ok (MS_Mem ms2) (region_ptr r) ?n"
     unfolding fstore2_mem by (rule ptr_range_ok_write[OF wr ok])
-  have cells': "\<forall>a < length (IS_Store st2). FM_Alias fm a = None \<longrightarrow>
-                ptr_regions_disjoint (cell_range fm a) (region_ptr r, ?n)
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) (FM_Typing fm ! a) (IS_Store st2 ! a)
-                               (FM_Regions fm ! a)"
-    unfolding fstore2_len
-  proof (intro allI impI)
-    fix a assume a: "a < length (IS_Store st)" and al: "FM_Alias fm a = None"
-    show "ptr_regions_disjoint (cell_range fm a) (region_ptr r, ?n)
-          \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) (FM_Typing fm ! a) (IS_Store st2 ! a) (FM_Regions fm ! a)"
-      using cells[rule_format, OF a al] fstore_cell_any(2)[OF a al] by blast
-  qed
-  have rgs': "\<forall>rg \<in> frame_R fm st2 ms2. ptr_regions_disjoint rg (region_ptr r, ?n)"
-    using rgs fstore_R_sub by blast
-  have gl': "\<forall>g v ty. fmlookup (IS_Globals st2) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                fst (FM_GRegion fm g) \<noteq> fst r
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) ty v (FM_GRegion fm g)"
-    unfolding fstore2_globals fstore2_mem
-  proof (intro allI impI)
-    fix g v ty assume g: "fmlookup (IS_Globals st) g = Some v" and ty: "fmlookup (TE_GlobalVars genv) g = Some ty"
-    show "fst (FM_GRegion fm g) \<noteq> fst r \<and> fst r \<notin> cell_reach genv enc m' ty v (FM_GRegion fm g)"
-      unfolding fstore_global(4)[OF g ty] using gl g ty by blast
-  qed
-  show "\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm
-          \<and> ptr_range_ok (MS_Mem ms2) (region_ptr r) (gsz genv enc (ity st2 (TE_ReturnType (CG_TyEnv cg))))
-          \<and> (\<forall>a < length (IS_Store st2). FM_Alias fm a = None \<longrightarrow>
-                ptr_regions_disjoint (cell_range fm a)
-                  (region_ptr r, gsz genv enc (ity st2 (TE_ReturnType (CG_TyEnv cg))))
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) (FM_Typing fm ! a) (IS_Store st2 ! a)
-                               (FM_Regions fm ! a))
-          \<and> (\<forall>rg \<in> frame_R fm st2 ms2.
-                ptr_regions_disjoint rg (region_ptr r, gsz genv enc (ity st2 (TE_ReturnType (CG_TyEnv cg)))))
-          \<and> (\<forall>g v ty. fmlookup (IS_Globals st2) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                fst (FM_GRegion fm g) \<noteq> fst r
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) ty v (FM_GRegion fm g))"
-    unfolding fstore2_tyargs using r rb rh ok' cells' rgs' gl' by (intro exI[of _ r] conjI)
+  show "\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
+          \<and> ptr_range_ok (MS_Mem ms2) (region_ptr r) (gsz genv enc (ity st2 (TE_ReturnType (CG_TyEnv cg))))"
+    unfolding fstore2_tyargs using r rb rh rf ok' by (intro exI[of _ r] conjI)
 qed
 
 lemma fstore_stmt_inv: "stmt_inv cg fm st2 ms2"

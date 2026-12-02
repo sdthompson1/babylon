@@ -969,55 +969,18 @@ proof (intro impI)
   let ?n = "gsz genv enc (ity str (TE_ReturnType (CG_TyEnv cg)))"
   from si_ret[OF si', unfolded ret_buf_ok_def sx_ret_ty, rule_format, OF rkb] obtain r where
     r: "FM_Ret fm' = Some r" and rb: "fst r < FM_Base fm'" and rh: "fst r \<notin> FM_Heap fm'"
+    and rf: "fst r \<notin> FM_Foot fm'"
     and ok: "ptr_range_ok (MS_Mem ms') (region_ptr r) ?n"
-    and cells: "\<forall>a < length (IS_Store st'). FM_Alias fm' a = None \<longrightarrow>
-                ptr_regions_disjoint (cell_range fm' a) (region_ptr r, ?n)
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') (FM_Typing fm' ! a) (IS_Store st' ! a)
-                               (FM_Regions fm' ! a)"
-    and rgs: "\<forall>rg \<in> frame_R fm' st' ms'. ptr_regions_disjoint rg (region_ptr r, ?n)"
-    and gl: "\<forall>g v ty. fmlookup (IS_Globals st') g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                fst (FM_GRegion fm' g) \<noteq> fst r
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms') ty v (FM_GRegion fm' g)"
     by (elim exE conjE)
   have rin: "fst r \<in> FM_Heap fm' \<union> {..<MM_Next (MS_Mem ms)}" using rb sx_base by auto
   have r': "FM_Ret fmc = Some r" and rb': "fst r < FM_Base fmc" and rh': "fst r \<notin> FM_Heap fmc"
-    using r rb rh by (simp_all add: sx_fmc)
+    and rf': "fst r \<notin> FM_Foot fmc"
+    using r rb rh rf by (simp_all add: sx_fmc)
   have ok': "ptr_range_ok (MS_Mem ms2) (region_ptr r) ?n"
     using ok blocks_agree_range_ok[OF mem_agree_blocks[OF sx_agree] rin] by (simp add: region_ptr_def)
-  have cells': "\<forall>a < length (IS_Store str). FM_Alias fmc a = None \<longrightarrow>
-                ptr_regions_disjoint (cell_range fmc a) (region_ptr r, ?n)
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) (FM_Typing fmc ! a) (IS_Store str ! a)
-                               (FM_Regions fmc ! a)"
-  proof (intro allI impI)
-    fix a assume a0: "a < length (IS_Store str)" and al0: "FM_Alias fmc a = None"
-    from a0 have a: "a < n" by (simp add: sx_str)
-    from al0 have al: "FM_Alias fm' a = None" by (simp add: sx_fmc)
-    show "ptr_regions_disjoint (cell_range fmc a) (region_ptr r, ?n)
-          \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) (FM_Typing fmc ! a) (IS_Store str ! a) (FM_Regions fmc ! a)"
-      unfolding sx_cell_range[OF a] sx_cell_reach[OF a al] using cells sx_len(2)[OF a] al by blast
-  qed
-  have rgs': "\<forall>rg \<in> frame_R fmc str ms2. ptr_regions_disjoint rg (region_ptr r, ?n)"
-    using rgs sx_R_sub by blast
-  have gl': "\<forall>g v ty. fmlookup (IS_Globals str) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                fst (FM_GRegion fmc g) \<noteq> fst r
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) ty v (FM_GRegion fmc g)"
-    unfolding sx_str sx_fmc
-  proof (intro allI impI)
-    fix g v ty assume g: "fmlookup (IS_Globals st') g = Some v" "fmlookup (TE_GlobalVars genv) g = Some ty"
-    show "fst (FM_GRegion fm' g) \<noteq> fst r \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) ty v (FM_GRegion fm' g)"
-      unfolding sx_global_reach[OF g] using gl g by blast
-  qed
-  show "\<exists>r. FM_Ret fmc = Some r \<and> fst r < FM_Base fmc \<and> fst r \<notin> FM_Heap fmc
-          \<and> ptr_range_ok (MS_Mem ms2) (region_ptr r) ?n
-          \<and> (\<forall>a < length (IS_Store str). FM_Alias fmc a = None \<longrightarrow>
-                ptr_regions_disjoint (cell_range fmc a) (region_ptr r, ?n)
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) (FM_Typing fmc ! a) (IS_Store str ! a)
-                               (FM_Regions fmc ! a))
-          \<and> (\<forall>rg \<in> frame_R fmc str ms2. ptr_regions_disjoint rg (region_ptr r, ?n))
-          \<and> (\<forall>g v ty. fmlookup (IS_Globals str) g = Some v \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
-                fst (FM_GRegion fmc g) \<noteq> fst r
-                \<and> fst r \<notin> cell_reach genv enc (MS_Mem ms2) ty v (FM_GRegion fmc g))"
-    using r' rb' rh' ok' cells' rgs' gl' by (intro exI[of _ r] conjI)
+  show "\<exists>r. FM_Ret fmc = Some r \<and> fst r < FM_Base fmc \<and> fst r \<notin> FM_Heap fmc \<and> fst r \<notin> FM_Foot fmc
+          \<and> ptr_range_ok (MS_Mem ms2) (region_ptr r) ?n"
+    using r' rb' rh' rf' ok' by (intro exI[of _ r] conjI)
 qed
 
 lemma sx_stmt_inv: "stmt_inv cg fmc str ms2"
