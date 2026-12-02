@@ -44,7 +44,7 @@ proof -
   let ?X = "frame_X fm st ms"
   note wf = fr_mem_wf[OF fr]
   note foot = fr_foot[OF fr]
-  from si_ret[OF si, unfolded ret_buf_ok_def, rule_format, OF rk] r
+  from ret_buf_okD[OF si_ret[OF si] rk] r
   have rb: "fst r < FM_Base fm" and rh: "fst r \<notin> FM_Heap fm" and rf: "fst r \<notin> FM_Foot fm"
     and ok: "ptr_range_ok (MS_Mem ms) (region_ptr r) ?n"
     by auto
@@ -112,8 +112,9 @@ proof -
   qed
   (* The return buffer: a write keeps the length of its block. *)
   have retb: "ret_buf_ok cg fm st ?ms2"
-    unfolding ret_buf_ok_def
-  proof (intro impI)
+  proof (rule ret_buf_okI)
+    show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm" by (rule ret_buf_ok_base[OF si_ret[OF si]])
+  next
     have ok': "ptr_range_ok (MS_Mem ?ms2) (region_ptr r) ?n"
       using ptr_range_ok_write[OF wr ok] by simp
     show "\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
@@ -230,7 +231,7 @@ proof (rule stmt_simI)
       by blast
     have evr: "eval_expr enc ms1 (ME_Var ret_param) = Some (MV_Ptr (region_ptr r))"
       by (rule var_holds_eval(1)[OF vh])
-    from si_ret[OF si1, unfolded ret_buf_ok_def, rule_format, OF RK_Buf] r
+    from ret_buf_okD[OF si_ret[OF si1] RK_Buf] r
     have ok: "ptr_range_ok (MS_Mem ms1) (region_ptr r) ?n" by auto
     have "\<exists>m'. mem_write (MS_Mem ms1) (region_ptr r) bs = Some m'"
       using ok len by (auto simp: ptr_range_ok_def mem_write_def region_ptr_def split: option.splits)

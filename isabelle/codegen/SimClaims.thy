@@ -547,7 +547,10 @@ definition aux_stable :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSt
      (\<forall>ms'. ext_frame (frame_R fm st ms \<union> ret_range cg fm st) (frame_X fm st ms) ms ms'
             \<longrightarrow> aux_rel cg fm st ms ms')"
 
-(* 6. A function that returns through a buffer has the region of the
+(* 6. The return region of the frame map, if there is one, is in a block
+      older than the frame (so that the range of the return buffer in the
+      frame clause, ret_range, is in no block that the frame allocates).
+      A function that returns through a buffer has the region of the
       buffer: writable, of the size of the return type, in a block older
       than the frame that is no heap block and is outside the footprint.
       Nothing that the relation or the invariant reads is in the buffer
@@ -557,10 +560,28 @@ definition aux_stable :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSt
       it is part of aux_rel.) *)
 definition ret_buf_ok :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "ret_buf_ok cg fm st ms \<longleftrightarrow>
-     (CG_Ret cg = RK_Buf \<longrightarrow>
+     (\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm)
+     \<and> (CG_Ret cg = RK_Buf \<longrightarrow>
         (\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
             \<and> ptr_range_ok (MS_Mem ms) (region_ptr r)
                  (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))))"
+
+lemma ret_buf_okI:
+  assumes "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm"
+    and "CG_Ret cg = RK_Buf \<Longrightarrow>
+           \<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
+               \<and> ptr_range_ok (MS_Mem ms) (region_ptr r) (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))"
+  shows "ret_buf_ok cg fm st ms"
+  unfolding ret_buf_ok_def using assms by blast
+
+lemma ret_buf_okD:
+  assumes "ret_buf_ok cg fm st ms" and "CG_Ret cg = RK_Buf"
+  shows "\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
+               \<and> ptr_range_ok (MS_Mem ms) (region_ptr r) (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))"
+  using assms unfolding ret_buf_ok_def by blast
+
+lemma ret_buf_ok_base: "ret_buf_ok cg fm st ms \<Longrightarrow> \<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm"
+  unfolding ret_buf_ok_def by blast
 
 (* The statement invariant: the six clauses; the frame's blocks and cells
    are above its bases; and no block of the stack list of the current scope

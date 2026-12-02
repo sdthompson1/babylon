@@ -970,12 +970,14 @@ lemma sx_ret_ty: "ity st' (TE_ReturnType (CG_TyEnv cg')) = ity str (TE_ReturnTyp
   by (simp add: rt sx_str sx_tyargs)
 
 lemma sx_ret_buf: "ret_buf_ok cg fmc str ms2"
-  unfolding ret_buf_ok_def
-proof (intro impI)
+proof (rule ret_buf_okI)
+  show "\<forall>r. FM_Ret fmc = Some r \<longrightarrow> fst r < FM_Base fmc"
+    using ret_buf_ok_base[OF si_ret[OF si']] by (simp add: sx_fmc)
+next
   assume "CG_Ret cg = RK_Buf"
   then have rkb: "CG_Ret cg' = RK_Buf" using rk by simp
   let ?n = "gsz genv enc (ity str (TE_ReturnType (CG_TyEnv cg)))"
-  from si_ret[OF si', unfolded ret_buf_ok_def sx_ret_ty, rule_format, OF rkb] obtain r where
+  from ret_buf_okD[OF si_ret[OF si'] rkb, unfolded sx_ret_ty] obtain r where
     r: "FM_Ret fm' = Some r" and rb: "fst r < FM_Base fm'" and rh: "fst r \<notin> FM_Heap fm'"
     and rf: "fst r \<notin> FM_Foot fm'"
     and ok: "ptr_range_ok (MS_Mem ms') (region_ptr r) ?n"
@@ -1027,7 +1029,7 @@ next
     and rv: "rep_val genv enc hmap mem0 ?rty v bs"
     unfolding sx_ret_ty by blast
   have rkb: "CG_Ret cg' = RK_Buf" using RK_Buf rk by simp
-  from si_ret[OF si', unfolded ret_buf_ok_def, rule_format, OF rkb] obtain r' where
+  from ret_buf_okD[OF si_ret[OF si'] rkb] obtain r' where
     r': "FM_Ret fm' = Some r'" and rb': "fst r' < FM_Base fm'"
     by (elim exE conjE)
   from r r' rb' have rb: "fst r < FM_Base fm'" by simp

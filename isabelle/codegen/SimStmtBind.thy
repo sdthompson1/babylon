@@ -730,11 +730,12 @@ proof -
   have inv_ret: "ret_buf_ok cg' fm' st' ms'"
   proof (cases "CG_Ret cg = RK_Buf")
     case False
-    then show ?thesis unfolding ret_buf_ok_def by (simp add: ret')
+    then show ?thesis using ret_buf_ok_base[OF si_ret[OF si1]] unfolding ret_buf_ok_def
+      by (simp add: ret' fRet fBase)
   next
     case True
     let ?rr = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
-    from si_ret[OF si1, unfolded ret_buf_ok_def, rule_format, OF True] obtain r where
+    from ret_buf_okD[OF si_ret[OF si1] True] obtain r where
       r1: "FM_Ret fm = Some r" and r2: "fst r < FM_Base fm" and r3: "fst r \<notin> FM_Heap fm"
       and r3f: "fst r \<notin> FM_Foot fm"
       and r4: "ptr_range_ok (MS_Mem ms') (region_ptr r) ?rr"
@@ -742,8 +743,15 @@ proof -
     have rb_ne: "fst r \<noteq> b" using r2 base_le by simp
     have rt_eq: "gsz genv enc (ity st' (TE_ReturnType (CG_TyEnv cg'))) = ?rr" by (simp add: sA rty')
     have r3f': "fst r \<notin> insert b (FM_Foot fm)" using r3f rb_ne by simp
-    show ?thesis unfolding ret_buf_ok_def fRet fBase fH fF rt_eq
-      by (intro impI, rule exI[of _ r], intro conjI) (rule r1 r2 r3 r3f' r4)+
+    show ?thesis
+    proof (rule ret_buf_okI)
+      show "\<forall>r. FM_Ret fm' = Some r \<longrightarrow> fst r < FM_Base fm'"
+        using ret_buf_ok_base[OF si_ret[OF si1]] by (simp add: fRet fBase)
+      show "\<exists>r. FM_Ret fm' = Some r \<and> fst r < FM_Base fm' \<and> fst r \<notin> FM_Heap fm' \<and> fst r \<notin> FM_Foot fm'
+               \<and> ptr_range_ok (MS_Mem ms') (region_ptr r) (gsz genv enc (ity st' (TE_ReturnType (CG_TyEnv cg'))))"
+        unfolding fRet fBase fH fF rt_eq
+        by (rule exI[of _ r], intro conjI) (rule r1 r2 r3 r3f' r4)+
+    qed
   qed
 
   have B1: "FM_Base fm' \<le> MM_Next (MS_Mem ms')" using si_base[OF si1] by (simp add: fBase)
