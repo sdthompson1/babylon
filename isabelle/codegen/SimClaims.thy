@@ -400,12 +400,16 @@ section \<open>Statements\<close>
    1. What the frame's variables can write is in the write set: a local
       that is not const is one of the frame's own mutable cells, and a
       reference points into one of them, or its path extends the path of a
-      target. *)
+      target. And a const local is not a mutable cell: so its cell (or, for
+      an alias cell, the cell or global it is a name for) is protected by
+      the sharing clause, and a ref that is declared on it can be a name
+      for a part of it (alias_ok, SimRel.thy). *)
 definition env_wr :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
   "env_wr fm st \<longleftrightarrow>
      (\<forall>x a. fmlookup (IS_Locals st) x = Some a \<longrightarrow> x |\<notin>| IS_ConstLocals st \<longrightarrow> a \<in> fm_own fm st)
      \<and> (\<forall>x a path. fmlookup (IS_Refs st) x = Some (a, path) \<longrightarrow>
-          a \<in> fm_own fm st \<or> (\<exists>p q rest. (a, p, q) \<in> FM_Wr fm \<and> path = p @ rest))"
+          a \<in> fm_own fm st \<or> (\<exists>p q rest. (a, p, q) \<in> FM_Wr fm \<and> path = p @ rest))
+     \<and> (\<forall>x a. fmlookup (IS_Locals st) x = Some a \<longrightarrow> x |\<in>| IS_ConstLocals st \<longrightarrow> a \<notin> FM_Mut fm)"
 
 (* 2. The targets: each is a location in a mutable cell of a caller, at a
       place in memory older than the frame; its path is valid; its type is

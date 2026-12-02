@@ -438,9 +438,18 @@ proof -
   next
     fix y a path assume lk: "fmlookup (IS_Refs st') y = Some (a, path)"
     then have l0: "fmlookup (IS_Refs st) y = Some (a, path)" by (simp add: sRf split: if_splits)
-    from si_env[OF si, unfolded env_wr_def, THEN conjunct2, rule_format, OF l0]
+    from si_env[OF si, unfolded env_wr_def, THEN conjunct2, THEN conjunct1, rule_format, OF l0]
     show "a \<in> fm_own fm' st' \<or> (\<exists>p q rest. (a, p, q) \<in> FM_Wr fm' \<and> path = p @ rest)"
       unfolding own fWr by blast
+  next
+    fix y a assume lk: "fmlookup (IS_Locals st') y = Some a" and c: "y |\<in>| IS_ConstLocals st'"
+    from c have ne: "y \<noteq> x" and c0: "y |\<in>| IS_ConstLocals st" by (auto simp: sC)
+    from lk ne have l0: "fmlookup (IS_Locals st) y = Some a" by (simp add: sL)
+    have "a \<notin> FM_Mut fm"
+      by (rule si_env[OF si, unfolded env_wr_def, THEN conjunct2, THEN conjunct2, rule_format, OF l0 c0])
+    moreover have "a < ?N" using fr_matches[OF fr] l0 var_loc_cell_bound[OF fr_matches[OF fr], of y a "[]"]
+      by (simp add: var_loc_def)
+    ultimately show "a \<notin> FM_Mut fm'" by (simp add: fM)
   qed
 
   have inv_tg: "targets_ok fm' st'"
