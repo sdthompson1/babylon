@@ -470,15 +470,21 @@ lemma sizes_rel_cong:
   shows "sizes_rel cg fm st' ms = sizes_rel cg fm st ms"
   unfolding sizes_rel_def asz_def assms ..
 
+lemma ptrs_rel_cong:
+  assumes "\<And>x. var_loc st' x = var_loc st x"
+  shows "ptrs_rel cg fm st' ms0 ms = ptrs_rel cg fm st ms0 ms"
+  unfolding ptrs_rel_def assms ..
+
 lemma aux_rel_cong:
   assumes "\<And>x. var_loc st' x = var_loc st x" and "IS_TyArgs st' = IS_TyArgs st"
   shows "aux_rel cg fm st' ms0 ms = aux_rel cg fm st ms0 ms"
-  unfolding aux_rel_def vars_rel_cong[OF assms] sizes_rel_cong[OF assms(2)] ..
+  unfolding aux_rel_def vars_rel_cong[OF assms] sizes_rel_cong[OF assms(2)] ptrs_rel_cong[OF assms(1)] ..
 
 (* The clauses of aux_rel. *)
 lemma aux_relD:
   assumes "aux_rel cg fm st ms ms'"
   shows ar_vars: "vars_rel cg fm st ms'" and ar_sizes: "sizes_rel cg fm st ms'"
+    and ar_ptrs: "ptrs_rel cg fm st ms ms'"
     and ar_ret: "CG_Ret cg = RK_Buf \<Longrightarrow>
            \<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
     and ar_place: "\<And>a p q. (a, p, q) \<in> FM_Wr fm \<Longrightarrow>
@@ -490,10 +496,11 @@ proof -
   note A = assms[unfolded aux_rel_def]
   show "vars_rel cg fm st ms'" by (rule A[THEN conjunct1])
   show "sizes_rel cg fm st ms'" by (rule A[THEN conjunct2, THEN conjunct1])
+  show "ptrs_rel cg fm st ms ms'" by (rule A[THEN conjunct2, THEN conjunct2, THEN conjunct1])
   show "\<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
     if "CG_Ret cg = RK_Buf"
-    by (rule A[THEN conjunct2, THEN conjunct2, THEN conjunct1, rule_format, OF that])
-  note T = A[THEN conjunct2, THEN conjunct2, THEN conjunct2]
+    by (rule A[THEN conjunct2, THEN conjunct2, THEN conjunct2, THEN conjunct1, rule_format, OF that])
+  note T = A[THEN conjunct2, THEN conjunct2, THEN conjunct2, THEN conjunct2]
   show "place_of (FM_Foot fm) genv enc (MS_Mem ms') (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
     if "(a, p, q) \<in> FM_Wr fm" for a p q
     using T that by blast
@@ -504,7 +511,7 @@ proof -
 qed
 
 lemma aux_relI:
-  assumes "vars_rel cg fm st ms'" and "sizes_rel cg fm st ms'"
+  assumes "vars_rel cg fm st ms'" and "sizes_rel cg fm st ms'" and "ptrs_rel cg fm st ms ms'"
     and "CG_Ret cg = RK_Buf \<Longrightarrow>
            \<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
     and "\<And>a p q. (a, p, q) \<in> FM_Wr fm \<Longrightarrow>
@@ -516,13 +523,140 @@ lemma aux_relI:
   unfolding aux_rel_def
 proof (intro conjI impI)
   show "vars_rel cg fm st ms'" and "sizes_rel cg fm st ms'" by (rule assms(1), rule assms(2))
+  show "ptrs_rel cg fm st ms ms'" by (rule assms(3))
   show "\<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
-    if "CG_Ret cg = RK_Buf" by (rule assms(3)[OF that])
+    if "CG_Ret cg = RK_Buf" by (rule assms(4)[OF that])
   show "\<forall>(a, p, q) \<in> FM_Wr fm.
           place_of (FM_Foot fm) genv enc (MS_Mem ms') (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q
           \<and> (\<forall>ty. type_at_path genv (FM_Typing fm ! a) p = Some ty \<longrightarrow> \<not> is_complete_type ty \<longrightarrow>
                 mem_read (MS_Mem ms') q (gsz genv enc ty) = mem_read (MS_Mem ms) q (gsz genv enc ty))"
-    using assms(4,5) by blast
+    using assms(5,6) by blast
+qed
+
+(* The value that a variable holds is determined. *)
+lemma var_holds_fun: "var_holds F ms n cty mv \<Longrightarrow> var_holds F' ms n cty' mv' \<Longrightarrow> mv' = mv"
+  unfolding var_holds_def by auto
+
+(* Anchoring: in a larger footprint; in a memory that agrees on the
+   footprint; and relative to another memory in which the pointer is
+   anchored as well. *)
+lemma anchored_mono: "anchored F mem0 mem ty q \<Longrightarrow> F \<subseteq> F' \<Longrightarrow> anchored F' mem0 mem ty q"
+  unfolding anchored_def using ptr_in_mono[of F _ F'] by auto
+
+lemma anchored_agree:
+  assumes an: "anchored F mem0 mem ty q" and ag: "mem_agree F mem mem'"
+  shows "anchored F mem0 mem' ty q"
+proof -
+  have q: "ptr_in F q" using an unfolding anchored_def by blast
+  have rd: "mem_read mem' p n = mem_read mem p n" if "ptr_in F p" for p n
+    by (rule mem_read_agree_in[OF ag that])
+  show ?thesis
+  proof (cases "is_complete_type ty")
+    case True
+    then show ?thesis using an q rd[OF q] unfolding anchored_def by simp
+  next
+    case False
+    from an False obtain bs where b0: "mem_read mem0 q (gsz genv enc ty) = Some bs"
+      and b1: "mem_read mem q (gsz genv enc ty) = Some bs"
+      and dt: "snd (wr_range ty q bs) = 0
+               \<or> (ptr_in F (fst (wr_range ty q bs))
+                   \<and> mem_read mem (fst (wr_range ty q bs)) (snd (wr_range ty q bs)) \<noteq> None)"
+      unfolding anchored_def by auto
+    have "snd (wr_range ty q bs) = 0
+               \<or> (ptr_in F (fst (wr_range ty q bs))
+                   \<and> mem_read mem' (fst (wr_range ty q bs)) (snd (wr_range ty q bs)) \<noteq> None)"
+      using dt rd by auto
+    then show ?thesis using False q b0 b1 rd[OF q] unfolding anchored_def by auto
+  qed
+qed
+
+lemma anchored_rebase:
+  assumes a1: "anchored F mem0 mem1 ty q" and a2: "anchored F mem0 mem2 ty q"
+  shows "anchored F mem1 mem2 ty q"
+proof (cases "is_complete_type ty")
+  case True
+  then show ?thesis using a2 unfolding anchored_def by simp
+next
+  case False
+  from a1 False obtain bs where b0: "mem_read mem0 q (gsz genv enc ty) = Some bs"
+    and b1: "mem_read mem1 q (gsz genv enc ty) = Some bs"
+    unfolding anchored_def by auto
+  from a2 False b0 have b2: "mem_read mem2 q (gsz genv enc ty) = Some bs"
+    and dt: "snd (wr_range ty q bs) = 0
+               \<or> (ptr_in F (fst (wr_range ty q bs))
+                   \<and> mem_read mem2 (fst (wr_range ty q bs)) (snd (wr_range ty q bs)) \<noteq> None)"
+    unfolding anchored_def by auto
+  have "ptr_in F q" using a1 unfolding anchored_def by blast
+  then show ?thesis using False b1 b2 dt unfolding anchored_def by auto
+qed
+
+(* The pointer variables in a state that keeps the footprint; and relative
+   to another state that the pointer variables are related to. *)
+lemma ptrs_rel_keeps:
+  assumes pr: "ptrs_rel cg fm st ms0 ms1" and k: "keeps (FM_Foot fm) ms1 ms2"
+  shows "ptrs_rel cg fm st ms0 ms2"
+  unfolding ptrs_rel_def
+proof (intro allI impI)
+  fix x n loc r ty0 path ty
+  assume h: "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" "var_loc st x = Some loc"
+    "loc_root fm loc = (r, ty0, path)" "type_at_path genv ty0 path = Some ty"
+  from pr[unfolded ptrs_rel_def, rule_format, OF h] obtain q where
+    v0: "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)"
+    and v1: "var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)"
+    and an: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms1) ty q" by blast
+  show "\<exists>q. var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)
+            \<and> var_holds (FM_Foot fm) ms2 n CTy_CharPtr (MV_Ptr q)
+            \<and> anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms2) ty q"
+    using v0 var_holds_keeps[OF v1 k] anchored_agree[OF an keeps_agree[OF k]] by blast
+qed
+
+lemma ptrs_rel_rebase:
+  assumes p1: "ptrs_rel cg fm st ms0 ms1" and p2: "ptrs_rel cg fm st ms0 ms2"
+  shows "ptrs_rel cg fm st ms1 ms2"
+  unfolding ptrs_rel_def
+proof (intro allI impI)
+  fix x n loc r ty0 path ty
+  assume h: "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" "var_loc st x = Some loc"
+    "loc_root fm loc = (r, ty0, path)" "type_at_path genv ty0 path = Some ty"
+  from p1[unfolded ptrs_rel_def, rule_format, OF h] obtain q where
+    v0: "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)"
+    and v1: "var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)"
+    and a1: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms1) ty q" by blast
+  from p2[unfolded ptrs_rel_def, rule_format, OF h] obtain q' where
+    v0': "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q')"
+    and v2: "var_holds (FM_Foot fm) ms2 n CTy_CharPtr (MV_Ptr q')"
+    and a2: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms2) ty q'" by blast
+  have qq: "q' = q" using var_holds_fun[OF v0 v0'] by simp
+  show "\<exists>q. var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)
+            \<and> var_holds (FM_Foot fm) ms2 n CTy_CharPtr (MV_Ptr q)
+            \<and> anchored (FM_Foot fm) (MS_Mem ms1) (MS_Mem ms2) ty q"
+    using v1 v2 anchored_rebase[OF a1 a2[unfolded qq]] unfolding qq by blast
+qed
+
+(* The pointer variables for another environment, frame map and Core state:
+   every pointer variable of the new environment is one of the old, at the
+   same location with the same root, and the footprint has not shrunk. *)
+lemma ptrs_rel_transfer:
+  assumes pr: "ptrs_rel cg fm st ms0 ms1" and F: "FM_Foot fm \<subseteq> FM_Foot fm'"
+    and tr: "\<And>x n loc. fmlookup (CG_Vars cg') x = Some (VR_Ptr n) \<Longrightarrow> var_loc st' x = Some loc \<Longrightarrow>
+               fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<and> var_loc st x = Some loc
+               \<and> loc_root fm loc = loc_root fm' loc"
+  shows "ptrs_rel cg' fm' st' ms0 ms1"
+  unfolding ptrs_rel_def
+proof (intro allI impI)
+  fix x n loc r ty0 path ty
+  assume lk: "fmlookup (CG_Vars cg') x = Some (VR_Ptr n)" and vl: "var_loc st' x = Some loc"
+    and lr: "loc_root fm' loc = (r, ty0, path)" and tp: "type_at_path genv ty0 path = Some ty"
+  note T = tr[OF lk vl]
+  from pr[unfolded ptrs_rel_def, rule_format, OF T[THEN conjunct1] T[THEN conjunct2, THEN conjunct1]
+          lr[folded T[THEN conjunct2, THEN conjunct2]] tp]
+  obtain q where v0: "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)"
+    and v1: "var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)"
+    and an: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms1) ty q" by blast
+  show "\<exists>q. var_holds (FM_Foot fm') ms0 n CTy_CharPtr (MV_Ptr q)
+            \<and> var_holds (FM_Foot fm') ms1 n CTy_CharPtr (MV_Ptr q)
+            \<and> anchored (FM_Foot fm') (MS_Mem ms0) (MS_Mem ms1) ty q"
+    using var_holds_mono[OF v0 F] var_holds_mono[OF v1 F] anchored_mono[OF an F] by blast
 qed
 
 (* The variables and the size parameters in a state that keeps the
@@ -568,6 +702,7 @@ lemma aux_rel_keeps_read:
 proof (rule aux_relI)
   show "vars_rel cg fm st ms2" by (rule vars_rel_keeps[OF ar_vars[OF ar] k])
   show "sizes_rel cg fm st ms2" by (rule sizes_rel_keeps[OF ar_sizes[OF ar] k])
+  show "ptrs_rel cg fm st ms0 ms2" by (rule ptrs_rel_keeps[OF ar_ptrs[OF ar] k])
   show "\<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms2 ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
     if "CG_Ret cg = RK_Buf"
     using ar_ret[OF ar that] var_holds_keeps[OF _ k] by blast
@@ -602,8 +737,10 @@ lemma aux_rel_stack [simp]:
   "aux_rel cg fm st (ms0 \<lparr> MS_Stack := stk \<rparr>) ms = aux_rel cg fm st ms0 ms"
   "aux_rel cg fm st ms0 (ms \<lparr> MS_Stack := stk \<rparr>) = aux_rel cg fm st ms0 ms"
 proof -
+  have vh: "var_holds F (ms0 \<lparr> MS_Stack := stk \<rparr>) n cty mv = var_holds F ms0 n cty mv" for F n cty mv
+    by (simp add: var_holds_def)
   show "aux_rel cg fm st (ms0 \<lparr> MS_Stack := stk \<rparr>) ms = aux_rel cg fm st ms0 ms"
-    by (simp add: aux_rel_def)
+    by (simp add: aux_rel_def ptrs_rel_def vh)
   show "aux_rel cg fm st ms0 (ms \<lparr> MS_Stack := stk \<rparr>) = aux_rel cg fm st ms0 ms"
   proof
     assume ar: "aux_rel cg fm st ms0 (ms \<lparr> MS_Stack := stk \<rparr>)"
@@ -951,23 +1088,22 @@ lemma prot_ok_agree:
   shows "prot_ok fm st ms' ty v r = prot_ok fm st ms ty v r"
   unfolding prot_ok_def R X cell_ranges_frame[OF ag r reach cr] cell_reach_frame[OF ag r reach] ..
 
-(* aux_rel with another state to compare the descriptors of the targets
-   with, in which they read the same. *)
-lemma aux_rel_base:
-  assumes ar: "aux_rel cg fm st ms0 ms"
-    and rd: "\<And>a p q n. (a, p, q) \<in> FM_Wr fm \<Longrightarrow> mem_read (MS_Mem ms0') q n = mem_read (MS_Mem ms0) q n"
-  shows "aux_rel cg fm st ms0' ms"
+(* aux_rel relative to another state that it holds in. *)
+lemma aux_rel_rebase:
+  assumes a1: "aux_rel cg fm st ms0 ms1" and a2: "aux_rel cg fm st ms0 ms2"
+  shows "aux_rel cg fm st ms1 ms2"
 proof (rule aux_relI)
-  show "vars_rel cg fm st ms" by (rule ar_vars[OF ar])
-  show "sizes_rel cg fm st ms" by (rule ar_sizes[OF ar])
-  show "\<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
-    if "CG_Ret cg = RK_Buf" by (rule ar_ret[OF ar that])
-  show "place_of (FM_Foot fm) genv enc (MS_Mem ms) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
-    if "(a, p, q) \<in> FM_Wr fm" for a p q by (rule ar_place[OF ar that])
-  show "mem_read (MS_Mem ms) q (gsz genv enc ty) = mem_read (MS_Mem ms0') q (gsz genv enc ty)"
+  show "vars_rel cg fm st ms2" by (rule ar_vars[OF a2])
+  show "sizes_rel cg fm st ms2" by (rule ar_sizes[OF a2])
+  show "ptrs_rel cg fm st ms1 ms2" by (rule ptrs_rel_rebase[OF ar_ptrs[OF a1] ar_ptrs[OF a2]])
+  show "\<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms2 ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
+    if "CG_Ret cg = RK_Buf" by (rule ar_ret[OF a2 that])
+  show "place_of (FM_Foot fm) genv enc (MS_Mem ms2) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
+    if "(a, p, q) \<in> FM_Wr fm" for a p q by (rule ar_place[OF a2 that])
+  show "mem_read (MS_Mem ms2) q (gsz genv enc ty) = mem_read (MS_Mem ms1) q (gsz genv enc ty)"
     if "(a, p, q) \<in> FM_Wr fm" and "type_at_path genv (FM_Typing fm ! a) p = Some ty" and "\<not> is_complete_type ty"
     for a p q ty
-    using rd[OF that(1)] ar_read[OF ar that] by simp
+    using ar_read[OF a1 that] ar_read[OF a2 that] by simp
 qed
 
 (* And the invariant holds after them. *)
@@ -1043,12 +1179,9 @@ proof -
       by (rule ext_frame_trans[OF ef0 ef wr_le_refl stk wf])
     from si_aux[OF si, unfolded aux_stable_def, rule_format, OF this]
     have ar: "aux_rel cg fm st ms ms''" .
-    show "aux_rel cg fm st ms' ms''"
-    proof (rule aux_rel_base[OF ar])
-      fix a p q n assume t: "(a, p, q) \<in> FM_Wr fm"
-      show "mem_read (MS_Mem ms') q n = mem_read (MS_Mem ms) q n"
-        by (rule mem_read_agree_in[OF ag target_facts(6)[OF fr si t]])
-    qed
+    have ar0: "aux_rel cg fm st ms ms'"
+      by (rule si_aux[OF si, unfolded aux_stable_def, rule_format, OF ef0])
+    show "aux_rel cg fm st ms' ms''" by (rule aux_rel_rebase[OF ar0 ar])
   qed
   (* The return buffer. *)
   have retb: "ret_buf_ok cg fm st ms'"
@@ -1159,7 +1292,7 @@ lemma ret_range_nested [simp]: "ret_range (cg_nested cg) fm st = ret_range cg fm
 lemma stmt_inv_nested [simp]: "stmt_inv (cg_nested cg) fm st ms = stmt_inv cg fm st ms"
 proof -
   have ar: "aux_rel (cg_nested cg) fm st ms0 ms1 = aux_rel cg fm st ms0 ms1" for ms0 ms1
-    unfolding aux_rel_def vars_rel_nested sizes_rel_nested by (simp add: cg_nested_def)
+    unfolding aux_rel_def vars_rel_nested sizes_rel_nested by (simp add: cg_nested_def ptrs_rel_def)
   have st: "aux_stable (cg_nested cg) fm st ms = aux_stable cg fm st ms"
     unfolding aux_stable_def ar ret_range_nested ..
   have rb: "ret_buf_ok (cg_nested cg) fm st ms = ret_buf_ok cg fm st ms"

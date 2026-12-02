@@ -472,12 +472,52 @@ definition ret_range :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSta
         None \<Rightarrow> {}
       | Some r \<Rightarrow> {(region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))})"
 
+(* The pointer variables. That a pointer variable holds a place of its
+   location (vars_rel) is not enough for a reference that is declared on
+   it: `ref r = y.f` computes its pointer from the pointer that y holds at
+   the declaration, so that pointer has to be the one y holds later, and
+   the walk from it has to be possible later. So a pointer variable holds
+   the same pointer q in the state ms of the invariant and in every state
+   ms' that the frame clause allows, and q is anchored there:
+
+    - it is in the footprint;
+    - at a complete type, the bytes of the value can be read at q (they
+      may have been written: a step into a record, a variant or a fixed
+      array is an offset and reads nothing);
+    - at an incomplete type, which is T[], the descriptor at q has the
+      bytes it had in ms, and the data it points to can be read (or there
+      is none).
+
+   Stage 6c has this of a parameter: its variable is in a new block; a
+   target is in no block that the frame may free (pieces_ok) and the
+   descriptor of a target of type T[] is not written (the last clause of
+   aux_rel); a by-value aggregate is a const cell, which is protected
+   (share_ok). *)
+definition anchored :: "nat set \<Rightarrow> MMem \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> MPtr \<Rightarrow> bool" where
+  "anchored F mem0 mem ty q \<longleftrightarrow>
+     ptr_in F q
+     \<and> (if is_complete_type ty then mem_read mem q (gsz genv enc ty) \<noteq> None
+        else (\<exists>bs. mem_read mem0 q (gsz genv enc ty) = Some bs \<and> mem_read mem q (gsz genv enc ty) = Some bs
+                \<and> (snd (wr_range ty q bs) = 0
+                    \<or> (ptr_in F (fst (wr_range ty q bs))
+                        \<and> mem_read mem (fst (wr_range ty q bs)) (snd (wr_range ty q bs)) \<noteq> None))))"
+
+definition ptrs_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "ptrs_rel cg fm st ms ms' \<longleftrightarrow>
+     (\<forall>x n loc r ty0 path ty.
+        fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<longrightarrow> var_loc st x = Some loc \<longrightarrow>
+        loc_root fm loc = (r, ty0, path) \<longrightarrow> type_at_path genv ty0 path = Some ty \<longrightarrow>
+        (\<exists>q. var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+            \<and> var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)
+            \<and> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty q))"
+
 (* 5. What the frame's variables say stays true under every write that the
       frame may make. aux_rel is the part of the relation that is about the
       MiniC variables of the frame and not about the cells: the
       representations of the variables in scope (which, for a pointer or a
       lazy reference, read pointer and index variables and descriptors),
-      the size parameters, the pointer to the return buffer, and the places
+      the size parameters, the pointers that the pointer variables hold
+      (ptrs_rel, below), the pointer to the return buffer, and the places
       of the targets (with the descriptor of a target of type T[], which
       gives its data range). The clause says that it holds in every state
       that the frame clause of a statement allows (ext_frame with the
@@ -489,7 +529,7 @@ definition ret_range :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSta
       scope's entry, and the representations do not read the store. *)
 definition aux_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "aux_rel cg fm st ms ms' \<longleftrightarrow>
-     vars_rel cg fm st ms' \<and> sizes_rel cg fm st ms'
+     vars_rel cg fm st ms' \<and> sizes_rel cg fm st ms' \<and> ptrs_rel cg fm st ms ms'
      \<and> (CG_Ret cg = RK_Buf \<longrightarrow>
           (\<exists>r. FM_Ret fm = Some r
                \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))))

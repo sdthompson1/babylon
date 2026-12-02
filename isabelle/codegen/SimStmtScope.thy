@@ -57,18 +57,6 @@ lemma se_aux_relD:
            mem_read (MS_Mem ms') q (gsz genv enc ty) = mem_read (MS_Mem ms) q (gsz genv enc ty)"
   using assms unfolding aux_rel_def by fast+
 
-lemma se_aux_relI:
-  assumes "vars_rel cg fm st ms'" and "sizes_rel cg fm st ms'"
-    and "CG_Ret cg = RK_Buf \<Longrightarrow>
-           \<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
-    and "\<And>a p q. (a, p, q) \<in> FM_Wr fm \<Longrightarrow>
-           place_of (FM_Foot fm) genv enc (MS_Mem ms') (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
-    and "\<And>a p q ty. (a, p, q) \<in> FM_Wr fm \<Longrightarrow> type_at_path genv (FM_Typing fm ! a) p = Some ty \<Longrightarrow>
-           \<not> is_complete_type ty \<Longrightarrow>
-           mem_read (MS_Mem ms') q (gsz genv enc ty) = mem_read (MS_Mem ms) q (gsz genv enc ty)"
-  shows "aux_rel cg fm st ms ms'"
-  unfolding aux_rel_def using assms by auto
-
 lemma se_targets_okD:
   assumes "targets_ok fm st" and "(a, p, q) \<in> FM_Wr fm"
   shows se_tg_base: "a < FM_StoreBase fm" and se_tg_mut: "a \<in> FM_Mut fm" and se_tg_ptr: "ptr_in {..<FM_Base fm} q"
@@ -934,6 +922,14 @@ proof (intro allI impI)
   proof (rule aux_relI)
     show "vars_rel cg fmc str ms3" by (rule sx_vars[OF ar_vars[OF ar]])
     show "sizes_rel cg fmc str ms3" by (rule sx_sizes[OF ar_sizes[OF ar]])
+    show "ptrs_rel cg fmc str ms2 ms3"
+    proof (rule ptrs_rel_transfer[OF ptrs_rel_rebase[OF ar_ptrs[OF sx_aux2] ar_ptrs[OF ar]] sx_foot])
+      fix x n loc assume lk: "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" and vl: "var_loc str x = Some loc"
+      have vl0: "var_loc st x = Some loc" using vl unfolding sx_var_loc .
+      show "fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<and> var_loc st x = Some loc
+            \<and> loc_root fm loc = loc_root fmc loc"
+        using lk vl0 sx_loc_root[OF vl0] by simp
+    qed
     show "\<exists>r. FM_Ret fmc = Some r \<and> var_holds (FM_Foot fmc) ms3 ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
       if "CG_Ret cg = RK_Buf"
       unfolding sx_fmc fmk_ret[OF fk]

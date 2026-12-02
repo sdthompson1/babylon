@@ -626,11 +626,16 @@ section \<open>The relation\<close>
    as the result of a term does (res_ok): a variable held in a scalar has a
    scalar static type, and one held in a buffer has not. (A variable whose
    static type is a type variable is a buffer or a pointer, also when the
-   type variable is instantiated at a scalar type.) *)
+   type variable is instantiated at a scalar type.) The tree of a lazy
+   reference has the static type of the variable as the type of its root
+   node: a lazy reference that is declared on a lazy base puts new nodes on
+   the base's tree, and the types of a node and of its base are related as
+   written (ll_at). *)
 fun rep_kind_ok :: "CoreType \<Rightarrow> VarRep \<Rightarrow> bool" where
   "rep_kind_ok sty (VR_Scalar n cty) = (scalar_ty sty = Some cty)"
 | "rep_kind_ok sty (VR_Buf n) = (scalar_ty sty = None)"
-| "rep_kind_ok sty _ = True"
+| "rep_kind_ok sty (VR_Ptr n) = True"
+| "rep_kind_ok sty (VR_Lazy ll) = (ll_type ll = sty)"
 
 (* Every Core variable that the generator has a representation for is at a
    location of the Core state, and the representation denotes it. *)

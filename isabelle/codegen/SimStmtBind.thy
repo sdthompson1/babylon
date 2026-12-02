@@ -170,45 +170,11 @@ lemma bm_aux_relD:
     and "\<And>a p q ty. (a, p, q) \<in> FM_Wr fm \<Longrightarrow> type_at_path genv (FM_Typing fm ! a) p = Some ty \<Longrightarrow>
            \<not> is_complete_type ty \<Longrightarrow>
            mem_read (MS_Mem ms') q (gsz genv enc ty) = mem_read (MS_Mem ms) q (gsz genv enc ty)"
-proof -
-  note A = assms[unfolded aux_rel_def]
-  show "vars_rel cg fm st ms'" by (rule A[THEN conjunct1])
-  show "sizes_rel cg fm st ms'" by (rule A[THEN conjunct2, THEN conjunct1])
-  show "\<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
-    if "CG_Ret cg = RK_Buf"
-    by (rule A[THEN conjunct2, THEN conjunct2, THEN conjunct1, rule_format, OF that])
-  note T = A[THEN conjunct2, THEN conjunct2, THEN conjunct2]
-  show "place_of (FM_Foot fm) genv enc (MS_Mem ms') (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
-    if "(a, p, q) \<in> FM_Wr fm" for a p q
-    using T that by blast
-  show "mem_read (MS_Mem ms') q (gsz genv enc ty) = mem_read (MS_Mem ms) q (gsz genv enc ty)"
-    if "(a, p, q) \<in> FM_Wr fm" and "type_at_path genv (FM_Typing fm ! a) p = Some ty" and "\<not> is_complete_type ty"
-    for a p q ty
-    using T that by blast
-qed
+    and "ptrs_rel cg fm st ms ms'"
+  by (rule ar_vars[OF assms] ar_sizes[OF assms] ar_ret[OF assms] ar_place[OF assms] ar_read[OF assms]
+           ar_ptrs[OF assms]; assumption)+
 
-lemma bm_aux_relI:
-  assumes "vars_rel cg fm st ms'" and "sizes_rel cg fm st ms'"
-    and "CG_Ret cg = RK_Buf \<Longrightarrow>
-           \<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
-    and "\<And>a p q. (a, p, q) \<in> FM_Wr fm \<Longrightarrow>
-           place_of (FM_Foot fm) genv enc (MS_Mem ms') (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
-    and "\<And>a p q ty. (a, p, q) \<in> FM_Wr fm \<Longrightarrow> type_at_path genv (FM_Typing fm ! a) p = Some ty \<Longrightarrow>
-           \<not> is_complete_type ty \<Longrightarrow>
-           mem_read (MS_Mem ms') q (gsz genv enc ty) = mem_read (MS_Mem ms) q (gsz genv enc ty)"
-  shows "aux_rel cg fm st ms ms'"
-  unfolding aux_rel_def
-proof (intro conjI impI)
-  show "vars_rel cg fm st ms'" by (rule assms(1))
-  show "sizes_rel cg fm st ms'" by (rule assms(2))
-  show "\<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
-    if "CG_Ret cg = RK_Buf" by (rule assms(3)[OF that])
-  show "\<forall>(a, p, q) \<in> FM_Wr fm.
-          place_of (FM_Foot fm) genv enc (MS_Mem ms') (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q
-          \<and> (\<forall>ty. type_at_path genv (FM_Typing fm ! a) p = Some ty \<longrightarrow> \<not> is_complete_type ty \<longrightarrow>
-                mem_read (MS_Mem ms') q (gsz genv enc ty) = mem_read (MS_Mem ms) q (gsz genv enc ty))"
-    using assms(4,5) by blast
-qed
+lemmas bm_aux_relI = aux_relI
 
 
 section \<open>A var declaration\<close>
@@ -705,8 +671,29 @@ proof -
         using var_holds_mono[OF S0[THEN conjunct1] Fsub] S0[THEN conjunct2] by blast
     qed
 
+    have PR: "ptrs_rel cg' fm' st' ms' ms2"
+    proof (rule ptrs_rel_transfer[OF A2(6) Fsub])
+      fix y k loc
+      assume lk: "fmlookup (CG_Vars cg') y = Some (VR_Ptr k)" and vl': "var_loc st' y = Some loc"
+      have ne: "y \<noteq> x" using lk cgV rep by auto
+      with lk cgV have lk0: "fmlookup (CG_Vars cg) y = Some (VR_Ptr k)" by simp
+      have vl: "var_loc st y = Some loc" using vl' vloc ne by simp
+      have lr: "loc_root fm' loc = loc_root fm loc"
+      proof (cases loc)
+        case (CL_Cell a path)
+        have "a < ?N" by (rule var_loc_cell_bound[OF fr_matches[OF fr] vl[unfolded CL_Cell]])
+        then show ?thesis unfolding CL_Cell by (simp add: cell_loc_def oA oT oR cong: option.case_cong)
+      next
+        case (CL_Global g)
+        then show ?thesis by (simp add: fG)
+      qed
+      show "fmlookup (CG_Vars cg) y = Some (VR_Ptr k) \<and> var_loc st y = Some loc
+            \<and> loc_root fm loc = loc_root fm' loc"
+        using lk0 vl lr by simp
+    qed
+
     show "aux_rel cg' fm' st' ms' ms2"
-    proof (rule bm_aux_relI[OF V SZ])
+    proof (rule bm_aux_relI[OF V SZ PR])
       assume "CG_Ret cg' = RK_Buf"
       then have "CG_Ret cg = RK_Buf" by (simp add: ret')
       from A2(3)[OF this] obtain r where r1: "FM_Ret fm = Some r"

@@ -106,12 +106,9 @@ proof -
     have "ext_frame ?R ?X ms ms''" by (rule ext_frame_trans[OF ef0 ef wr_le_refl stk wf])
     from si_aux[OF si, unfolded aux_stable_def, rule_format, OF this]
     have ar: "aux_rel cg fm st ms ms''" .
-    show "aux_rel cg fm st ?ms2 ms''"
-    proof (rule aux_rel_base[OF ar])
-      fix a p q n assume t: "(a, p, q) \<in> FM_Wr fm"
-      show "mem_read (MS_Mem ?ms2) q n = mem_read (MS_Mem ms) q n"
-        by (rule mem_read_agree_in[OF ag target_facts(6)[OF fr si t]])
-    qed
+    have ar0: "aux_rel cg fm st ms ?ms2"
+      by (rule si_aux[OF si, unfolded aux_stable_def, rule_format, OF ef0])
+    show "aux_rel cg fm st ?ms2 ms''" by (rule aux_rel_rebase[OF ar0 ar])
   qed
   (* The return buffer: a write keeps the length of its block. *)
   have retb: "ret_buf_ok cg fm st ?ms2"

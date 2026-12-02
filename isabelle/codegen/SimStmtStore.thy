@@ -1941,6 +1941,8 @@ proof (intro allI impI)
   proof (rule aux_relI)
     show "vars_rel cg fm st2 ms''" unfolding fstore_vars_eq by (rule ar_vars[OF ar])
     show "sizes_rel cg fm st2 ms''" unfolding fstore_sizes_eq by (rule ar_sizes[OF ar])
+    have "ptrs_rel cg fm st ms2 ms''" by (rule ptrs_rel_rebase[OF ar_ptrs[OF fstore_aux0] ar_ptrs[OF ar]])
+    then show "ptrs_rel cg fm st2 ms2 ms''" by (subst ptrs_rel_cong[of st2 st]) (simp_all add: st2)
     show "\<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms'' ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
       if "CG_Ret cg = RK_Buf" by (rule ar_ret[OF ar that])
     show "place_of (FM_Foot fm) genv enc (MS_Mem ms'') (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q1"
