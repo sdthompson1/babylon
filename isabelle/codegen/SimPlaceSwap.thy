@@ -707,6 +707,314 @@ proof -
 qed
 
 
+section \<open>Two writes as one change of the memory\<close>
+
+(* Two writes that are inside a byte range or in blocks of Z are a change
+   of the memory in that range and in the blocks of Z: the three facts of
+   the context of SimPlaceUpdate.thy. *)
+lemma two_writes_change:
+  assumes wr1: "mem_write mem0 (MP_Addr ba offa) n1 = Some mem1"
+    and wr2: "mem_write mem1 (MP_Addr bb offb) n2 = Some mem2"
+    and whA: "length n1 = 0 \<or> ba \<in> Z \<or> (ba = bH \<and> offH \<le> offa \<and> offa + length n1 \<le> offH + nH)"
+    and whB: "length n2 = 0 \<or> bb \<in> Z \<or> (bb = bH \<and> offH \<le> offb \<and> offb + length n2 \<le> offH + nH)"
+  shows "\<And>qu n bsu. mem_read mem0 qu n = Some bsu
+                 \<Longrightarrow> nH = 0 \<or> ptr_regions_disjoint (qu, n) (MP_Addr bH offH, nH)
+                 \<Longrightarrow> \<not> ptr_in Z qu
+                 \<Longrightarrow> mem_read mem2 qu n = Some bsu"
+    and "\<And>S. nH = 0 \<or> bH \<notin> S \<Longrightarrow> S \<inter> Z = {} \<Longrightarrow> blocks_agree mem0 mem2 S"
+    and "\<And>b dd. fmlookup (MM_Blocks mem0) b = Some dd
+                 \<Longrightarrow> \<exists>dd'. fmlookup (MM_Blocks mem2) b = Some dd' \<and> length dd' = length dd"
+proof -
+  define k1 where "k1 = length n1"
+  define k2 where "k2 = length n2"
+  note whA' = whA[folded k1_def] and whB' = whB[folded k2_def]
+  fix qu n bsu assume rd: "mem_read mem0 qu n = Some bsu"
+    and dj: "nH = 0 \<or> ptr_regions_disjoint (qu, n) (MP_Addr bH offH, nH)" and nz: "\<not> ptr_in Z qu"
+  from mem_read_Some_block[OF rd] obtain b' o' where qu: "qu = MP_Addr b' o'" by blast
+  have d1: "k1 = 0 \<or> ptr_regions_disjoint (qu, n) (MP_Addr ba offa, k1)"
+    using whA' dj nz unfolding qu ptr_regions_disjoint_def by auto
+  have r1: "mem_read mem1 qu n = Some bsu" by (rule write_read_apart[OF wr1 rd d1[unfolded k1_def]])
+  have d2: "k2 = 0 \<or> ptr_regions_disjoint (qu, n) (MP_Addr bb offb, k2)"
+    using whB' dj nz unfolding qu ptr_regions_disjoint_def by auto
+  show "mem_read mem2 qu n = Some bsu" by (rule write_read_apart[OF wr2 r1 d2[unfolded k2_def]])
+next
+  define k1 where "k1 = length n1"
+  define k2 where "k2 = length n2"
+  note whA' = whA[folded k1_def] and whB' = whB[folded k2_def]
+  fix S assume a: "nH = 0 \<or> bH \<notin> S" and b: "S \<inter> Z = {}"
+  have "k1 = 0 \<or> ba \<notin> S" using whA' a b by auto
+  then have x: "blocks_agree mem0 mem1 S" unfolding k1_def by (rule write_blocks_agree[OF wr1])
+  have "k2 = 0 \<or> bb \<notin> S" using whB' a b by auto
+  then have y: "blocks_agree mem1 mem2 S" unfolding k2_def by (rule write_blocks_agree[OF wr2])
+  from x y show "blocks_agree mem0 mem2 S" unfolding blocks_agree_def by simp
+next
+  fix b dd assume lk: "fmlookup (MM_Blocks mem0) b = Some dd"
+  from mem_write_block_length_any[OF wr1 lk] obtain dd1 where lk1: "fmlookup (MM_Blocks mem1) b = Some dd1"
+    and l1: "length dd1 = length dd" by blast
+  from mem_write_block_length_any[OF wr2 lk1] obtain dd2 where "fmlookup (MM_Blocks mem2) b = Some dd2"
+    and "length dd2 = length dd1" by blast
+  with l1 show "\<exists>dd'. fmlookup (MM_Blocks mem2) b = Some dd' \<and> length dd' = length dd" by simp
+qed
+
+
+section \<open>The exchange at the state where the two paths part\<close>
+
+(* The type at the end of a path without casts that is not empty. *)
+lemma nocast_path_complete:
+  "k \<noteq> [] \<Longrightarrow> \<forall>s \<in> set k. \<not> is_cast s \<Longrightarrow> type_at_path genv ty k = Some tyF
+   \<Longrightarrow> is_complete_type ty \<or> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy)
+   \<Longrightarrow> is_complete_type tyF"
+proof (induction k arbitrary: ty)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons s k)
+  from Cons.prems(3) obtain tya where t1: "type_at_path genv ty [s] = Some tya"
+    and tk: "type_at_path genv tya k = Some tyF"
+    by (auto simp: type_at_path_Cons1[of genv ty s k] split: option.splits)
+  from Cons.prems(2) have nc: "\<forall>dims. s \<noteq> LVPath_ArrayCast dims" and nk: "\<forall>s \<in> set k. \<not> is_cast s"
+    by (simp_all add: not_is_cast_iff)
+  have ca: "is_complete_type tya"
+  proof (cases "is_complete_type ty")
+    case True
+    then show ?thesis by (rule type_at_step_complete[OF _ t1 nc])
+  next
+    case False
+    with Cons.prems(4) obtain elemTy dims where ty: "ty = CoreTy_Array elemTy dims"
+      and ce: "is_complete_type elemTy" by blast
+    from t1[unfolded ty] nc have "tya = elemTy" by (cases s) (auto split: if_splits)
+    with ce show ?thesis by simp
+  qed
+  show ?case
+  proof (cases "k = []")
+    case True
+    with tk ca show ?thesis by simp
+  next
+    case False
+    show ?thesis by (rule Cons.IH[OF False nk tk]) (use ca in simp)
+  qed
+qed
+
+lemma node_type_kind:
+  assumes "node mem0 ty1 q1 v1 tyN qN bsN"
+  shows "is_complete_type ty1 \<or> (\<exists>elemTy dims. ty1 = CoreTy_Array elemTy dims \<and> is_complete_type elemTy)"
+  using assms unfolding node_def solid_def by blast
+
+(* The two paths start with two different steps that are not casts, from a
+   state that has a node. The node is the state itself and the components
+   are in its bytes (a record, a fixed array); or it is a descriptor that
+   owns its data, and the components are elements of the fixed array of the
+   data; or the state is a view and the node is the fixed array, of which
+   the components are elements. In each case the node after the two writes
+   is the node with the two leaves exchanged, and the two writes are in its
+   bytes or in blocks that it reaches. *)
+theorem exchange_here:
+  assumes nd: "node mem0 tyS qS vS tyN qN bsN"
+    and po1: "place_of G1 genv enc mem0 tyS qS (s1 # r1) (MP_Addr ba offa)"
+    and po2: "place_of G2 genv enc mem0 tyS qS (s2 # r2) (MP_Addr bb offb)"
+    and tp1: "type_at_path genv tyS (s1 # r1) = Some ty'" and tp2: "type_at_path genv tyS (s2 # r2) = Some ty'"
+    and ct: "is_complete_type ty'"
+    and go1: "get_value_at_path vS (s1 # r1) = Inr va" and go2: "get_value_at_path vS (s2 # r2) = Inr vb"
+    and rda: "mem_read mem0 (MP_Addr ba offa) (gsz genv enc ty') = Some Ba"
+    and rdb: "mem_read mem0 (MP_Addr bb offb) (gsz genv enc ty') = Some Bb"
+    and wr1: "mem_write mem0 (MP_Addr ba offa) Bb = Some mem1"
+    and wr2: "mem_write mem1 (MP_Addr bb offb) Ba = Some mem2"
+    and ne: "s1 \<noteq> s2" and nc1: "\<not> is_cast s1" and nc2: "\<not> is_cast s2"
+    and u1: "update_value_at_path vS (s1 # r1) vb = Inr u" and u2: "update_value_at_path u (s2 # r2) va = Inr w"
+  shows "\<exists>bs''. mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN w bs''
+           \<and> reach_blocks genv enc mem2 tyN w bs'' \<subseteq> reach_blocks genv enc mem0 tyN vS bsN
+           \<and> val_owned genv enc mem2 tyN w bs''"
+    and "gsz genv enc ty' = 0 \<or> ba \<in> reach_blocks genv enc mem0 tyN vS bsN
+         \<or> (\<exists>off0. qN = MP_Addr ba off0 \<and> off0 \<le> offa \<and> offa + gsz genv enc ty' \<le> off0 + gsz genv enc tyN)"
+    and "gsz genv enc ty' = 0 \<or> bb \<in> reach_blocks genv enc mem0 tyN vS bsN
+         \<or> (\<exists>off0. qN = MP_Addr bb off0 \<and> off0 \<le> offb \<and> offb + gsz genv enc ty' \<le> off0 + gsz genv enc tyN)"
+proof -
+  let ?n = "gsz genv enc ty'"
+  let ?C = "\<lambda>tyX qX vX bsX. \<exists>bs''. mem_read mem2 qX (gsz genv enc tyX) = Some bs'' \<and> rep_val genv enc hmap mem2 tyX w bs''
+           \<and> reach_blocks genv enc mem2 tyX w bs'' \<subseteq> reach_blocks genv enc mem0 tyX vX bsX
+           \<and> val_owned genv enc mem2 tyX w bs''"
+  let ?W = "\<lambda>tyX qX vX bsX b off. ?n = 0 \<or> b \<in> reach_blocks genv enc mem0 tyX vX bsX
+         \<or> (\<exists>off0. qX = MP_Addr b off0 \<and> off0 \<le> off \<and> off + ?n \<le> off0 + gsz genv enc tyX)"
+  note nc1' = nc1[unfolded not_is_cast_iff] and nc2' = nc2[unfolded not_is_cast_iff]
+  \<comment> \<open>the Core side\<close>
+  from go1[unfolded get_value_at_path_Cons] obtain c1 where sg1: "step_get vS s1 = Some c1"
+    and g1: "get_value_at_path c1 r1 = Inr va" by blast
+  from go2[unfolded get_value_at_path_Cons] obtain c2 where sg2: "step_get vS s2 = Some c2"
+    and g2: "get_value_at_path c2 r2 = Inr vb" by blast
+  from u1[unfolded update_value_at_path_Cons] sg1 obtain d1 where ud1: "update_value_at_path c1 r1 vb = Inr d1"
+    and sp1: "step_put vS s1 d1 = Some u" by auto
+  have sg2u: "step_get u s2 = Some c2" using step_get_put_other[OF sp1 ne nc1 nc2] sg2 by simp
+  from u2[unfolded update_value_at_path_Cons] sg2u obtain d2 where ud2: "update_value_at_path c2 r2 va = Inr d2"
+    and sp2: "step_put u s2 d2 = Some w" by auto
+  \<comment> \<open>the first step of each walk\<close>
+  from po1 obtain qa1 tya where spl1: "step_place G1 genv enc mem0 tyS qS s1 qa1"
+    and t1: "type_at_path genv tyS [s1] = Some tya"
+    and por1: "place_of G1 genv enc mem0 tya qa1 r1 (MP_Addr ba offa)" by auto
+  from po2 obtain qa2 tyb where spl2: "step_place G2 genv enc mem0 tyS qS s2 qa2"
+    and t2: "type_at_path genv tyS [s2] = Some tyb"
+    and por2: "place_of G2 genv enc mem0 tyb qa2 r2 (MP_Addr bb offb)" by auto
+  have tpr1: "type_at_path genv tya r1 = Some ty'" using tp1 unfolding type_at_path_Cons1_Some[OF t1] .
+  have tpr2: "type_at_path genv tyb r2 = Some ty'" using tp2 unfolding type_at_path_Cons1_Some[OF t2] .
+  have ncS1: "\<not> (\<exists>elemTy dims dims'. tyS = CoreTy_Array elemTy dims \<and> s1 = LVPath_ArrayCast dims')"
+    using nc1' by blast
+  have ncS2: "\<not> (\<exists>elemTy dims dims'. tyS = CoreTy_Array elemTy dims \<and> s2 = LVPath_ArrayCast dims')"
+    using nc2' by blast
+  from spl1[unfolded step_place_other[OF ncS1]] obtain bsS tyx1 bsa1 l1 where
+    rdS: "mem_read mem0 qS (gsz genv enc tyS) = Some bsS"
+    and stS1: "path_step genv enc mem0 tyS bsS s1 = Some (tyx1, bsa1, l1)" and qa1: "qa1 = loc_ptr qS l1" by blast
+  from spl2[unfolded step_place_other[OF ncS2]] obtain bsS' tyx2 bsa2 l2 where
+    rdS': "mem_read mem0 qS (gsz genv enc tyS) = Some bsS'"
+    and stS2': "path_step genv enc mem0 tyS bsS' s2 = Some (tyx2, bsa2, l2)" and qa2: "qa2 = loc_ptr qS l2" by blast
+  have "bsS' = bsS" using rdS rdS' by simp
+  note stS2 = stS2'[unfolded this]
+  have tyx1: "tyx1 = tya" using path_step_type[OF stS1, of "[]"] t1 by simp
+  have tyx2: "tyx2 = tyb" using path_step_type[OF stS2, of "[]"] t2 by simp
+  have lenA: "length Ba = ?n" by (rule mem_read_len[OF rda])
+  have lenB: "length Bb = ?n" by (rule mem_read_len[OF rdb])
+  have "?C tyN qN vS bsN \<and> ?W tyN qN vS bsN ba offa \<and> ?W tyN qN vS bsN bb offb"
+  proof (cases "\<exists>elemTy dims. tyS = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims")
+    case False
+    \<comment> \<open>the components are in the bytes of the state, which is its node\<close>
+    from nd[unfolded node_def] False have real: "solid tyS \<and> tyN = tyS \<and> qN = qS" by blast
+    then have tyN: "tyN = tyS" and qN: "qN = qS" by blast+
+    note own = conjunct1[OF nd[unfolded node_def], unfolded tyN qN]
+    have bsS: "bsS = bsN" using rdS own_atD(1)[OF own] by simp
+    have cS: "is_complete_type tyS" using real False pu_alloc_not_fixed unfolding solid_def by blast
+    from stS1 False nc1' obtain o1 where l1: "l1 = PL_Here o1"
+      by (cases tyS; cases s1) (auto split: option.splits if_splits)
+    from stS2 False nc2' obtain o2 where l2: "l2 = PL_Here o2"
+      by (cases tyS; cases s2) (auto split: option.splits if_splits)
+    note st1 = stS1[unfolded bsS tyx1 l1] and st2 = stS2[unfolded bsS tyx2 l2]
+    have por1': "place_of G1 genv enc mem0 tya (ptr_off qS o1) r1 (MP_Addr ba offa)"
+      using por1 unfolding qa1 l1 by simp
+    have por2': "place_of G2 genv enc mem0 tyb (ptr_off qS o2) r2 (MP_Addr bb offb)"
+      using por2 unfolding qa2 l2 by simp
+    note R = exchange_parts[OF own cS st1 sg1 st2 sg2 ne nc1' nc2' por1' por2' tpr1 tpr2 ct g1 g2 rda rdb wr1 wr2
+                 ud1 ud2 sp1 sp2]
+    show ?thesis unfolding tyN qN using R by blast
+  next
+    case True
+    then obtain elemTy dims where tyS: "tyS = CoreTy_Array elemTy dims" and nf: "\<not> dims_all_fixed dims" by blast
+    from stS1[unfolded tyS] nc1' obtain i1 where s1: "s1 = LVPath_ArrayProj i1" by (cases s1) auto
+    from stS2[unfolded tyS] nc2' obtain i2 where s2: "s2 = LVPath_ArrayProj i2" by (cases s2) auto
+    from sg1[unfolded s1] obtain al sizes elems where vS: "vS = CV_Array al sizes elems" by (cases vS) auto
+    from sg1 have lk1: "fmlookup elems i1 = Some c1" unfolding s1 vS by simp
+    from sg2 have lk2: "fmlookup elems i2 = Some c2" unfolding s2 vS by simp
+    let ?esz = "gsz genv enc elemTy"
+    let ?eo1 = "elem_offset ?esz sizes i1" and ?eo2 = "elem_offset ?esz sizes i2"
+    have tya: "tya = elemTy" using t1[unfolded tyS s1] by simp
+    have tyb: "tyb = elemTy" using t2[unfolded tyS s2] by simp
+    \<comment> \<open>the components are elements of the fixed array of the data of the descriptor at the state\<close>
+    have X: "?C (CoreTy_Array elemTy dimsF) qF vS bsF \<and> ?W (CoreTy_Array elemTy dimsF) qF vS bsF ba offa
+             \<and> ?W (CoreTy_Array elemTy dimsF) qF vS bsF bb offb"
+      if ownF: "own_at mem0 (CoreTy_Array elemTy dimsF) qF vS bsF" and fxF: "dims_all_fixed dimsF"
+        and ce: "is_complete_type elemTy"
+        and rdD: "mem_read mem0 qS (gsz genv enc tyS) = Some bsD" and repD: "rep_val genv enc hmap mem0 tyS vS bsD"
+        and dpF: "desc_ptr enc bsD = Some qF"
+      for qF dimsF bsF bsD
+    proof -
+      note oF = own_atD[OF ownF[unfolded vS]]
+      have fd: "fmdom elems = fset_of_list (all_indices sizes)" using oF(2) by simp
+      have inb1: "index_in_bounds sizes i1" using lk1 fd by (metis fmdomI fset_of_list_elem in_all_indices_iff)
+      have inb2: "index_in_bounds sizes i2" using lk2 fd by (metis fmdomI fset_of_list_elem in_all_indices_iff)
+      have nz: "sizes_count sizes \<noteq> 0" using index_in_bounds_count_pos[OF inb1] by simp
+      from desc_parts[OF repD[unfolded tyS vS] nf nz] obtain blk od data0 where
+        dp0: "desc_ptr enc bsD = Some (MP_Addr blk od)"
+        and szs: "desc_sizes enc (length dims) bsD = Some sizes" by blast
+      have qF: "qF = MP_Addr blk od" using dp0 dpF by simp
+      have bsS: "bsS = bsD" using rdS rdD by simp
+      from stS1[unfolded bsS tyS s1] nf dp0 szs inb1 have l1: "l1 = PL_Mem (ptr_off (MP_Addr blk od) ?eo1)"
+        by (auto split: option.splits if_splits)
+      from stS2[unfolded bsS tyS s2] nf dp0 szs inb2 have l2: "l2 = PL_Mem (ptr_off (MP_Addr blk od) ?eo2)"
+        by (auto split: option.splits if_splits)
+      note stF1 = fixed_elem_step[OF oF(2) fxF lk1] and stF2 = fixed_elem_step[OF oF(2) fxF lk2]
+      have cF: "is_complete_type (CoreTy_Array elemTy dimsF)" using pu_fixed_no_unknown[OF fxF] ce by simp
+      have por1': "place_of G1 genv enc mem0 elemTy (ptr_off qF ?eo1) r1 (MP_Addr ba offa)"
+        using por1 unfolding qa1 l1 tya qF by simp
+      have por2': "place_of G2 genv enc mem0 elemTy (ptr_off qF ?eo2) r2 (MP_Addr bb offb)"
+        using por2 unfolding qa2 l2 tyb qF by simp
+      have ncp: "\<forall>dims. LVPath_ArrayProj i \<noteq> LVPath_ArrayCast dims" for i by simp
+      note R = exchange_parts[OF ownF[unfolded vS] cF stF1 sg1[unfolded s1 vS] stF2 sg2[unfolded s2 vS]
+                   ne[unfolded s1 s2] ncp ncp por1' por2' tpr1[unfolded tya] tpr2[unfolded tyb] ct g1 g2 rda rdb wr1 wr2
+                   ud1 ud2 sp1[unfolded s1 vS] sp2[unfolded s2]]
+      show ?thesis unfolding vS using R by blast
+    qed
+    from nd[unfolded node_def] consider
+       (real) "solid tyS" "tyN = tyS" "qN = qS"
+     | (view) elemTy' dims' dimsN bs where "tyS = CoreTy_Array elemTy' dims'" "\<not> dims_all_fixed dims'"
+          "\<not> allocatable_dims dims'" "is_complete_type elemTy'" "tyN = CoreTy_Array elemTy' dimsN"
+          "dims_all_fixed dimsN" "dims_count dimsN \<noteq> 0"
+          "mem_read mem0 qS (gsz genv enc tyS) = Some bs" "rep_val genv enc hmap mem0 tyS vS bs"
+          "desc_ptr enc bs = Some qN"
+      by blast
+    then show ?thesis
+    proof cases
+      case (view elemTy' dims' dimsN bs)
+      from view(1) tyS have e: "elemTy' = elemTy" by simp
+      note ownN = conjunct1[OF nd[unfolded node_def], unfolded view(5) e]
+      show ?thesis unfolding view(5) e
+        by (rule X[OF ownN view(6) view(4)[unfolded e] view(8) view(9) view(10)])
+    next
+      case real
+      \<comment> \<open>a descriptor that owns its data: from the fixed array of the data to the descriptor\<close>
+      note ownD = conjunct1[OF nd[unfolded node_def], unfolded real(2,3) tyS vS]
+      note oD = own_atD[OF ownD]
+      note sa = solid_array[OF real(1)[unfolded tyS]]
+      have fd: "fmdom elems = fset_of_list (all_indices sizes)" using oD(2) by simp
+      have inb1: "index_in_bounds sizes i1" using lk1 fd by (metis fmdomI fset_of_list_elem in_all_indices_iff)
+      have nz: "sizes_count sizes \<noteq> 0" using index_in_bounds_count_pos[OF inb1] by simp
+      define dimsF where "dimsF = map CoreDim_Fixed sizes"
+      have fxF: "dims_all_fixed dimsF" and mF: "sizes_match_dims sizes dimsF"
+        unfolding dimsF_def by (rule pu_fixed_of_sizes, rule pu_match_of_sizes)
+      let ?D = "CoreTy_Array elemTy dims" and ?F = "CoreTy_Array elemTy dimsF"
+      from own_at_desc_data[OF oD(1) oD(2) oD(3) nf nz fxF mF, of al] obtain blk od data where
+        dp: "desc_ptr enc bsN = Some (MP_Addr blk od)"
+        and ownF: "own_at mem0 ?F (MP_Addr blk od) (CV_Array al sizes elems) data"
+        and re: "reach_blocks genv enc mem0 ?D (CV_Array al sizes elems) bsN
+                 = insert blk (reach_blocks genv enc mem0 ?F (CV_Array al sizes elems) data)"
+        by blast
+      let ?RF = "reach_blocks genv enc mem0 ?F (CV_Array al sizes elems) data"
+      note XF = X[OF ownF[folded vS] fxF sa(1) oD(1)[folded tyS] oD(2)[folded tyS vS] dp, unfolded vS]
+      from XF obtain bsF'' where rdF'': "mem_read mem2 (MP_Addr blk od) (gsz genv enc ?F) = Some bsF''"
+        and repF'': "rep_val genv enc hmap mem2 ?F w bsF''"
+        and reF'': "reach_blocks genv enc mem2 ?F w bsF'' \<subseteq> ?RF"
+        and owF'': "val_owned genv enc mem2 ?F w bsF''" by (elim exE conjE)
+      from XF have wA: "?n = 0 \<or> ba \<in> ?RF \<or> (ba = blk \<and> od \<le> offa \<and> offa + ?n \<le> od + gsz genv enc ?F)"
+        and wB: "?n = 0 \<or> bb \<in> ?RF \<or> (bb = blk \<and> od \<le> offb \<and> offb + ?n \<le> od + gsz genv enc ?F)" by auto
+      from sp1 lk1 have uu: "u = CV_Array al sizes (fmupd i1 d1 elems)" unfolding s1 vS by simp
+      from sp2 have ww: "w = CV_Array al sizes (fmupd i2 d2 (fmupd i1 d1 elems))"
+        unfolding s2 uu by (auto split: if_splits)
+      note C = two_writes_change[OF wr1 wr2 wA[folded lenB] wB[folded lenA]]
+      have ua: "upd_gen mem0 mem2 blk od (gsz genv enc ?F) ?RF ?RF ?RF ?F (MP_Addr blk od)
+                  (CV_Array al sizes elems) data (CV_Array al sizes (fmupd i2 d2 (fmupd i1 d1 elems)))"
+        unfolding upd_gen_def using rdF'' repF'' reF'' owF'' unfolding ww by auto
+      have UD: "upd_gen mem0 mem2 blk od (gsz genv enc ?F) ?RF ?RF ?RF ?D qS
+                  (CV_Array al sizes elems) bsN (CV_Array al sizes (fmupd i2 d2 (fmupd i1 d1 elems)))"
+        by (rule upd_at_desc[where mem = mem0 and mem' = mem2 and bH = blk and offH = od
+                   and nH = "gsz genv enc ?F" and Z = "?RF" and L = "?RF" and X' = "?RF",
+                 OF _ _ _ ownD nf nz fxF mF dp own_atD(1)[OF ownF] ua])
+           ((rule C(1); assumption), (rule C(2); assumption), (rule C(3); assumption))
+      from upd_genD(3)[OF UD] re obtain bs'' where
+        rd'': "mem_read mem2 qS (gsz genv enc ?D) = Some bs''" and rep'': "rep_val genv enc hmap mem2 ?D w bs''"
+        and re'': "reach_blocks genv enc mem2 ?D w bs'' \<subseteq> reach_blocks genv enc mem0 ?D (CV_Array al sizes elems) bsN"
+        and ow'': "val_owned genv enc mem2 ?D w bs''" unfolding ww by auto
+      have c: "?C tyN qN vS bsN" unfolding real(2,3) tyS vS using rd'' rep'' re'' ow'' by blast
+      have a: "?W tyN qN vS bsN ba offa" unfolding real(2,3) tyS vS re using wA by auto
+      have b: "?W tyN qN vS bsN bb offb" unfolding real(2,3) tyS vS re using wB by auto
+      from c a b show ?thesis by blast
+    qed
+  qed
+  then show "\<exists>bs''. mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN w bs''
+           \<and> reach_blocks genv enc mem2 tyN w bs'' \<subseteq> reach_blocks genv enc mem0 tyN vS bsN
+           \<and> val_owned genv enc mem2 tyN w bs''"
+    and "gsz genv enc ty' = 0 \<or> ba \<in> reach_blocks genv enc mem0 tyN vS bsN
+         \<or> (\<exists>off0. qN = MP_Addr ba off0 \<and> off0 \<le> offa \<and> offa + gsz genv enc ty' \<le> off0 + gsz genv enc tyN)"
+    and "gsz genv enc ty' = 0 \<or> bb \<in> reach_blocks genv enc mem0 tyN vS bsN
+         \<or> (\<exists>off0. qN = MP_Addr bb off0 \<and> off0 \<le> offb \<and> offb + gsz genv enc ty' \<le> off0 + gsz genv enc tyN)"
+    by blast+
+qed
+
+
 end
 
 end
