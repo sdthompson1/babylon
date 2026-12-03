@@ -1351,6 +1351,12 @@ The one whole write that does go through it is the write-back of a `ref`
 parameter after an extern call, which `results_rep` must pin down
 (section 6.2).
 
+`path_update_sound` is stated over `path_loc`, so it says nothing of a
+path with a cast that changes the category of an array. The simulation of
+an assignment has the update for every path, along `place_of`
+(`place_update_node`, section 12.8), and uses `path_update_sound` for the
+single in-place steps of it.
+
 *Default values* (`RepValDefault.thy`): `default_value_rep_zero`: if
 `default_value fuel st ty = Inr v` with the interpreter's tables equal to
 `env`'s, `valid_encoding enc`, `datatypes_acyclic env`, `dt_tables_ok env`
@@ -1956,9 +1962,8 @@ numbers are referred to from elsewhere and do not change.
    `stmt_inv` compares byte ranges, so that a `T[]` view of a part of a
    cell passed next to a `ref` into another part satisfies it, and the
    lemma that an assignment needs of it is proved (`prot_write`); the
-   statement cases of section 12.8 maintain it. Open: the other statement
-   cases, and the call, which has to establish it for the callee (section
-   12.6).
+   statement cases of section 12.8 maintain it. Open: `swap`, and the
+   call, which has to establish it for the callee (section 12.6).
 4. **Undefined payload bytes of variants.** A model that made every read of
    an undefined byte UB would break at the first variant copy. Settled:
    `MB_Undef` is copyable and only decoding is UB (section 2.1), the
@@ -1974,8 +1979,8 @@ numbers are referred to from elsewhere and do not change.
    place and through descriptors, for reads and updates. The relation
    says what a lazy tree denotes (`ll_at`, section 12.3), and the use of
    one is proved: `lazy_addr` computes a place of the reference's path
-   (`lazy_addr_sim`). Open: the declaration (`freeze_lvalue`), which has
-   to establish `ll_at`, is a statement case.
+   (`lazy_addr_sim`). The declaration establishes `ll_at` for the tree
+   that `freeze_lvalue` builds (`ref_freeze`, section 12.8).
 6. **Fuel.** Core and MiniC fuel are unrelated. The theorem is existential
    in the MiniC fuel, and `MiniCFuelMono.thy` gives monotonicity. Settled:
    the simulation is stated with the fuel-free judgements `runs1`, `runs`,
@@ -2050,8 +2055,10 @@ numbers are referred to from elsewhere and do not change.
     the reference only from a normal result of `interp_term`, which is
     `get_value_at_path` of the cell, so the path is valid there (section
     12.5); and the lvalue claim has the validity of the path as a premise.
-    Open: the consumers of the lvalue claim (assignment, swap, `ref`
-    declaration, `ref` argument) have to supply that premise.
+    Of its consumers, the assignment supplies the premise from the
+    success of the update, and the `ref` declaration from the value that
+    Core reads at the declaration (section 12.8). Open: swap and the
+    `ref` argument, which have to supply it too.
 14. **Extern handles.** `hmap` must be a single injection for the whole
     run, so that an extern cannot return the same handle as a different
     pointer. Settled: `hmap` is a parameter of the theorem, shared by all
