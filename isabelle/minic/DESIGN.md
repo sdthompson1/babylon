@@ -3349,10 +3349,14 @@ What the case needs, none of it proved:
   not apply. The update lemma is to be generalised first: in `upd_at`, a
   new leaf value that owns blocks `X'` apart from the node, with the
   conclusion that the node then reaches no more than what it reached,
-  less what the old leaf reached, plus `X'` (the lemmas of
-  `RepValUnalloc.thy` and `upd_at_desc` are where the ownership of the
-  updated node is proved). The same form of `frame_store` is what an
-  extern call that allocates needs (stage 6d).
+  less what the old leaf reached, plus `X'`. The ownership of the updated
+  node is proved in the step lemmas: for a record and a fixed array,
+  `RepValOwn.thy` has them in that form already (`own_Record_step`,
+  `own_FixedArray_step`, proved: the new component reaches blocks apart
+  from what the other components reach); `upd_at_inplace` still uses the
+  forms of `RepValUpdate.thy`, in which the new component reaches no more
+  than the old one, and `upd_at_desc` has its own proof. The same form of
+  `frame_store` is what an extern call that allocates needs (stage 6d).
 - *From the update lemma to the statement.* Two routes were looked at.
   (a) Three stores, the first of them virtual: a value that reaches no
   block is put at the second place (so that the blocks of the second value
