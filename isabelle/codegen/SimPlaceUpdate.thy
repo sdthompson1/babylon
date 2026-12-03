@@ -94,6 +94,127 @@ lemma mem_read_len: "mem_read mem p n = Some bs \<Longrightarrow> length bs = n"
   by (auto simp: mem_read_def split: MPtr.splits option.splits if_splits)
 
 
+section \<open>A descriptor and the fixed array of its data\<close>
+
+(* What a descriptor reaches and owns, in terms of the fixed array of its
+   data: it reaches the block of the data and what the array reaches; it
+   owns what it reaches when the array does and does not reach the block of
+   the data. *)
+lemma reach_desc_fixed:
+  assumes "\<not> dims_all_fixed dims" and "dims_all_fixed dimsF"
+    and "decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk od)"
+    and "mem_read mem (MP_Addr blk od) (gsz genv enc elemTy * sizes_count sizes) = Some data"
+  shows "reach_blocks genv enc mem (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs
+         = insert blk (reach_blocks genv enc mem (CoreTy_Array elemTy dimsF) (CV_Array al' sizes elems) data)"
+  using assms by simp
+
+lemma owned_desc_fixed:
+  assumes "\<not> dims_all_fixed dims" and "dims_all_fixed dimsF"
+    and "decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk od)"
+    and "mem_read mem (MP_Addr blk od) (gsz genv enc elemTy * sizes_count sizes) = Some data"
+    and "sizes_count sizes \<noteq> 0"
+  shows "val_owned genv enc mem (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs
+         \<longleftrightarrow> blk \<notin> reach_blocks genv enc mem (CoreTy_Array elemTy dimsF) (CV_Array al' sizes elems) data
+             \<and> val_owned genv enc mem (CoreTy_Array elemTy dimsF) (CV_Array al' sizes elems) data"
+  using assms by auto
+
+(* The parts of a descriptor of an array that has elements. *)
+lemma desc_parts:
+  assumes rep: "rep_val genv enc hmap mem (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs"
+    and nf: "\<not> dims_all_fixed dims" and nz: "sizes_count sizes \<noteq> 0"
+  shows "\<exists>blk od data. desc_ptr enc bs = Some (MP_Addr blk od)
+           \<and> take (enc_ptr_size enc) bs = encode_ptr enc (MP_Addr blk od)
+           \<and> decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk od)
+           \<and> data_region_ok mem (allocatable_dims dims) (MP_Addr blk od) (gsz genv enc elemTy * sizes_count sizes) data
+           \<and> mem_read mem (MP_Addr blk od) (gsz genv enc elemTy * sizes_count sizes) = Some data
+           \<and> desc_sizes enc (length dims) bs = Some sizes"
+proof -
+  let ?esz = "gsz genv enc elemTy"
+  from rep_val_Desc_E[OF rep nf] obtain p where
+    D: "sizes_match_dims sizes dims" "fmdom elems = fset_of_list (all_indices sizes)"
+       "sizes_valid sizes" "sizes_count sizes < u64_max" "?esz * sizes_count sizes < u64_max"
+       "length bs = desc_size (enc_ptr_size enc) (length dims)" "desc_dims_ok enc sizes bs"
+       "take (enc_ptr_size enc) bs = encode_ptr enc p"
+    and empty: "sizes_count sizes = 0 \<Longrightarrow> p = MP_Null"
+    and nonempty: "sizes_count sizes \<noteq> 0 \<Longrightarrow> \<exists>data. data_region_ok mem (allocatable_dims dims) p
+                       (?esz * sizes_count sizes) data
+                       \<and> (\<forall>idx v. fmlookup elems idx = Some v \<longrightarrow>
+                            rep_val genv enc hmap mem elemTy v (slice (elem_offset ?esz sizes idx) ?esz data))"
+    by blast
+  from nonempty[OF nz] obtain data where
+    reg: "data_region_ok mem (allocatable_dims dims) p (?esz * sizes_count sizes) data" by blast
+  have rd: "mem_read mem p (?esz * sizes_count sizes) = Some data" using reg by (simp add: data_region_ok_def)
+  from mem_read_Some_block[OF rd] obtain blk od where p: "p = MP_Addr blk od" by blast
+  have dp: "desc_ptr enc bs = Some (MP_Addr blk od)" using desc_ptr_of_take[OF venc D(8)] p by simp
+  have dec: "decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk od)"
+    unfolding D(8) p by (rule decode_ptr_encode_ptr[OF venc])
+  have szs: "desc_sizes enc (length dims) bs = Some sizes"
+    using desc_sizes_of_dims_ok[OF venc D(3) D(7)] sizes_match_dims_length[OF D(1)] by simp
+  show ?thesis using dp D(8)[unfolded p] dec reg[unfolded p] rd[unfolded p] szs by blast
+qed
+
+(* The fixed array of the data of a descriptor that owns what it reaches is
+   a node: at the data pointer, which is in a block that the descriptor
+   reaches and the array does not. *)
+lemma own_at_desc_data:
+  assumes rd: "mem_read mem q1 (gsz genv enc (CoreTy_Array elemTy dims)) = Some bs"
+    and rep: "rep_val genv enc hmap mem (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs"
+    and vo: "val_owned genv enc mem (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs"
+    and nf: "\<not> dims_all_fixed dims" and nz: "sizes_count sizes \<noteq> 0"
+    and fxF: "dims_all_fixed dimsF" and mF: "sizes_match_dims sizes dimsF"
+  shows "\<exists>blk od data. desc_ptr enc bs = Some (MP_Addr blk od)
+           \<and> own_at mem (CoreTy_Array elemTy dimsF) (MP_Addr blk od) (CV_Array al' sizes elems) data
+           \<and> reach_blocks genv enc mem (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs
+               = insert blk (reach_blocks genv enc mem (CoreTy_Array elemTy dimsF) (CV_Array al' sizes elems) data)"
+proof -
+  let ?esz = "gsz genv enc elemTy"
+  from desc_parts[OF rep nf nz] obtain blk od data where
+    dp: "desc_ptr enc bs = Some (MP_Addr blk od)"
+    and dec: "decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk od)"
+    and rdd: "mem_read mem (MP_Addr blk od) (?esz * sizes_count sizes) = Some data"
+    by blast
+  have sz: "sizes = dims_sizes dimsF" by (rule sizes_match_dims_fixed[OF mF fxF])
+  have gs: "gsz genv enc (CoreTy_Array elemTy dimsF) = ?esz * sizes_count sizes" using fxF sz by simp
+  note re = reach_desc_fixed[OF nf fxF dec rdd, of al elems al']
+  note oe = owned_desc_fixed[OF nf fxF dec rdd nz, of al elems al']
+  from rep_val_Desc_E[OF rep nf] obtain p where
+    D: "sizes_match_dims sizes dims" "fmdom elems = fset_of_list (all_indices sizes)"
+       "sizes_valid sizes" "sizes_count sizes < u64_max" "?esz * sizes_count sizes < u64_max"
+       "length bs = desc_size (enc_ptr_size enc) (length dims)" "desc_dims_ok enc sizes bs"
+       "take (enc_ptr_size enc) bs = encode_ptr enc p"
+    and empty: "sizes_count sizes = 0 \<Longrightarrow> p = MP_Null"
+    and nonempty: "sizes_count sizes \<noteq> 0 \<Longrightarrow> \<exists>data. data_region_ok mem (allocatable_dims dims) p
+                       (?esz * sizes_count sizes) data
+                       \<and> (\<forall>idx v. fmlookup elems idx = Some v \<longrightarrow>
+                            rep_val genv enc hmap mem elemTy v (slice (elem_offset ?esz sizes idx) ?esz data))"
+    by blast
+  note fd = D(2) and tk = D(8)
+  have p: "p = MP_Addr blk od" using desc_ptr_of_take[OF venc tk] dp by simp
+  from nonempty[OF nz] obtain data0 where
+    reg: "data_region_ok mem (allocatable_dims dims) p (?esz * sizes_count sizes) data0"
+    and els0: "\<forall>idx v. fmlookup elems idx = Some v \<longrightarrow>
+                 rep_val genv enc hmap mem elemTy v (slice (elem_offset ?esz sizes idx) ?esz data0)" by blast
+  have d0: "data0 = data" using reg rdd unfolding p by (simp add: data_region_ok_def)
+  have repF: "rep_val genv enc hmap mem (CoreTy_Array elemTy dimsF) (CV_Array al' sizes elems) data"
+    by (rule rep_val_FixedArray_I[OF fxF mF fd]) (use mem_read_len[OF rdd] els0 d0 in auto)
+  note voF = vo[unfolded oe]
+  have "own_at mem (CoreTy_Array elemTy dimsF) (MP_Addr blk od) (CV_Array al' sizes elems) data"
+  proof (rule own_atI)
+    show "mem_read mem (MP_Addr blk od) (gsz genv enc (CoreTy_Array elemTy dimsF)) = Some data"
+      unfolding gs by (rule rdd)
+    show "rep_val genv enc hmap mem (CoreTy_Array elemTy dimsF) (CV_Array al' sizes elems) data" by (rule repF)
+    show "val_owned genv enc mem (CoreTy_Array elemTy dimsF) (CV_Array al' sizes elems) data"
+      by (rule conjunct2[OF voF])
+  next
+    fix b off assume "MP_Addr blk od = MP_Addr b off"
+    then have e: "b = blk" by simp
+    show "b \<notin> reach_blocks genv enc mem (CoreTy_Array elemTy dimsF) (CV_Array al' sizes elems) data"
+      unfolding e by (rule conjunct1[OF voF])
+  qed
+  with dp re show ?thesis by blast
+qed
+
+
 section \<open>A change of the memory in one byte range\<close>
 
 (* The memory mem' is mem except possibly in the byte range of nH bytes at
@@ -346,6 +467,113 @@ proof -
     with nocast show ?thesis by simp
   qed
   show ?thesis unfolding upd_at_def using Wt rd'' rep'' ro by blast
+qed
+
+
+section \<open>A descriptor whose data have been updated\<close>
+
+(* The node is a descriptor (T[*], or T[] at a place that is not written),
+   and the fixed array of its data has been updated. *)
+lemma upd_at_desc:
+  assumes own: "own_at mem (CoreTy_Array elemTy dims) q1 (CV_Array al sizes elems) bs"
+    and nf: "\<not> dims_all_fixed dims" and nz: "sizes_count sizes \<noteq> 0"
+    and fxF: "dims_all_fixed dimsF" and mF: "sizes_match_dims sizes dimsF"
+    and dp: "desc_ptr enc bs = Some p"
+    and rdd: "mem_read mem p (gsz genv enc (CoreTy_Array elemTy dimsF)) = Some data"
+    and ua: "U (CoreTy_Array elemTy dimsF) p (CV_Array al0 sizes elems) data (CV_Array al1 sizes1 elems1)"
+  shows "U (CoreTy_Array elemTy dims) q1 (CV_Array al sizes elems) bs (CV_Array al2 sizes elems1)"
+proof -
+  let ?esz = "gsz genv enc elemTy" and ?D = "CoreTy_Array elemTy dims" and ?F = "CoreTy_Array elemTy dimsF"
+  let ?n = "?esz * sizes_count sizes"
+  note o = own_atD[OF own]
+  note rd = o(1) and rep = o(2) and vo = o(3)
+  from mem_read_Some_block[OF rd] obtain b1 off1 where q1: "q1 = MP_Addr b1 off1" by blast
+  have nb1: "b1 \<notin> reach_blocks genv enc mem ?D (CV_Array al sizes elems) bs" by (rule o(4)[OF q1])
+  from own_at_desc_data[OF rd rep vo nf nz fxF mF, of al0] obtain blk od data0 where
+    dp0: "desc_ptr enc bs = Some (MP_Addr blk od)"
+    and ownF: "own_at mem ?F (MP_Addr blk od) (CV_Array al0 sizes elems) data0"
+    and re: "reach_blocks genv enc mem ?D (CV_Array al sizes elems) bs
+             = insert blk (reach_blocks genv enc mem ?F (CV_Array al0 sizes elems) data0)"
+    by blast
+  have p: "p = MP_Addr blk od" using dp dp0 by simp
+  note oF = own_atD[OF ownF]
+  have sz: "sizes = dims_sizes dimsF" by (rule sizes_match_dims_fixed[OF mF fxF])
+  have gs: "gsz genv enc ?F = ?n" using fxF sz by simp
+  from desc_parts[OF rep nf nz] obtain blk' od' data1 where
+    dp1: "desc_ptr enc bs = Some (MP_Addr blk' od')"
+    and tk1: "take (enc_ptr_size enc) bs = encode_ptr enc (MP_Addr blk' od')"
+    and dec1: "decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk' od')"
+    and reg1: "data_region_ok mem (allocatable_dims dims) (MP_Addr blk' od') ?n data1"
+    by blast
+  from dp0 dp1 have e: "blk' = blk" "od' = od" by simp_all
+  note tk = tk1[unfolded e] and dec = dec1[unfolded e] and reg = reg1[unfolded e]
+  \<comment> \<open>the data of the node in ua are the data\<close>
+  from ua[unfolded upd_at_def p] obtain data'' where
+    W: "nH = 0 \<or> bH \<in> reach_blocks genv enc mem ?F (CV_Array al0 sizes elems) data
+          \<or> (\<exists>off. MP_Addr blk od = MP_Addr bH off \<and> off \<le> offH \<and> offH + nH \<le> off + gsz genv enc ?F)"
+    and rd'': "mem_read mem' (MP_Addr blk od) (gsz genv enc ?F) = Some data''"
+    and rep'': "rep_val genv enc hmap mem' ?F (CV_Array al1 sizes1 elems1) data''"
+    and re'': "reach_blocks genv enc mem' ?F (CV_Array al1 sizes1 elems1) data''
+               \<subseteq> reach_blocks genv enc mem ?F (CV_Array al0 sizes elems) data"
+    and ow'': "val_owned genv enc mem' ?F (CV_Array al1 sizes1 elems1) data''" by blast
+  have d0: "data0 = data" using oF(1) rdd p by simp
+  have s1: "sizes1 = sizes" using rep_val_FixedArray_E(1)[OF rep'' fxF] sz by simp
+  note rep2 = rep''[unfolded s1] and re2 = re''[unfolded s1] and ow2 = ow''[unfolded s1]
+  have nbF: "blk \<notin> reach_blocks genv enc mem ?F (CV_Array al0 sizes elems) data"
+    using oF(4)[OF refl] d0 by simp
+  have Wd: "nH = 0 \<or> bH \<in> reach_blocks genv enc mem ?D (CV_Array al sizes elems) bs"
+    using W unfolding re d0 by auto
+  have bne: "nH = 0 \<or> bH \<noteq> b1" using Wd nb1 by auto
+  \<comment> \<open>the descriptor is not written\<close>
+  have rd1': "mem_read mem' q1 (gsz genv enc ?D) = Some bs"
+    by (rule F1[OF rd]) (use bne in \<open>auto simp: q1 ptr_regions_disjoint_def\<close>)
+  have rdd'': "mem_read mem' (MP_Addr blk od) ?n = Some data''" using rd'' gs by simp
+  note re' = reach_desc_fixed[OF nf fxF dec rdd'', of al2 elems1 al1]
+  note oe' = owned_desc_fixed[OF nf fxF dec rdd'' nz, of al2 elems1 al1]
+  have r1: "reach_blocks genv enc mem' ?D (CV_Array al2 sizes elems1) bs
+            \<subseteq> reach_blocks genv enc mem ?D (CV_Array al sizes elems) bs"
+    unfolding re' re d0 using re2 by (rule insert_mono)
+  have r2: "val_owned genv enc mem' ?D (CV_Array al2 sizes elems1) bs"
+    unfolding oe' using re2 nbF ow2 by blast
+  \<comment> \<open>the descriptor represents the new value\<close>
+  from rep_val_Desc_E[OF rep nf] obtain p0 where
+    D: "sizes_match_dims sizes dims" "fmdom elems = fset_of_list (all_indices sizes)"
+       "sizes_valid sizes" "sizes_count sizes < u64_max" "?esz * sizes_count sizes < u64_max"
+       "length bs = desc_size (enc_ptr_size enc) (length dims)" "desc_dims_ok enc sizes bs"
+       "take (enc_ptr_size enc) bs = encode_ptr enc p0"
+    and empty: "sizes_count sizes = 0 \<Longrightarrow> p0 = MP_Null"
+    and nonempty: "sizes_count sizes \<noteq> 0 \<Longrightarrow> \<exists>data. data_region_ok mem (allocatable_dims dims) p0
+                       (?esz * sizes_count sizes) data
+                       \<and> (\<forall>idx v. fmlookup elems idx = Some v \<longrightarrow>
+                            rep_val genv enc hmap mem elemTy v (slice (elem_offset ?esz sizes idx) ?esz data))"
+    by blast
+  note EF = rep_val_FixedArray_E[OF rep2 fxF]
+  have reg': "data_region_ok mem' (allocatable_dims dims) (MP_Addr blk od) ?n data''"
+  proof (cases "allocatable_dims dims")
+    case False
+    then show ?thesis using rdd'' by (simp add: data_region_ok_def)
+  next
+    case True
+    with reg have od: "od = 0" and lk: "fmlookup (MM_Blocks mem) blk = Some data1"
+      and rd1: "mem_read mem (MP_Addr blk od) ?n = Some data1"
+      by (auto simp: data_region_ok_def)
+    from F3[OF lk] obtain dd' where lk': "fmlookup (MM_Blocks mem') blk = Some dd'"
+      and len': "length dd' = length data1" by blast
+    have "length data1 = ?n" by (rule mem_read_len[OF rd1])
+    with rdd'' lk' len' have "data'' = dd'" unfolding od by (simp add: mem_read_def)
+    then show ?thesis using rdd'' lk' od by (simp add: data_region_ok_def)
+  qed
+  have r3: "rep_val genv enc hmap mem' ?D (CV_Array al2 sizes elems1) bs"
+  proof (rule rep_val_Desc_I[OF nf D(1) EF(2) D(3) D(4) D(5) D(6) D(7) tk])
+    assume "sizes_count sizes = 0"
+    with nz show "MP_Addr blk od = MP_Null" by simp
+  next
+    show "\<exists>data. data_region_ok mem' (allocatable_dims dims) (MP_Addr blk od) ?n data
+            \<and> (\<forall>idx v. fmlookup elems1 idx = Some v \<longrightarrow>
+                   rep_val genv enc hmap mem' elemTy v (slice (elem_offset ?esz sizes idx) ?esz data))"
+      using reg' EF(4) by blast
+  qed
+  show ?thesis unfolding upd_at_def using Wd rd1' r3 r1 r2 by blast
 qed
 
 end
