@@ -1148,6 +1148,205 @@ next
 qed
 
 
+section \<open>The place of a path at its normal form\<close>
+
+(* A cast before an index: the index from the place of the array is the
+   index from the place that the cast gives. (A view of a fixed array has
+   the place of the array as its data pointer; the fixed array of the data
+   of a descriptor is at the data pointer.) *)
+lemma place_drop_cast:
+  assumes rep: "rep_val genv enc hmap mem0 ty v bs" and rd: "mem_read mem0 q0 (gsz genv enc ty) = Some bs"
+    and po: "place_of G genv enc mem0 ty q0 (LVPath_ArrayCast dc # t # r) q" and nc: "\<not> is_cast t"
+    and sg: "step_get v (LVPath_ArrayCast dc) = Some v1" and sg2: "step_get v1 t = Some v2"
+  shows "place_of G genv enc mem0 ty q0 (t # r) q"
+proof -
+  from po obtain q1 ty1 q2 ty2 where sp1: "step_place G genv enc mem0 ty q0 (LVPath_ArrayCast dc) q1"
+    and t1: "type_at_path genv ty [LVPath_ArrayCast dc] = Some ty1"
+    and sp2: "step_place G genv enc mem0 ty1 q1 t q2" and t2: "type_at_path genv ty1 [t] = Some ty2"
+    and por: "place_of G genv enc mem0 ty2 q2 r q" by auto
+  from t1 obtain elemTy dims where ty: "ty = CoreTy_Array elemTy dims" by (cases ty) auto
+  from t1[unfolded ty] have ty1: "ty1 = CoreTy_Array elemTy dc"
+    and alloc: "allocatable_dims dc \<longrightarrow> allocatable_dims dims" by (auto split: if_splits)
+  from sg obtain al sizes elems where v: "v = CV_Array al sizes elems" by (cases v) auto
+  from sg[unfolded v] have match: "sizes_match_dims sizes dc"
+    and v1: "v1 = CV_Array (allocatable_dims dc) sizes elems" by (auto split: if_splits)
+  from sg2 nc obtain idx where t: "t = LVPath_ArrayProj idx" unfolding v1 by (cases t) auto
+  from sg2 have lk: "fmlookup elems idx = Some v2" unfolding v1 t by simp
+  from t2 have ty2: "ty2 = elemTy" unfolding ty1 t by simp
+  let ?esz = "gsz genv enc elemTy"
+  let ?eo = "elem_offset ?esz sizes idx"
+  note repA = rep[unfolded ty v] and rdA = rd[unfolded ty]
+  have fd: "fmdom elems = fset_of_list (all_indices sizes)" using repA by simp
+  have match0: "sizes_match_dims sizes dims" using repA by simp
+  have inb: "index_in_bounds sizes idx" using lk fd by (metis fmdomI fset_of_list_elem in_all_indices_iff)
+  have nz: "sizes_count sizes \<noteq> 0" using index_in_bounds_count_pos[OF inb] by simp
+  \<comment> \<open>the array at the type of the cast\<close>
+  from step_place_sound[OF venc rep rd sp1 t1 sg] obtain bs1 where
+    rd1: "mem_read mem0 q1 (gsz genv enc ty1) = Some bs1" and rep1: "rep_val genv enc hmap mem0 ty1 v1 bs1" by blast
+  have ncS: "\<not> (\<exists>elemTy' dims' dims''. ty1 = CoreTy_Array elemTy' dims' \<and> t = LVPath_ArrayCast dims'')"
+    unfolding t by simp
+  from sp2[unfolded step_place_other[OF ncS]] obtain bsx tyx bsy l2 where
+    rdx: "mem_read mem0 q1 (gsz genv enc ty1) = Some bsx"
+    and stx0: "path_step genv enc mem0 ty1 bsx t = Some (tyx, bsy, l2)" and q2: "q2 = loc_ptr q1 l2" by blast
+  have "bsx = bs1" using rdx rd1 by simp
+  note stx = stx0[unfolded this]
+  have tyx: "tyx = elemTy" using path_step_type[OF stx, of "[]"] t2 ty2 by simp
+  have rdq2: "mem_read mem0 q2 ?esz = Some bsy"
+    using path_step_read[OF venc rep1 rd1 stx sg2] unfolding q2 tyx .
+  note spc = sp1[unfolded ty step_place_cast]
+  note in0 = conjunct1[OF step_place_ptr_in[OF sp1]] and in2 = conjunct2[OF step_place_ptr_in[OF sp2]]
+  note stx' = stx[unfolded ty1 t tyx] and rep1' = rep1[unfolded ty1 v1] and rd1' = rd1[unfolded ty1]
+  have "\<exists>bs' l. path_step genv enc mem0 (CoreTy_Array elemTy dims) bs (LVPath_ArrayProj idx) = Some (elemTy, bs', l)
+               \<and> q2 = loc_ptr q0 l"
+  proof (cases "dims_all_fixed dims")
+    case fx: True
+    have sz: "sizes = dims_sizes dims" by (rule rep_val_FixedArray_E(1)[OF repA fx])
+    have st: "path_step genv enc mem0 (CoreTy_Array elemTy dims) bs (LVPath_ArrayProj idx)
+              = Some (elemTy, slice ?eo ?esz bs, PL_Here ?eo)"
+      using fx inb unfolding sz by simp
+    have "q2 = ptr_off q0 ?eo"
+    proof (cases "dims_all_fixed dc")
+      case fxc: True
+      from spc fx fxc have q1: "q1 = q0" by simp
+      have szc: "sizes = dims_sizes dc" by (rule sizes_match_dims_fixed[OF match fxc])
+      from stx' fxc inb have "l2 = PL_Here ?eo" unfolding szc by (auto split: if_splits)
+      then show ?thesis unfolding q2 q1 by simp
+    next
+      case nfc: False
+      from spc fx nfc have view: "view_desc genv enc mem0 elemTy dims (length dc) q0 q1" by auto
+      have cnt: "dims_count dims \<noteq> 0" using nz unfolding sz by simp
+      have gs: "gsz genv enc (CoreTy_Array elemTy dc) = desc_size (enc_ptr_size enc) (length dc)" using nfc by simp
+      from view[unfolded view_desc_def] rd1'[unfolded gs] cnt
+      have tk: "take (enc_ptr_size enc) bs1 = encode_ptr enc q0" by auto
+      have dp: "desc_ptr enc bs1 = Some q0" by (rule desc_ptr_of_take[OF venc tk])
+      from desc_parts[OF rep1' nfc nz] obtain blk od data0 where
+        dp0: "desc_ptr enc bs1 = Some (MP_Addr blk od)"
+        and szs: "desc_sizes enc (length dc) bs1 = Some sizes" by blast
+      from stx' nfc dp szs inb have "l2 = PL_Mem (ptr_off q0 ?eo)" by (auto split: option.splits if_splits)
+      then show ?thesis unfolding q2 by simp
+    qed
+    with st show ?thesis by simp
+  next
+    case nf: False
+    from desc_parts[OF repA nf nz] obtain blk od data0 where
+      dp0: "desc_ptr enc bs = Some (MP_Addr blk od)"
+      and szs0: "desc_sizes enc (length dims) bs = Some sizes" by blast
+    have gs0: "gsz genv enc (CoreTy_Array elemTy dims) = desc_size (enc_ptr_size enc) (length dims)" using nf by simp
+    have q2e: "q2 = ptr_off (MP_Addr blk od) ?eo"
+    proof (cases "dims_all_fixed dc")
+      case nfc: False
+      from spc nf nfc have q1: "q1 = q0" by simp
+      have cat: "dims_all_fixed dc = dims_all_fixed dims" using nf nfc by simp
+      note S = step_place_sound_cast_same[OF venc repA match cat alloc, of "allocatable_dims dc"]
+      have "bs1 = bs" using rd1' rdA unfolding q1 conjunct1[OF conjunct2[OF S]] by simp
+      note stx'' = stx'[unfolded this]
+      have ln: "length dc = length dims"
+        using sizes_match_dims_length[OF match] sizes_match_dims_length[OF match0] by simp
+      have szsc: "desc_sizes enc (length dc) bs = Some sizes" using szs0 unfolding ln .
+      from stx'' nfc dp0 szsc inb have "l2 = PL_Mem (ptr_off (MP_Addr blk od) ?eo)"
+        by (auto split: option.splits if_splits)
+      then show ?thesis unfolding q2 by simp
+    next
+      case fxc: True
+      have szc: "sizes = dims_sizes dc" by (rule sizes_match_dims_fixed[OF match fxc])
+      have dc0: "dims_count dc \<noteq> 0" using nz unfolding szc by simp
+      from spc nf fxc dc0 obtain bs0 where
+        r0: "mem_read mem0 q0 (desc_size (enc_ptr_size enc) (length dims)) = Some bs0"
+        and tk: "take (enc_ptr_size enc) bs0 = encode_ptr enc q1" by auto
+      have "bs0 = bs" using r0 rdA unfolding gs0 by simp
+      with tk have "desc_ptr enc bs = Some q1" using desc_ptr_of_take[OF venc] by simp
+      with dp0 have q1: "q1 = MP_Addr blk od" by simp
+      from stx' fxc inb have "l2 = PL_Here ?eo" unfolding szc by (auto split: if_splits)
+      then show ?thesis unfolding q2 q1 by simp
+    qed
+    have "mem_read mem0 (ptr_off (MP_Addr blk od) ?eo) ?esz = Some bsy" using rdq2 unfolding q2e .
+    then have "path_step genv enc mem0 (CoreTy_Array elemTy dims) bs (LVPath_ArrayProj idx)
+               = Some (elemTy, bsy, PL_Mem (ptr_off (MP_Addr blk od) ?eo))"
+      using nf dp0 szs0 inb by simp
+    with q2e show ?thesis by simp
+  qed
+  then obtain bs' l where st: "path_step genv enc mem0 (CoreTy_Array elemTy dims) bs (LVPath_ArrayProj idx)
+                                = Some (elemTy, bs', l)" and q2l: "q2 = loc_ptr q0 l" by blast
+  have nc0: "\<not> (\<exists>elemTy' dims' dims''. ty = CoreTy_Array elemTy' dims' \<and> t = LVPath_ArrayCast dims'')"
+    unfolding t by simp
+  have sp: "step_place G genv enc mem0 ty q0 t q2"
+    unfolding step_place_other[OF nc0] using in0 in2 rd st q2l unfolding ty t by blast
+  have tt: "type_at_path genv ty [t] = Some ty2" unfolding ty t ty2 by simp
+  show ?thesis using sp tt por by auto
+qed
+
+lemma place_of_norm:
+  "rep_val genv enc hmap mem0 ty v bs \<Longrightarrow> mem_read mem0 q0 (gsz genv enc ty) = Some bs
+   \<Longrightarrow> place_of G genv enc mem0 ty q0 p q \<Longrightarrow> get_value_at_path v p = Inr x
+   \<Longrightarrow> place_of G genv enc mem0 ty q0 (norm_path p) q"
+proof (induction p arbitrary: ty q0 v bs)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons s r)
+  from Cons.prems(3) obtain q1 ty1 where sp: "step_place G genv enc mem0 ty q0 s q1"
+    and t1: "type_at_path genv ty [s] = Some ty1" and por: "place_of G genv enc mem0 ty1 q1 r q" by auto
+  from Cons.prems(4)[unfolded get_value_at_path_Cons] obtain v1 where
+    sg: "step_get v s = Some v1" and g: "get_value_at_path v1 r = Inr x" by blast
+  from step_place_sound[OF venc Cons.prems(1) Cons.prems(2) sp t1 sg] obtain bs1 where
+    rd1: "mem_read mem0 q1 (gsz genv enc ty1) = Some bs1" and rep1: "rep_val genv enc hmap mem0 ty1 v1 bs1" by blast
+  have a: "place_of G genv enc mem0 ty q0 (s # norm_path r) q"
+    using sp t1 Cons.IH[OF rep1 rd1 por g] by auto
+  show ?case
+  proof (cases "is_cast s \<and> strip_casts r \<noteq> []")
+    case False
+    then show ?thesis using a by auto
+  next
+    case True
+    then obtain dc where s: "s = LVPath_ArrayCast dc" by (auto simp: is_cast_iff)
+    from norm_path_head[of r] True obtain t r' where n: "norm_path r = t # r'" and nc: "\<not> is_cast t" by blast
+    from get_at_norm_path[OF g, unfolded n get_value_at_path_Cons] obtain v2 where sg2: "step_get v1 t = Some v2"
+      by blast
+    have "place_of G genv enc mem0 ty q0 (t # r') q"
+      by (rule place_drop_cast[OF Cons.prems(1) Cons.prems(2) a[unfolded s n] nc sg[unfolded s] sg2])
+    then show ?thesis using True n by simp
+  qed
+qed
+
+
+section \<open>The exchange of two leaves of a node\<close>
+
+(* Two paths from a state that has a node, apart from each other (neither
+   is a prefix of the other, casts aside), to two leaves of one complete
+   type. The bytes of each leaf are written at the place of the other. Then
+   the bytes of the node represent the value that Core's two updates give,
+   which owns what it reaches and reaches no more than the node did. *)
+theorem exchange_node:
+  assumes nd: "node mem0 ty1 q1 v1 tyN qN bsN"
+    and po1: "place_of G1 genv enc mem0 ty1 q1 p1 (MP_Addr ba offa)"
+    and po2: "place_of G2 genv enc mem0 ty1 q1 p2 (MP_Addr bb offb)"
+    and tp1: "type_at_path genv ty1 p1 = Some ty'" and tp2: "type_at_path genv ty1 p2 = Some ty'"
+    and ct: "is_complete_type ty'"
+    and go1: "get_value_at_path v1 p1 = Inr va" and go2: "get_value_at_path v1 p2 = Inr vb"
+    and rda: "mem_read mem0 (MP_Addr ba offa) (gsz genv enc ty') = Some Ba"
+    and rdb: "mem_read mem0 (MP_Addr bb offb) (gsz genv enc ty') = Some Bb"
+    and wr1: "mem_write mem0 (MP_Addr ba offa) Bb = Some mem1"
+    and wr2: "mem_write mem1 (MP_Addr bb offb) Ba = Some mem2"
+    and ap1: "\<not> path_prefix (strip_casts p1) (strip_casts p2)"
+    and ap2: "\<not> path_prefix (strip_casts p2) (strip_casts p1)"
+    and u1: "update_value_at_path v1 p1 vb = Inr u" and u2: "update_value_at_path u p2 va = Inr w"
+  shows "\<exists>bs''. mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN w bs''
+           \<and> reach_blocks genv enc mem2 tyN w bs'' \<subseteq> reach_blocks genv enc mem0 tyN v1 bsN
+           \<and> val_owned genv enc mem2 tyN w bs''"
+proof -
+  from norm_paths_apart[OF ap1 ap2] obtain k s1 r1 s2 r2 where n1: "norm_path p1 = k @ s1 # r1"
+    and n2: "norm_path p2 = k @ s2 # r2" and ne: "s1 \<noteq> s2" and nc1: "\<not> is_cast s1" and nc2: "\<not> is_cast s2"
+    and nk: "\<forall>s \<in> set k. \<not> is_cast s" by blast
+  from node_state[OF nd] obtain bs1 where rd: "mem_read mem0 q1 (gsz genv enc ty1) = Some bs1"
+    and rep: "rep_val genv enc hmap mem0 ty1 v1 bs1" by blast
+  note P1 = place_of_norm[OF rep rd po1 go1, unfolded n1] and P2 = place_of_norm[OF rep rd po2 go2, unfolded n2]
+  show ?thesis
+    by (rule exchange_split[OF nd P1 P2 type_at_norm_path[OF tp1, unfolded n1] type_at_norm_path[OF tp2, unfolded n2] ct
+               get_at_norm_path[OF go1, unfolded n1] get_at_norm_path[OF go2, unfolded n2] rda rdb wr1 wr2
+               ne nc1 nc2 nk update_at_norm_path[OF u1, unfolded n1] update_at_norm_path[OF u2, unfolded n2]])
+qed
+
+
 end
 
 end
