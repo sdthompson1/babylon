@@ -1440,7 +1440,9 @@ lemma target_node:
             \<and> wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)
             \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN
             \<and> (is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1)
-            \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN)
+            \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
+                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                        \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN))
             \<and> (\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0 \<longrightarrow> node mem0 ty1 q0 v1 tyN qN bsN))"
 proof -
   let ?Z = "\<exists>elemTy dims al sizes. ty1 = CoreTy_Array elemTy dims \<and> \<not> allocatable_dims dims
@@ -1501,7 +1503,9 @@ proof -
             \<and> wr_range ty1 q00 bs1 = (q00, gsz genv enc ty1)
             \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 ty1 v1 bs1
             \<and> (is_complete_type ty1 \<longrightarrow> ty1 = ty1 \<and> q00 = q00 \<and> bs1 = bs1)
-            \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some q00)
+            \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some q00
+                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                        \<and> ty1 = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN))
             \<and> (\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0 \<longrightarrow> node mem0 ty1 q0 v1 ty1 q00 bs1)"
         using c1 rg rr nodes by blast
       then show ?thesis by blast
@@ -1577,10 +1581,12 @@ proof -
             \<and> wr_range ty1 q00 bs1 = (MP_Addr blk od, gsz genv enc (CoreTy_Array elemTy dimsN))
             \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 (CoreTy_Array elemTy dimsN) v1 data
             \<and> (is_complete_type ty1 \<longrightarrow> CoreTy_Array elemTy dimsN = ty1 \<and> MP_Addr blk od = q00 \<and> data = bs1)
-            \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some (MP_Addr blk od))
+            \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some (MP_Addr blk od)
+                 \<and> (\<exists>elemTy' dims' dimsN'. ty1 = CoreTy_Array elemTy' dims' \<and> \<not> dims_all_fixed dims'
+                        \<and> CoreTy_Array elemTy dimsN = CoreTy_Array elemTy' dimsN' \<and> dims_all_fixed dimsN'))
             \<and> (\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0
                   \<longrightarrow> node mem0 ty1 q0 v1 (CoreTy_Array elemTy dimsN) (MP_Addr blk od) data)"
-        using cN rg rr inc dp nodes by blast
+        using cN rg rr inc dp nodes arr vd(1) fxN by blast
       then show ?thesis by blast
     qed
   qed
@@ -1623,7 +1629,9 @@ theorem exchange_target:
               \<and> wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)
               \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN
               \<and> (is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1)
-              \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN)
+              \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
+                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                        \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN))
               \<and> mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN wp bs''
               \<and> reach_blocks genv enc mem2 tyN wp bs'' \<subseteq> reach_blocks genv enc mem0 tyN v1 bsN
               \<and> val_owned genv enc mem2 tyN wp bs''))"
@@ -1677,7 +1685,9 @@ proof -
     assume cN: "is_complete_type tyN" and rg: "wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)"
       and rr: "wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN"
       and k1: "is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1"
-      and k2: "\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN"
+      and k2: "\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
+                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                        \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN)"
       and nodes: "\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0 \<longrightarrow> node mem0 ty1 q0 v1 tyN qN bsN"
     note nd = nodes[rule_format, OF po0] and nd2 = nodes[rule_format, OF po0']
     from exchange_node[OF nd nd2 por1 por2 tr1 tr2 ct gr1 gr2 rda rdb wr1 wr2 a1 a2 ur1 ur2]
@@ -1689,7 +1699,9 @@ proof -
               \<and> wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)
               \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN
               \<and> (is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1)
-              \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN)
+              \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
+                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                        \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN))
               \<and> mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN wp bs''
               \<and> reach_blocks genv enc mem2 tyN wp bs'' \<subseteq> reach_blocks genv enc mem0 tyN v1 bsN
               \<and> val_owned genv enc mem2 tyN wp bs''"
