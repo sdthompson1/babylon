@@ -403,13 +403,16 @@ section \<open>Statements\<close>
       target. And a const local is not a mutable cell: so its cell (or, for
       an alias cell, the cell or global it is a name for) is protected by
       the sharing clause, and a ref that is declared on it can be a name
-      for a part of it (alias_ok, SimRel.thy). *)
+      for a part of it (alias_ok, SimRel.thy). A reference is never const
+      (Core binds a ref to a read-only base as a const local holding a
+      copy, bind_const_local), so a const name is a local or a global. *)
 definition env_wr :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
   "env_wr fm st \<longleftrightarrow>
      (\<forall>x a. fmlookup (IS_Locals st) x = Some a \<longrightarrow> x |\<notin>| IS_ConstLocals st \<longrightarrow> a \<in> fm_own fm st)
      \<and> (\<forall>x a path. fmlookup (IS_Refs st) x = Some (a, path) \<longrightarrow>
           a \<in> fm_own fm st \<or> (\<exists>p q rest. (a, p, q) \<in> FM_Wr fm \<and> path = p @ rest))
-     \<and> (\<forall>x a. fmlookup (IS_Locals st) x = Some a \<longrightarrow> x |\<in>| IS_ConstLocals st \<longrightarrow> a \<notin> FM_Mut fm)"
+     \<and> (\<forall>x a. fmlookup (IS_Locals st) x = Some a \<longrightarrow> x |\<in>| IS_ConstLocals st \<longrightarrow> a \<notin> FM_Mut fm)
+     \<and> (\<forall>x ap. fmlookup (IS_Refs st) x = Some ap \<longrightarrow> x |\<notin>| IS_ConstLocals st)"
 
 (* 2. The targets: each is a location in a mutable cell of a caller, at a
       place in memory older than the frame; its path is valid; its type is

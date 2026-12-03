@@ -1331,7 +1331,7 @@ qed
    data_anchored next to anchored; it follows from anchored.) *)
 lemma ref_addr:
   fixes st :: "'w InterpState" and ms :: "'w MState"
-  assumes TS: "\<And>j tms. j \<le> k \<Longrightarrow> terms_sim j tms"
+  assumes TS0: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms"
     and low: "lower_addr cg lv s = Inr ((S, a), s')"
     and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
     and ty: "core_term_type (CG_TyEnv cg) NotGhost lv = Some ty" and sz: "term_szok cg st lv"
@@ -1356,7 +1356,6 @@ lemma ref_addr:
             place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc mem3 (ity st sty0) q0 rest q
             \<and> anchored (FM_Foot fm \<union> new_blocks ms ms') (MS_Mem ms') mem3 (ity st ty) q)"
 proof -
-  have TS0: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms" using TS by blast
   from ref_addr_res[OF fr TS0 low nm ty sz ev base nl nc] obtain ms' q rep a0 q0 sty0 v0 rest where
     c1: "runs ctx ms S ms' MO_Normal" and c2: "mext ms ms'" and c3: "names_ok ms' s'"
     and c4: "eval_expr enc ms' a = Some (MV_Ptr q)" and c5: "stable (FM_Foot fm \<union> new_blocks ms ms') ms' a"

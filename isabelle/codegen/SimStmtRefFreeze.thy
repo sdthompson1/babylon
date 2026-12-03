@@ -615,7 +615,7 @@ section \<open>The lemma\<close>
 
 lemma ref_freeze:
   fixes st :: "'w InterpState" and ms :: "'w MState"
-  assumes TS: "\<And>j tms. j \<le> k \<Longrightarrow> terms_sim j tms"
+  assumes TS0: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms"
     and low: "freeze_lvalue cg lv s = Inr ((S, ll), s')"
     and fr: "frame_rel cg fm st ms" and nm: "names_ok ms s"
     and ty: "core_term_type (CG_TyEnv cg) NotGhost lv = Some ty" and sz: "term_szok cg st lv"
@@ -645,7 +645,6 @@ proof -
     and lvr: "loc_value st loc = get_value_at_path vr p0"
     and tp0: "type_at_path genv ty0 p0 = Some (ity st sty0)" and rk: "rep_kind_ok sty0 rep"
     by blast
-  have TS0: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms" using TS by blast
   from freeze_at[OF fr lk vl tyy tp0 rk TS0 low nm ty sz ev base] obtain ms' v0 rest where
     run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
     and lv0: "loc_value st loc = Inr v0" and gv: "get_value_at_path v0 rest = Inr v"

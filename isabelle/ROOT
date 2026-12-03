@@ -238,6 +238,10 @@ session Babylon = "HOL-Library" +
     "codegen/SimStmtReturn"
     "codegen/SimStmtWhile"
     "codegen/SimStmtMatch"
+    "codegen/SimStmtRefAddr"
+    "codegen/SimStmtRefFreeze"
+    "codegen/SimStmtBindRef"
+    "codegen/SimStmtRef"
 
     (* front_end *)
     "front_end/BabRenamer"

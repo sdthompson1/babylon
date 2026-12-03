@@ -373,7 +373,18 @@ proof -
     fix y a assume lk: "fmlookup (IS_Locals st') y = Some a" and c: "y |\<in>| IS_ConstLocals st'"
     from lk have l0: "fmlookup (IS_Locals st) y = Some a" by (auto simp: sL split: if_splits)
     from c have c0: "y |\<in>| IS_ConstLocals st" by (simp add: sC)
-    show "a \<notin> FM_Mut fm" by (rule E[THEN conjunct2, THEN conjunct2, rule_format, OF l0 c0])
+    show "a \<notin> FM_Mut fm" by (rule E[THEN conjunct2, THEN conjunct2, THEN conjunct1, rule_format, OF l0 c0])
+  next
+    fix y ap assume lk: "fmlookup (IS_Refs st') y = Some ap"
+    show "y |\<notin>| IS_ConstLocals st'"
+    proof (cases "y = x")
+      case True
+      then show ?thesis by (simp add: sC)
+    next
+      case False
+      with lk have l0: "fmlookup (IS_Refs st) y = Some ap" by (simp add: sRf)
+      from E[THEN conjunct2, THEN conjunct2, THEN conjunct2, rule_format, OF l0] show ?thesis by (simp add: sC)
+    qed
   qed
   have inv_tg: "targets_ok fm' st'"
     using si_targets[OF si] by (simp add: targets_ok_def fWr fSB fM fBase fT sS)
@@ -789,8 +800,13 @@ proof -
       case False
       with lk have l0: "fmlookup (IS_Locals st) z = Some a" by (simp add: sL)
       from c False have c0: "z |\<in>| IS_ConstLocals st" by (simp add: sC)
-      show ?thesis by (rule E[THEN conjunct2, THEN conjunct2, rule_format, OF l0 c0])
+      show ?thesis by (rule E[THEN conjunct2, THEN conjunct2, THEN conjunct1, rule_format, OF l0 c0])
     qed
+  next
+    fix z ap assume lk: "fmlookup (IS_Refs st') z = Some ap"
+    then have ne: "z \<noteq> x" and l0: "fmlookup (IS_Refs st) z = Some ap" by (auto simp: sRf split: if_splits)
+    from E[THEN conjunct2, THEN conjunct2, THEN conjunct2, rule_format, OF l0] ne
+    show "z |\<notin>| IS_ConstLocals st'" by (simp add: sC)
   qed
   have inv_tg: "targets_ok fm' st'"
   proof (rule bm_targets_okI)

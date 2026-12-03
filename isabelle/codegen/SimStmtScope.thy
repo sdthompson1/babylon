@@ -819,13 +819,14 @@ proof -
   have c: "a \<notin> FM_Mut fmc"
     if l: "fmlookup (IS_Locals st) x = Some a" and cl: "x |\<in>| IS_ConstLocals st" for x a
   proof -
-    have "a \<notin> FM_Mut fm" by (rule E[THEN conjunct2, THEN conjunct2, rule_format, OF l cl])
+    have "a \<notin> FM_Mut fm" by (rule E[THEN conjunct2, THEN conjunct2, THEN conjunct1, rule_format, OF l cl])
     moreover have "a < n"
       using var_loc_cell_bound[OF fr_matches[OF fr], of x a "[]"] l by (simp add: var_loc_def ndef)
     ultimately show ?thesis using fmk_mut[OF fk] by (simp add: sx_fmc)
   qed
   show ?thesis
     using E[THEN conjunct1] E[THEN conjunct2, THEN conjunct1] sx_own c
+      E[THEN conjunct2, THEN conjunct2, THEN conjunct2]
     unfolding env_wr_def sx_str sx_fmc fmk_wr[OF fk] by blast
 qed
 
