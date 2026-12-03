@@ -101,6 +101,7 @@ lemma bref_aux_stable:
     and lkx: "tyenv_lookup_var (CG_TyEnv cg') x = Some ty1"
     and lko: "\<And>y. y \<noteq> x \<Longrightarrow> tyenv_lookup_var (CG_TyEnv cg') y = tyenv_lookup_var (CG_TyEnv cg) y"
     and kind: "rep_kind_ok ty1 rep"
+    and nb: "\<And>a. rep_addr rep = Some a \<Longrightarrow> \<exists>n. rep = VR_Ptr n"
     and sA: "IS_TyArgs st' = IS_TyArgs st"
     and vlx: "var_loc st' x = Some locx" and vlo: "\<And>y. y \<noteq> x \<Longrightarrow> var_loc st' y = var_loc st y"
     and lro: "\<And>y loc. var_loc st y = Some loc \<Longrightarrow> loc_root fm' loc = loc_root fm loc"
@@ -166,8 +167,7 @@ proof -
           using var_holds_mono[OF S0[THEN conjunct1] Fsub] S0[THEN conjunct2] by blast
       qed
       show "ptrs_rel cg' fm' st' ms' ms3"
-        unfolding ptrs_rel_def
-      proof (intro allI impI)
+      proof (rule ptrs_relI)
         fix y n loc r ty0 p ty
         assume lk: "fmlookup (CG_Vars cg') y = Some (VR_Ptr n)" and vl': "var_loc st' y = Some loc"
           and lr: "loc_root fm' loc = (r, ty0, p)" and tp: "type_at_path genv ty0 p = Some ty"
@@ -183,13 +183,28 @@ proof -
           case False
           with lk cgV have lk0: "fmlookup (CG_Vars cg) y = Some (VR_Ptr n)" by simp
           have vl: "var_loc st y = Some loc" using vl' vlo[OF False] by simp
-          from ar_ptrs[OF a1, unfolded ptrs_rel_def, rule_format, OF lk0 vl lr[unfolded lro[OF vl]] tp]
+          from pr_ptr[OF ar_ptrs[OF a1] lk0 vl lr[unfolded lro[OF vl]] tp]
           obtain q where v1: "var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)"
             and v3: "var_holds (FM_Foot fm) ms3 n CTy_CharPtr (MV_Ptr q)"
             and an: "anchored (FM_Foot fm) (MS_Mem ms') (MS_Mem ms3) ty q" by blast
           show ?thesis
             using var_holds_mono[OF v1 Fsub] var_holds_mono[OF v3 Fsub] anchored_mono[OF an Fsub] by blast
         qed
+      next
+        fix y rep0 a loc r ty0 p
+        assume lk: "fmlookup (CG_Vars cg') y = Some rep0" and ra: "rep_addr rep0 = Some a"
+          and np: "\<And>n. rep0 \<noteq> VR_Ptr n" and vl': "var_loc st' y = Some loc"
+          and lr: "loc_root fm' loc = (r, ty0, p)"
+        have ne: "y \<noteq> x"
+        proof
+          assume "y = x"
+          with lk cgV have "rep0 = rep" by simp
+          with nb[of a] ra np show False by blast
+        qed
+        with lk cgV have lk0: "fmlookup (CG_Vars cg) y = Some rep0" by simp
+        have vl: "var_loc st y = Some loc" using vl' vlo[OF ne] by simp
+        show "anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) ty0 (region_ptr r)"
+          by (rule anchored_mono[OF pr_buf[OF ar_ptrs[OF a1] lk0 ra np vl lr[unfolded lro[OF vl]]] Fsub])
       qed
     next
       assume "CG_Ret cg' = RK_Buf"
@@ -244,6 +259,7 @@ lemma frame_bind_ref:
     and matches': "state_matches_env (bind_ref x (adr, path) st) (CG_TyEnv cg') (FM_Typing fm)"
     and wl: "adr \<in> fm_own fm st \<or> (\<exists>p q rest. (adr, p, q) \<in> FM_Wr fm \<and> path = p @ rest)"
     and kind: "rep_kind_ok ty1 rep"
+    and nb: "\<And>a. rep_addr rep = Some a \<Longrightarrow> \<exists>n. rep = VR_Ptr n"
     and fm': "fm' = fm \<lparr> FM_Foot := FM_Foot fm \<union> new_blocks ms ms' \<rparr>"
     and stab: "\<And>ms3 :: 'w MState. vars_le ms' ms3 \<Longrightarrow> mem_agree (new_blocks ms ms') (MS_Mem ms') (MS_Mem ms3)
                  \<Longrightarrow> aux_rel cg fm st ms ms3 \<Longrightarrow>
@@ -298,7 +314,7 @@ proof -
                FM_Typing fm' ! a = FM_Typing fm ! a \<and> FM_Regions fm' ! a = FM_Regions fm ! a"
     by (simp add: fT fRg)
   have lrx: "loc_root fm' (CL_Cell adr path) = cell_loc fm adr path" by (simp add: cl)
-  note AX = bref_aux_stable[OF fr si mx cgV ret' rty' tvs lkx lko kind sA vlx vlo lr fF fRet fWr fFun fTg R' X'
+  note AX = bref_aux_stable[OF fr si mx cgV ret' rty' tvs lkx lko kind nb sA vlx vlo lr fF fRet fWr fFun fTg R' X'
               stab[folded lrx]]
   note AX1 = AX(1) and AX2 = AX(2) and AX3 = AX(3)
 
@@ -429,6 +445,7 @@ lemma frame_bind_alias:
     and lv0: "loc_value st loc = Inr v0" and gv: "get_value_at_path v0 rest = Inr v"
     and tp: "type_at_path genv ty0 (p0 @ rest) = Some ty'"
     and kind: "rep_kind_ok ty1 rep"
+    and nb: "\<And>a. rep_addr rep = Some a \<Longrightarrow> \<exists>n. rep = VR_Ptr n"
     and fm': "fm' = (fm_push fm ty' rg0 (MM_Next (MS_Mem ms')))
                       \<lparr> FM_Alias := (FM_Alias fm)(length (IS_Store st) := Some (r, ty0, p0 @ rest)),
                         FM_Foot := FM_Foot fm \<union> new_blocks ms ms' \<rparr>"
@@ -537,7 +554,7 @@ proof -
     if "vars_le ms' ms3" and "mem_agree (new_blocks ms ms') (MS_Mem ms') (MS_Mem ms3)"
       and "aux_rel cg fm st ms ms3" for ms3 :: "'w MState"
     unfolding lrx using stab[OF that] by blast
-  note AX = bref_aux_stable[OF fr si mx cgV ret' rty' tvs lkx lko kind sA vlx vlo lr fF fRet fWr fFun fTg R' X' stab']
+  note AX = bref_aux_stable[OF fr si mx cgV ret' rty' tvs lkx lko kind nb sA vlx vlo lr fF fRet fWr fFun fTg R' X' stab']
   note AX1 = AX(1) and AX2 = AX(2) and AX3 = AX(3)
 
   (* The location that the new cell is a name for: its root is in an older

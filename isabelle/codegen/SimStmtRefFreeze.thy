@@ -355,7 +355,7 @@ lemma freeze_at:
     and tyy: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_Var y) = Some sty0"
     and tp0: "type_at_path genv ty0 p0 = Some (ity st sty0)"
     and rk: "rep_kind_ok sty0 rep"
-  shows "(\<And>j tms. j \<le> k \<Longrightarrow> terms_sim j tms) \<Longrightarrow> freeze_lvalue cg lv s = Inr ((S, ll), s')
+  shows "\<forall>j \<le> k. \<forall>tms. terms_sim j tms \<Longrightarrow> freeze_lvalue cg lv s = Inr ((S, ll), s')
     \<Longrightarrow> names_ok ms s
     \<Longrightarrow> core_term_type (CG_TyEnv cg) NotGhost lv = Some ty \<Longrightarrow> term_szok cg st lv
     \<Longrightarrow> interp_term d k st lv = Inr v \<Longrightarrow> lvalue_base_name lv = Some y
@@ -373,8 +373,9 @@ next
   case (Suc k)
   note low = Suc.prems(2) and nm = Suc.prems(3) and ty = Suc.prems(4) and sz = Suc.prems(5)
     and ev = Suc.prems(6) and base = Suc.prems(7)
-  have TS: "\<And>j tms. j \<le> k \<Longrightarrow> terms_sim j tms" by (rule Suc.prems(1)) simp
-  note IH = Suc.IH[OF TS]
+  have TS: "\<And>j tms. j \<le> k \<Longrightarrow> terms_sim j tms" using Suc.prems(1) by simp
+  have TS': "\<forall>j \<le> k. \<forall>tms. terms_sim j tms" using Suc.prems(1) by simp
+  note IH = Suc.IH[OF TS']
   have tabs: "\<And>T path. type_at_path genv T path = type_at_path (CG_TyEnv cg) T path"
     by (rule type_at_path_cong_env[OF same_tablesD(2)[OF fr_tables[OF fr]]])
   show ?case
@@ -637,11 +638,15 @@ lemma ref_freeze:
 proof -
   from freeze_base_var[OF low base] obtain rep sty0 where lk: "fmlookup (CG_Vars cg) y = Some rep"
     and tyy: "core_term_type (CG_TyEnv cg) NotGhost (CoreTm_Var y) = Some sty0" by blast
-  from frame_rel_var[OF fr lk var_typed[OF tyy]] obtain loc r ty0 p0 where vl: "var_loc st y = Some loc"
+  from frame_rel_var[OF fr lk var_typed[OF tyy]] obtain loc r ty0 p0 vr where vl: "var_loc st y = Some loc"
     and root: "loc_root fm loc = (r, ty0, p0)"
+    and ra0: "rep_at fm (IS_TyArgs st) ms rep (r, ty0, p0)"
+    and var0: "val_at (FM_Foot fm) ms (region_ptr r) ty0 vr"
+    and lvr: "loc_value st loc = get_value_at_path vr p0"
     and tp0: "type_at_path genv ty0 p0 = Some (ity st sty0)" and rk: "rep_kind_ok sty0 rep"
     by blast
-  from freeze_at[OF fr lk vl tyy tp0 rk TS low nm ty sz ev base] obtain ms' v0 rest where
+  have TS0: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms" using TS by blast
+  from freeze_at[OF fr lk vl tyy tp0 rk TS0 low nm ty sz ev base] obtain ms' v0 rest where
     run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
     and lv0: "loc_value st loc = Inr v0" and gv: "get_value_at_path v0 rest = Inr v"
     and tp: "type_at_path genv ty0 (p0 @ rest) = Some (ity st ty)"

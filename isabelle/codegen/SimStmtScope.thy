@@ -936,9 +936,9 @@ proof (intro allI impI)
     show "sizes_rel cg fmc str ms3" by (rule sx_sizes[OF ar_sizes[OF ar]])
     show "ptrs_rel cg fmc str ms2 ms3"
     proof (rule ptrs_rel_transfer[OF ptrs_rel_rebase[OF ar_ptrs[OF sx_aux2] ar_ptrs[OF ar]] sx_foot])
-      fix x n loc assume lk: "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" and vl: "var_loc str x = Some loc"
+      fix x rep a loc assume lk: "fmlookup (CG_Vars cg) x = Some rep" and vl: "var_loc str x = Some loc"
       have vl0: "var_loc st x = Some loc" using vl unfolding sx_var_loc .
-      show "fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<and> var_loc st x = Some loc
+      show "fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
             \<and> loc_root fm loc = loc_root fmc loc"
         using lk vl0 sx_loc_root[OF vl0] by simp
     qed

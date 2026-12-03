@@ -476,21 +476,37 @@ definition ret_range :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSta
         None \<Rightarrow> {}
       | Some r \<Rightarrow> {(region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))})"
 
-(* The pointer variables. That a pointer variable holds a place of its
-   location (vars_rel) is not enough for a reference that is declared on
-   it: `ref r = y.f` computes its pointer from the pointer that y holds at
-   the declaration, so that pointer has to be the one y holds later, and
-   the walk from it has to be possible later. So a pointer variable holds
-   the same pointer q in the state ms of the invariant and in every state
-   ms' that the frame clause allows, and q is anchored there:
+(* The variables that have an address. That a pointer variable holds a
+   place of its location (vars_rel) is not enough for a reference that is
+   declared on it: `ref r = y.f` computes its pointer from the pointer that
+   y holds at the declaration, so that pointer has to be the one y holds
+   later, and the walk from it has to be possible later. So a pointer
+   variable holds the same pointer q in the state ms of the invariant and
+   in every state ms' that the frame clause allows, and q is anchored
+   there:
 
     - it is in the footprint;
     - at a complete type, the bytes of the value can be read at q (they
       may have been written: a step into a record, a variant or a fixed
       array is an offset and reads nothing);
-    - at an incomplete type, which is T[], the descriptor at q has the
-      bytes it had in ms, and the data it points to can be read (or there
-      is none).
+    - at an incomplete type, which is T[] with T complete, the descriptor
+      at q has the bytes it had in ms, and its data pointer, unless it is
+      null, is in the footprint and the data can be read there (also when
+      the data has no bytes: an array of elements of size 0 has a data
+      pointer, and its elements are places).
+
+   A pointer variable at a location of any other incomplete type (a record
+   with a field of type T[], an array of descriptors) is not anchored at
+   all: the walk into such a value reads descriptors inside it, which this
+   notion does not follow. Such a location is read-only (the type of a
+   mutable cell is complete, and so is what its paths lead to, up to one
+   array cast), so the notion could be extended by "the value and the
+   bytes it reads are unchanged"; no program that the elaborator produces
+   has a variable of such a type.
+
+   A variable that is held in a buffer or in a scalar has its cell as its
+   place, and the cell is anchored in the same sense (its block is not
+   freed and its bytes can be read).
 
    Stage 6c has this of a parameter: its variable is in a new block; a
    target is in no block that the frame may free (pieces_ok) and the
@@ -501,10 +517,57 @@ definition anchored :: "nat set \<Rightarrow> MMem \<Rightarrow> MMem \<Rightarr
   "anchored F mem0 mem ty q \<longleftrightarrow>
      ptr_in F q
      \<and> (if is_complete_type ty then mem_read mem q (gsz genv enc ty) \<noteq> None
-        else (\<exists>bs. mem_read mem0 q (gsz genv enc ty) = Some bs \<and> mem_read mem q (gsz genv enc ty) = Some bs
-                \<and> (snd (wr_range ty q bs) = 0
-                    \<or> (ptr_in F (fst (wr_range ty q bs))
-                        \<and> mem_read mem (fst (wr_range ty q bs)) (snd (wr_range ty q bs)) \<noteq> None))))"
+        else (\<exists>elemTy dims bs. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy
+                \<and> mem_read mem0 q (gsz genv enc ty) = Some bs \<and> mem_read mem q (gsz genv enc ty) = Some bs
+                \<and> (\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
+                      ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None)))"
+
+lemma anchored_completeI:
+  assumes "ptr_in F q" and "is_complete_type ty" and "mem_read mem q (gsz genv enc ty) \<noteq> None"
+  shows "anchored F mem0 mem ty q"
+  using assms unfolding anchored_def by simp
+
+lemma anchored_completeD:
+  assumes "anchored F mem0 mem ty q" and "is_complete_type ty"
+  shows "ptr_in F q" and "mem_read mem q (gsz genv enc ty) \<noteq> None"
+  using assms unfolding anchored_def by simp_all
+
+lemma anchored_ptr_in: "anchored F mem0 mem ty q \<Longrightarrow> ptr_in F q"
+  unfolding anchored_def by blast
+
+lemma anchored_descI:
+  assumes "ptr_in F q" and "\<not> is_complete_type ty"
+    and "ty = CoreTy_Array elemTy dims" and "is_complete_type elemTy"
+    and "mem_read mem0 q (gsz genv enc ty) = Some bs" and "mem_read mem q (gsz genv enc ty) = Some bs"
+    and "\<And>p. desc_ptr enc bs = Some p \<Longrightarrow> p \<noteq> MP_Null \<Longrightarrow>
+            ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
+  shows "anchored F mem0 mem ty q"
+proof -
+  have "\<exists>elemTy dims bs. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy
+          \<and> mem_read mem0 q (gsz genv enc ty) = Some bs \<and> mem_read mem q (gsz genv enc ty) = Some bs
+          \<and> (\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
+                ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None)"
+    using assms(3-7) by blast
+  then show ?thesis unfolding anchored_def if_not_P[OF assms(2)] using assms(1) by (rule_tac conjI)
+qed
+
+lemma anchored_descE:
+  assumes "anchored F mem0 mem ty q" and "\<not> is_complete_type ty"
+  obtains elemTy dims bs where "ty = CoreTy_Array elemTy dims" and "is_complete_type elemTy"
+    and "ptr_in F q"
+    and "mem_read mem0 q (gsz genv enc ty) = Some bs" and "mem_read mem q (gsz genv enc ty) = Some bs"
+    and "\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
+            ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
+proof -
+  note A = assms(1)[unfolded anchored_def if_not_P[OF assms(2)]]
+  from A[THEN conjunct2] obtain elemTy dims bs where t: "ty = CoreTy_Array elemTy dims"
+    and c: "is_complete_type elemTy"
+    and r0: "mem_read mem0 q (gsz genv enc ty) = Some bs" and r1: "mem_read mem q (gsz genv enc ty) = Some bs"
+    and dp: "\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
+                ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
+    by (elim exE conjE)
+  show thesis by (rule that[OF t c A[THEN conjunct1] r0 r1 dp])
+qed
 
 definition ptrs_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "ptrs_rel cg fm st ms ms' \<longleftrightarrow>
@@ -513,7 +576,11 @@ definition ptrs_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpStat
         loc_root fm loc = (r, ty0, path) \<longrightarrow> type_at_path genv ty0 path = Some ty \<longrightarrow>
         (\<exists>q. var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
             \<and> var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)
-            \<and> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty q))"
+            \<and> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty q))
+     \<and> (\<forall>x rep loc r ty0 path.
+        fmlookup (CG_Vars cg) x = Some rep \<longrightarrow> (\<exists>a. rep_addr rep = Some a) \<longrightarrow> (\<forall>n. rep \<noteq> VR_Ptr n) \<longrightarrow>
+        var_loc st x = Some loc \<longrightarrow> loc_root fm loc = (r, ty0, path) \<longrightarrow>
+        anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty0 (region_ptr r))"
 
 (* 5. What the frame's variables say stays true under every write that the
       frame may make. aux_rel is the part of the relation that is about the

@@ -680,25 +680,55 @@ proof -
         using var_holds_mono[OF S0[THEN conjunct1] Fsub] S0[THEN conjunct2] by blast
     qed
 
+    have lr_old: "loc_root fm' loc = loc_root fm loc" if vl: "var_loc st y = Some loc" for y loc
+    proof (cases loc)
+      case (CL_Cell a path)
+      have "a < ?N" by (rule var_loc_cell_bound[OF fr_matches[OF fr] vl[unfolded CL_Cell]])
+      then show ?thesis unfolding CL_Cell by (simp add: cell_loc_def oA oT oR cong: option.case_cong)
+    next
+      case (CL_Global g)
+      then show ?thesis by (simp add: fG)
+    qed
     have PR: "ptrs_rel cg' fm' st' ms' ms2"
-    proof (rule ptrs_rel_transfer[OF A2(6) Fsub])
-      fix y k loc
+    proof (rule ptrs_relI)
+      fix y k loc r ty0 path ty
       assume lk: "fmlookup (CG_Vars cg') y = Some (VR_Ptr k)" and vl': "var_loc st' y = Some loc"
+        and lr': "loc_root fm' loc = (r, ty0, path)" and tp: "type_at_path genv ty0 path = Some ty"
       have ne: "y \<noteq> x" using lk cgV rep by auto
       with lk cgV have lk0: "fmlookup (CG_Vars cg) y = Some (VR_Ptr k)" by simp
       have vl: "var_loc st y = Some loc" using vl' vloc ne by simp
-      have lr: "loc_root fm' loc = loc_root fm loc"
-      proof (cases loc)
-        case (CL_Cell a path)
-        have "a < ?N" by (rule var_loc_cell_bound[OF fr_matches[OF fr] vl[unfolded CL_Cell]])
-        then show ?thesis unfolding CL_Cell by (simp add: cell_loc_def oA oT oR cong: option.case_cong)
+      from pr_ptr[OF A2(6) lk0 vl lr'[unfolded lr_old[OF vl]] tp] obtain q where
+        v0: "var_holds (FM_Foot fm) ms' k CTy_CharPtr (MV_Ptr q)"
+        and v1: "var_holds (FM_Foot fm) ms2 k CTy_CharPtr (MV_Ptr q)"
+        and an: "anchored (FM_Foot fm) (MS_Mem ms') (MS_Mem ms2) ty q" by blast
+      show "\<exists>q. var_holds (FM_Foot fm') ms' k CTy_CharPtr (MV_Ptr q)
+                \<and> var_holds (FM_Foot fm') ms2 k CTy_CharPtr (MV_Ptr q)
+                \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms2) ty q"
+        using var_holds_mono[OF v0 Fsub] var_holds_mono[OF v1 Fsub] anchored_mono[OF an Fsub] by blast
+    next
+      fix y rep0 a loc r ty0 path
+      assume lk: "fmlookup (CG_Vars cg') y = Some rep0" and ra: "rep_addr rep0 = Some a"
+        and np: "\<And>k. rep0 \<noteq> VR_Ptr k" and vl': "var_loc st' y = Some loc"
+        and lr': "loc_root fm' loc = (r, ty0, path)"
+      show "anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms2) ty0 (region_ptr r)"
+      proof (cases "y = x")
+        case True
+        have loc: "loc = CL_Cell ?N []" using vl' vloc True by simp
+        have "cell_loc fm' ?N [] = ((b, 0), ?ty, [])" by (simp add: cell_loc_def nA nT nR)
+        with lr' loc have r: "r = (b, 0)" and t0: "ty0 = ?ty" by simp_all
+        have nX: "b \<notin> frame_X fm' st' ms'" unfolding X' by (rule b_X)
+        have rd2: "mem_read (MS_Mem ms2) (MP_Addr b 0) (gsz genv enc ?ty) \<noteq> None"
+          by (rule frame_kept_readable[OF ef_kept[OF ef] rd nX])
+        have pin: "ptr_in (FM_Foot fm') (MP_Addr b 0)" by (simp add: fF)
+        show ?thesis unfolding r t0 region_ptr_def fst_conv snd_conv
+          by (rule anchored_completeI[OF pin ty_c rd2])
       next
-        case (CL_Global g)
-        then show ?thesis by (simp add: fG)
+        case False
+        with lk cgV have lk0: "fmlookup (CG_Vars cg) y = Some rep0" by simp
+        have vl: "var_loc st y = Some loc" using vl' vloc False by simp
+        show ?thesis
+          by (rule anchored_mono[OF pr_buf[OF A2(6) lk0 ra np vl lr'[unfolded lr_old[OF vl]]] Fsub])
       qed
-      show "fmlookup (CG_Vars cg) y = Some (VR_Ptr k) \<and> var_loc st y = Some loc
-            \<and> loc_root fm loc = loc_root fm' loc"
-        using lk0 vl lr by simp
     qed
 
     show "aux_rel cg' fm' st' ms' ms2"
