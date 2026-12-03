@@ -207,6 +207,7 @@ session Babylon = "HOL-Library" +
     "codegen/RepValTwo"
     "codegen/CorePathFacts"
     "codegen/CoreTypeAcyclic"
+    "codegen/CorePathNorm"
     "codegen/SimRel"
     "codegen/SimRelFrame"
     "codegen/SimRelVars"

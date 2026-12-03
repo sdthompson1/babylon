@@ -1,5 +1,5 @@
 theory SimPlaceSwap
-  imports SimPlaceUpdate RepValTwo CoreTypeAcyclic
+  imports SimPlaceUpdate RepValTwo CoreTypeAcyclic CorePathNorm
 begin
 
 (* ========================================================================== *)
@@ -412,6 +412,10 @@ theorem exchange_parts:
   shows "\<exists>bs''. mem_read mem2 qF (gsz genv enc ty) = Some bs'' \<and> rep_val genv enc hmap mem2 ty w bs''
            \<and> reach_blocks genv enc mem2 ty w bs'' \<subseteq> reach_blocks genv enc mem0 ty v bs
            \<and> val_owned genv enc mem2 ty w bs''"
+    and "gsz genv enc ty' = 0 \<or> ba \<in> reach_blocks genv enc mem0 ty v bs
+         \<or> (\<exists>off0. qF = MP_Addr ba off0 \<and> off0 \<le> offa \<and> offa + gsz genv enc ty' \<le> off0 + gsz genv enc ty)"
+    and "gsz genv enc ty' = 0 \<or> bb \<in> reach_blocks genv enc mem0 ty v bs
+         \<or> (\<exists>off0. qF = MP_Addr bb off0 \<and> off0 \<le> offb \<and> offb + gsz genv enc ty' \<le> off0 + gsz genv enc ty)"
 proof -
   note o = own_atD[OF own]
   from mem_read_Some_block[OF o(1)] obtain bF offF where qF: "qF = MP_Addr bF offF" by blast
@@ -693,7 +697,13 @@ proof -
     case (LVPath_ArrayCast dims)
     with nc1 show ?thesis by simp
   qed
-  with rd'' up show ?thesis by blast
+  with rd'' up show "\<exists>bs''. mem_read mem2 qF (gsz genv enc ty) = Some bs'' \<and> rep_val genv enc hmap mem2 ty w bs''
+           \<and> reach_blocks genv enc mem2 ty w bs'' \<subseteq> reach_blocks genv enc mem0 ty v bs
+           \<and> val_owned genv enc mem2 ty w bs''" by blast
+  show "?n = 0 \<or> ba \<in> ?RF \<or> (\<exists>off0. qF = MP_Addr ba off0 \<and> off0 \<le> offa \<and> offa + ?n \<le> off0 + gsz genv enc ty)"
+    using whA' sub1 le1 len unfolding qF by auto
+  show "?n = 0 \<or> bb \<in> ?RF \<or> (\<exists>off0. qF = MP_Addr bb off0 \<and> off0 \<le> offb \<and> offb + ?n \<le> off0 + gsz genv enc ty)"
+    using whB' sub2 le2 len unfolding qF by auto
 qed
 
 
