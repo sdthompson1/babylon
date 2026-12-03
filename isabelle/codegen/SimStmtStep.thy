@@ -47,12 +47,6 @@ lemma stmt_sim_ShowHide: "stmt_sim n (CoreStmt_ShowHide sh x)"
 
 section \<open>The step\<close>
 
-(* TEMPORARY (G3): the assignment through any path. *)
-lemma stmt_sim_Assign_all:
-  assumes IHt: "term_sim k t" and IHl: "lvalue_sim k lv"
-  shows "stmt_sim (Suc k) (CoreStmt_Assign g lv t)"
-  sorry
-
 theorem stmt_step:
   assumes T: "\<And>j tm. j < n \<Longrightarrow> term_sim j tm"
     and TS: "\<And>j tms. j < n \<Longrightarrow> terms_sim j tms"
@@ -118,7 +112,7 @@ next
       show ?thesis unfolding CoreStmt_Use by (rule stmt_sim_Use)
     next
       case (CoreStmt_Assign g lv t)
-      show ?thesis unfolding Suc CoreStmt_Assign by (rule stmt_sim_Assign_all[OF T[OF k] LV[OF k]])
+      show ?thesis unfolding Suc CoreStmt_Assign by (rule stmt_sim_Assign[OF T[OF k] LV[OF k]])
     next
       case (CoreStmt_AssignCall g lv castOpt f tys args)
       with nc2 show ?thesis by blast

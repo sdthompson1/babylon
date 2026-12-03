@@ -18,11 +18,8 @@ begin
    The statements before the store write only new blocks (mext); the store
    itself writes the bytes of the value at the place of the path, which is
    inside the frame's write set, and everything else follows from
-   frame_store.
-
-   The case is proved for an lvalue whose resolved path has no array cast
-   (lv_no_cast): for such a path the place is the location that path_loc
-   gives, and path_update_sound applies. *)
+   frame_store, for every path that the lvalue can resolve to (array casts
+   included). *)
 
 context codegen_sim
 begin
@@ -34,11 +31,6 @@ lemma mem_read_range_ok: "mem_read mem p n = Some bs \<Longrightarrow> ptr_range
 
 lemma lv_place_mono: "lv_place G fm ms adr path q \<Longrightarrow> G \<subseteq> G' \<Longrightarrow> lv_place G' fm ms adr path q"
   unfolding lv_place_def by (rule place_of_mono)
-
-(* The paths that the lvalue resolves to have no array cast. *)
-definition lv_no_cast :: "nat \<Rightarrow> CoreTerm \<Rightarrow> bool" where
-  "lv_no_cast k lv \<longleftrightarrow>
-     (\<forall>(st :: 'w InterpState) adr path. interp_lvalue d k True st lv = Inr (adr, path) \<longrightarrow> no_cast path)"
 
 (* The two forms of lower_store. *)
 lemma lower_store_cases:
@@ -194,7 +186,7 @@ qed
 section \<open>The case\<close>
 
 lemma stmt_sim_Assign:
-  assumes IHt: "term_sim k t" and IHl: "lvalue_sim k lv" and ncl: "lv_no_cast k lv"
+  assumes IHt: "term_sim k t" and IHl: "lvalue_sim k lv"
   shows "stmt_sim (Suc k) (CoreStmt_Assign g lv t)"
 proof (rule stmt_simI)
   fix cg s S cg' s' fm and st :: "'w InterpState" and ms :: "'w MState" and env' res
@@ -260,10 +252,9 @@ proof (rule stmt_simI)
   have sm: "state_matches_env ?st' ?env (FM_Typing fm)"
     by (rule state_matches_env_update_store[OF fr_matches[OF fr] lt(1) neww refl])
   \<comment> \<open>the relation and the invariant after the store\<close>
-  have nc: "no_cast path" using ncl lv unfolding lv_no_cast_def by blast
   have re': "reach_blocks genv enc (MS_Mem ms2) (ity st ty) v' bs' = {}"
     by (rule value_position_reach(2)[OF fr vp[unfolded ev] vtg cty rep'])
-  note fs = frame_store[OF fr2 si2 lt(1) lw(1) nc lp lt(2) fr_ity_complete[OF fr cty] upd rep' re' wr sm]
+  note fs = frame_store[OF fr2 si2 lt(1) lw(1) lp lt(2) fr_ity_complete[OF fr cty] upd rep' re' wr sm]
   note wm = frame_wr_mext[OF fr si ext]
   have ef1: "ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms2"
     by (rule ext_frame_mono[OF mext_ext_frame[OF ext fr_mem_wf[OF fr]]]) simp_all

@@ -1,5 +1,5 @@
 theory SimPlaceUpdate
-  imports SimStmtStore
+  imports SimStmtPlace
 begin
 
 (* ========================================================================== *)
@@ -1910,7 +1910,7 @@ theorem target_update:
     and g1: "get_value_at_path vc p0 = Inr v1"
     and rd1: "mem_read mem0 q00 (gsz genv enc ty1) = Some bs1"
     and nb1: "is_complete_type ty1
-              \<Longrightarrow> \<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc mem0 ty1 v1 bs1"
+              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc mem0 ty1 v1 bs1)"
   shows "\<exists>wp. get_value_at_path w p0 = Inr wp
      \<and> ((bs' = [] \<and> (\<exists>al sizes al'. v1 = CV_Array al sizes fmempty \<and> wp = CV_Array al' sizes fmempty))
         \<or> (is_complete_type ty1 \<and> upd_at mem0 mem1 b off (length bs') ty1 q00 v1 bs1 wp)
@@ -1959,7 +1959,7 @@ proof -
     show ?thesis
     proof (cases "q0 = q00")
       case True
-      have own: "own_at mem0 ty1 q00 v1 bs1" by (rule own_atI[OF rd1 rep1 own1]) (use nb1[OF c1] in blast)
+      have own: "own_at mem0 ty1 q00 v1 bs1" by (rule own_atI[OF rd1 rep1 own1]) (use nb1 c1 in blast)
       have nd: "node mem0 ty1 q0 v1 ty1 q00 bs1" unfolding True by (rule node_solid[OF solid_complete[OF c1] own])
       have ua: "upd_at mem0 mem1 b off (length bs') ty1 q00 v1 bs1 wp"
         by (rule place_update_write[OF wr ct rep' re' nd por tpr ur])
