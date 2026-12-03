@@ -232,6 +232,7 @@ session Babylon = "HOL-Library" +
     "codegen/SimStmtBind"
     "codegen/SimStmtPlace"
     "codegen/SimPlaceUpdate"
+    "codegen/SimPlaceSwap"
     "codegen/SimStmtStore"
     "codegen/SimStmtScope"
     "codegen/SimStmtLower"
