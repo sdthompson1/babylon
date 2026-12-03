@@ -441,31 +441,65 @@ next
   with IH w show ?case by simp
 qed
 
-(* The value at such a path is the array, at a fixed type: it reaches no
-   block. *)
+(* The value at such a path is the array, at a fixed type. *)
 lemma zero_get:
   assumes noel: "\<And>idx. fmlookup elems idx = None" and ct: "is_complete_type ty'"
   shows "type_at_path genv (CoreTy_Array elemTy dims) rest = Some ty'
-     \<Longrightarrow> \<not> allocatable_dims dims
+     \<Longrightarrow> \<not> allocatable_dims dims \<Longrightarrow> sizes_match_dims sizes dims
      \<Longrightarrow> get_value_at_path (CV_Array al sizes elems) rest = Inr vo
-     \<Longrightarrow> reach_blocks genv enc mem0 ty' vo bso = {}"
+     \<Longrightarrow> \<exists>al1 dimsF. vo = CV_Array al1 sizes elems \<and> ty' = CoreTy_Array elemTy dimsF
+                     \<and> dims_all_fixed dimsF \<and> sizes_match_dims sizes dimsF"
 proof (induction rest arbitrary: dims al)
   case Nil
   from Nil.prems(1) have ty': "ty' = CoreTy_Array elemTy dims" by simp
-  from Nil.prems(3) have vo: "vo = CV_Array al sizes elems" by simp
+  from Nil.prems(4) have vo: "vo = CV_Array al sizes elems" by simp
   from ct ty' have "list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims" by simp
   from pu_no_unknown_fixed[OF this Nil.prems(2)] have fx: "dims_all_fixed dims" .
-  show ?case unfolding ty' vo using fx noel by simp
+  show ?case using ty' vo fx Nil.prems(3) by blast
 next
   case (Cons s rest)
-  from Cons.prems(3)[unfolded get_value_at_path_Cons] obtain va where
+  from Cons.prems(4)[unfolded get_value_at_path_Cons] obtain va where
     sg: "step_get (CV_Array al sizes elems) s = Some va" and g: "get_value_at_path va rest = Inr vo" by blast
   from sg noel obtain dims' where s: "s = LVPath_ArrayCast dims'" by (cases s) auto
-  from sg[unfolded s] have va: "va = CV_Array (allocatable_dims dims') sizes elems" by (auto split: if_splits)
+  from sg[unfolded s] have va: "va = CV_Array (allocatable_dims dims') sizes elems"
+    and match: "sizes_match_dims sizes dims'" by (auto split: if_splits)
   from Cons.prems(1)[unfolded s] have al': "allocatable_dims dims' \<longrightarrow> allocatable_dims dims"
     and tp: "type_at_path genv (CoreTy_Array elemTy dims') rest = Some ty'" by (auto split: if_splits)
   from al' Cons.prems(2) have na: "\<not> allocatable_dims dims'" by blast
-  show ?case by (rule Cons.IH[OF tp na g[unfolded va]])
+  show ?case by (rule Cons.IH[OF tp na match g[unfolded va]])
+qed
+
+(* An update with the value that is there changes nothing. *)
+lemma update_self:
+  "get_value_at_path v p = Inr x \<Longrightarrow> update_value_at_path v p x = Inr v"
+proof (induction p arbitrary: v)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons s r)
+  from Cons.prems[unfolded get_value_at_path_Cons] obtain v1 where
+    sg: "step_get v s = Some v1" and g: "get_value_at_path v1 r = Inr x" by blast
+  note IH = Cons.IH[OF g]
+  have "step_put v s v1 = Some v"
+  proof (cases s)
+    case (LVPath_RecordProj f)
+    from sg obtain flds where v: "v = CV_Record flds" and lk: "map_of flds f = Some v1"
+      unfolding LVPath_RecordProj by (cases v) auto
+    show ?thesis unfolding LVPath_RecordProj v using lk by (simp add: update_triv)
+  next
+    case (LVPath_VariantProj c)
+    from sg show ?thesis unfolding LVPath_VariantProj by (cases v) (auto split: if_splits)
+  next
+    case (LVPath_ArrayProj idx)
+    from sg obtain al sizes elems where v: "v = CV_Array al sizes elems" and lk: "fmlookup elems idx = Some v1"
+      unfolding LVPath_ArrayProj by (cases v) auto
+    have "fmupd idx v1 elems = elems" by (rule fmap_ext) (use lk in auto)
+    then show ?thesis unfolding LVPath_ArrayProj v using lk by simp
+  next
+    case (LVPath_ArrayCast dims)
+    from sg show ?thesis unfolding LVPath_ArrayCast by (cases v) (auto split: if_splits)
+  qed
+  then show ?case unfolding update_value_at_path_Cons using sg IH by blast
 qed
 
 
@@ -952,7 +986,7 @@ theorem place_update_node:
   shows "node mem ty1 q1 v1 tyN qN bsN \<Longrightarrow> place_of G genv enc mem ty1 q1 rest q
          \<Longrightarrow> type_at_path genv ty1 rest = Some ty' \<Longrightarrow> update_value_at_path v1 rest v' = Inr w1
          \<Longrightarrow> get_value_at_path v1 rest = Inr vo
-         \<Longrightarrow> U tyN qN v1 bsN w1"
+         \<Longrightarrow> U tyN qN v1 bsN w1 \<and> own_at mem ty' q vo bso"
 proof (induction rest arbitrary: ty1 q1 v1 tyN qN bsN w1)
   case Nil
   from Nil.prems(2) have q1: "q = q1" by simp
@@ -972,7 +1006,10 @@ proof (induction rest arbitrary: ty1 q1 v1 tyN qN bsN w1)
   then have tyN: "tyN = ty'" and qN: "qN = q" by blast+
   from own_atD(1)[OF conjunct1[OF Nil.prems(1)[unfolded node_def]], unfolded tyN qN] rdo
   have bsN: "bsN = bso" by simp
-  show ?case unfolding w1 tyN qN bsN vo[symmetric] by (rule upd_at_leaf[OF q n rd' rep' re' ow' zl])
+  have ol: "own_at mem ty' q vo bso"
+    using conjunct1[OF Nil.prems(1)[unfolded node_def]] unfolding tyN qN bsN vo .
+  show ?case unfolding w1 tyN qN bsN vo[symmetric]
+    by (rule conjI[OF upd_at_leaf[OF q n rd' rep' re' ow' zl] ol])
 next
   case (Cons s rest)
   from Cons.prems(2) obtain qa tya where sp0: "step_place G genv enc mem ty1 q1 s qa"
@@ -984,7 +1021,11 @@ next
     and sp: "step_put v1 s wa = Some w1" by blast
   from Cons.prems(5)[unfolded get_value_at_path_Cons] sg have gva: "get_value_at_path va rest = Inr vo" by auto
   note own = conjunct1[OF Cons.prems(1)[unfolded node_def]]
-  note IH = Cons.IH[OF _ po tpa u gva]
+  note IHc = Cons.IH[OF _ po tpa u gva]
+  have IH: "U tyN' qN' va bsN' wa" if "node mem tya qa va tyN' qN' bsN'" for tyN' qN' bsN'
+    by (rule conjunct1[OF IHc[OF that]])
+  have IHo: "own_at mem ty' q vo bso" if "node mem tya qa va tyN' qN' bsN'" for tyN' qN' bsN'
+    by (rule conjunct2[OF IHc[OF that]])
   from Cons.prems(1)[unfolded node_def] consider
      (real) "solid ty1" "tyN = ty1" "qN = q1"
    | (view) elemTy dims dimsN bs where "ty1 = CoreTy_Array elemTy dims" "\<not> dims_all_fixed dims"
@@ -1033,7 +1074,7 @@ next
         have nd: "node mem tya qa va tya qa bsN" unfolding tya qa va by (rule node_solid[OF sol ownC])
         note ua = IH[OF nd, unfolded tya qa va wa]
         show ?thesis unfolding real(2,3) ty1 v1 w1
-          by (rule upd_gen_retype[OF oA(2) match conjunct1[OF R] conjunct2[OF R] ua])
+          by (rule conjI[OF upd_gen_retype[OF oA(2) match conjunct1[OF R] conjunct2[OF R] ua] IHo[OF nd]])
       next
         case nR: False
         have na': "\<not> allocatable_dims dims'"
@@ -1052,11 +1093,20 @@ next
           from Z wa have e1: "elems1 = fmempty" by auto
           have e0: "elems = fmempty" by (intro fmap_ext) (simp add: noel)
           have nz0: "nH = 0" using Z n by simp
-          have "reach_blocks genv enc mem ty' vo bso = {}"
-            by (rule zero_get[OF noel ct tpa[unfolded tya] na' gva[unfolded va]])
+          from zero_get[OF noel ct tpa[unfolded tya] na' match gva[unfolded va]] obtain al0 dimsF where
+            voe: "vo = CV_Array al0 sizes elems" and ty'e: "ty' = CoreTy_Array elemTy dimsF"
+            and fxF: "dims_all_fixed dimsF" and mF: "sizes_match_dims sizes dimsF" by blast
+          have re0: "reach_blocks genv enc mem ty' vo bso = {}" unfolding voe ty'e using fxF noel by simp
           with zl have zz: "Z = {}" and ll: "L = {}" by blast+
+          have szF: "sizes = dims_sizes dimsF" by (rule sizes_match_dims_fixed[OF mF fxF])
+          have "length bso = gsz genv enc ty'" by (rule mem_read_len[OF rdo])
+          then have lno: "length bso = gsz genv enc elemTy * sizes_count sizes" unfolding ty'e using fxF szF by simp
+          have repo: "rep_val genv enc hmap mem ty' vo bso" unfolding voe ty'e
+            by (rule rep_val_FixedArray_I[OF fxF mF fd lno]) (simp add: noel)
+          have ol: "own_at mem ty' q vo bso"
+            by (rule own_atI[OF rdo repo reach_empty_owned[OF re0]]) (simp add: re0)
           have "w1 = v1" unfolding w1 v1 e1 e0 ..
-          then show ?thesis unfolding real(2,3) by (simp add: upd_at_same[OF nz0 zz ll own1])
+          then show ?thesis unfolding real(2,3) using upd_at_same[OF nz0 zz ll own1] ol by simp
         next
           case nz: False
           show ?thesis
@@ -1078,7 +1128,7 @@ next
             have nd: "node mem tya qa va ?D q1 bsN" unfolding tya va
               by (rule node_view[OF nfx' na' sa(1) fx cnt iffD1[OF own_at_flag ownA] rdd repd dp])
             note ua = IH[OF nd, unfolded va wa]
-            show ?thesis unfolding real(2,3) ty1 v1 w1 by (rule iffD1[OF upd_gen_flag ua])
+            show ?thesis unfolding real(2,3) ty1 v1 w1 by (rule conjI[OF iffD1[OF upd_gen_flag ua] IHo[OF nd]])
           next
             case nfx: False
             \<comment> \<open>a descriptor that owns its data: the node is the fixed array of the data\<close>
@@ -1121,7 +1171,7 @@ next
             have rdd: "mem_read mem (MP_Addr blk od) (gsz genv enc (CoreTy_Array elemTy dimsF)) = Some data"
               by (rule own_atD(1)[OF ownF])
             show ?thesis unfolding real(2,3) ty1 v1 w1
-              by (rule upd_at_desc[OF ownA nfx nz fxF mF dp rdd ua])
+              by (rule conjI[OF upd_at_desc[OF ownA nfx nz fxF mF dp rdd ua] IHo[OF nd]])
           qed
         qed
       qed
@@ -1157,7 +1207,8 @@ next
         have nd: "node mem tya qa va tya qa bsa" unfolding qa PL_Here loc_ptr.simps
           by (rule node_solid[OF solid_complete[OF ca] ownC])
         note ua = IH[OF nd, unfolded qa PL_Here loc_ptr.simps]
-        show ?thesis unfolding real(2,3) by (rule upd_at_inplace[OF own1 st[unfolded PL_Here] sg sp nocast ua])
+        show ?thesis unfolding real(2,3)
+          by (rule conjI[OF upd_at_inplace[OF own1 st[unfolded PL_Here] sg sp nocast ua] IHo[OF nd]])
       next
         case (PL_Mem pm)
         \<comment> \<open>an element of a descriptor that owns its data: through the fixed array of the data\<close>
@@ -1201,7 +1252,7 @@ next
         have rdd: "mem_read mem (MP_Addr blk od) (gsz genv enc (CoreTy_Array elemTy dimsF)) = Some data"
           by (rule own_atD(1)[OF ownF])
         show ?thesis unfolding real(2,3) ty1 v1 w1
-          by (rule upd_at_desc[OF ownA nf nz fxF mF dp rdd uaF])
+          by (rule conjI[OF upd_at_desc[OF ownA nf nz fxF mF dp rdd uaF] IHo[OF nd]])
       qed
     qed
   next
@@ -1256,7 +1307,7 @@ next
           by (rule node_view[OF nfx' na' ce fxN cntN iffD1[OF own_at_flag ownN] rdv' conjunct1[OF S] dpN])
       qed
       note ua = IH[OF nd, unfolded va wa]
-      show ?thesis unfolding tyN v1 w1 by (rule iffD1[OF upd_gen_flag ua])
+      show ?thesis unfolding tyN v1 w1 by (rule conjI[OF iffD1[OF upd_gen_flag ua] IHo[OF nd]])
     next
       case False
       \<comment> \<open>an element: of the fixed array of the data\<close>
@@ -1289,7 +1340,7 @@ next
       have nd: "node mem tya qa va elemTy (ptr_off qN ?eo) (slice ?eo ?esz bsN)"
         unfolding qa l tya loc_ptr.simps qN[symmetric] by (rule node_solid[OF solid_complete[OF ce] ownC])
       note ua = IH[OF nd]
-      show ?thesis unfolding tyN v1 w1 by (rule upd_at_inplace[OF ownN stF sgF spF _ ua]) simp
+      show ?thesis unfolding tyN v1 w1 by (rule conjI[OF upd_at_inplace[OF ownN stF sgF spF _ ua] IHo[OF nd]]) simp
     qed
   qed
 qed
@@ -1402,9 +1453,9 @@ proof -
   from update_get_prefix[of v1 rest "[]" v' w1] upd obtain vo where go: "get_value_at_path v1 rest = Inr vo"
     by auto
   show ?thesis unfolding upd_at_gen
-  proof (rule place_update_node[where mem = mem0 and mem' = mem1 and bH = b and offH = off and nH = "length bs'"
+  proof (rule conjunct1[OF place_update_node[where mem = mem0 and mem' = mem1 and bH = b and offH = off and nH = "length bs'"
              and Z = "{}" and L = "{}" and X' = "{}" and vo = vo and bso = bso,
-           OF _ _ _ refl len ct rd' rep1 _ ow1 rdo _ nd po tp upd go])
+           OF _ _ _ refl len ct rd' rep1 _ ow1 rdo _ nd po tp upd go]])
     fix qu n bsu assume "mem_read mem0 qu n = Some bsu"
       and "length bs' = 0 \<or> ptr_regions_disjoint (qu, n) (MP_Addr b off, length bs')"
     then show "mem_read mem1 qu n = Some bsu" by (rule write_read_apart[OF wr])
@@ -1448,9 +1499,9 @@ proof -
     by (rule reach_blocks_agree[OF ag])
   have ow1: "val_owned genv enc mem1 ty' v' bs'" using val_owned_agree[OF ag] ow' by simp
   show ?thesis
-  proof (rule place_update_node[where mem = mem0 and mem' = mem1 and bH = b and offH = off and nH = "length bs'"
+  proof (rule conjunct1[OF place_update_node[where mem = mem0 and mem' = mem1 and bH = b and offH = off and nH = "length bs'"
              and Z = "{}" and vo = vo and bso = bso,
-           OF _ _ _ refl len ct rd' rep1 _ ow1 rdo _ nd po tp upd go])
+           OF _ _ _ refl len ct rd' rep1 _ ow1 rdo _ nd po tp upd go]])
     fix qu n bsu assume "mem_read mem0 qu n = Some bsu"
       and "length bs' = 0 \<or> ptr_regions_disjoint (qu, n) (MP_Addr b off, length bs')"
     then show "mem_read mem1 qu n = Some bsu" by (rule write_read_apart[OF wr])
