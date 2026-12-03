@@ -234,9 +234,11 @@ lemma pu_fixed_no_unknown: "dims_all_fixed dims \<Longrightarrow> list_all (\<la
   by (auto simp: dims_all_fixed_def list_all_iff)
 
 (* The fixed dimensions with the given sizes. *)
-lemma pu_fixed_of_sizes:
-  "dims_all_fixed (map CoreDim_Fixed sizes)" and "sizes_match_dims sizes (map CoreDim_Fixed sizes)"
+lemma pu_fixed_of_sizes: "dims_all_fixed (map CoreDim_Fixed sizes)"
   by (induction sizes) (simp_all add: dims_all_fixed_def)
+
+lemma pu_match_of_sizes: "sizes_match_dims sizes (map CoreDim_Fixed sizes)"
+  by (induction sizes) simp_all
 
 lemma pu_fixed_dims_eq:
   "dims_all_fixed d1 \<Longrightarrow> dims_all_fixed d2 \<Longrightarrow> dims_sizes d1 = dims_sizes d2 \<Longrightarrow> d1 = d2"
@@ -379,6 +381,73 @@ next
   from IH wa have "elems1 = fmempty" by blast
   with IH w show ?case by simp
 qed
+
+
+section \<open>Nodes\<close>
+
+(* A component inside the bytes of a node is a node. *)
+lemma own_at_step:
+  assumes own: "own_at mem0 ty q1 v bs"
+    and st: "path_step genv enc mem0 ty bs s = Some (tya, bsa, PL_Here o1)" and sg: "step_get v s = Some va"
+  shows "own_at mem0 tya (ptr_off q1 o1) va bsa"
+proof -
+  note o = own_atD[OF own]
+  from mem_read_Some_block[OF o(1)] obtain b1 off1 where q1: "q1 = MP_Addr b1 off1" by blast
+  have sub: "reach_blocks genv enc mem0 tya va bsa \<subseteq> reach_blocks genv enc mem0 ty v bs"
+    by (rule path_step_reach[OF venc o(2) st sg])
+  show ?thesis
+  proof (rule own_atI)
+    show "mem_read mem0 (ptr_off q1 o1) (gsz genv enc tya) = Some bsa"
+      using path_step_read[OF venc o(2) o(1) st sg] by simp
+    show "rep_val genv enc hmap mem0 tya va bsa" by (rule path_step_rep[OF venc o(2) st sg])
+    show "val_owned genv enc mem0 tya va bsa" by (rule val_owned_step[OF venc o(2) o(3) st sg])
+  next
+    fix b off assume "ptr_off q1 o1 = MP_Addr b off"
+    then have "b = b1" unfolding q1 by simp
+    with o(4)[OF q1] sub show "b \<notin> reach_blocks genv enc mem0 tya va bsa" by blast
+  qed
+qed
+
+(* The step to an element of a fixed array. *)
+lemma fixed_elem_step:
+  assumes rep: "rep_val genv enc hmap mem0 (CoreTy_Array elemTy dimsF) (CV_Array al sizes elems) data"
+    and fxF: "dims_all_fixed dimsF" and lk: "fmlookup elems idx = Some va"
+  shows "path_step genv enc mem0 (CoreTy_Array elemTy dimsF) data (LVPath_ArrayProj idx)
+         = Some (elemTy, slice (elem_offset (gsz genv enc elemTy) sizes idx) (gsz genv enc elemTy) data,
+                 PL_Here (elem_offset (gsz genv enc elemTy) sizes idx))"
+proof -
+  note E = rep_val_FixedArray_E[OF rep fxF]
+  have inb: "index_in_bounds sizes idx" using lk E(2) by (metis fmdomI fset_of_list_elem in_all_indices_iff)
+  show ?thesis using fxF inb[unfolded E(1)] unfolding E(1) by simp
+qed
+
+(* The state of the walk along a path: the type ty, the place q and the
+   value v that the path has reached, and the node (tyN, qN, bsN) that
+   stands for it. At a solid type the node is the value at its place. At a
+   view (an array type that is neither fixed nor allocatable, which only a
+   cast makes) the node is the fixed array of the data: the descriptor at q
+   holds its place. *)
+definition node :: "MMem \<Rightarrow> CoreType \<Rightarrow> MPtr \<Rightarrow> CoreValue \<Rightarrow> CoreType \<Rightarrow> MPtr \<Rightarrow> MByte list \<Rightarrow> bool" where
+  "node mem0 ty q v tyN qN bsN \<longleftrightarrow>
+     own_at mem0 tyN qN v bsN
+     \<and> ((solid ty \<and> tyN = ty \<and> qN = q)
+        \<or> (\<exists>elemTy dims dimsN bs. ty = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims \<and> \<not> allocatable_dims dims
+              \<and> is_complete_type elemTy \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN
+              \<and> dims_count dimsN \<noteq> 0
+              \<and> mem_read mem0 q (gsz genv enc ty) = Some bs \<and> rep_val genv enc hmap mem0 ty v bs
+              \<and> desc_ptr enc bs = Some qN))"
+
+lemma node_solid: "solid ty \<Longrightarrow> own_at mem0 ty q v bs \<Longrightarrow> node mem0 ty q v ty q bs"
+  unfolding node_def by blast
+
+lemma node_view:
+  assumes "\<not> dims_all_fixed dims" and "\<not> allocatable_dims dims" and "is_complete_type elemTy"
+    and "dims_all_fixed dimsN" and "dims_count dimsN \<noteq> 0"
+    and "own_at mem0 (CoreTy_Array elemTy dimsN) qN v bsN"
+    and "mem_read mem0 q (gsz genv enc (CoreTy_Array elemTy dims)) = Some bs"
+    and "rep_val genv enc hmap mem0 (CoreTy_Array elemTy dims) v bs" and "desc_ptr enc bs = Some qN"
+  shows "node mem0 (CoreTy_Array elemTy dims) q v (CoreTy_Array elemTy dimsN) qN bsN"
+  unfolding node_def using assms by blast
 
 
 section \<open>A change of the memory in one byte range\<close>
@@ -740,6 +809,353 @@ proof -
       using reg' EF(4) by blast
   qed
   show ?thesis unfolding upd_at_def using Wd rd1' r3 r1 r2 by blast
+qed
+
+
+section \<open>The update along a path\<close>
+
+(* The leaf is at the place q of the path: the changed range is its bytes,
+   which after the change represent the new value v', a value that reaches
+   no block. Then the node of the start of the path is updated: its bytes
+   represent the value that Core's update gives. *)
+theorem place_update_node:
+  assumes q: "q = MP_Addr bH offH" and n: "nH = gsz genv enc ty'" and ct: "is_complete_type ty'"
+    and rd': "mem_read mem' q (gsz genv enc ty') = Some bs'" and rep': "rep_val genv enc hmap mem' ty' v' bs'"
+    and re': "reach_blocks genv enc mem' ty' v' bs' = {}"
+  shows "node mem ty1 q1 v1 tyN qN bsN \<Longrightarrow> place_of G genv enc mem ty1 q1 rest q
+         \<Longrightarrow> type_at_path genv ty1 rest = Some ty' \<Longrightarrow> update_value_at_path v1 rest v' = Inr w1
+         \<Longrightarrow> U tyN qN v1 bsN w1"
+proof (induction rest arbitrary: ty1 q1 v1 tyN qN bsN w1)
+  case Nil
+  from Nil.prems(2) have q1: "q = q1" by simp
+  from Nil.prems(3) have ty1: "ty1 = ty'" by simp
+  from Nil.prems(4) have w1: "w1 = v'" by simp
+  have "tyN = ty' \<and> qN = q"
+  proof -
+    from Nil.prems(1)[unfolded node_def ty1] have
+      "(solid ty' \<and> tyN = ty' \<and> qN = q1)
+       \<or> (\<exists>elemTy dims. ty' = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims \<and> \<not> allocatable_dims dims)"
+      by blast
+    moreover have "\<not> (\<exists>elemTy dims. ty' = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims \<and> \<not> allocatable_dims dims)"
+      using ct pu_no_unknown_fixed by auto
+    ultimately show ?thesis using q1 by blast
+  qed
+  then show ?case unfolding w1 using upd_at_leaf[OF q n rd' rep' re'] by simp
+next
+  case (Cons s rest)
+  from Cons.prems(2) obtain qa tya where sp0: "step_place G genv enc mem ty1 q1 s qa"
+    and t1: "type_at_path genv ty1 [s] = Some tya" and po: "place_of G genv enc mem tya qa rest q" by auto
+  have tpa: "type_at_path genv tya rest = Some ty'"
+    using Cons.prems(3) unfolding type_at_path_Cons1_Some[OF t1] .
+  from Cons.prems(4)[unfolded update_value_at_path_Cons] obtain va wa where
+    sg: "step_get v1 s = Some va" and u: "update_value_at_path va rest v' = Inr wa"
+    and sp: "step_put v1 s wa = Some w1" by blast
+  note own = conjunct1[OF Cons.prems(1)[unfolded node_def]]
+  note IH = Cons.IH[OF _ po tpa u]
+  from Cons.prems(1)[unfolded node_def] consider
+     (real) "solid ty1" "tyN = ty1" "qN = q1"
+   | (view) elemTy dims dimsN bs where "ty1 = CoreTy_Array elemTy dims" "\<not> dims_all_fixed dims"
+        "\<not> allocatable_dims dims" "is_complete_type elemTy" "tyN = CoreTy_Array elemTy dimsN"
+        "dims_all_fixed dimsN" "dims_count dimsN \<noteq> 0"
+        "mem_read mem q1 (gsz genv enc ty1) = Some bs" "rep_val genv enc hmap mem ty1 v1 bs"
+        "desc_ptr enc bs = Some qN"
+    by blast
+  then show ?case
+  proof cases
+    case real
+    note own1 = own[unfolded real(2,3)]
+    note o1 = own_atD[OF own1]
+    show ?thesis
+    proof (cases "\<exists>elemTy dims dims'. ty1 = CoreTy_Array elemTy dims \<and> s = LVPath_ArrayCast dims'")
+      case True
+      then obtain elemTy dims dims' where ty1: "ty1 = CoreTy_Array elemTy dims" and s: "s = LVPath_ArrayCast dims'"
+        by blast
+      from sg[unfolded s] obtain al sizes elems where v1: "v1 = CV_Array al sizes elems" by (cases v1) auto
+      from sg[unfolded s v1] have match: "sizes_match_dims sizes dims'"
+        and va: "va = CV_Array (allocatable_dims dims') sizes elems" by (auto split: if_splits)
+      from t1[unfolded ty1 s] have alloc: "allocatable_dims dims' \<longrightarrow> allocatable_dims dims"
+        and tya: "tya = CoreTy_Array elemTy dims'" by (auto split: if_splits)
+      from sp[unfolded s v1] obtain al1 elems1 where wa: "wa = CV_Array al1 sizes elems1"
+        and w1: "w1 = CV_Array al sizes elems1" using match by (auto split: CoreValue.splits if_splits)
+      note spc = sp0[unfolded ty1 s step_place_cast]
+      note sa = solid_array[OF real(1)[unfolded ty1]]
+      note ownA = own1[unfolded ty1 v1] and oA = o1[unfolded ty1 v1]
+      let ?D = "CoreTy_Array elemTy dims" and ?D' = "CoreTy_Array elemTy dims'"
+      show ?thesis
+      proof (cases "dims_all_fixed dims' = dims_all_fixed dims \<and> allocatable_dims dims' = allocatable_dims dims")
+        case R: True
+        \<comment> \<open>the same bytes at an array type of the same kind\<close>
+        from spc R have qa: "qa = q1" by simp
+        have sol: "solid ?D'"
+        proof (cases "dims_all_fixed dims'")
+          case True
+          then show ?thesis by (rule solid_fixed[OF _ sa(1)])
+        next
+          case False
+          with R sa(2) have "allocatable_dims dims'" by auto
+          then show ?thesis by (rule solid_alloc[OF _ sa(1)])
+        qed
+        have ownC: "own_at mem ?D' q1 (CV_Array (allocatable_dims dims') sizes elems) bsN"
+          by (rule own_at_retype[OF ownA match conjunct1[OF R] alloc])
+        have nd: "node mem tya qa va tya qa bsN" unfolding tya qa va by (rule node_solid[OF sol ownC])
+        note ua = IH[OF nd, unfolded tya qa va wa]
+        show ?thesis unfolding real(2,3) ty1 v1 w1
+          by (rule upd_at_retype[OF oA(2) match conjunct1[OF R] conjunct2[OF R] ua])
+      next
+        case nR: False
+        have na': "\<not> allocatable_dims dims'"
+        proof
+          assume a: "allocatable_dims dims'"
+          with alloc have "allocatable_dims dims" by blast
+          with a pu_alloc_not_fixed nR show False by blast
+        qed
+        show ?thesis
+        proof (cases "sizes_count sizes = 0")
+          case z: True
+          \<comment> \<open>no elements: nothing is written, and the array is as it was\<close>
+          have fd: "fmdom elems = fset_of_list (all_indices sizes)" using oA(2) by simp
+          have noel: "fmlookup elems idx = None" for idx by (rule no_elems_of_count_0[OF fd z])
+          note Z = zero_update[OF z noel ct rep' tpa[unfolded tya] na' match u[unfolded va]]
+          from Z wa have e1: "elems1 = fmempty" by blast
+          have e0: "elems = fmempty" by (intro fmap_ext) (simp add: noel)
+          have nz0: "nH = 0" using Z n by simp
+          have "w1 = v1" unfolding w1 v1 e1 e0 ..
+          then show ?thesis unfolding real(2,3) by (simp add: upd_at_same[OF nz0 own1])
+        next
+          case nz: False
+          show ?thesis
+          proof (cases "dims_all_fixed dims")
+            case fx: True
+            \<comment> \<open>a view of the fixed array: the node stays\<close>
+            have nfx': "\<not> dims_all_fixed dims'" using nR fx na' dims_all_fixed_not_allocatable[OF fx] by auto
+            from spc fx nfx' have view: "view_desc genv enc mem elemTy dims (length dims') q1 qa"
+              and in1: "ptr_in G q1" by auto
+            from step_place_sound_cast_view[OF venc oA(2) oA(1) fx nfx' match alloc view in1, of "allocatable_dims dims'"]
+            obtain bsd where rdd: "mem_read mem qa (gsz genv enc ?D') = Some bsd"
+              and repd: "rep_val genv enc hmap mem ?D' (CV_Array (allocatable_dims dims') sizes elems) bsd" by blast
+            have sz: "sizes = dims_sizes dims" by (rule rep_val_FixedArray_E(1)[OF oA(2) fx])
+            have cnt: "dims_count dims \<noteq> 0" using nz unfolding sz by simp
+            have gs: "gsz genv enc ?D' = desc_size (enc_ptr_size enc) (length dims')" using nfx' by simp
+            from view[unfolded view_desc_def] rdd[unfolded gs] cnt
+            have tk: "take (enc_ptr_size enc) bsd = encode_ptr enc q1" by auto
+            have dp: "desc_ptr enc bsd = Some q1" by (rule desc_ptr_of_take[OF venc tk])
+            have nd: "node mem tya qa va ?D q1 bsN" unfolding tya va
+              by (rule node_view[OF nfx' na' sa(1) fx cnt iffD1[OF own_at_flag ownA] rdd repd dp])
+            note ua = IH[OF nd, unfolded va wa]
+            show ?thesis unfolding real(2,3) ty1 v1 w1 by (rule iffD1[OF upd_at_flag ua])
+          next
+            case nfx: False
+            \<comment> \<open>a descriptor that owns its data: the node is the fixed array of the data\<close>
+            define dimsF where "dimsF = (if dims_all_fixed dims' then dims' else map CoreDim_Fixed sizes)"
+            have fxF: "dims_all_fixed dimsF" and mF: "sizes_match_dims sizes dimsF"
+              unfolding dimsF_def using match pu_fixed_of_sizes[of sizes] pu_match_of_sizes[of sizes] by auto
+            from own_at_desc_data[OF oA(1) oA(2) oA(3) nfx nz fxF mF, of "allocatable_dims dims'"]
+            obtain blk od data where dp: "desc_ptr enc bsN = Some (MP_Addr blk od)"
+              and ownF: "own_at mem (CoreTy_Array elemTy dimsF) (MP_Addr blk od)
+                           (CV_Array (allocatable_dims dims') sizes elems) data"
+              by blast
+            have szF: "sizes = dims_sizes dimsF" by (rule sizes_match_dims_fixed[OF mF fxF])
+            have cntF: "dims_count dimsF \<noteq> 0" using nz unfolding szF by simp
+            have nd: "node mem tya qa va (CoreTy_Array elemTy dimsF) (MP_Addr blk od) data"
+            proof (cases "dims_all_fixed dims'")
+              case fx': True
+              then have dF: "dimsF = dims'" by (simp add: dimsF_def)
+              have dc: "dims_count dims' \<noteq> 0" using cntF dF by simp
+              from spc nfx fx' dc obtain bs0 where
+                r0: "mem_read mem q1 (desc_size (enc_ptr_size enc) (length dims)) = Some bs0"
+                and tk: "take (enc_ptr_size enc) bs0 = encode_ptr enc qa" by auto
+              have "bs0 = bsN" using r0 oA(1) nfx by simp
+              with tk have "desc_ptr enc bsN = Some qa" using desc_ptr_of_take[OF venc] by simp
+              with dp have qa: "qa = MP_Addr blk od" by simp
+              have "node mem (CoreTy_Array elemTy dimsF) (MP_Addr blk od) (CV_Array (allocatable_dims dims') sizes elems)
+                      (CoreTy_Array elemTy dimsF) (MP_Addr blk od) data"
+                by (rule node_solid[OF solid_fixed[OF fxF sa(1)] ownF])
+              then show ?thesis unfolding tya qa va dF .
+            next
+              case nfx': False
+              from spc nfx nfx' have qa: "qa = q1" by simp
+              have cat: "dims_all_fixed dims' = dims_all_fixed dims" using nfx nfx' by simp
+              note S = step_place_sound_cast_same[OF venc oA(2) match cat alloc, of "allocatable_dims dims'"]
+              have rdv: "mem_read mem q1 (gsz genv enc ?D') = Some bsN"
+                unfolding conjunct1[OF conjunct2[OF S]] by (rule oA(1))
+              show ?thesis unfolding tya qa va
+                by (rule node_view[OF nfx' na' sa(1) fxF cntF ownF rdv conjunct1[OF S] dp])
+            qed
+            note ua = IH[OF nd, unfolded va wa]
+            have rdd: "mem_read mem (MP_Addr blk od) (gsz genv enc (CoreTy_Array elemTy dimsF)) = Some data"
+              by (rule own_atD(1)[OF ownF])
+            show ?thesis unfolding real(2,3) ty1 v1 w1
+              by (rule upd_at_desc[OF ownA nfx nz fxF mF dp rdd ua])
+          qed
+        qed
+      qed
+    next
+      case False
+      from sp0[unfolded step_place_other[OF False]] obtain bs1 tyx bsa l where
+        rd1: "mem_read mem q1 (gsz genv enc ty1) = Some bs1"
+        and st0: "path_step genv enc mem ty1 bs1 s = Some (tyx, bsa, l)" and qa: "qa = loc_ptr q1 l" by blast
+      have "bs1 = bsN" using rd1 o1(1) by simp
+      note st1 = st0[unfolded this]
+      have tyx: "tyx = tya" using path_step_type[OF st1, of "[]"] t1 by simp
+      note st = st1[unfolded tyx]
+      have nocast: "\<forall>dims. s \<noteq> LVPath_ArrayCast dims"
+      proof (intro allI notI)
+        fix dims assume "s = LVPath_ArrayCast dims"
+        with st False show False by (cases ty1) auto
+      qed
+      show ?thesis
+      proof (cases l)
+        case (PL_Here o1x)
+        \<comment> \<open>a field, the payload, an element of a fixed array\<close>
+        have c1: "is_complete_type ty1"
+        proof (rule ccontr)
+          assume "\<not> is_complete_type ty1"
+          with real(1) obtain elemTy dims where "ty1 = CoreTy_Array elemTy dims" and "allocatable_dims dims"
+            unfolding solid_def by blast
+          with st PL_Here pu_alloc_not_fixed[of dims] nocast show False
+            by (cases s) (auto split: option.splits if_splits)
+        qed
+        have ca: "is_complete_type tya"
+          by (rule type_at_step_complete[OF c1 t1 nocast])
+        have ownC: "own_at mem tya (ptr_off q1 o1x) va bsa" by (rule own_at_step[OF own1 st[unfolded PL_Here] sg])
+        have nd: "node mem tya qa va tya qa bsa" unfolding qa PL_Here loc_ptr.simps
+          by (rule node_solid[OF solid_complete[OF ca] ownC])
+        note ua = IH[OF nd, unfolded qa PL_Here loc_ptr.simps]
+        show ?thesis unfolding real(2,3) by (rule upd_at_inplace[OF own1 st[unfolded PL_Here] sg sp nocast ua])
+      next
+        case (PL_Mem pm)
+        \<comment> \<open>an element of a descriptor that owns its data: through the fixed array of the data\<close>
+        from st PL_Mem obtain elemTy dims idx where ty1: "ty1 = CoreTy_Array elemTy dims"
+          and s: "s = LVPath_ArrayProj idx" and nf: "\<not> dims_all_fixed dims"
+          by (cases ty1; cases s) (auto split: option.splits if_splits)
+        from sg[unfolded s] obtain al sizes elems where v1: "v1 = CV_Array al sizes elems" by (cases v1) auto
+        from sg[unfolded s v1] have lk: "fmlookup elems idx = Some va" by simp
+        from sp[unfolded s v1] lk have w1: "w1 = CV_Array al sizes (fmupd idx wa elems)" by simp
+        note oA = o1[unfolded ty1 v1] and ownA = own1[unfolded ty1 v1]
+        note sa = solid_array[OF real(1)[unfolded ty1]]
+        let ?esz = "gsz genv enc elemTy"
+        let ?eo = "elem_offset ?esz sizes idx"
+        have fd: "fmdom elems = fset_of_list (all_indices sizes)" using oA(2) by simp
+        have inb: "index_in_bounds sizes idx" using lk fd by (metis fmdomI fset_of_list_elem in_all_indices_iff)
+        have nz: "sizes_count sizes \<noteq> 0" using index_in_bounds_count_pos[OF inb] by simp
+        define dimsF where "dimsF = map CoreDim_Fixed sizes"
+        have fxF: "dims_all_fixed dimsF" and mF: "sizes_match_dims sizes dimsF"
+          unfolding dimsF_def by (rule pu_fixed_of_sizes, rule pu_match_of_sizes)
+        from own_at_desc_data[OF oA(1) oA(2) oA(3) nf nz fxF mF, of al] obtain blk od data where
+          dp: "desc_ptr enc bsN = Some (MP_Addr blk od)"
+          and ownF: "own_at mem (CoreTy_Array elemTy dimsF) (MP_Addr blk od) (CV_Array al sizes elems) data"
+          by blast
+        from desc_parts[OF oA(2) nf nz] obtain blk' od' data' where
+          szs: "desc_sizes enc (length dims) bsN = Some sizes" by blast
+        from st[unfolded ty1 s PL_Mem] nf dp szs inb have tya: "tya = elemTy"
+          and pm: "pm = ptr_off (MP_Addr blk od) ?eo"
+          by (auto split: option.splits if_splits)
+        note stF = fixed_elem_step[OF own_atD(2)[OF ownF] fxF lk]
+        have sgF: "step_get (CV_Array al sizes elems) (LVPath_ArrayProj idx) = Some va" using lk by simp
+        have spF: "step_put (CV_Array al sizes elems) (LVPath_ArrayProj idx) wa
+                   = Some (CV_Array al sizes (fmupd idx wa elems))" using lk by simp
+        have ownC: "own_at mem elemTy (ptr_off (MP_Addr blk od) ?eo) va (slice ?eo ?esz data)"
+          by (rule own_at_step[OF ownF stF sgF])
+        have nd: "node mem tya qa va elemTy (ptr_off (MP_Addr blk od) ?eo) (slice ?eo ?esz data)"
+          unfolding qa PL_Mem pm tya loc_ptr.simps by (rule node_solid[OF solid_complete[OF sa(1)] ownC])
+        note ua = IH[OF nd]
+        have uaF: "U (CoreTy_Array elemTy dimsF) (MP_Addr blk od) (CV_Array al sizes elems) data
+                     (CV_Array al sizes (fmupd idx wa elems))"
+          by (rule upd_at_inplace[OF ownF stF sgF spF _ ua]) simp
+        have rdd: "mem_read mem (MP_Addr blk od) (gsz genv enc (CoreTy_Array elemTy dimsF)) = Some data"
+          by (rule own_atD(1)[OF ownF])
+        show ?thesis unfolding real(2,3) ty1 v1 w1
+          by (rule upd_at_desc[OF ownA nf nz fxF mF dp rdd uaF])
+      qed
+    qed
+  next
+    case (view elemTy dims dimsN bs)
+    note ty1 = view(1) and nf = view(2) and na = view(3) and ce = view(4) and tyN = view(5)
+      and fxN = view(6) and cntN = view(7) and rdv = view(8) and repv = view(9) and dpN = view(10)
+    from repv[unfolded ty1] obtain al sizes elems where v1: "v1 = CV_Array al sizes elems" by (cases v1) simp_all
+    note ownN = own[unfolded tyN v1]
+    note oN = own_atD[OF ownN]
+    have szN: "sizes = dims_sizes dimsN" by (rule rep_val_FixedArray_E(1)[OF oN(2) fxN])
+    have nz: "sizes_count sizes \<noteq> 0" using cntN unfolding szN by simp
+    note repD = repv[unfolded ty1 v1] and rdD = rdv[unfolded ty1]
+    let ?esz = "gsz genv enc elemTy"
+    show ?thesis
+    proof (cases "\<exists>dims'. s = LVPath_ArrayCast dims'")
+      case True
+      then obtain dims' where s: "s = LVPath_ArrayCast dims'" by blast
+      from sg[unfolded s v1] have match: "sizes_match_dims sizes dims'"
+        and va: "va = CV_Array (allocatable_dims dims') sizes elems" by (auto split: if_splits)
+      from t1[unfolded ty1 s] have alloc: "allocatable_dims dims' \<longrightarrow> allocatable_dims dims"
+        and tya: "tya = CoreTy_Array elemTy dims'" by (auto split: if_splits)
+      from sp[unfolded s v1] obtain al1 elems1 where wa: "wa = CV_Array al1 sizes elems1"
+        and w1: "w1 = CV_Array al sizes elems1" using match by (auto split: CoreValue.splits if_splits)
+      from alloc na have na': "\<not> allocatable_dims dims'" by blast
+      note spc = sp0[unfolded ty1 s step_place_cast]
+      have nd: "node mem tya qa va (CoreTy_Array elemTy dimsN) qN bsN"
+      proof (cases "dims_all_fixed dims'")
+        case fx': True
+        \<comment> \<open>back to the fixed array\<close>
+        have sz': "sizes = dims_sizes dims'" by (rule sizes_match_dims_fixed[OF match fx'])
+        have dd: "dims' = dimsN" by (rule pu_fixed_dims_eq[OF fx' fxN]) (use sz' szN in simp)
+        have dc: "dims_count dims' \<noteq> 0" using cntN dd by simp
+        from spc nf fx' dc obtain bs0 where
+          r0: "mem_read mem q1 (desc_size (enc_ptr_size enc) (length dims)) = Some bs0"
+          and tk: "take (enc_ptr_size enc) bs0 = encode_ptr enc qa" by auto
+        have "bs0 = bs" using r0 rdD nf by simp
+        with tk have "desc_ptr enc bs = Some qa" using desc_ptr_of_take[OF venc] by simp
+        with dpN have qa: "qa = qN" by simp
+        have "node mem (CoreTy_Array elemTy dimsN) qN (CV_Array (allocatable_dims dimsN) sizes elems)
+                (CoreTy_Array elemTy dimsN) qN bsN"
+          by (rule node_solid[OF solid_fixed[OF fxN ce] iffD1[OF own_at_flag ownN]])
+        then show ?thesis unfolding tya qa va dd .
+      next
+        case nfx': False
+        \<comment> \<open>another view of the same data\<close>
+        from spc nf nfx' have qa: "qa = q1" by simp
+        have cat: "dims_all_fixed dims' = dims_all_fixed dims" using nf nfx' by simp
+        note S = step_place_sound_cast_same[OF venc repD match cat alloc, of "allocatable_dims dims'"]
+        have rdv': "mem_read mem q1 (gsz genv enc (CoreTy_Array elemTy dims')) = Some bs"
+          unfolding conjunct1[OF conjunct2[OF S]] by (rule rdD)
+        show ?thesis unfolding tya qa va
+          by (rule node_view[OF nfx' na' ce fxN cntN iffD1[OF own_at_flag ownN] rdv' conjunct1[OF S] dpN])
+      qed
+      note ua = IH[OF nd, unfolded va wa]
+      show ?thesis unfolding tyN v1 w1 by (rule iffD1[OF upd_at_flag ua])
+    next
+      case False
+      \<comment> \<open>an element: of the fixed array of the data\<close>
+      have nc: "\<not> (\<exists>elemTy dims dims'. ty1 = CoreTy_Array elemTy dims \<and> s = LVPath_ArrayCast dims')"
+        using False by blast
+      from sp0[unfolded step_place_other[OF nc]] obtain bs1 tyx bsa l where
+        rd1: "mem_read mem q1 (gsz genv enc ty1) = Some bs1"
+        and st0: "path_step genv enc mem ty1 bs1 s = Some (tyx, bsa, l)" and qa: "qa = loc_ptr q1 l" by blast
+      have "bs1 = bs" using rd1 rdv by simp
+      note st = st0[unfolded this ty1]
+      from st False obtain idx where s: "s = LVPath_ArrayProj idx" by (cases s) auto
+      from sg[unfolded s v1] have lk: "fmlookup elems idx = Some va" by simp
+      from sp[unfolded s v1] lk have w1: "w1 = CV_Array al sizes (fmupd idx wa elems)" by simp
+      let ?eo = "elem_offset ?esz sizes idx"
+      from desc_parts[OF repD nf nz] obtain blk od data0 where
+        dp0: "desc_ptr enc bs = Some (MP_Addr blk od)"
+        and szs: "desc_sizes enc (length dims) bs = Some sizes" by blast
+      from dp0 dpN have qN: "qN = MP_Addr blk od" by simp
+      have fd: "fmdom elems = fset_of_list (all_indices sizes)" using oN(2) by simp
+      have inb: "index_in_bounds sizes idx" using lk fd by (metis fmdomI fset_of_list_elem in_all_indices_iff)
+      from st[unfolded s] nf dp0 szs inb have l: "l = PL_Mem (ptr_off (MP_Addr blk od) ?eo)"
+        by (auto split: option.splits if_splits)
+      have tya: "tya = elemTy" using t1[unfolded ty1 s] by simp
+      note stF = fixed_elem_step[OF oN(2) fxN lk]
+      have sgF: "step_get (CV_Array al sizes elems) (LVPath_ArrayProj idx) = Some va" using lk by simp
+      have spF: "step_put (CV_Array al sizes elems) (LVPath_ArrayProj idx) wa
+                 = Some (CV_Array al sizes (fmupd idx wa elems))" using lk by simp
+      have ownC: "own_at mem elemTy (ptr_off qN ?eo) va (slice ?eo ?esz bsN)"
+        by (rule own_at_step[OF ownN stF sgF])
+      have nd: "node mem tya qa va elemTy (ptr_off qN ?eo) (slice ?eo ?esz bsN)"
+        unfolding qa l tya loc_ptr.simps qN[symmetric] by (rule node_solid[OF solid_complete[OF ce] ownC])
+      note ua = IH[OF nd]
+      show ?thesis unfolding tyN v1 w1 by (rule upd_at_inplace[OF ownN stF sgF spF _ ua]) simp
+    qed
+  qed
 qed
 
 end
