@@ -28,9 +28,9 @@ begin
    array is an offset, a step from a descriptor reads the descriptor, and
    a cast to a descriptor type gives a descriptor in a new block.
 
-   `anchored` alone does not carry this through two kinds of type, so the
-   all-states clause has one more premise and one more conclusion,
-   data_anchored (below). *)
+   Inside the induction the all-states clause carries data_anchored
+   (below) next to anchored; it follows from anchored (anchored_data), and
+   the statement of ref_addr does not mention it. *)
 
 context codegen_sim
 begin
@@ -98,12 +98,12 @@ lemma no_alloc_dim:
 
 section \<open>Helpers: anchored places\<close>
 
-(* What `anchored` does not say. A place of incomplete type is the place
-   of a descriptor of an array of a complete element type (and not, say,
-   of a record with a field of type T[]), and the data pointer of the
-   descriptor, when it is not null, points into a live block: an array of
-   elements of size 0 has a data pointer and no data bytes, and its
-   elements are places all the same. *)
+(* A part of what `anchored` says, in the form that the steps below use:
+   a place of incomplete type is the place of a descriptor of an array of
+   a complete element type (and not, say, of a record with a field of type
+   T[]), and the data pointer of the descriptor, when it is not null,
+   points into a live block: an array of elements of size 0 has a data
+   pointer and no data bytes, and its elements are places all the same. *)
 definition data_anchored :: "MMem \<Rightarrow> CoreType \<Rightarrow> MPtr \<Rightarrow> bool" where
   "data_anchored mem ty q \<longleftrightarrow>
      is_complete_type ty

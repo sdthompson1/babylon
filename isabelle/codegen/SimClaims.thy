@@ -504,8 +504,10 @@ definition ret_range :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSta
    notion does not follow. Such a location is read-only (the type of a
    mutable cell is complete, and so is what its paths lead to, up to one
    array cast), so the notion could be extended by "the value and the
-   bytes it reads are unchanged"; no program that the elaborator produces
-   has a variable of such a type.
+   bytes it reads are unchanged". The front end accepts such a type for a
+   parameter, but it builds no value of one (a value of an incomplete
+   array type cannot be put into a record or an array), so no elaborated
+   program has a variable of such a type that is ever bound.
 
    A variable that is held in a buffer or in a scalar has its cell as its
    place, and the cell is anchored in the same sense (its block is not
