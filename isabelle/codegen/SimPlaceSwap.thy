@@ -1587,6 +1587,118 @@ proof -
 qed
 
 
+section \<open>The exchange of two leaves below a target\<close>
+
+(* Both paths of a swap extend the path p0 of a target of a ref. Seen from
+   the target: it has no elements and nothing is written; or its node (the
+   target itself, or the fixed array of the data of a view) holds after the
+   two writes the value at p0 of Core's result, which owns what it reaches
+   and reaches no more than the node did. *)
+theorem exchange_target:
+  assumes cT: "is_complete_type tyc"
+    and rdc: "mem_read mem0 qc (gsz genv enc tyc) = Some bsc" and repc: "rep_val genv enc hmap mem0 tyc vc bsc"
+    and ownc: "val_owned genv enc mem0 tyc vc bsc"
+    and nbc: "\<forall>bc offc. qc = MP_Addr bc offc \<longrightarrow> bc \<notin> reach_blocks genv enc mem0 tyc vc bsc"
+    and po1: "place_of G1 genv enc mem0 tyc qc (p0 @ r1) (MP_Addr ba offa)"
+    and po2: "place_of G2 genv enc mem0 tyc qc (p0 @ r2) (MP_Addr bb offb)"
+    and tpa: "type_at_path genv tyc (p0 @ r1) = Some ty'" and tpb: "type_at_path genv tyc (p0 @ r2) = Some ty'"
+    and ct: "is_complete_type ty'"
+    and go1: "get_value_at_path vc (p0 @ r1) = Inr va" and go2: "get_value_at_path vc (p0 @ r2) = Inr vb"
+    and rda: "mem_read mem0 (MP_Addr ba offa) (gsz genv enc ty') = Some Ba"
+    and rdb: "mem_read mem0 (MP_Addr bb offb) (gsz genv enc ty') = Some Bb"
+    and wr1: "mem_write mem0 (MP_Addr ba offa) Bb = Some mem1"
+    and wr2: "mem_write mem1 (MP_Addr bb offb) Ba = Some mem2"
+    and ap1: "\<not> path_prefix (strip_casts (p0 @ r1)) (strip_casts (p0 @ r2))"
+    and ap2: "\<not> path_prefix (strip_casts (p0 @ r2)) (strip_casts (p0 @ r1))"
+    and u1: "update_value_at_path vc (p0 @ r1) vb = Inr u" and u2: "update_value_at_path u (p0 @ r2) va = Inr w"
+    and pop: "place_of G' genv enc mem0 tyc qc p0 q00"
+    and tp1: "type_at_path genv tyc p0 = Some ty1"
+    and g1: "get_value_at_path vc p0 = Inr v1"
+    and rd1: "mem_read mem0 q00 (gsz genv enc ty1) = Some bs1"
+    and nb1: "is_complete_type ty1
+              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc mem0 ty1 v1 bs1)"
+  shows "\<exists>wp. get_value_at_path w p0 = Inr wp
+     \<and> ((gsz genv enc ty' = 0 \<and> (\<exists>al sizes al'. v1 = CV_Array al sizes fmempty \<and> wp = CV_Array al' sizes fmempty))
+        \<or> (\<exists>tyN qN bsN bs''. is_complete_type tyN
+              \<and> wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)
+              \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN
+              \<and> (is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1)
+              \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN)
+              \<and> mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN wp bs''
+              \<and> reach_blocks genv enc mem2 tyN wp bs'' \<subseteq> reach_blocks genv enc mem0 tyN v1 bsN
+              \<and> val_owned genv enc mem2 tyN wp bs''))"
+proof -
+  \<comment> \<open>the two rests are apart\<close>
+  have a1: "\<not> path_prefix (strip_casts r1) (strip_casts r2)"
+  proof
+    assume "path_prefix (strip_casts r1) (strip_casts r2)"
+    then obtain x where "strip_casts r2 = strip_casts r1 @ x" unfolding path_prefix_append_iff by blast
+    then have "strip_casts (p0 @ r2) = strip_casts (p0 @ r1) @ x" by (simp add: strip_casts_append)
+    with ap1 show False unfolding path_prefix_append_iff by blast
+  qed
+  have a2: "\<not> path_prefix (strip_casts r2) (strip_casts r1)"
+  proof
+    assume "path_prefix (strip_casts r2) (strip_casts r1)"
+    then obtain x where "strip_casts r1 = strip_casts r2 @ x" unfolding path_prefix_append_iff by blast
+    then have "strip_casts (p0 @ r1) = strip_casts (p0 @ r2) @ x" by (simp add: strip_casts_append)
+    with ap2 show False unfolding path_prefix_append_iff by blast
+  qed
+  have r1ne: "r1 \<noteq> []" using a1 by (auto simp: path_prefix_def strip_casts_def)
+  have r2ne: "r2 \<noteq> []" using a2 by (auto simp: path_prefix_def strip_casts_def)
+  \<comment> \<open>the two walks pass the path of the target\<close>
+  from place_of_appendD[OF po1] tp1 obtain q0 where po0: "place_of G1 genv enc mem0 tyc qc p0 q0"
+    and por1: "place_of G1 genv enc mem0 ty1 q0 r1 (MP_Addr ba offa)" by auto
+  from place_of_appendD[OF po2] tp1 obtain q0' where po0': "place_of G2 genv enc mem0 tyc qc p0 q0'"
+    and por2: "place_of G2 genv enc mem0 ty1 q0' r2 (MP_Addr bb offb)" by auto
+  from type_at_path_appendD[OF tpa] tp1 have tr1: "type_at_path genv ty1 r1 = Some ty'" by auto
+  from type_at_path_appendD[OF tpb] tp1 have tr2: "type_at_path genv ty1 r2 = Some ty'" by auto
+  from get_value_at_path_appendD[OF go1] g1 have gr1: "get_value_at_path v1 r1 = Inr va" by auto
+  from get_value_at_path_appendD[OF go2] g1 have gr2: "get_value_at_path v1 r2 = Inr vb" by auto
+  \<comment> \<open>the Core side\<close>
+  from update_get_prefix_exact[OF u1 r1ne] g1 obtain up where ur1: "update_value_at_path v1 r1 vb = Inr up"
+    and gu: "get_value_at_path u p0 = Inr up" by auto
+  from update_get_prefix_exact[OF u2 r2ne] gu obtain wp where ur2: "update_value_at_path up r2 va = Inr wp"
+    and gw: "get_value_at_path w p0 = Inr wp" by auto
+  from target_node[OF cT rdc repc ownc nbc pop tp1 g1 rd1 nb1] show ?thesis
+  proof (elim disjE exE conjE)
+    fix elemTy dims al sizes
+    assume arr: "ty1 = CoreTy_Array elemTy dims" and na: "\<not> allocatable_dims dims"
+      and match: "sizes_match_dims sizes dims" and v1e: "v1 = CV_Array al sizes fmempty"
+      and cnt: "sizes_count sizes = 0"
+    from place_of_sound[OF venc repc rdc po2 go2] tpb rdb have repb: "rep_val genv enc hmap mem0 ty' vb Bb" by auto
+    from place_of_sound[OF venc repc rdc po1 go1] tpa rda have repa: "rep_val genv enc hmap mem0 ty' va Ba" by auto
+    from zero_update[OF cnt fmempty_lookup ct repb tr1[unfolded arr] na match ur1[unfolded v1e]]
+    obtain al1 where g0: "gsz genv enc ty' = 0" and upe: "up = CV_Array al1 sizes fmempty" by blast
+    from zero_update[OF cnt fmempty_lookup ct repa tr2[unfolded arr] na match ur2[unfolded upe]]
+    obtain al2 where wpe: "wp = CV_Array al2 sizes fmempty" by blast
+    show ?thesis using gw g0 v1e wpe by blast
+  next
+    fix tyN qN bsN
+    assume cN: "is_complete_type tyN" and rg: "wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)"
+      and rr: "wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN"
+      and k1: "is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1"
+      and k2: "\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN"
+      and nodes: "\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0 \<longrightarrow> node mem0 ty1 q0 v1 tyN qN bsN"
+    note nd = nodes[rule_format, OF po0] and nd2 = nodes[rule_format, OF po0']
+    from exchange_node[OF nd nd2 por1 por2 tr1 tr2 ct gr1 gr2 rda rdb wr1 wr2 a1 a2 ur1 ur2]
+    obtain bs'' where rd'': "mem_read mem2 qN (gsz genv enc tyN) = Some bs''"
+      and rep'': "rep_val genv enc hmap mem2 tyN wp bs''"
+      and re'': "reach_blocks genv enc mem2 tyN wp bs'' \<subseteq> reach_blocks genv enc mem0 tyN v1 bsN"
+      and ow'': "val_owned genv enc mem2 tyN wp bs''" by (elim exE conjE)
+    have "\<exists>tyN qN bsN bs''. is_complete_type tyN
+              \<and> wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)
+              \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN
+              \<and> (is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1)
+              \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN)
+              \<and> mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN wp bs''
+              \<and> reach_blocks genv enc mem2 tyN wp bs'' \<subseteq> reach_blocks genv enc mem0 tyN v1 bsN
+              \<and> val_owned genv enc mem2 tyN wp bs''"
+      using cN rg rr k1 k2 rd'' rep'' re'' ow'' by (intro exI conjI)
+    with gw show ?thesis by blast
+  qed
+qed
+
+
 end
 
 end
