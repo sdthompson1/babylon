@@ -314,6 +314,59 @@ proof -
 qed
 
 
+(* Two fields of a record that owns what it reaches: their bytes are apart
+   and they reach different blocks. *)
+lemma two_fields_apart:
+  assumes old: "rep_val env enc hmap mem (CoreTy_Record ftys) (CV_Record fvs) bs"
+    and own: "val_owned env enc mem (CoreTy_Record ftys) (CV_Record fvs) bs"
+    and fty1: "map_of ftys f = Some fty1" and fv1: "map_of fvs f = Some v1"
+    and fty2: "map_of ftys g = Some fty2" and fv2: "map_of fvs g = Some v2" and fg: "f \<noteq> g"
+  shows "field_offset env (enc_ptr_size enc) (\<lambda>_. 0) ftys f + gsz env enc fty1
+           \<le> field_offset env (enc_ptr_size enc) (\<lambda>_. 0) ftys g
+         \<or> field_offset env (enc_ptr_size enc) (\<lambda>_. 0) ftys g + gsz env enc fty2
+           \<le> field_offset env (enc_ptr_size enc) (\<lambda>_. 0) ftys f"
+    and "reach_blocks env enc mem fty1 v1
+           (slice (field_offset env (enc_ptr_size enc) (\<lambda>_. 0) ftys f) (gsz env enc fty1) bs)
+         \<inter> reach_blocks env enc mem fty2 v2
+           (slice (field_offset env (enc_ptr_size enc) (\<lambda>_. 0) ftys g) (gsz env enc fty2) bs) = {}"
+proof -
+  let ?fo = "field_offset env (enc_ptr_size enc) (\<lambda>_. 0) ftys"
+  let ?F = "\<lambda>k. fld_reach env enc mem ftys bs (zip fvs ftys ! k)"
+  from rep_val_Record_E[OF old] obtain
+    dist: "distinct (map fst ftys)"
+    and flds: "list_all2 (\<lambda>(n1, v) (n2, fty). n1 = n2 \<and>
+           rep_val env enc hmap mem fty v (slice (?fo n2) (gsz env enc fty) bs)) fvs ftys"
+    by auto
+  have lens: "length fvs = length ftys" using flds by (rule list_all2_lengthD)
+  have names: "fst (fvs ! k) = fst (ftys ! k)" if k: "k < length ftys" for k
+    using list_all2_nthD[OF flds, of k] k lens by (cases "fvs ! k"; cases "ftys ! k") auto
+  from map_of_SomeD[OF fv1] obtain i1 where i1: "i1 < length fvs" and fvi1: "fvs ! i1 = (f, v1)"
+    by (auto simp: in_set_conv_nth)
+  from map_of_SomeD[OF fv2] obtain i2 where i2: "i2 < length fvs" and fvi2: "fvs ! i2 = (g, v2)"
+    by (auto simp: in_set_conv_nth)
+  have i1': "i1 < length ftys" and i2': "i2 < length ftys" using i1 i2 lens by simp_all
+  have i12: "i1 \<noteq> i2" using fvi1 fvi2 fg by auto
+  have "fst (ftys ! i1) = f" using names[OF i1'] fvi1 by simp
+  then have ftyi1: "ftys ! i1 = (f, fty1)" using map_of_nth_distinct[OF dist i1'] fty1 by simp
+  have "fst (ftys ! i2) = g" using names[OF i2'] fvi2 by simp
+  then have ftyi2: "ftys ! i2 = (g, fty2)" using map_of_nth_distinct[OF dist i2'] fty2 by simp
+  show "?fo f + gsz env enc fty1 \<le> ?fo g \<or> ?fo g + gsz env enc fty2 \<le> ?fo f"
+    using field_offset_disjoint[OF dist i1' i2' i12, where env = env and P = "enc_ptr_size enc" and sz = "\<lambda>_. 0"]
+          ftyi1 ftyi2 by simp
+  have lz: "length (zip fvs ftys) = length ftys" using lens by simp
+  note own_d = conjunct1[OF own[unfolded val_owned.simps CoreType.case lz], rule_format]
+  have zi1: "zip fvs ftys ! i1 = ((f, v1), (f, fty1))" using i1 i1' fvi1 ftyi1 by simp
+  have zi2: "zip fvs ftys ! i2 = ((g, v2), (g, fty2))" using i2 i2' fvi2 ftyi2 by simp
+  have F1: "?F i1 = reach_blocks env enc mem fty1 v1 (slice (?fo f) (gsz env enc fty1) bs)"
+    unfolding fld_reach_def zi1 by simp
+  have F2: "?F i2 = reach_blocks env enc mem fty2 v2 (slice (?fo g) (gsz env enc fty2) bs)"
+    unfolding fld_reach_def zi2 by simp
+  show "reach_blocks env enc mem fty1 v1 (slice (?fo f) (gsz env enc fty1) bs)
+        \<inter> reach_blocks env enc mem fty2 v2 (slice (?fo g) (gsz env enc fty2) bs) = {}"
+    using own_d[OF i1' i2' i12] unfolding F1 F2 .
+qed
+
+
 section \<open>A fixed array, from its elements\<close>
 
 lemma fixed_array_all:
