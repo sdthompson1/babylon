@@ -1015,6 +1015,139 @@ proof -
 qed
 
 
+section \<open>The exchange below a common prefix\<close>
+
+(* The two paths are a common prefix without casts, two different steps
+   that are not casts, and two rests. The state at the end of the prefix is
+   a node (exchange_here), and its update is carried up to the node of the
+   start by the update along the prefix (place_update_node), with the
+   bytes of that state as the range of the change and what it reaches as
+   the blocks in which the memory may have changed. *)
+theorem exchange_split:
+  assumes nd: "node mem0 ty1 q1 v1 tyN qN bsN"
+    and po1: "place_of G1 genv enc mem0 ty1 q1 (k @ s1 # r1) (MP_Addr ba offa)"
+    and po2: "place_of G2 genv enc mem0 ty1 q1 (k @ s2 # r2) (MP_Addr bb offb)"
+    and tp1: "type_at_path genv ty1 (k @ s1 # r1) = Some ty'" and tp2: "type_at_path genv ty1 (k @ s2 # r2) = Some ty'"
+    and ct: "is_complete_type ty'"
+    and go1: "get_value_at_path v1 (k @ s1 # r1) = Inr va" and go2: "get_value_at_path v1 (k @ s2 # r2) = Inr vb"
+    and rda: "mem_read mem0 (MP_Addr ba offa) (gsz genv enc ty') = Some Ba"
+    and rdb: "mem_read mem0 (MP_Addr bb offb) (gsz genv enc ty') = Some Bb"
+    and wr1: "mem_write mem0 (MP_Addr ba offa) Bb = Some mem1"
+    and wr2: "mem_write mem1 (MP_Addr bb offb) Ba = Some mem2"
+    and ne: "s1 \<noteq> s2" and nc1: "\<not> is_cast s1" and nc2: "\<not> is_cast s2" and nk: "\<forall>s \<in> set k. \<not> is_cast s"
+    and u1: "update_value_at_path v1 (k @ s1 # r1) vb = Inr u"
+    and u2: "update_value_at_path u (k @ s2 # r2) va = Inr w"
+  shows "\<exists>bs''. mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN w bs''
+           \<and> reach_blocks genv enc mem2 tyN w bs'' \<subseteq> reach_blocks genv enc mem0 tyN v1 bsN
+           \<and> val_owned genv enc mem2 tyN w bs''"
+proof (cases "k = []")
+  case True
+  show ?thesis
+    by (rule exchange_here(1)[OF nd po1[unfolded True append_Nil] po2[unfolded True append_Nil]
+               tp1[unfolded True append_Nil] tp2[unfolded True append_Nil] ct
+               go1[unfolded True append_Nil] go2[unfolded True append_Nil] rda rdb wr1 wr2 ne nc1 nc2
+               u1[unfolded True append_Nil] u2[unfolded True append_Nil]])
+next
+  case False
+  let ?n = "gsz genv enc ty'"
+  from place_of_appendD[OF po1] obtain qF1 tyF where pk1: "place_of G1 genv enc mem0 ty1 q1 k qF1"
+    and tk: "type_at_path genv ty1 k = Some tyF"
+    and pr1: "place_of G1 genv enc mem0 tyF qF1 (s1 # r1) (MP_Addr ba offa)" by blast
+  from place_of_appendD[OF po2] tk obtain qF2 where pk2: "place_of G2 genv enc mem0 ty1 q1 k qF2"
+    and pr2: "place_of G2 genv enc mem0 tyF qF2 (s2 # r2) (MP_Addr bb offb)" by auto
+  from type_at_path_appendD[OF tp1] tk have tr1: "type_at_path genv tyF (s1 # r1) = Some ty'" by auto
+  from type_at_path_appendD[OF tp2] tk have tr2: "type_at_path genv tyF (s2 # r2) = Some ty'" by auto
+  from get_value_at_path_appendD[OF go1] obtain vF where gk: "get_value_at_path v1 k = Inr vF"
+    and gr1: "get_value_at_path vF (s1 # r1) = Inr va" by blast
+  from get_value_at_path_appendD[OF go2] gk have gr2: "get_value_at_path vF (s2 # r2) = Inr vb" by auto
+  have cF: "is_complete_type tyF" by (rule nocast_path_complete[OF False nk tk node_type_kind[OF nd]])
+  \<comment> \<open>the two walks of the prefix end at one place\<close>
+  from node_state[OF nd] obtain bs1 where rd1: "mem_read mem0 q1 (gsz genv enc ty1) = Some bs1"
+    and rep1: "rep_val genv enc hmap mem0 ty1 v1 bs1" by blast
+  have tw: "twin mem0 tyF qF1 qF2" by (rule twin_walk[OF twin_refl rd1 rep1 rd1 rep1 pk1 pk2 gk tk])
+  from place_of_sound[OF venc rep1 rd1 pk1 gk] tk obtain bsF where
+    rdF: "mem_read mem0 qF1 (gsz genv enc tyF) = Some bsF" and repF: "rep_val genv enc hmap mem0 tyF vF bsF"
+    by auto
+  have qeq: "qF2 = qF1"
+  proof (rule ccontr)
+    assume neq: "qF2 \<noteq> qF1"
+    then have neq': "qF1 \<noteq> qF2" by simp
+    from twin_arrayD[OF tw neq'] obtain elemTy dims where tyFa: "tyF = CoreTy_Array elemTy dims" by blast
+    from tw[unfolded tyFa] show False
+    proof (cases rule: twin_arrayE)
+      case same
+      with neq show False by simp
+    next
+      case zero
+      from gr1[unfolded get_value_at_path_Cons] obtain c1 where sg: "step_get vF s1 = Some c1" by blast
+      from repF[unfolded tyFa] obtain al sizes elems where vF: "vF = CV_Array al sizes elems"
+        by (cases vF) simp_all
+      note E = rep_val_FixedArray_E[OF repF[unfolded tyFa vF] zero(2)]
+      from sg nc1 obtain idx where lk: "fmlookup elems idx = Some c1" unfolding vF by (cases s1) auto
+      have inb: "index_in_bounds sizes idx" using lk E(2) by (metis fmdomI fset_of_list_elem in_all_indices_iff)
+      from index_in_bounds_count_pos[OF inb] zero(3) E(1) show False by simp
+    next
+      case (view bsa bsb p)
+      from cF[unfolded tyFa] have "list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims" by simp
+      from pu_no_unknown_fixed[OF this view(1)] view(2) show False by simp
+    qed
+  qed
+  from mem_read_Some_block[OF rdF] obtain bq oq where qF: "qF1 = MP_Addr bq oq" by blast
+  note pr1' = pr1[unfolded qF] and pr2' = pr2[unfolded qeq qF] and pk1' = pk1[unfolded qF]
+  \<comment> \<open>the state at the end of the prefix is a node\<close>
+  have "\<exists>bso. mem_read mem0 (MP_Addr bq oq) (gsz genv enc tyF) = Some bso \<and> own_at mem0 tyF (MP_Addr bq oq) vF bso
+          \<and> reach_blocks genv enc mem0 tyF vF bso \<subseteq> reach_blocks genv enc mem0 tyN v1 bsN
+          \<and> (gsz genv enc tyF = 0 \<or> bq \<in> reach_blocks genv enc mem0 tyN v1 bsN
+               \<or> (\<exists>off0. qN = MP_Addr bq off0 \<and> off0 \<le> oq \<and> oq + gsz genv enc tyF \<le> off0 + gsz genv enc tyN))"
+    by (rule node_leaf[OF nd pk1' tk cF gk])
+  then obtain bsF' where rdF': "mem_read mem0 (MP_Addr bq oq) (gsz genv enc tyF) = Some bsF'"
+    and ownF': "own_at mem0 tyF (MP_Addr bq oq) vF bsF'" by (elim exE conjE)
+  have "bsF' = bsF" using rdF rdF' unfolding qF by simp
+  note ownF = ownF'[unfolded this]
+  note ndF = node_solid[OF solid_complete[OF cF] ownF]
+  let ?RF = "reach_blocks genv enc mem0 tyF vF bsF"
+  \<comment> \<open>the Core side\<close>
+  from update_value_at_path_appendD[OF u1] gk obtain uF where
+    ur1: "update_value_at_path vF (s1 # r1) vb = Inr uF" and uk1: "update_value_at_path v1 k uF = Inr u" by auto
+  have gku: "get_value_at_path u k = Inr uF" by (rule update_get_same[OF uk1 nk])
+  from update_value_at_path_appendD[OF u2] gku obtain wF where
+    ur2: "update_value_at_path uF (s2 # r2) va = Inr wF" and uk2: "update_value_at_path u k wF = Inr w" by auto
+  have ukw: "update_value_at_path v1 k wF = Inr w" by (rule update_update_same_rev[OF uk1 nk uk2])
+  \<comment> \<open>the exchange at that state\<close>
+  note X = exchange_here[OF ndF pr1' pr2' tr1 tr2 ct gr1 gr2 rda rdb wr1 wr2 ne nc1 nc2 ur1 ur2]
+  from X(1) obtain bsF'' where rdF'': "mem_read mem2 (MP_Addr bq oq) (gsz genv enc tyF) = Some bsF''"
+    and repF'': "rep_val genv enc hmap mem2 tyF wF bsF''"
+    and reF'': "reach_blocks genv enc mem2 tyF wF bsF'' \<subseteq> ?RF"
+    and owF'': "val_owned genv enc mem2 tyF wF bsF''" by (elim exE conjE)
+  have lenA: "length Ba = ?n" by (rule mem_read_len[OF rda])
+  have lenB: "length Bb = ?n" by (rule mem_read_len[OF rdb])
+  have whA: "length Bb = 0 \<or> ba \<in> ?RF \<or> (ba = bq \<and> oq \<le> offa \<and> offa + length Bb \<le> oq + gsz genv enc tyF)"
+    using X(2) unfolding lenB by auto
+  have whB: "length Ba = 0 \<or> bb \<in> ?RF \<or> (bb = bq \<and> oq \<le> offb \<and> offb + length Ba \<le> oq + gsz genv enc tyF)"
+    using X(3) unfolding lenA by auto
+  note C = two_writes_change[OF wr1 wr2 whA whB]
+  \<comment> \<open>up the prefix\<close>
+  have T: "upd_gen mem0 mem2 bq oq (gsz genv enc tyF) ?RF ?RF ?RF tyN qN v1 bsN w
+           \<and> own_at mem0 tyF (MP_Addr bq oq) vF bsF"
+    by (rule place_update_node[where mem = mem0 and mem' = mem2 and bH = bq and offH = oq
+               and nH = "gsz genv enc tyF" and Z = "?RF" and L = "?RF" and X' = "?RF" and vo = vF and bso = bsF
+               and bs' = bsF'',
+             OF _ _ _ refl refl cF rdF'' repF'' reF'' owF'' rdF[unfolded qF] _ nd pk1' tk ukw gk])
+       ((rule C(1); assumption), (rule C(2); assumption), (rule C(3); assumption), simp)
+  note U = upd_genD[OF conjunct1[OF T]]
+  from U(3) obtain bs'' where rd'': "mem_read mem2 qN (gsz genv enc tyN) = Some bs''"
+    and rep'': "rep_val genv enc hmap mem2 tyN w bs''"
+    and imp: "?RF \<inter> (reach_blocks genv enc mem0 tyN v1 bsN - ?RF) = {}
+              \<longrightarrow> reach_blocks genv enc mem2 tyN w bs'' \<subseteq> (reach_blocks genv enc mem0 tyN v1 bsN - ?RF) \<union> ?RF
+                  \<and> val_owned genv enc mem2 tyN w bs''" by (elim exE conjE)
+  have e: "?RF \<inter> (reach_blocks genv enc mem0 tyN v1 bsN - ?RF) = {}" by blast
+  note i = imp[rule_format, OF e]
+  have "reach_blocks genv enc mem2 tyN w bs'' \<subseteq> reach_blocks genv enc mem0 tyN v1 bsN"
+    using conjunct1[OF i] U(1) by blast
+  with rd'' rep'' conjunct2[OF i] show ?thesis by blast
+qed
+
+
 end
 
 end
