@@ -2592,7 +2592,7 @@ work is in five parts:
 | Part | Content | State |
 | --- | --- | --- |
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
-| 6b | statements without calls | the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements, and four cases (section 12.8): the statement list, the declaration of a `var`, an assignment whose path has no array cast, a block. The other statement cases and the statement part of the induction step are not proved |
+| 6b | statements without calls | the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements, and the cases of section 12.8: the statement list, the declaration of a `var` and of a `ref`, an assignment whose path has no array cast, a block, `return`, `while`, `match`. Not proved: an assignment through an array cast, and `swap` (section 12.6); the statement part of the induction step (`stmt_step`) is proved from the case lemmas, with those two still assumed |
 | 6c | Core-to-Core calls: `lower_call`, `lower_function` | claim stated (provisional), not proved |
 | 6d | extern calls, with the fix of `extern_rep` (risk 19) | not started |
 | 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
@@ -2621,12 +2621,14 @@ The statement claims are not used by `term_step`: a term reaches a function
 body only through a call.
 
 The statement cases are lemmas of the same form, `stmt_sim (Suc k) (...)`
-from the claims of the parts at fuel `k` (section 12.8). Four are proved:
+from the claims of the parts at fuel `k` (section 12.8). Proved:
 `stmts_sim_Nil` and `stmts_sim_Cons`, `stmt_sim_VarDecl_Var`,
-`stmt_sim_Assign` (under `lv_no_cast`, section 12.6) and `stmt_sim_Block`.
-They were chosen to load the statement invariant where it was weakest: the
-composition of two statements, a new mutable cell, a store with ownership
-and sharing, and a scope exit.
+`stmt_sim_VarDecl_Ref`, `stmt_sim_Assign` (under `lv_no_cast`, section
+12.6), `stmt_sim_Block`, `stmt_sim_Return`, `stmt_sim_While` and
+`stmt_sim_Match`. The first four that were proved (the list, the `var`,
+the assignment, the block) were chosen to load the statement invariant
+where it was weakest: the composition of two statements, a new mutable
+cell, a store with ownership and sharing, and a scope exit.
 
 ### 12.2 The execution layer (`MiniCExec.thy`)
 
@@ -2792,7 +2794,11 @@ The clauses, with the reason for each:
    type variable instantiated at an array type would not give that the
    element type as written fits.) The kind of the representation goes with
    the *static* type of the variable (`rep_kind_ok`): `VR_Scalar` when
-   `scalar_ty` of it is `Some`, and never when it is a type variable.
+   `scalar_ty` of it is `Some`, and never when it is a type variable; and
+   the tree of a lazy reference has that static type as the type of its
+   root node (`ll_type`), which is what relates the tree of a lazy
+   variable to its declared type when another lazy reference is declared
+   on it.
 10. `sizes_rel`: for every type variable `T` in scope, the MiniC variable
     `size$T` holds `asz st T`, the size of the type that `T` is
     instantiated at, and that size is at most `fun_bound P m (FM_Fun fm) T`
@@ -3089,7 +3095,13 @@ inside a term. Its clauses, with the reason for each:
    that is not const is one of the frame's own mutable cells, and a
    reference points into one of them or its path extends the path of a
    target. (`lvalue_writable` turns this into a fact about what
-   `interp_lvalue` resolves in writable mode.)
+   `interp_lvalue` resolves in writable mode.) And what is const cannot
+   be written: the cell of a const local is not a mutable cell, and a
+   reference is never const (Core binds a `ref` to a read-only base as a
+   const local that holds a copy, `bind_const_local`), so a const name is
+   a local or a global. This is what the declaration of a `ref` to a
+   read-only base needs: the cell or global that the new cell is a name
+   for is protected by the sharing clause.
 2. `targets_ok`: every target is a location in a mutable cell of a caller
    (below `FM_StoreBase`), at a place in memory older than the frame;
    its path is valid; its type is complete, or `T[]` with `T` complete;
@@ -3121,9 +3133,10 @@ inside a term. Its clauses, with the reason for each:
    of the relation that is about those variables and not about the
    cells: `vars_rel` and `sizes_rel` (the representation of a pointer or
    of a lazy reference reads pointer and index variables and
-   descriptors), `ret$` holding the address of the return region, and for
-   every target that the pointer is a place of the path (with the bytes
-   of the descriptor, for a target of type `T[]`). The clause says that
+   descriptors), `ptrs_rel` (below), `ret$` holding the address of the
+   return region, and for every target that the pointer is a place of the
+   path (with the bytes of the descriptor, for a target of type `T[]`).
+   The clause says that
    `aux_rel` holds in every state `ms'` with `ext_frame (frame_R ∪
    ret_range) frame_X ms ms'`. The relation alone does not give this:
    nothing in it says that the block of a pointer variable is apart from
@@ -3137,10 +3150,49 @@ inside a term. Its clauses, with the reason for each:
    of a reference depends on is a walk through descriptors that has no
    simple description; and in this form it composes for free: a statement
    that satisfies its frame clause preserves it (`ext_frame_trans`).
-6. `ret_buf_ok`: a function that returns through a buffer has the region
-   `FM_Ret`: writable, of the size of the return type, in a block older
-   than the frame that is no heap block, apart from every piece, and
-   which no cell and no global is in or reaches.
+
+   `ptrs_rel` is about the variables that have an address (`rep_addr`),
+   and it relates the state `ms` of the invariant with the later state
+   `ms'`. A pointer variable holds the same pointer `q` in both, and `q`
+   is *anchored* in `ms'`; a variable that is held in a buffer or in a
+   scalar has its cell anchored. `anchored F mem0 mem ty q`: `q` is in the
+   footprint; at a complete type the bytes can be read at `q` in `mem`
+   (they may have been written: a step into a record, a variant or a
+   fixed array is an offset and reads nothing); at an incomplete type the
+   type is `T[]` with `T` complete, the descriptor at `q` has in `mem` the
+   bytes it had in `mem0`, and its data pointer, unless it is null, is in
+   the footprint and the data range can be read there (also when the
+   range is empty: an array of elements of size 0 has a data pointer, and
+   its elements are places). That a pointer variable holds *a* place of
+   its location (`vars_rel`) is not enough for a reference that is
+   declared on it: `ref r = y.f` computes its pointer once, from the
+   pointer that `y` holds at the declaration, so that pointer has to be
+   the one `y` holds later, and the walk from it has to be possible later
+   (section 12.8).
+
+   A pointer variable at a location of an incomplete type that is not
+   `T[]` with `T` complete (a record with a field of type `T[]`, an array
+   of descriptors) is not anchored at all, so the invariant cannot hold
+   with such a variable in scope: the walk into such a value reads
+   descriptors inside it, which `anchored` does not follow. Such a
+   location is read-only (the type of a mutable cell is complete, and so
+   is what its paths lead to, up to one array cast). The front end accepts
+   such a type for a parameter but builds no value of one (a value of an
+   incomplete array type cannot be put into a record or an array), so no
+   elaborated program binds such a variable. Stage 6c, which binds the
+   parameters, has to refuse such a parameter in the generator or extend
+   `anchored` to read-only values ("the value and the byte ranges it reads
+   are unchanged", with `reach_ranges`).
+6. `ret_buf_ok`: the return region `FM_Ret`, if there is one, is in a
+   block older than the frame (so the range of the return buffer in the
+   frame clause is in no block that the frame allocates); and a function
+   that returns through a buffer has the region: writable, of the size of
+   the return type, in a block older than the frame that is no heap block
+   and is outside the footprint. Nothing that the relation or the
+   invariant reads is in the buffer, because the cells, the globals, what
+   they reach, the pieces of the write set and the blocks of the frame's
+   variables are all in the footprint; so a `return` can write it
+   (`frame_rel_keeps`).
 
 And: the frame's blocks and cells are above `FM_Base` and `FM_StoreBase`;
 every block of the stack list of the current scope is below `MM_Next` and
@@ -3164,8 +3216,14 @@ set after is a range of the write set before or lies in a new block, and
 so does every block), which is what makes the frame clauses of two
 statements compose although the second is about a later write set
 (`stmt_post_seq`); and after a return `ret_ok`: the MiniC return value is
-the scalar, or there is none, or the return region holds the value
-(`val_at` in the block of the region).
+the scalar, or there is none, or the bytes of the return region represent
+the value in *some* memory. The last is about the bytes only: Core makes
+no check at a `return` (a function may return a value that holds an
+allocated array; the check is made when the call returns, `call_body`),
+so the value may reach blocks outside the buffer, and a scope that the
+`return` leaves may free some of them. The caller (stage 6c) has the
+check: a value that passed it reaches no block, and then bytes that
+represent it in one memory represent it in every memory.
 
 ### 12.5 The term cases
 
@@ -3274,53 +3332,17 @@ cast before an index; and a form of `path_update_sound` for a location in
 memory that allows a whole array to be stored through a
 descriptor-to-fixed cast.
 
-*A `ref` declaration*, in its four forms. With a writable base Core binds
-an entry of `IS_Refs` (`bind_ref`) and makes no cell; the generator binds
-a pointer variable holding the place that `lvalue_sim` gives (`VR_Ptr`),
-or, when `needs_lazy` holds, the tree that `freeze_lvalue` builds
-(`VR_Lazy`), for which `ll_at` is established node by node, with its two
-clauses about static types from `ll_ok` (section 8). The invariant: the
-new reference points into an own cell or extends a target (`env_wr`, from
-`lvalue_writable`), no piece is added, and the stability clause for the
-new variable holds because the place of a writable location does not
-depend on the bytes that the frame can write, except through a descriptor
-inside a mutable cell, which only a reallocation changes (stage 6d). With
-a read-only base Core makes a const cell; when the reference is not lazy
-its region is the place of the lvalue, as for an aggregate `Let`
-(`frame_rel_bind_const`), and `share_ok` for the new cell follows from
-that of the base, of which it is a part; when it is lazy the cell is an
-alias cell (section 12.3). A reference that is not lazy does not pass
-through a cast of an array with an allocatable dimension: the generator
-refuses that declaration (`CGE_RefCast`, section 3.5), because the pointer
-would not be stable (a swap of two allocatable arrays moves their data).
-
 *`Swap`.* Both operands are resolved before anything is written
 (`bind_addr`); two places of the same type are identical or disjoint (in
 one cell because a type does not contain itself, `genv_acyclic`; in two
-cells by `pieces_ok` and `mut_owned`); the three copies are three stores.
-A swap of two cells that hold allocated arrays exchanges what two pieces
-reach: the union of the write set is unchanged, which `wr_le` allows.
-
-*`Return`.* The value of the term is a result (`term_sim`, or `place_sim`
-for `RK_Buf`). `RK_Scalar`: `MS_Return (Some e)`, and `ret_ok` is the
-scalar clause of the result. `RK_Unit`: `MS_Return None`. `RK_Buf`: a copy
-of `|rty|` bytes from the place to `ret$`, then `MS_Return None`. The
-stability clause gives the pointer; `ret_buf_ok` gives a writable region
-apart from every cell, piece and global, so the copy keeps the relation
-and the invariant; the write is admitted by the frame clause
-(`ret_range`). `ret_ok` says that the return region holds the value, in
-the block of the region; that the bytes reach no block is known only when
-the call returns and Core checks the result (`call_body`), so it belongs
-to the caller's side.
-
-*`While` and `Match`.* The body of a loop and the arm of a match are
-nested scopes: the claim of the list in `cg_nested cg` from the state with
-an empty stack list, then `frame_scope_exit`, as in a block (section
-12.8). The MiniC loop body holds the statements of the condition as well,
-so its temporaries are freed at the end of each iteration; the next
-iteration is `stmt_sim` at lower fuel for the same statement, and the
-frame clauses of the iterations compose by `stmt_post_seq`. The tag and
-the conditions of a match are those of the term form (`SimTermMatch.thy`).
+cells by `pieces_ok` and `mut_owned`). When the operand type holds no
+allocatable array the three copies are three stores. When it does
+(`swap a[1], a[2]` with elements of type `i32[*]`), two places own one
+block between the copies, so the case needs its own exchange argument:
+ownership through the exchange, the second place unchanged by the first
+write, and the commutation of two Core updates that do not alias. A swap
+of two cells that hold allocated arrays exchanges what two pieces reach:
+the union of the write set is unchanged, which `wr_le` allows.
 
 *Setting up and leaving a callee's frame* (stage 6c). The call's
 statements declare the return buffer or result variable, evaluate the
@@ -3544,6 +3566,12 @@ are proved from the interface of section 12.3 and do not unfold
 | `SimStmtDecl.thy` | `stmt_sim_VarDecl_Var` |
 | `SimStmtAssign.thy` | `stmt_sim_Assign` |
 | `SimStmtBlock.thy` | `stmt_sim_Block` |
+| `SimStmtCtl.thy` | `stmt_res`, the conclusion `stmt_post` with the run as a parameter: its composition (`stmt_res_seq`), under `mext`, through a scope (`stmt_res_scope`) and at a `break` (`frame_scope_break`) |
+| `SimStmtReturn.thy`, `SimStmtWhile.thy`, `SimStmtMatch.thy` | `stmt_sim_Return`, `stmt_sim_While`, `stmt_sim_Match` |
+| `SimStmtRefAddr.thy`, `SimStmtRefFreeze.thy` | `ref_addr` and `ref_freeze`: what the address, or the frozen tree, of the lvalue of a `ref` declaration denotes, now and in every later state |
+| `SimStmtBindRef.thy` | `frame_bind_ref` and `frame_bind_alias`: the relation and the invariant after `bind_ref`, and after `bind_const_local` for a `ref` to a read-only base |
+| `SimStmtRef.thy` | `stmt_sim_VarDecl_Ref` |
+| `SimStmtStep.thy` (not in the session yet) | the cases in which `lower_stmt` fails (fuel 0 is in the claims; a `Ghost` flag; the six ghost forms), and `stmt_step`: the two statement claims at fuel `n` from the seven claims below `n`, for every statement that is not `VarDeclCall` or `AssignCall` |
 
 How the cases go:
 
@@ -3597,3 +3625,66 @@ How the cases go:
   shadowed an outer variable. A `Return` passes through the exit, and the
   return region still holds the value because its block is older than the
   frame.
+- *`return`.* The value of the term is a result (`term_sim`, or
+  `place_sim` for `RK_Buf`). `RK_Scalar`: `MS_Return (Some e)`, and
+  `ret_ok` is the scalar clause of the result. `RK_Unit`: `MS_Return
+  None`. `RK_Buf`: a copy of `|rty|` bytes from the place to `ret$`, then
+  `MS_Return None`; the stability clause gives the pointer, `ret_buf_ok`
+  a writable region outside the footprint, so the copy keeps the relation
+  and the invariant (`frame_rel_keeps`), and the frame clause admits the
+  write (`ret_range`).
+- *`while` and `match`.* The body of a loop and the arm of a match are
+  nested scopes: the claim of the list in `cg_nested cg` from the state
+  with an empty stack list, then the scope exit, as in a block
+  (`stmt_res_scope`). The MiniC loop body holds the statements of the
+  condition as well, so its temporaries are freed at the end of each
+  iteration, and on the last one by the scope exit that `MS_Break` passes
+  through (`frame_scope_break`); the next iteration is `stmt_sim` at lower
+  fuel for the same statement, and the frame clauses of the iterations
+  compose (`stmt_res_seq`). The tag and the conditions of a match are
+  those of the term form (`SimTermMatch.thy`).
+- *The declaration of a `ref`.* Core and the generator each choose
+  between two things, independently. Core looks at the base variable of
+  the lvalue: if it can be written, the new name is bound to the address
+  and the path that the lvalue resolves to (`bind_ref`, no new cell); if
+  it is read-only (a const local or a global), to a new const cell that
+  holds a copy of the value (`bind_const_local`). The static test
+  `is_writable_lvalue` and the interpreter's test on the state agree
+  (`ref_base_writable`). The generator looks at the shape of the lvalue:
+  a lazy reference (`needs_lazy`, `freeze_lvalue`, `VR_Lazy`) or a pointer
+  variable (`lower_addr`, `VR_Ptr`). In all four combinations the
+  representation of the new variable denotes the *location of the
+  lvalue*: the root of the location of the base variable, with the base's
+  path followed by the path `rest` that the lvalue spells after it; and it
+  does so in every state that the frame clause allows (`ref_pkg`).
+
+  For a pointer this is `ref_addr`, by induction along the lvalue and not
+  through `lvalue_sim`: the address that `lower_addr` computes is reached
+  from *the* pointer `q0` of the base variable (the value of its address
+  expression) by `rest`, in the final state and in every memory that
+  agrees on the blocks that the statements allocated and in which `q0` is
+  anchored; and it is anchored there. A step into a record, a variant or
+  a fixed array is an offset; a step from a descriptor reads the
+  descriptor, which is unchanged; a cast to a descriptor type gives a
+  descriptor in a new block. (`lvalue_sim` would not do: `place_of` is a
+  relation at a cast to a descriptor type, so it does not link the address
+  with the pointer that the base variable holds; it speaks of one state;
+  and `interp_lvalue` fails on a global base.) The anchoring of `q0` comes
+  from `ptrs_rel` (section 12.4), for a base that is a pointer variable
+  and for one that is a buffer or a scalar. For a lazy reference it is
+  `ref_freeze`: the tree denotes the location in every later state in
+  which the base's representation denotes its root and the index
+  variables are unchanged, and its type is the static type of the lvalue.
+
+  Then, for a writable base, `frame_bind_ref`: the frame map changes only
+  in its footprint, the new reference points into an own cell or extends
+  a target (`lvalue_writable`), and no piece is added. For a read-only
+  base, `frame_bind_alias`, for a pointer and a lazy reference alike: the
+  new const cell is recorded as an *alias cell* (section 12.3) of the root
+  of the base with the path `p0 @ rest`; alias cells have no bytes of
+  their own and are skipped by the clauses about cells, so what is owed is
+  `alias_ok` and the clauses about the variable. A pointer that is not
+  lazy does not pass through a cast of an array with an allocatable
+  dimension: the generator refuses that declaration (`CGE_RefCast`,
+  section 3.5), because the pointer would not be stable (a swap of two
+  allocatable arrays moves their data).
