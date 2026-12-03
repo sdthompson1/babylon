@@ -758,7 +758,7 @@ next
   from targets_okD(4)[OF si_targets[OF si] t] obtain u where gv: "get_value_at_path (IS_Store st ! adr) p = Inr u"
     unfolding True by blast
   have "get_value_at_path w p = Inr u"
-    by (rule update_get_other_casts[OF upd ext(1)[folded pa] ext(2)[folded pa] gv])
+    by (rule update_get_other[OF upd ext(1)[folded pa] ext(2)[folded pa] gv])
   then show ?thesis unfolding True using gv by (simp add: fstore2_adr)
 qed
 
@@ -769,7 +769,7 @@ lemma fstore_tgt_valid:
 proof (cases "a = adr \<and> (\<exists>rest. path = p @ rest)")
   case True
   then obtain rest where a: "a = adr" and pa: "path = p @ rest" by blast
-  from update_get_prefix_casts[OF upd[unfolded pa]] obtain wp where "get_value_at_path w p = Inr wp" by blast
+  from update_get_prefix[OF upd[unfolded pa]] obtain wp where "get_value_at_path w p = Inr wp" by blast
   then show ?thesis unfolding a by (simp add: fstore2_adr)
 next
   case False
