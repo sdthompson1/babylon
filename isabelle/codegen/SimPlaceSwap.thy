@@ -1778,11 +1778,102 @@ qed
 
 (* One leaf below a target of a ref is overwritten by the bytes of a value
    that owns blocks apart from the rest of the target's piece, and then a
-   second write is made apart from the piece. Seen from the target: it has
-   no elements and the first write is empty; or its node holds, after both
-   writes, the value at p0 of Core's result, which owns what it reaches:
-   what the piece reached without the old leaf, and what the new leaf
-   reaches. *)
+   second write is made apart from the piece. Seen from the target, whose
+   value v1 becomes wq by Core's update along the rest of the path (wp is
+   wq up to the flag of an array): it has no elements and the first write
+   is empty; or its node holds wp after both writes, and wp owns what it
+   reaches: what the piece reached without the old leaf, and what the new
+   leaf reaches. *)
+lemma target_part_gen:
+  assumes cT: "is_complete_type tyc"
+    and rdc: "mem_read mem0 qc (gsz genv enc tyc) = Some bsc" and repc: "rep_val genv enc hmap mem0 tyc vc bsc"
+    and ownc: "val_owned genv enc mem0 tyc vc bsc"
+    and nbc: "\<forall>bc offc. qc = MP_Addr bc offc \<longrightarrow> bc \<notin> reach_blocks genv enc mem0 tyc vc bsc"
+    and po: "place_of G genv enc mem0 tyc qc (p0 @ rest) (MP_Addr b off)"
+    and tp: "type_at_path genv tyc (p0 @ rest) = Some ty'" and ct: "is_complete_type ty'"
+    and go: "get_value_at_path vc (p0 @ rest) = Inr vo"
+    and rdo: "mem_read mem0 (MP_Addr b off) (gsz genv enc ty') = Some bso"
+    and ur: "update_value_at_path v1 rest v' = Inr wq" and fe: "flag_eq wp wq"
+    and rep': "rep_val genv enc hmap mem0 ty' v' bs'" and ow': "val_owned genv enc mem0 ty' v' bs'"
+    and nb: "bs' = [] \<or> b \<notin> reach_blocks genv enc mem0 ty' v' bs'"
+    and pop: "place_of G' genv enc mem0 tyc qc p0 q00"
+    and tp1: "type_at_path genv tyc p0 = Some ty1"
+    and g1: "get_value_at_path vc p0 = Inr v1"
+    and rd1: "mem_read mem0 q00 (gsz genv enc ty1) = Some bs1"
+    and nb1: "is_complete_type ty1
+              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc mem0 ty1 v1 bs1)"
+    and ap: "reach_blocks genv enc mem0 ty' v' bs'
+             \<inter> (wr_reach mem0 ty1 v1 bs1 - reach_blocks genv enc mem0 ty' vo bso) = {}"
+    and wr: "mem_write mem0 (MP_Addr b off) bs' = Some mem1"
+    and wr2: "mem_write mem1 (MP_Addr b2 off2) new = Some mem2"
+    and dj: "new = [] \<or> ptr_regions_disjoint (wr_range ty1 q00 bs1) (MP_Addr b2 off2, length new)"
+    and nb2: "new = [] \<or> (b2 \<notin> wr_reach mem0 ty1 v1 bs1 \<and> b2 \<notin> reach_blocks genv enc mem0 ty' v' bs')"
+  shows "(bs' = [] \<and> (\<exists>al sizes al'. v1 = CV_Array al sizes fmempty \<and> wp = CV_Array al' sizes fmempty))
+        \<or> (\<exists>tyN qN bsN bs''. is_complete_type tyN
+              \<and> wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)
+              \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN
+              \<and> (is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1)
+              \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
+                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                        \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN))
+              \<and> mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN wp bs''
+              \<and> reach_blocks genv enc mem2 tyN wp bs''
+                  \<subseteq> (reach_blocks genv enc mem0 tyN v1 bsN - reach_blocks genv enc mem0 ty' vo bso)
+                     \<union> reach_blocks genv enc mem0 ty' v' bs'
+              \<and> val_owned genv enc mem2 tyN wp bs'')"
+proof -
+  from place_of_appendD[OF po] tp1 obtain q0 where po0: "place_of G genv enc mem0 tyc qc p0 q0"
+    and por: "place_of G genv enc mem0 ty1 q0 rest (MP_Addr b off)" by auto
+  from type_at_path_appendD[OF tp] tp1 have tpr: "type_at_path genv ty1 rest = Some ty'" by auto
+  from get_value_at_path_appendD[OF go] g1 have gor: "get_value_at_path v1 rest = Inr vo" by auto
+  have len: "length bs' = gsz genv enc ty'" by (rule rep_val_length[OF venc rep'])
+  from target_node[OF cT rdc repc ownc nbc pop tp1 g1 rd1 nb1] show ?thesis
+  proof (elim disjE exE conjE)
+    fix elemTy dims al sizes
+    assume arr: "ty1 = CoreTy_Array elemTy dims" and na: "\<not> allocatable_dims dims"
+      and match: "sizes_match_dims sizes dims" and v1e: "v1 = CV_Array al sizes fmempty"
+      and cnt: "sizes_count sizes = 0"
+    from zero_update[OF cnt fmempty_lookup ct rep' tpr[unfolded arr] na match ur[unfolded v1e]]
+    obtain al1 where g0: "gsz genv enc ty' = 0" and wqe: "wq = CV_Array al1 sizes fmempty" by blast
+    have b0: "bs' = []" using len g0 by simp
+    from fe[unfolded flag_eq_def wqe] obtain al2 where wpe: "wp = CV_Array al2 sizes fmempty" by auto
+    show ?thesis by (rule disjI1) (use b0 v1e wpe in blast)
+  next
+    fix tyN qN bsN
+    assume cN: "is_complete_type tyN" and rg: "wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)"
+      and rr: "wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN"
+      and k1: "is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1"
+      and k2: "\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
+                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                        \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN)"
+      and nodes: "\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0 \<longrightarrow> node mem0 ty1 q0 v1 tyN qN bsN"
+    note nd = nodes[rule_format, OF po0]
+    from node_part_update[OF nd por tpr ct gor rdo ur rep' ow' nb ap[unfolded rr] wr wr2 dj[unfolded rg] nb2[unfolded rr]]
+    obtain bs'' where rd'': "mem_read mem2 qN (gsz genv enc tyN) = Some bs''"
+      and rep'': "rep_val genv enc hmap mem2 tyN wq bs''"
+      and re'': "reach_blocks genv enc mem2 tyN wq bs''
+                  \<subseteq> (reach_blocks genv enc mem0 tyN v1 bsN - reach_blocks genv enc mem0 ty' vo bso)
+                     \<union> reach_blocks genv enc mem0 ty' v' bs'"
+      and ow'': "val_owned genv enc mem2 tyN wq bs''" by (elim exE conjE)
+    note F = flag_eq_rep[OF fe, of mem2 tyN bs'']
+    have "\<exists>tyN qN bsN bs''. is_complete_type tyN
+              \<and> wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)
+              \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN
+              \<and> (is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1)
+              \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
+                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                        \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN))
+              \<and> mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN wp bs''
+              \<and> reach_blocks genv enc mem2 tyN wp bs''
+                  \<subseteq> (reach_blocks genv enc mem0 tyN v1 bsN - reach_blocks genv enc mem0 ty' vo bso)
+                     \<union> reach_blocks genv enc mem0 ty' v' bs'
+              \<and> val_owned genv enc mem2 tyN wp bs''"
+      using cN rg rr k1 k2 rd'' rep''[folded F(1)] re''[folded F(2)] ow''[folded F(3)] by (intro exI conjI)
+    then show ?thesis by (rule disjI2)
+  qed
+qed
+
+(* The same for Core's update of the cell: the value at p0 of the result. *)
 theorem target_part_update:
   assumes cT: "is_complete_type tyc"
     and rdc: "mem_read mem0 qc (gsz genv enc tyc) = Some bsc" and repc: "rep_val genv enc hmap mem0 tyc vc bsc"
@@ -1822,57 +1913,10 @@ theorem target_part_update:
                      \<union> reach_blocks genv enc mem0 ty' v' bs'
               \<and> val_owned genv enc mem2 tyN wp bs''))"
 proof -
-  from place_of_appendD[OF po] tp1 obtain q0 where po0: "place_of G genv enc mem0 tyc qc p0 q0"
-    and por: "place_of G genv enc mem0 ty1 q0 rest (MP_Addr b off)" by auto
-  from type_at_path_appendD[OF tp] tp1 have tpr: "type_at_path genv ty1 rest = Some ty'" by auto
-  from get_value_at_path_appendD[OF go] g1 have gor: "get_value_at_path v1 rest = Inr vo" by auto
   from update_get_prefix[OF upd] g1 obtain wq wp where ur: "update_value_at_path v1 rest v' = Inr wq"
     and gw: "get_value_at_path w p0 = Inr wp" and fe: "flag_eq wp wq" by auto
-  have len: "length bs' = gsz genv enc ty'" by (rule rep_val_length[OF venc rep'])
-  from target_node[OF cT rdc repc ownc nbc pop tp1 g1 rd1 nb1] show ?thesis
-  proof (elim disjE exE conjE)
-    fix elemTy dims al sizes
-    assume arr: "ty1 = CoreTy_Array elemTy dims" and na: "\<not> allocatable_dims dims"
-      and match: "sizes_match_dims sizes dims" and v1e: "v1 = CV_Array al sizes fmempty"
-      and cnt: "sizes_count sizes = 0"
-    from zero_update[OF cnt fmempty_lookup ct rep' tpr[unfolded arr] na match ur[unfolded v1e]]
-    obtain al1 where g0: "gsz genv enc ty' = 0" and wqe: "wq = CV_Array al1 sizes fmempty" by blast
-    have b0: "bs' = []" using len g0 by simp
-    from fe[unfolded flag_eq_def wqe] obtain al2 where wpe: "wp = CV_Array al2 sizes fmempty" by auto
-    show ?thesis using gw b0 v1e wpe by blast
-  next
-    fix tyN qN bsN
-    assume cN: "is_complete_type tyN" and rg: "wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)"
-      and rr: "wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN"
-      and k1: "is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1"
-      and k2: "\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
-                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
-                        \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN)"
-      and nodes: "\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0 \<longrightarrow> node mem0 ty1 q0 v1 tyN qN bsN"
-    note nd = nodes[rule_format, OF po0]
-    from node_part_update[OF nd por tpr ct gor rdo ur rep' ow' nb ap[unfolded rr] wr wr2 dj[unfolded rg] nb2[unfolded rr]]
-    obtain bs'' where rd'': "mem_read mem2 qN (gsz genv enc tyN) = Some bs''"
-      and rep'': "rep_val genv enc hmap mem2 tyN wq bs''"
-      and re'': "reach_blocks genv enc mem2 tyN wq bs''
-                  \<subseteq> (reach_blocks genv enc mem0 tyN v1 bsN - reach_blocks genv enc mem0 ty' vo bso)
-                     \<union> reach_blocks genv enc mem0 ty' v' bs'"
-      and ow'': "val_owned genv enc mem2 tyN wq bs''" by (elim exE conjE)
-    note F = flag_eq_rep[OF fe, of mem2 tyN bs'']
-    have "\<exists>tyN qN bsN bs''. is_complete_type tyN
-              \<and> wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)
-              \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN
-              \<and> (is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1)
-              \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
-                 \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
-                        \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN))
-              \<and> mem_read mem2 qN (gsz genv enc tyN) = Some bs'' \<and> rep_val genv enc hmap mem2 tyN wp bs''
-              \<and> reach_blocks genv enc mem2 tyN wp bs''
-                  \<subseteq> (reach_blocks genv enc mem0 tyN v1 bsN - reach_blocks genv enc mem0 ty' vo bso)
-                     \<union> reach_blocks genv enc mem0 ty' v' bs'
-              \<and> val_owned genv enc mem2 tyN wp bs''"
-      using cN rg rr k1 k2 rd'' rep''[folded F(1)] re''[folded F(2)] ow''[folded F(3)] by (intro exI conjI)
-    with gw show ?thesis by blast
-  qed
+  note T = target_part_gen[OF cT rdc repc ownc nbc po tp ct go rdo ur fe rep' ow' nb pop tp1 g1 rd1 nb1 ap wr wr2 dj nb2]
+  show ?thesis by (rule exI[of _ wp], rule conjI[OF gw T])
 qed
 
 
