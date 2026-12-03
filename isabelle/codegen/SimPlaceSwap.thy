@@ -1876,6 +1876,105 @@ proof -
 qed
 
 
+section \<open>A target that neither write is below\<close>
+
+(* Two writes apart from the piece of a target (from its range, and in no
+   block that it reaches) leave the piece as it was. For a view the bytes
+   of the descriptor are assumed to be unchanged (the place of a
+   descriptor is not in the write set; SimStmtSwapFrame has it from the
+   stability of what the frame's variables say). *)
+lemma target_untouched:
+  assumes cT: "is_complete_type tyc"
+    and rdc: "mem_read mem0 qc (gsz genv enc tyc) = Some bsc" and repc: "rep_val genv enc hmap mem0 tyc vc bsc"
+    and ownc: "val_owned genv enc mem0 tyc vc bsc"
+    and nbc: "\<forall>bc offc. qc = MP_Addr bc offc \<longrightarrow> bc \<notin> reach_blocks genv enc mem0 tyc vc bsc"
+    and pop: "place_of G' genv enc mem0 tyc qc p0 q00"
+    and tp1: "type_at_path genv tyc p0 = Some ty1"
+    and g1: "get_value_at_path vc p0 = Inr v1"
+    and rd1: "mem_read mem0 q00 (gsz genv enc ty1) = Some bs1"
+    and nb1: "is_complete_type ty1
+              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc mem0 ty1 v1 bs1)"
+    and wr1: "mem_write mem0 (MP_Addr ba offa) n1 = Some mem1"
+    and wr2: "mem_write mem1 (MP_Addr bb offb) n2 = Some mem2"
+    and dj1: "n1 = [] \<or> ptr_regions_disjoint (wr_range ty1 q00 bs1) (MP_Addr ba offa, length n1)"
+    and nx1: "n1 = [] \<or> ba \<notin> wr_reach mem0 ty1 v1 bs1"
+    and dj2: "n2 = [] \<or> ptr_regions_disjoint (wr_range ty1 q00 bs1) (MP_Addr bb offb, length n2)"
+    and nx2: "n2 = [] \<or> bb \<notin> wr_reach mem0 ty1 v1 bs1"
+    and dsc: "\<not> is_complete_type ty1 \<longrightarrow> mem_read mem2 q00 (gsz genv enc ty1) = Some bs1"
+  shows "mem_read mem2 q00 (gsz genv enc ty1) = Some bs1
+         \<and> wr_reach mem2 ty1 v1 bs1 = wr_reach mem0 ty1 v1 bs1"
+  using target_node[OF cT rdc repc ownc nbc pop tp1 g1 rd1 nb1]
+proof (elim disjE exE conjE)
+  fix elemTy dims al sizes
+  assume arr: "ty1 = CoreTy_Array elemTy dims" and na: "\<not> allocatable_dims dims"
+    and match: "sizes_match_dims sizes dims" and v1e: "v1 = CV_Array al sizes fmempty"
+    and cnt: "sizes_count sizes = 0"
+  have re: "reach_blocks genv enc mx ty1 v1 bs1 = reach_blocks genv enc mem0 ty1 v1 bs1" for mx
+    unfolding arr v1e by (auto split: option.splits MPtr.splits)
+  have wre: "wr_reach mem2 ty1 v1 bs1 = wr_reach mem0 ty1 v1 bs1" unfolding wr_reach_def re[of mem2] ..
+  have rd: "mem_read mem2 q00 (gsz genv enc ty1) = Some bs1"
+  proof (cases "is_complete_type ty1")
+    case False
+    with dsc show ?thesis by blast
+  next
+    case True
+    then have "list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims" unfolding arr by simp
+    from pu_no_unknown_fixed[OF this na] have fx: "dims_all_fixed dims" .
+    have sz: "sizes = dims_sizes dims" by (rule sizes_match_dims_fixed[OF match fx])
+    have g0: "gsz genv enc ty1 = 0" unfolding arr using fx cnt[unfolded sz] by simp
+    have b0: "bs1 = []" using mem_read_len[OF rd1] g0 by simp
+    from write_read_ex[OF wr1 rd1] obtain bx where rx: "mem_read mem1 q00 (gsz genv enc ty1) = Some bx" by blast
+    from write_read_ex[OF wr2 rx] obtain by' where ry: "mem_read mem2 q00 (gsz genv enc ty1) = Some by'" by blast
+    have "by' = []" using mem_read_len[OF ry] g0 by simp
+    with ry b0 show ?thesis by simp
+  qed
+  from rd wre show ?thesis by blast
+next
+  fix tyN qN bsN
+  assume cN: "is_complete_type tyN" and rg: "wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)"
+    and rr: "wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN"
+    and k1: "is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1"
+    and k2: "\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN
+               \<and> (\<exists>elemTy dims dimsN. ty1 = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                      \<and> tyN = CoreTy_Array elemTy dimsN \<and> dims_all_fixed dimsN)"
+    and nodes: "\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0 \<longrightarrow> node mem0 ty1 q0 v1 tyN qN bsN"
+  note nd = nodes[rule_format, OF pop]
+  note oN = own_atD[OF conjunct1[OF nd[unfolded node_def]]]
+  note K1 = own_at_write_apart[OF oN(1) oN(2) wr1 dj1[unfolded rg] nx1[unfolded rr]]
+  have nx2': "n2 = [] \<or> bb \<notin> reach_blocks genv enc mem1 tyN v1 bsN" unfolding K1(3) using nx2[unfolded rr] .
+  note K2 = own_at_write_apart[OF K1(1) K1(2) wr2 dj2[unfolded rg] nx2']
+  have reN: "reach_blocks genv enc mem2 tyN v1 bsN = reach_blocks genv enc mem0 tyN v1 bsN"
+    unfolding K2(3) K1(3) ..
+  show ?thesis
+  proof (cases "is_complete_type ty1")
+    case c1: True
+    with k1 have e: "tyN = ty1" "qN = q00" "bsN = bs1" by blast+
+    have "wr_reach mem2 ty1 v1 bs1 = wr_reach mem0 ty1 v1 bs1"
+      using c1 reN[unfolded e] by (simp add: wr_reach_def)
+    with K2(1)[unfolded e] show ?thesis by blast
+  next
+    case inc: False
+    from k2 inc obtain elemTy dims dimsN where dp: "desc_ptr enc bs1 = Some qN"
+      and arr: "ty1 = CoreTy_Array elemTy dims" and nf: "\<not> dims_all_fixed dims"
+      and tyN: "tyN = CoreTy_Array elemTy dimsN" and fxN: "dims_all_fixed dimsN" by blast
+    from mem_read_Some_block[OF oN(1)] obtain blk od where qN: "qN = MP_Addr blk od" by blast
+    from oN(2)[unfolded tyN] obtain al sizes elems where v1e: "v1 = CV_Array al sizes elems"
+      by (cases v1) simp_all
+    have sz: "sizes = dims_sizes dimsN" by (rule rep_val_FixedArray_E(1)[OF oN(2)[unfolded tyN v1e] fxN])
+    have gs: "gsz genv enc tyN = gsz genv enc elemTy * sizes_count sizes" unfolding tyN using fxN sz by simp
+    have dec: "decode_ptr enc (take (enc_ptr_size enc) bs1) = Some (MP_Addr blk od)"
+      using dp unfolding desc_ptr_def qN .
+    have R0: "reach_blocks genv enc mem0 ty1 v1 bs1 = insert blk (reach_blocks genv enc mem0 tyN v1 bsN)"
+      unfolding arr tyN v1e by (rule reach_desc_fixed[OF nf fxN dec oN(1)[unfolded qN gs]])
+    have R2: "reach_blocks genv enc mem2 ty1 v1 bs1 = insert blk (reach_blocks genv enc mem2 tyN v1 bsN)"
+      unfolding arr tyN v1e by (rule reach_desc_fixed[OF nf fxN dec K2(1)[unfolded qN gs]])
+    have "wr_reach mem2 ty1 v1 bs1 = wr_reach mem0 ty1 v1 bs1"
+      using inc dp unfolding wr_reach_def R0 R2 reN qN by simp
+    with dsc inc show ?thesis by blast
+  qed
+qed
+
+
 end
 
 end
