@@ -215,6 +215,172 @@ proof -
 qed
 
 
+section \<open>Dimensions\<close>
+
+lemma pu_alloc_not_fixed: "allocatable_dims dims \<Longrightarrow> \<not> dims_all_fixed dims"
+  using dims_all_fixed_not_allocatable by blast
+
+lemma pu_no_unknown_fixed:
+  "list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims \<Longrightarrow> \<not> allocatable_dims dims \<Longrightarrow> dims_all_fixed dims"
+proof (induction dims)
+  case Nil
+  show ?case by (simp add: dims_all_fixed_def)
+next
+  case (Cons a dims)
+  then show ?case by (cases a) (auto simp: dims_all_fixed_def allocatable_dims_def)
+qed
+
+lemma pu_fixed_no_unknown: "dims_all_fixed dims \<Longrightarrow> list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims"
+  by (auto simp: dims_all_fixed_def list_all_iff)
+
+(* The fixed dimensions with the given sizes. *)
+lemma pu_fixed_of_sizes:
+  "dims_all_fixed (map CoreDim_Fixed sizes)" and "sizes_match_dims sizes (map CoreDim_Fixed sizes)"
+  by (induction sizes) (simp_all add: dims_all_fixed_def)
+
+lemma pu_fixed_dims_eq:
+  "dims_all_fixed d1 \<Longrightarrow> dims_all_fixed d2 \<Longrightarrow> dims_sizes d1 = dims_sizes d2 \<Longrightarrow> d1 = d2"
+proof (induction d1 arbitrary: d2)
+  case Nil
+  then show ?case by (simp add: dims_sizes_def)
+next
+  case (Cons a d1)
+  from Cons.prems(3) obtain b d2' where d2: "d2 = b # d2'" by (cases d2) (auto simp: dims_sizes_def)
+  from Cons.prems(1,2) d2 obtain n k where "a = CoreDim_Fixed n" "b = CoreDim_Fixed k"
+    by (cases a; cases b) (auto simp: dims_all_fixed_def)
+  with Cons d2 show ?case by (auto simp: dims_all_fixed_def dims_sizes_def)
+qed
+
+(* A type at which a value has bytes of its own in memory that can be
+   written: a complete type, or an array type with an allocatable dimension
+   (a descriptor that owns its data). The other array types that are not
+   fixed are views. *)
+definition solid :: "CoreType \<Rightarrow> bool" where
+  "solid ty \<longleftrightarrow> is_complete_type ty
+     \<or> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> allocatable_dims dims \<and> is_complete_type elemTy)"
+
+lemma solid_complete: "is_complete_type ty \<Longrightarrow> solid ty"
+  by (simp add: solid_def)
+
+lemma solid_array:
+  assumes "solid (CoreTy_Array elemTy dims)"
+  shows "is_complete_type elemTy" and "dims_all_fixed dims \<or> allocatable_dims dims"
+  using assms pu_no_unknown_fixed[of dims] unfolding solid_def by auto
+
+lemma solid_fixed: "dims_all_fixed dims \<Longrightarrow> is_complete_type elemTy \<Longrightarrow> solid (CoreTy_Array elemTy dims)"
+  unfolding solid_def using pu_fixed_no_unknown by simp
+
+lemma solid_alloc: "allocatable_dims dims \<Longrightarrow> is_complete_type elemTy \<Longrightarrow> solid (CoreTy_Array elemTy dims)"
+  unfolding solid_def by simp
+
+
+section \<open>An array at another array type of the same category\<close>
+
+lemma own_at_retype:
+  assumes own: "own_at mem0 (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) bs"
+    and match: "sizes_match_dims sizes dims'" and cat: "dims_all_fixed dims' = dims_all_fixed dims"
+    and alloc: "allocatable_dims dims' \<longrightarrow> allocatable_dims dims"
+  shows "own_at mem0 (CoreTy_Array elemTy dims') q (CV_Array al' sizes elems) bs"
+proof -
+  note o = own_atD[OF own]
+  note S = step_place_sound_cast_same[OF venc o(2) match cat alloc, of al']
+  have vo: "val_owned genv enc mem0 (CoreTy_Array elemTy dims') (CV_Array al' sizes elems) bs"
+    using o(3) cat by simp
+  show ?thesis
+  proof (rule own_atI)
+    show "mem_read mem0 q (gsz genv enc (CoreTy_Array elemTy dims')) = Some bs"
+      unfolding conjunct1[OF conjunct2[OF S]] by (rule o(1))
+    show "rep_val genv enc hmap mem0 (CoreTy_Array elemTy dims') (CV_Array al' sizes elems) bs"
+      by (rule conjunct1[OF S])
+    show "val_owned genv enc mem0 (CoreTy_Array elemTy dims') (CV_Array al' sizes elems) bs" by (rule vo)
+  next
+    fix b off assume "q = MP_Addr b off"
+    from o(4)[OF this] show "b \<notin> reach_blocks genv enc mem0 (CoreTy_Array elemTy dims') (CV_Array al' sizes elems) bs"
+      unfolding conjunct2[OF conjunct2[OF S]] .
+  qed
+qed
+
+lemma upd_at_retype:
+  assumes rep: "rep_val genv enc hmap mem0 (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs"
+    and match: "sizes_match_dims sizes dims'" and cat: "dims_all_fixed dims' = dims_all_fixed dims"
+    and alloc: "allocatable_dims dims' = allocatable_dims dims"
+    and ua: "upd_at mem0 mem1 b0 off0 n0 (CoreTy_Array elemTy dims') q (CV_Array al' sizes elems) bs
+               (CV_Array al1 sizes elems1)"
+  shows "upd_at mem0 mem1 b0 off0 n0 (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) bs
+               (CV_Array al2 sizes elems1)"
+proof -
+  let ?D = "CoreTy_Array elemTy dims" and ?D' = "CoreTy_Array elemTy dims'"
+  have a1: "allocatable_dims dims' \<longrightarrow> allocatable_dims dims" using alloc by simp
+  note S = step_place_sound_cast_same[OF venc rep match cat a1, of al']
+  note gs = conjunct1[OF conjunct2[OF S]] and re = conjunct2[OF conjunct2[OF S]]
+  have match0: "sizes_match_dims sizes dims" using rep by simp
+  from ua[unfolded upd_at_def gs re] obtain bs'' where
+    W: "n0 = 0 \<or> b0 \<in> reach_blocks genv enc mem0 ?D (CV_Array al sizes elems) bs
+          \<or> (\<exists>off. q = MP_Addr b0 off \<and> off \<le> off0 \<and> off0 + n0 \<le> off + gsz genv enc ?D)"
+    and rd'': "mem_read mem1 q (gsz genv enc ?D) = Some bs''"
+    and rep'': "rep_val genv enc hmap mem1 ?D' (CV_Array al1 sizes elems1) bs''"
+    and re'': "reach_blocks genv enc mem1 ?D' (CV_Array al1 sizes elems1) bs''
+               \<subseteq> reach_blocks genv enc mem0 ?D (CV_Array al sizes elems) bs"
+    and ow'': "val_owned genv enc mem1 ?D' (CV_Array al1 sizes elems1) bs''" by blast
+  have a2: "allocatable_dims dims \<longrightarrow> allocatable_dims dims'" using alloc by simp
+  note S2 = step_place_sound_cast_same[OF venc rep'' match0 cat[symmetric] a2, of al2]
+  have r1: "rep_val genv enc hmap mem1 ?D (CV_Array al2 sizes elems1) bs''" by (rule conjunct1[OF S2])
+  have r2: "reach_blocks genv enc mem1 ?D (CV_Array al2 sizes elems1) bs''
+            \<subseteq> reach_blocks genv enc mem0 ?D (CV_Array al sizes elems) bs"
+    unfolding conjunct2[OF conjunct2[OF S2]] by (rule re'')
+  have r3: "val_owned genv enc mem1 ?D (CV_Array al2 sizes elems1) bs''" using ow'' cat by simp
+  show ?thesis unfolding upd_at_def using W rd'' r1 r2 r3 by blast
+qed
+
+
+section \<open>An array with no elements\<close>
+
+(* An update below an array with no elements, at a type that is not
+   allocatable, goes through array casts only: what is written has no
+   bytes, and the array is as it was. *)
+lemma zero_update:
+  assumes cnt: "sizes_count sizes = 0" and noel: "\<And>idx. fmlookup elems idx = None"
+    and ct: "is_complete_type ty'" and rep': "rep_val genv enc hmap mem0 ty' v' bs'"
+  shows "type_at_path genv (CoreTy_Array elemTy dims) rest = Some ty'
+     \<Longrightarrow> \<not> allocatable_dims dims \<Longrightarrow> sizes_match_dims sizes dims
+     \<Longrightarrow> update_value_at_path (CV_Array al sizes elems) rest v' = Inr w
+     \<Longrightarrow> gsz genv enc ty' = 0 \<and> (\<forall>al1 elems1. w = CV_Array al1 sizes elems1 \<longrightarrow> elems1 = fmempty)"
+proof (induction rest arbitrary: dims al w)
+  case Nil
+  from Nil.prems(1) have ty': "ty' = CoreTy_Array elemTy dims" by simp
+  from Nil.prems(4) have w: "w = v'" by simp
+  from ct ty' have "list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims" by simp
+  from pu_no_unknown_fixed[OF this Nil.prems(2)] have fx: "dims_all_fixed dims" .
+  have sz: "sizes = dims_sizes dims" by (rule sizes_match_dims_fixed[OF Nil.prems(3) fx])
+  have g: "gsz genv enc ty' = 0" unfolding ty' using fx cnt[unfolded sz] by simp
+  have "elems1 = fmempty" if e: "w = CV_Array al1 sizes elems1" for al1 elems1
+  proof -
+    from rep'[unfolded ty' w[symmetric] e] have fd: "fmdom elems1 = fset_of_list (all_indices sizes)" by simp
+    have "fmlookup elems1 idx = None" for idx by (rule no_elems_of_count_0[OF fd cnt])
+    then show ?thesis by (intro fmap_ext) simp
+  qed
+  with g show ?case by blast
+next
+  case (Cons s rest)
+  from Cons.prems(4)[unfolded update_value_at_path_Cons] obtain va wa where
+    sg: "step_get (CV_Array al sizes elems) s = Some va"
+    and u: "update_value_at_path va rest v' = Inr wa"
+    and sp: "step_put (CV_Array al sizes elems) s wa = Some w" by blast
+  from sg noel obtain dims' where s: "s = LVPath_ArrayCast dims'" by (cases s) auto
+  from sg[unfolded s] have match: "sizes_match_dims sizes dims'"
+    and va: "va = CV_Array (allocatable_dims dims') sizes elems" by (auto split: if_splits)
+  from Cons.prems(1)[unfolded s] have al': "allocatable_dims dims' \<longrightarrow> allocatable_dims dims"
+    and tp: "type_at_path genv (CoreTy_Array elemTy dims') rest = Some ty'" by (auto split: if_splits)
+  from al' Cons.prems(2) have na: "\<not> allocatable_dims dims'" by blast
+  note IH = Cons.IH[OF tp na match u[unfolded va]]
+  from sp[unfolded s] obtain al1 elems1 where wa: "wa = CV_Array al1 sizes elems1"
+    and w: "w = CV_Array al sizes elems1"
+    using match by (auto split: CoreValue.splits if_splits)
+  from IH wa have "elems1 = fmempty" by blast
+  with IH w show ?case by simp
+qed
+
+
 section \<open>A change of the memory in one byte range\<close>
 
 (* The memory mem' is mem except possibly in the byte range of nH bytes at
