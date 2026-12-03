@@ -567,7 +567,7 @@ lemma zero_update:
   shows "type_at_path genv (CoreTy_Array elemTy dims) rest = Some ty'
      \<Longrightarrow> \<not> allocatable_dims dims \<Longrightarrow> sizes_match_dims sizes dims
      \<Longrightarrow> update_value_at_path (CV_Array al sizes elems) rest v' = Inr w
-     \<Longrightarrow> gsz genv enc ty' = 0 \<and> (\<forall>al1 elems1. w = CV_Array al1 sizes elems1 \<longrightarrow> elems1 = fmempty)"
+     \<Longrightarrow> gsz genv enc ty' = 0 \<and> (\<exists>al1. w = CV_Array al1 sizes fmempty)"
 proof (induction rest arbitrary: dims al w)
   case Nil
   from Nil.prems(1) have ty': "ty' = CoreTy_Array elemTy dims" by simp
@@ -576,13 +576,16 @@ proof (induction rest arbitrary: dims al w)
   from pu_no_unknown_fixed[OF this Nil.prems(2)] have fx: "dims_all_fixed dims" .
   have sz: "sizes = dims_sizes dims" by (rule sizes_match_dims_fixed[OF Nil.prems(3) fx])
   have g: "gsz genv enc ty' = 0" unfolding ty' using fx cnt[unfolded sz] by simp
-  have "elems1 = fmempty" if e: "w = CV_Array al1 sizes elems1" for al1 elems1
+  from rep'[unfolded ty' w[symmetric]] obtain al1 sizes1 elems1 where e: "w = CV_Array al1 sizes1 elems1"
+    by (cases w) simp_all
+  have s1: "sizes1 = sizes" using rep_val_FixedArray_E(1)[OF rep'[unfolded ty' w[symmetric] e] fx] sz by simp
+  have "elems1 = fmempty"
   proof -
-    from rep'[unfolded ty' w[symmetric] e] have fd: "fmdom elems1 = fset_of_list (all_indices sizes)" by simp
+    from rep'[unfolded ty' w[symmetric] e s1] have fd: "fmdom elems1 = fset_of_list (all_indices sizes)" by simp
     have "fmlookup elems1 idx = None" for idx by (rule no_elems_of_count_0[OF fd cnt])
     then show ?thesis by (intro fmap_ext) simp
   qed
-  with g show ?case by blast
+  with g e s1 show ?case by blast
 next
   case (Cons s rest)
   from Cons.prems(4)[unfolded update_value_at_path_Cons] obtain va wa where
@@ -599,7 +602,7 @@ next
   from sp[unfolded s] obtain al1 elems1 where wa: "wa = CV_Array al1 sizes elems1"
     and w: "w = CV_Array al sizes elems1"
     using match by (auto split: CoreValue.splits if_splits)
-  from IH wa have "elems1 = fmempty" by blast
+  from IH wa have "elems1 = fmempty" by auto
   with IH w show ?case by simp
 qed
 
@@ -1137,7 +1140,7 @@ next
           have fd: "fmdom elems = fset_of_list (all_indices sizes)" using oA(2) by simp
           have noel: "fmlookup elems idx = None" for idx by (rule no_elems_of_count_0[OF fd z])
           note Z = zero_update[OF z noel ct rep' tpa[unfolded tya] na' match u[unfolded va]]
-          from Z wa have e1: "elems1 = fmempty" by blast
+          from Z wa have e1: "elems1 = fmempty" by auto
           have e0: "elems = fmempty" by (intro fmap_ext) (simp add: noel)
           have nz0: "nH = 0" using Z n by simp
           have "w1 = v1" unfolding w1 v1 e1 e0 ..
@@ -1380,6 +1383,468 @@ next
 qed
 
 end
+
+
+section \<open>A write\<close>
+
+(* One mem_write is a change of the memory in one byte range. A write of no
+   bytes changes nothing. *)
+
+lemma write_empty:
+  assumes "mem_write mem0 p [] = Some mem1"
+  shows "mem1 = mem0"
+proof -
+  from assms obtain b off bs where lk: "fmlookup (MM_Blocks mem0) b = Some bs"
+    and m1: "mem1 = mem0 \<lparr> MM_Blocks := fmupd b (take off bs @ drop off bs) (MM_Blocks mem0) \<rparr>"
+    by (auto simp: mem_write_def split: MPtr.splits option.splits if_splits)
+  have "fmupd b bs (MM_Blocks mem0) = MM_Blocks mem0" by (rule fmap_ext) (use lk in auto)
+  then show ?thesis unfolding m1 by simp
+qed
+
+lemma write_read_apart:
+  assumes wr: "mem_write mem0 (MP_Addr b off) new = Some mem1"
+    and rd: "mem_read mem0 qu n = Some bsu"
+    and dj: "length new = 0 \<or> ptr_regions_disjoint (qu, n) (MP_Addr b off, length new)"
+  shows "mem_read mem1 qu n = Some bsu"
+proof (cases "new = []")
+  case True
+  have "mem1 = mem0" by (rule write_empty[OF wr[unfolded True]])
+  with rd show ?thesis by simp
+next
+  case False
+  with dj have dj': "ptr_regions_disjoint (qu, n) (MP_Addr b off, length new)" by simp
+  from rd obtain qb qoff where q: "qu = MP_Addr qb qoff" by (cases qu) (auto simp: mem_read_def)
+  have "ranges_agree mem0 mem1 {(qu, n)}" by (rule mem_write_ranges_agree[OF wr]) (use dj' in simp)
+  from ranges_agree_read[OF this[unfolded q] _ rd[unfolded q]] show ?thesis unfolding q by simp
+qed
+
+lemma write_blocks_agree:
+  assumes wr: "mem_write mem0 (MP_Addr b off) new = Some mem1" and nb: "length new = 0 \<or> b \<notin> S"
+  shows "blocks_agree mem0 mem1 S"
+proof (cases "new = []")
+  case True
+  have "mem1 = mem0" by (rule write_empty[OF wr[unfolded True]])
+  then show ?thesis by (simp add: blocks_agree_def)
+next
+  case False
+  with nb have "b \<notin> S" by simp
+  then show ?thesis by (rule mem_write_agree_other[OF wr])
+qed
+
+(* The flag of the new value is not read either. *)
+lemma upd_at_flag_eq:
+  assumes "flag_eq w2 w1" and "upd_at mem0 mem1 b0 off0 n0 ty q v bs w1"
+  shows "upd_at mem0 mem1 b0 off0 n0 ty q v bs w2"
+proof -
+  from assms(1)[unfolded flag_eq_def] show ?thesis
+  proof (elim disjE exE conjE)
+    assume "w2 = w1"
+    with assms(2) show ?thesis by simp
+  next
+    fix al al' sz el assume "w2 = CV_Array al sz el" "w1 = CV_Array al' sz el"
+    with assms(2) show ?thesis unfolding upd_at_def by simp
+  qed
+qed
+
+(* place_update_node for a write: the bytes bs' of the value v', which
+   reaches no block, are written at a place of the path. *)
+theorem place_update_write:
+  assumes wr: "mem_write mem0 (MP_Addr b off) bs' = Some mem1"
+    and ct: "is_complete_type ty'" and rep': "rep_val genv enc hmap mem0 ty' v' bs'"
+    and re': "reach_blocks genv enc mem0 ty' v' bs' = {}"
+    and nd: "node mem0 ty1 q1 v1 tyN qN bsN" and po: "place_of G genv enc mem0 ty1 q1 rest (MP_Addr b off)"
+    and tp: "type_at_path genv ty1 rest = Some ty'" and upd: "update_value_at_path v1 rest v' = Inr w1"
+  shows "upd_at mem0 mem1 b off (length bs') tyN qN v1 bsN w1"
+proof -
+  have len: "length bs' = gsz genv enc ty'" by (rule rep_val_length[OF venc rep'])
+  have rd': "mem_read mem1 (MP_Addr b off) (gsz genv enc ty') = Some bs'"
+    unfolding len[symmetric] by (rule mem_read_mem_write[OF wr])
+  have ag: "blocks_agree mem0 mem1 (reach_blocks genv enc mem0 ty' v' bs')"
+    unfolding re' by (simp add: blocks_agree_def)
+  have rep1: "rep_val genv enc hmap mem1 ty' v' bs'" by (rule rep_val_frame[OF venc rep' ag])
+  have re1: "reach_blocks genv enc mem1 ty' v' bs' = {}" using reach_blocks_agree[OF ag] re' by simp
+  show ?thesis
+  proof (rule place_update_node[where mem = mem0 and mem' = mem1 and bH = b and offH = off and nH = "length bs'",
+           OF _ _ _ refl len ct rd' rep1 re1 nd po tp upd])
+    fix qu n bsu assume "mem_read mem0 qu n = Some bsu"
+      and "length bs' = 0 \<or> ptr_regions_disjoint (qu, n) (MP_Addr b off, length bs')"
+    then show "mem_read mem1 qu n = Some bsu" by (rule write_read_apart[OF wr])
+  next
+    fix S assume "length bs' = 0 \<or> b \<notin> S"
+    then show "blocks_agree mem0 mem1 S" by (rule write_blocks_agree[OF wr])
+  next
+    fix b1 dd assume "fmlookup (MM_Blocks mem0) b1 = Some dd"
+    then show "\<exists>dd'. fmlookup (MM_Blocks mem1) b1 = Some dd' \<and> length dd' = length dd"
+      by (rule mem_write_block_length_any[OF wr])
+  qed
+qed
+
+
+section \<open>Two walks of one path\<close>
+
+(* place_of is a relation: the place of a cast of a fixed array to a
+   descriptor type is any descriptor of the array (a temporary). Two walks
+   of one path from one place end at the same place; or at two descriptors
+   with the same data pointer (two views of one array); or at two places of
+   a fixed array with no elements (the cast of a view with no elements to a
+   fixed type stays at the descriptor). *)
+definition twin :: "MMem \<Rightarrow> CoreType \<Rightarrow> MPtr \<Rightarrow> MPtr \<Rightarrow> bool" where
+  "twin mem0 ty qa qb \<longleftrightarrow>
+     qa = qb
+     \<or> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> \<not> allocatable_dims dims
+          \<and> ((dims_all_fixed dims \<and> dims_count dims = 0)
+             \<or> (\<not> dims_all_fixed dims
+                 \<and> (\<exists>bsa bsb p. mem_read mem0 qa (gsz genv enc ty) = Some bsa
+                        \<and> mem_read mem0 qb (gsz genv enc ty) = Some bsb
+                        \<and> desc_ptr enc bsa = Some p \<and> desc_ptr enc bsb = Some p))))"
+
+lemma twin_refl [simp]: "twin mem0 ty q q"
+  by (simp add: twin_def)
+
+lemma twin_zeroI:
+  "dims_all_fixed dims \<Longrightarrow> dims_count dims = 0 \<Longrightarrow> twin mem0 (CoreTy_Array elemTy dims) qa qb"
+  unfolding twin_def using dims_all_fixed_not_allocatable by blast
+
+lemma twin_viewI:
+  assumes "\<not> dims_all_fixed dims" and "\<not> allocatable_dims dims"
+    and "mem_read mem0 qa (gsz genv enc (CoreTy_Array elemTy dims)) = Some bsa"
+    and "mem_read mem0 qb (gsz genv enc (CoreTy_Array elemTy dims)) = Some bsb"
+    and "desc_ptr enc bsa = Some p" and "desc_ptr enc bsb = Some p"
+  shows "twin mem0 (CoreTy_Array elemTy dims) qa qb"
+  unfolding twin_def using assms by blast
+
+lemma twin_arrayE:
+  assumes "twin mem0 (CoreTy_Array elemTy dims) qa qb"
+  obtains (same) "qa = qb"
+   | (zero) "\<not> allocatable_dims dims" "dims_all_fixed dims" "dims_count dims = 0"
+   | (view) bsa bsb p where "\<not> allocatable_dims dims" "\<not> dims_all_fixed dims"
+       "mem_read mem0 qa (gsz genv enc (CoreTy_Array elemTy dims)) = Some bsa"
+       "mem_read mem0 qb (gsz genv enc (CoreTy_Array elemTy dims)) = Some bsb"
+       "desc_ptr enc bsa = Some p" "desc_ptr enc bsb = Some p"
+  using assms unfolding twin_def by (elim disjE exE conjE; clarify; blast)
+
+lemma twin_arrayD: "twin mem0 ty qa qb \<Longrightarrow> qa \<noteq> qb \<Longrightarrow> \<exists>elemTy dims. ty = CoreTy_Array elemTy dims"
+  unfolding twin_def by blast
+
+(* Two descriptors of one fixed array (or of two arrays with no elements). *)
+lemma twin_views:
+  assumes nfx': "\<not> dims_all_fixed dims'" and na': "\<not> allocatable_dims dims'"
+    and va: "view_desc genv enc mem0 elemTy dims (length dims') qx qa1"
+    and vb: "view_desc genv enc mem0 elemTy dims (length dims') qy qb1"
+    and pq: "dims_count dims = 0 \<or> qx = qy"
+  shows "twin mem0 (CoreTy_Array elemTy dims') qa1 qb1"
+proof -
+  let ?P = "enc_ptr_size enc"
+  let ?p = "if dims_count dims = 0 then MP_Null else qx"
+  have gs: "gsz genv enc (CoreTy_Array elemTy dims') = desc_size ?P (length dims')" using nfx' by simp
+  from va[unfolded view_desc_def] obtain bsa where
+    ra: "mem_read mem0 qa1 (desc_size ?P (length dims')) = Some bsa"
+    and ta: "take ?P bsa = encode_ptr enc ?p" by blast
+  from vb[unfolded view_desc_def] obtain bsb where
+    rb: "mem_read mem0 qb1 (desc_size ?P (length dims')) = Some bsb"
+    and tb: "take ?P bsb = encode_ptr enc (if dims_count dims = 0 then MP_Null else qy)" by blast
+  have tb': "take ?P bsb = encode_ptr enc ?p" using tb pq by auto
+  show ?thesis
+    by (rule twin_viewI[OF nfx' na' ra[folded gs] rb[folded gs]
+               desc_ptr_of_take[OF venc ta] desc_ptr_of_take[OF venc tb']])
+qed
+
+(* The sizes in a descriptor are those of the value. *)
+lemma desc_sizes_rep:
+  assumes rep: "rep_val genv enc hmap mem0 (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs"
+    and nf: "\<not> dims_all_fixed dims"
+  shows "desc_sizes enc (length dims) bs = Some sizes"
+proof -
+  let ?esz = "gsz genv enc elemTy"
+  from rep_val_Desc_E[OF rep nf] obtain p where
+    D: "sizes_match_dims sizes dims" "fmdom elems = fset_of_list (all_indices sizes)"
+       "sizes_valid sizes" "sizes_count sizes < u64_max" "?esz * sizes_count sizes < u64_max"
+       "length bs = desc_size (enc_ptr_size enc) (length dims)" "desc_dims_ok enc sizes bs"
+       "take (enc_ptr_size enc) bs = encode_ptr enc p"
+    and empty: "sizes_count sizes = 0 \<Longrightarrow> p = MP_Null"
+    and nonempty: "sizes_count sizes \<noteq> 0 \<Longrightarrow> \<exists>data. data_region_ok mem0 (allocatable_dims dims) p
+                       (?esz * sizes_count sizes) data
+                       \<and> (\<forall>idx v. fmlookup elems idx = Some v \<longrightarrow>
+                            rep_val genv enc hmap mem0 elemTy v (slice (elem_offset ?esz sizes idx) ?esz data))"
+    by blast
+  show ?thesis using desc_sizes_of_dims_ok[OF venc D(3) D(7)] sizes_match_dims_length[OF D(1)] by simp
+qed
+
+lemma twin_step:
+  assumes tw: "twin mem0 ty qa qb"
+    and rda: "mem_read mem0 qa (gsz genv enc ty) = Some bsa" and repa: "rep_val genv enc hmap mem0 ty v bsa"
+    and rdb: "mem_read mem0 qb (gsz genv enc ty) = Some bsb" and repb: "rep_val genv enc hmap mem0 ty v bsb"
+    and spa: "step_place G genv enc mem0 ty qa s qa1" and spb: "step_place G' genv enc mem0 ty qb s qb1"
+    and t1: "type_at_path genv ty [s] = Some ty1" and sg: "step_get v s = Some v1"
+  shows "twin mem0 ty1 qa1 qb1"
+proof (cases "\<exists>elemTy dims dims'. ty = CoreTy_Array elemTy dims \<and> s = LVPath_ArrayCast dims'")
+  case True
+  then obtain elemTy dims dims' where ty: "ty = CoreTy_Array elemTy dims" and s: "s = LVPath_ArrayCast dims'"
+    by blast
+  from sg[unfolded s] obtain al sizes elems where v: "v = CV_Array al sizes elems" by (cases v) auto
+  from sg[unfolded s v] have match: "sizes_match_dims sizes dims'" by (auto split: if_splits)
+  from t1[unfolded ty s] have alloc: "allocatable_dims dims' \<longrightarrow> allocatable_dims dims"
+    and ty1: "ty1 = CoreTy_Array elemTy dims'" by (auto split: if_splits)
+  note ca = spa[unfolded ty s step_place_cast] and cb = spb[unfolded ty s step_place_cast]
+  note repA = repa[unfolded ty v]
+  let ?P = "enc_ptr_size enc"
+  from tw[unfolded ty] show ?thesis
+  proof (cases rule: twin_arrayE)
+    case same
+    note cb' = cb[unfolded same[symmetric]]
+    show ?thesis
+    proof (cases "dims_all_fixed dims' = dims_all_fixed dims")
+      case True
+      with ca cb' have "qa1 = qb1" by simp
+      then show ?thesis by simp
+    next
+      case nsame: False
+      show ?thesis
+      proof (cases "dims_all_fixed dims")
+        case fx: True
+        with nsame have nfx': "\<not> dims_all_fixed dims'" by simp
+        from ca nsame fx have va: "view_desc genv enc mem0 elemTy dims (length dims') qa qa1" by simp
+        from cb' nsame fx have vb: "view_desc genv enc mem0 elemTy dims (length dims') qa qb1" by simp
+        have na': "\<not> allocatable_dims dims'" using alloc dims_all_fixed_not_allocatable[OF fx] by blast
+        show ?thesis unfolding ty1 by (rule twin_views[OF nfx' na' va vb disjI2[OF refl]])
+      next
+        case nfx: False
+        with nsame have fx': "dims_all_fixed dims'" by simp
+        show ?thesis
+        proof (cases "dims_count dims' = 0")
+          case True
+          with ca cb' nsame nfx have "qa1 = qb1" by simp
+          then show ?thesis by simp
+        next
+          case False
+          from ca nsame nfx False obtain bs0 where
+            r0: "mem_read mem0 qa (desc_size ?P (length dims)) = Some bs0"
+            and t0: "take ?P bs0 = encode_ptr enc qa1" by auto
+          from cb' nsame nfx False obtain bs0' where
+            r0': "mem_read mem0 qa (desc_size ?P (length dims)) = Some bs0'"
+            and t0': "take ?P bs0' = encode_ptr enc qb1" by auto
+          from r0 r0' have "bs0' = bs0" by simp
+          with desc_ptr_of_take[OF venc t0] desc_ptr_of_take[OF venc t0'] have "qa1 = qb1" by simp
+          then show ?thesis by simp
+        qed
+      qed
+    qed
+  next
+    case zero
+    note fx = zero(2) and c0 = zero(3)
+    show ?thesis
+    proof (cases "dims_all_fixed dims'")
+      case fx': True
+      have sz: "sizes = dims_sizes dims" by (rule rep_val_FixedArray_E(1)[OF repA fx])
+      have sz': "sizes = dims_sizes dims'" by (rule sizes_match_dims_fixed[OF match fx'])
+      have c1: "sizes_count sizes = 0" unfolding sz using c0 by simp
+      have "dims_count dims' = 0" using c1[unfolded sz'] by simp
+      then show ?thesis unfolding ty1 by (rule twin_zeroI[OF fx'])
+    next
+      case nfx': False
+      from ca fx nfx' have va: "view_desc genv enc mem0 elemTy dims (length dims') qa qa1" by simp
+      from cb fx nfx' have vb: "view_desc genv enc mem0 elemTy dims (length dims') qb qb1" by simp
+      have na': "\<not> allocatable_dims dims'" using alloc dims_all_fixed_not_allocatable[OF fx] by blast
+      show ?thesis unfolding ty1 by (rule twin_views[OF nfx' na' va vb disjI1[OF c0]])
+    qed
+  next
+    case (view bsa' bsb' p)
+    note na = view(1) and nfx = view(2)
+    have gs: "gsz genv enc (CoreTy_Array elemTy dims) = desc_size ?P (length dims)" using nfx by simp
+    show ?thesis
+    proof (cases "dims_all_fixed dims'")
+      case fx': True
+      show ?thesis
+      proof (cases "dims_count dims' = 0")
+        case True
+        show ?thesis unfolding ty1 by (rule twin_zeroI[OF fx' True])
+      next
+        case False
+        from ca nfx fx' False obtain bs0 where
+          r0: "mem_read mem0 qa (desc_size ?P (length dims)) = Some bs0"
+          and t0: "take ?P bs0 = encode_ptr enc qa1" by auto
+        from cb nfx fx' False obtain bs1 where
+          r1: "mem_read mem0 qb (desc_size ?P (length dims)) = Some bs1"
+          and t1': "take ?P bs1 = encode_ptr enc qb1" by auto
+        have e0: "bs0 = bsa'" using r0 view(3)[unfolded gs] by simp
+        have e1: "bs1 = bsb'" using r1 view(4)[unfolded gs] by simp
+        from desc_ptr_of_take[OF venc t0] desc_ptr_of_take[OF venc t1'] view(5,6) have "qa1 = qb1"
+          unfolding e0 e1 by simp
+        then show ?thesis by simp
+      qed
+    next
+      case nfx': False
+      have cat: "dims_all_fixed dims' = dims_all_fixed dims" using nfx nfx' by simp
+      from ca cb cat have qa1: "qa1 = qa" and qb1: "qb1 = qb" by simp_all
+      note S = step_place_sound_cast_same[OF venc repA match cat alloc, of al]
+      note g = conjunct1[OF conjunct2[OF S]]
+      have na': "\<not> allocatable_dims dims'" using alloc na by blast
+      show ?thesis unfolding ty1 qa1 qb1
+        by (rule twin_viewI[OF nfx' na' view(3)[folded g] view(4)[folded g] view(5) view(6)])
+    qed
+  qed
+next
+  case False
+  from spa[unfolded step_place_other[OF False]] obtain bs1a tya bsxa la where
+    ra: "mem_read mem0 qa (gsz genv enc ty) = Some bs1a"
+    and sa: "path_step genv enc mem0 ty bs1a s = Some (tya, bsxa, la)" and qa1: "qa1 = loc_ptr qa la" by blast
+  from spb[unfolded step_place_other[OF False]] obtain bs1b tyb bsxb lb where
+    rb: "mem_read mem0 qb (gsz genv enc ty) = Some bs1b"
+    and sb: "path_step genv enc mem0 ty bs1b s = Some (tyb, bsxb, lb)" and qb1: "qb1 = loc_ptr qb lb" by blast
+  have ea: "bs1a = bsa" using ra rda by simp
+  have eb: "bs1b = bsb" using rb rdb by simp
+  note sa' = sa[unfolded ea] and sb' = sb[unfolded eb]
+  show ?thesis
+  proof (cases "qa = qb")
+    case True
+    then have "bsb = bsa" using rda rdb by simp
+    with sa' sb' have "la = lb" by simp
+    with True qa1 qb1 show ?thesis by simp
+  next
+    case ne: False
+    from twin_arrayD[OF tw ne] obtain elemTy dims where ty: "ty = CoreTy_Array elemTy dims" by blast
+    from sa'[unfolded ty] False ty obtain idx where s: "s = LVPath_ArrayProj idx" by (cases s) auto
+    from tw[unfolded ty] show ?thesis
+    proof (cases rule: twin_arrayE)
+      case same
+      with ne show ?thesis by simp
+    next
+      case zero
+      from sa'[unfolded ty s] zero(2) have "index_in_bounds (dims_sizes dims) idx" by (auto split: if_splits)
+      from index_in_bounds_count_pos[OF this] zero(3) show ?thesis by simp
+    next
+      case (view bsa' bsb' p)
+      note nf = view(2)
+      have ea': "bsa' = bsa" using view(3) rda[unfolded ty] by simp
+      have eb': "bsb' = bsb" using view(4) rdb[unfolded ty] by simp
+      from repa[unfolded ty] obtain al sizes elems where v: "v = CV_Array al sizes elems" by (cases v) simp_all
+      note za = desc_sizes_rep[OF repa[unfolded ty v] nf] and zb = desc_sizes_rep[OF repb[unfolded ty v] nf]
+      from sa'[unfolded ty s] nf view(5)[unfolded ea'] za
+      have la: "la = PL_Mem (ptr_off p (elem_offset (gsz genv enc elemTy) sizes idx))"
+        by (auto split: option.splits if_splits)
+      from sb'[unfolded ty s] nf view(6)[unfolded eb'] zb
+      have lb: "lb = PL_Mem (ptr_off p (elem_offset (gsz genv enc elemTy) sizes idx))"
+        by (auto split: option.splits if_splits)
+      show ?thesis unfolding qa1 qb1 la lb by simp
+    qed
+  qed
+qed
+
+theorem twin_walk:
+  "twin mem0 ty qa qb
+   \<Longrightarrow> mem_read mem0 qa (gsz genv enc ty) = Some bsa \<Longrightarrow> rep_val genv enc hmap mem0 ty v bsa
+   \<Longrightarrow> mem_read mem0 qb (gsz genv enc ty) = Some bsb \<Longrightarrow> rep_val genv enc hmap mem0 ty v bsb
+   \<Longrightarrow> place_of G genv enc mem0 ty qa path qa' \<Longrightarrow> place_of G' genv enc mem0 ty qb path qb'
+   \<Longrightarrow> get_value_at_path v path = Inr v' \<Longrightarrow> type_at_path genv ty path = Some ty'
+   \<Longrightarrow> twin mem0 ty' qa' qb'"
+proof (induction path arbitrary: ty qa qb bsa bsb v)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons s path)
+  from Cons.prems(6) obtain qa1 ty1 where spa: "step_place G genv enc mem0 ty qa s qa1"
+    and t1: "type_at_path genv ty [s] = Some ty1" and poa: "place_of G genv enc mem0 ty1 qa1 path qa'" by auto
+  from Cons.prems(7) t1 obtain qb1 where spb: "step_place G' genv enc mem0 ty qb s qb1"
+    and pob: "place_of G' genv enc mem0 ty1 qb1 path qb'" by auto
+  from Cons.prems(8)[unfolded get_value_at_path_Cons] obtain v1 where sg: "step_get v s = Some v1"
+    and g1: "get_value_at_path v1 path = Inr v'" by blast
+  have tp: "type_at_path genv ty1 path = Some ty'"
+    using Cons.prems(9) unfolding type_at_path_Cons1_Some[OF t1] .
+  from step_place_sound[OF venc Cons.prems(3) Cons.prems(2) spa t1 sg] obtain bsa1 where
+    ra1: "mem_read mem0 qa1 (gsz genv enc ty1) = Some bsa1" and repa1: "rep_val genv enc hmap mem0 ty1 v1 bsa1"
+    by blast
+  from step_place_sound[OF venc Cons.prems(5) Cons.prems(4) spb t1 sg] obtain bsb1 where
+    rb1: "mem_read mem0 qb1 (gsz genv enc ty1) = Some bsb1" and repb1: "rep_val genv enc hmap mem0 ty1 v1 bsb1"
+    by blast
+  have tw1: "twin mem0 ty1 qa1 qb1"
+    by (rule twin_step[OF Cons.prems(1) Cons.prems(2) Cons.prems(3) Cons.prems(4) Cons.prems(5) spa spb t1 sg])
+  show ?case by (rule Cons.IH[OF tw1 ra1 repa1 rb1 repb1 poa pob g1 tp])
+qed
+
+
+section \<open>The types along a path\<close>
+
+lemma dims_uniform_same:
+  "dims_uniform dims \<Longrightarrow> x \<in> set dims \<Longrightarrow> y \<in> set dims \<Longrightarrow> dim_category x = dim_category y"
+proof (induction dims arbitrary: x y rule: dims_uniform.induct)
+  case (3 d1 d2 ds)
+  from "3.prems"(1) have e: "dim_category d1 = dim_category d2" and u: "dims_uniform (d2 # ds)" by simp_all
+  have a: "dim_category z = dim_category d2" if "z \<in> set (d1 # d2 # ds)" for z
+  proof (cases "z = d1")
+    case True
+    with e show ?thesis by simp
+  next
+    case False
+    with that have "z \<in> set (d2 # ds)" by simp
+    from "3.IH"[OF u this, of d2] show ?thesis by simp
+  qed
+  from a[OF "3.prems"(2)] a[OF "3.prems"(3)] show ?case by simp
+qed simp_all
+
+(* An incomplete array type with well-kinded dimensions and a complete
+   element type is a view: all its dimensions are unknown. *)
+lemma view_dims:
+  assumes wk: "array_dims_well_kinded dims" and inc: "\<not> is_complete_type (CoreTy_Array elemTy dims)"
+    and ce: "is_complete_type elemTy"
+  shows "\<not> dims_all_fixed dims" and "\<not> allocatable_dims dims"
+proof -
+  from inc ce obtain d0 where d0: "d0 \<in> set dims" "d0 = CoreDim_Unknown" by (auto simp: list_all_iff)
+  from wk have u: "dims_uniform dims" by (simp add: array_dims_well_kinded_def)
+  have c: "dim_category z = DimCat_Unknown" if "z \<in> set dims" for z
+    using dims_uniform_same[OF u that d0(1)] d0(2) by simp
+  show "\<not> dims_all_fixed dims"
+    using d0 by (auto simp: dims_all_fixed_def list_all_iff intro!: bexI[of _ CoreDim_Unknown])
+  show "\<not> allocatable_dims dims"
+  proof
+    assume "allocatable_dims dims"
+    then have "CoreDim_Allocatable \<in> set dims" by (auto simp: allocatable_dims_def list_ex_iff)
+    from c[OF this] show False by simp
+  qed
+qed
+
+(* The type at a path from a complete type is complete, or it is the type
+   of an array cast: an array type with well-kinded dimensions and a
+   complete element type. *)
+lemma type_at_path_kind:
+  "is_complete_type ty
+     \<or> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy \<and> array_dims_well_kinded dims)
+   \<Longrightarrow> type_at_path genv ty p = Some ty1
+   \<Longrightarrow> is_complete_type ty1
+     \<or> (\<exists>elemTy dims. ty1 = CoreTy_Array elemTy dims \<and> is_complete_type elemTy \<and> array_dims_well_kinded dims)"
+proof (induction p arbitrary: ty)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons s p)
+  from Cons.prems(2) obtain tya where t1: "type_at_path genv ty [s] = Some tya"
+    and tp: "type_at_path genv tya p = Some ty1"
+    by (auto simp: type_at_path_Cons1[of genv ty s p] split: option.splits)
+  have "is_complete_type tya
+        \<or> (\<exists>elemTy dims. tya = CoreTy_Array elemTy dims \<and> is_complete_type elemTy \<and> array_dims_well_kinded dims)"
+  proof (cases "\<exists>dims'. s = LVPath_ArrayCast dims'")
+    case True
+    then obtain dims' where s: "s = LVPath_ArrayCast dims'" by blast
+    from t1[unfolded s] obtain elemTy dims where ty: "ty = CoreTy_Array elemTy dims" by (cases ty) auto
+    from t1[unfolded s ty] have wk: "array_dims_well_kinded dims'" and tya: "tya = CoreTy_Array elemTy dims'"
+      by (auto split: if_splits)
+    from Cons.prems(1)[unfolded ty] have "is_complete_type elemTy" by auto
+    with wk tya show ?thesis by blast
+  next
+    case False
+    then have nc: "\<forall>dims. s \<noteq> LVPath_ArrayCast dims" by blast
+    from Cons.prems(1) show ?thesis
+    proof
+      assume "is_complete_type ty"
+      from type_at_step_complete[OF this t1 nc] show ?thesis by blast
+    next
+      assume "\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy \<and> array_dims_well_kinded dims"
+      then obtain elemTy dims where ty: "ty = CoreTy_Array elemTy dims" and ce: "is_complete_type elemTy" by blast
+      from t1[unfolded ty] nc have "tya = elemTy" by (cases s) auto
+      with ce show ?thesis by blast
+    qed
+  qed
+  from Cons.IH[OF this tp] show ?case .
+qed
 
 end
 
