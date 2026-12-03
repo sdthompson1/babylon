@@ -104,6 +104,44 @@ next
   ultimately show ?case using ur by blast
 qed
 
+(* The value at a prefix after an update below it is the updated value
+   there, flag included (update_get_prefix has it up to the flag, which is
+   all that is true when the update is at the prefix itself). *)
+lemma update_get_prefix_exact:
+  "update_value_at_path v (p @ rest) x = Inr w \<Longrightarrow> rest \<noteq> []
+   \<Longrightarrow> \<exists>vp wp. get_value_at_path v p = Inr vp \<and> update_value_at_path vp rest x = Inr wp
+                \<and> get_value_at_path w p = Inr wp"
+proof (induction p arbitrary: v w)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons s p)
+  from Cons.prems(1)[simplified, unfolded update_value_at_path_Cons] obtain v1 w1 where
+    sg: "step_get v s = Some v1" and u: "update_value_at_path v1 (p @ rest) x = Inr w1"
+    and sp: "step_put v s w1 = Some w" by blast
+  from Cons.IH[OF u Cons.prems(2)] obtain vp wp where g: "get_value_at_path v1 p = Inr vp"
+    and ur: "update_value_at_path vp rest x = Inr wp" and gw: "get_value_at_path w1 p = Inr wp" by blast
+  have sgw: "step_get w s = Some w1"
+  proof (cases "is_cast s")
+    case False
+    show ?thesis by (rule step_get_put_same[OF sp False[unfolded not_is_cast_iff]])
+  next
+    case True
+    then obtain dc where s: "s = LVPath_ArrayCast dc" by (auto simp: is_cast_iff)
+    from sg[unfolded s] obtain al sz el where v: "v = CV_Array al sz el" by (cases v) auto
+    from sg[unfolded s v] have cond: "(allocatable_dims dc \<longrightarrow> al) \<and> sizes_match_dims sz dc"
+      and v1: "v1 = CV_Array (allocatable_dims dc) sz el" by (auto split: if_splits)
+    from Cons.prems(2) obtain st r' where pr: "p @ rest = st # r'" by (cases "p @ rest") auto
+    from sp[unfolded s v] obtain al1 el1 where w1: "w1 = CV_Array al1 sz el1" and w: "w = CV_Array al sz el1"
+      by (auto split: CoreValue.splits if_splits)
+    have "al1 = allocatable_dims dc" by (rule update_array_flag[OF u[unfolded v1 w1 pr]])
+    then show ?thesis unfolding s w w1 using cond by simp
+  qed
+  have "get_value_at_path v (s # p) = Inr vp" unfolding get_value_at_path_Cons using sg g by blast
+  moreover have "get_value_at_path w (s # p) = Inr wp" unfolding get_value_at_path_Cons using sgw gw by blast
+  ultimately show ?case using ur by blast
+qed
+
 (* Through a prefix without casts: the value at the prefix after an update
    there is the value that was put, and a second update there replaces the
    first. *)

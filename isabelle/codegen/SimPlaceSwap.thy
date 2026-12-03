@@ -1413,6 +1413,180 @@ proof -
 qed
 
 
+section \<open>The node of a target\<close>
+
+(* A target of a ref is a path p0 in a cell of complete type and a recorded
+   place q00 of it, of type ty1, with the value v1 and the bytes bs1. Either
+   it is an array without elements, at a type that is not allocatable; or
+   it has a node that is the same for every place at which a walk from the
+   cell passes the path: the target itself when its type is complete, the
+   fixed array of its data when it is a view. The bytes and the reach of
+   that node are the piece of the target in the write set (wr_range,
+   wr_reach). *)
+lemma target_node:
+  assumes cT: "is_complete_type tyc"
+    and rdc: "mem_read mem0 qc (gsz genv enc tyc) = Some bsc" and repc: "rep_val genv enc hmap mem0 tyc vc bsc"
+    and ownc: "val_owned genv enc mem0 tyc vc bsc"
+    and nbc: "\<forall>bc offc. qc = MP_Addr bc offc \<longrightarrow> bc \<notin> reach_blocks genv enc mem0 tyc vc bsc"
+    and pop: "place_of G' genv enc mem0 tyc qc p0 q00"
+    and tp1: "type_at_path genv tyc p0 = Some ty1"
+    and g1: "get_value_at_path vc p0 = Inr v1"
+    and rd1: "mem_read mem0 q00 (gsz genv enc ty1) = Some bs1"
+    and nb1: "is_complete_type ty1
+              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc mem0 ty1 v1 bs1)"
+  shows "(\<exists>elemTy dims al sizes. ty1 = CoreTy_Array elemTy dims \<and> \<not> allocatable_dims dims
+            \<and> sizes_match_dims sizes dims \<and> v1 = CV_Array al sizes fmempty \<and> sizes_count sizes = 0)
+       \<or> (\<exists>tyN qN bsN. is_complete_type tyN
+            \<and> wr_range ty1 q00 bs1 = (qN, gsz genv enc tyN)
+            \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 tyN v1 bsN
+            \<and> (is_complete_type ty1 \<longrightarrow> tyN = ty1 \<and> qN = q00 \<and> bsN = bs1)
+            \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some qN)
+            \<and> (\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0 \<longrightarrow> node mem0 ty1 q0 v1 tyN qN bsN))"
+proof -
+  let ?Z = "\<exists>elemTy dims al sizes. ty1 = CoreTy_Array elemTy dims \<and> \<not> allocatable_dims dims
+            \<and> sizes_match_dims sizes dims \<and> v1 = CV_Array al sizes fmempty \<and> sizes_count sizes = 0"
+  from place_of_sound[OF venc repc rdc pop g1] tp1 rd1 have rep1: "rep_val genv enc hmap mem0 ty1 v1 bs1" by auto
+  have own1: "val_owned genv enc mem0 ty1 v1 bs1"
+    by (rule place_of_owned[OF repc rdc ownc _ pop g1 tp1 rd1]) (use nbc in blast)
+  note kind = type_at_path_kind[OF disjI1[OF cT] tp1]
+  \<comment> \<open>an array with no elements\<close>
+  have Z: ?Z if arr: "ty1 = CoreTy_Array elemTy dims" and na: "\<not> allocatable_dims dims"
+      and v1e: "v1 = CV_Array al sizes elems" and cnt: "sizes_count sizes = 0" for elemTy dims al sizes elems
+  proof -
+    have fd: "fmdom elems = fset_of_list (all_indices sizes)" and match: "sizes_match_dims sizes dims"
+      using rep1[unfolded arr v1e] by simp_all
+    have noel: "fmlookup elems idx = None" for idx by (rule no_elems_of_count_0[OF fd cnt])
+    have e0: "elems = fmempty" by (intro fmap_ext) (simp add: noel)
+    show ?thesis using arr na match v1e[unfolded e0] cnt by blast
+  qed
+  show ?thesis
+  proof (cases ?Z)
+    case True
+    then show ?thesis by (rule disjI1)
+  next
+    case nZ: False
+    show ?thesis
+    proof (cases "is_complete_type ty1")
+      case c1: True
+      have own: "own_at mem0 ty1 q00 v1 bs1" by (rule own_atI[OF rd1 rep1 own1]) (use nb1 c1 in blast)
+      have nodes: "node mem0 ty1 q0 v1 ty1 q00 bs1" if po0: "place_of G genv enc mem0 tyc qc p0 q0" for G q0
+      proof -
+        have tw: "twin mem0 ty1 q0 q00" by (rule twin_walk[OF twin_refl rdc repc rdc repc po0 pop g1 tp1])
+        have "q0 = q00"
+        proof (rule ccontr)
+          assume neq: "q0 \<noteq> q00"
+          from twin_arrayD[OF tw neq] obtain elemTy dims where arr: "ty1 = CoreTy_Array elemTy dims" by blast
+          from rep1[unfolded arr] obtain al sizes elems where v1e: "v1 = CV_Array al sizes elems"
+            by (cases v1) simp_all
+          from tw[unfolded arr] show False
+          proof (cases rule: twin_arrayE)
+            case same
+            with neq show False by simp
+          next
+            case zero
+            have sz: "sizes = dims_sizes dims" by (rule rep_val_FixedArray_E(1)[OF rep1[unfolded arr v1e] zero(2)])
+            have cnt: "sizes_count sizes = 0" unfolding sz using zero(3) by simp
+            from Z[OF arr zero(1) v1e cnt] nZ show False by simp
+          next
+            case (view bsa bsb pd)
+            from c1[unfolded arr] have "list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims" by simp
+            from pu_no_unknown_fixed[OF this view(1)] view(2) show False by simp
+          qed
+        qed
+        then show ?thesis using node_solid[OF solid_complete[OF c1] own] by simp
+      qed
+      have rg: "wr_range ty1 q00 bs1 = (q00, gsz genv enc ty1)" using c1 by (simp add: wr_range_def)
+      have rr: "wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 ty1 v1 bs1" using c1 by (simp add: wr_reach_def)
+      have "is_complete_type ty1
+            \<and> wr_range ty1 q00 bs1 = (q00, gsz genv enc ty1)
+            \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 ty1 v1 bs1
+            \<and> (is_complete_type ty1 \<longrightarrow> ty1 = ty1 \<and> q00 = q00 \<and> bs1 = bs1)
+            \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some q00)
+            \<and> (\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0 \<longrightarrow> node mem0 ty1 q0 v1 ty1 q00 bs1)"
+        using c1 rg rr nodes by blast
+      then show ?thesis by blast
+    next
+      case inc: False
+      from kind inc obtain elemTy dims where arr: "ty1 = CoreTy_Array elemTy dims"
+        and ce: "is_complete_type elemTy" and wk: "array_dims_well_kinded dims" by blast
+      note vd = view_dims[OF wk inc[unfolded arr] ce]
+      from rep1[unfolded arr] obtain al sizes elems where v1e: "v1 = CV_Array al sizes elems"
+        by (cases v1) simp_all
+      have nz: "sizes_count sizes \<noteq> 0" using Z[OF arr vd(2) v1e] nZ by blast
+      define dimsN where "dimsN = map CoreDim_Fixed sizes"
+      have fxN: "dims_all_fixed dimsN" and mN: "sizes_match_dims sizes dimsN"
+        unfolding dimsN_def by (rule pu_fixed_of_sizes, rule pu_match_of_sizes)
+      from own_at_desc_data[OF rd1[unfolded arr] rep1[unfolded arr v1e] own1[unfolded arr v1e] vd(1) nz fxN mN, of al]
+      obtain blk od data where dp: "desc_ptr enc bs1 = Some (MP_Addr blk od)"
+        and ownN: "own_at mem0 (CoreTy_Array elemTy dimsN) (MP_Addr blk od) (CV_Array al sizes elems) data"
+        and re: "reach_blocks genv enc mem0 (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs1
+                 = insert blk (reach_blocks genv enc mem0 (CoreTy_Array elemTy dimsN) (CV_Array al sizes elems) data)"
+        by blast
+      have szN: "sizes = dims_sizes dimsN" by (rule sizes_match_dims_fixed[OF mN fxN])
+      have cntN: "dims_count dimsN \<noteq> 0" using nz unfolding szN by simp
+      have nodes: "node mem0 ty1 q0 v1 (CoreTy_Array elemTy dimsN) (MP_Addr blk od) data"
+        if po0: "place_of G genv enc mem0 tyc qc p0 q0" for G q0
+      proof -
+        from place_of_sound[OF venc repc rdc po0 g1] tp1 obtain bs0 where
+          rd0: "mem_read mem0 q0 (gsz genv enc ty1) = Some bs0" and rep0: "rep_val genv enc hmap mem0 ty1 v1 bs0"
+          by auto
+        have tw: "twin mem0 ty1 q0 q00" by (rule twin_walk[OF twin_refl rdc repc rdc repc po0 pop g1 tp1])
+        have dp0: "desc_ptr enc bs0 = Some (MP_Addr blk od)"
+        proof (cases "q0 = q00")
+          case True
+          with rd0 rd1 dp show ?thesis by simp
+        next
+          case False
+          from tw[unfolded arr] show ?thesis
+          proof (cases rule: twin_arrayE)
+            case same
+            with False show ?thesis by simp
+          next
+            case zero
+            with vd(1) show ?thesis by simp
+          next
+            case (view bsa bsb pd)
+            from view(3) rd0[unfolded arr] have "bsa = bs0" by simp
+            moreover from view(4) rd1[unfolded arr] have "bsb = bs1" by simp
+            ultimately show ?thesis using view(5,6) dp by simp
+          qed
+        qed
+        show ?thesis unfolding arr v1e
+          by (rule node_view[OF vd(1) vd(2) ce fxN cntN ownN rd0[unfolded arr] rep0[unfolded arr v1e] dp0])
+      qed
+      have szs: "desc_sizes enc (length dims) bs1 = Some sizes"
+        by (rule desc_sizes_rep[OF rep1[unfolded arr v1e] vd(1)])
+      have gN: "gsz genv enc (CoreTy_Array elemTy dimsN) = gsz genv enc elemTy * sizes_count sizes"
+        using fxN szN by simp
+      have nl: "\<not> list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims" using inc ce unfolding arr by simp
+      have rg: "wr_range ty1 q00 bs1 = (MP_Addr blk od, gsz genv enc (CoreTy_Array elemTy dimsN))"
+        unfolding gN using nl dp szs by (simp add: wr_range_def arr)
+      have nbN: "blk \<notin> reach_blocks genv enc mem0 (CoreTy_Array elemTy dimsN) (CV_Array al sizes elems) data"
+        using own_atD(4)[OF ownN] by blast
+      have r1: "wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 ty1 v1 bs1 - {blk}"
+        using inc dp by (simp add: wr_reach_def)
+      have r2: "reach_blocks genv enc mem0 ty1 v1 bs1
+                = insert blk (reach_blocks genv enc mem0 (CoreTy_Array elemTy dimsN) (CV_Array al sizes elems) data)"
+        unfolding arr v1e by (rule re)
+      have rr0: "wr_reach mem0 ty1 v1 bs1
+                = reach_blocks genv enc mem0 (CoreTy_Array elemTy dimsN) (CV_Array al sizes elems) data"
+        unfolding r1 r2 using nbN by simp
+      note rr = rr0[folded v1e]
+      have cN: "is_complete_type (CoreTy_Array elemTy dimsN)" using pu_fixed_no_unknown[OF fxN] ce by simp
+      have "is_complete_type (CoreTy_Array elemTy dimsN)
+            \<and> wr_range ty1 q00 bs1 = (MP_Addr blk od, gsz genv enc (CoreTy_Array elemTy dimsN))
+            \<and> wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 (CoreTy_Array elemTy dimsN) v1 data
+            \<and> (is_complete_type ty1 \<longrightarrow> CoreTy_Array elemTy dimsN = ty1 \<and> MP_Addr blk od = q00 \<and> data = bs1)
+            \<and> (\<not> is_complete_type ty1 \<longrightarrow> desc_ptr enc bs1 = Some (MP_Addr blk od))
+            \<and> (\<forall>G q0. place_of G genv enc mem0 tyc qc p0 q0
+                  \<longrightarrow> node mem0 ty1 q0 v1 (CoreTy_Array elemTy dimsN) (MP_Addr blk od) data)"
+        using cN rg rr inc dp nodes by blast
+      then show ?thesis by blast
+    qed
+  qed
+qed
+
+
 end
 
 end
