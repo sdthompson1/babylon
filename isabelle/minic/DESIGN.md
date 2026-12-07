@@ -963,7 +963,7 @@ representation of a global is `global_rep` (section 3.7), of a parameter
 | `VarDecl NotGhost r Ref ty lv` | section 3.5: either `MS_DeclScalar r CharPtr; r = address(lv)`, or (lazy) freeze the indices of `lv` into fresh locals and record the term. Not lazy and through a cast of an array with an allocatable dimension: refused, `CGE_RefCast` |
 | `Assign NotGhost lv t` | `ty` is the type of `lv`; `⟦t⟧`; `a = address(lv)`; `MS_Store ty a e` (scalar) or `MS_Copy a e |ty|` (aggregate; `memmove`, since `lv` and `t` may overlap, e.g. `x := x`). The right-hand side is in a value position, where Core makes an allocated value a `RuntimeError` (`value_position`, section 10), so the byte copy never duplicates ownership of a heap block |
 | `AssignCall lv cast f tys args` | the call of section 3.4 (a completed `MS_Call` statement, its result in a fresh variable or in the return buffer); the cast; and only then `a = address(lv)` and the store/copy, exactly as for `Assign`. So the lhs is resolved *after* the call, in the state the call leaves: this is Core's order (rhs first, as the verifier assumes; section 10), and it also covers a call that reallocates an array the lvalue goes through |
-| `Swap NotGhost lv1 lv2` | `p1 = address(lv1); p2 = address(lv2)`, each in a fresh `char *` variable; `MS_DeclBuf/DeclScalar tmp`; `tmp := *p1; *p1 := *p2; *p2 := tmp` as three copies/stores through the two pointers. So both lvalues are resolved in the state *before* the swap, as Core resolves them (section 10): the address expression of one may read what the other holds (`swap i, a[i]`), and must not be evaluated again after a store. The lvalues are of the same type and either identical or disjoint. Ownership of allocated values moves with the bytes |
+| `Swap NotGhost lv1 lv2` | `p1 = address(lv1); p2 = address(lv2)`, each in a fresh `char *` variable; `MS_DeclBuf/DeclScalar tmp`; `tmp := *p1; *p1 := *p2; *p2 := tmp` as three copies/stores through the two pointers. So both lvalues are resolved in the state *before* the swap, as Core resolves them (section 10): the address expression of one may read what the other holds (`swap i, a[i]`), and must not be evaluated again after a store. The two lvalues have one complete type, so they are the same location up to array casts, or neither contains the other, and the two places are one place or disjoint byte ranges (proved, section 12.8). Ownership of allocated values moves with the bytes |
 | `Return t` | scalar: `⟦t⟧; MS_Return (Some e)`; unit: `MS_Return None`; aggregate: `⟦t⟧; MS_Copy (ME_Var ret$) e |rty|; MS_Return None`. (`call_body` applies `value_position` to the returned value, so returning an allocated value to executable code is a `RuntimeError`) |
 | `While NotGhost c [] None body` | `MS_Loop (⟦c⟧ @ [MS_If (ME_Unop CU_Not e) [MS_Break] []] @ ⟦body⟧)` |
 | `Match NotGhost s arms` | as the term form, with each arm's statements in an `MS_Block` (a fresh scope, as `interp_statement` runs it) and no result temporary |
@@ -1353,9 +1353,9 @@ parameter after an extern call, which `results_rep` must pin down
 
 `path_update_sound` is stated over `path_loc`, so it says nothing of a
 path with a cast that changes the category of an array. The simulation of
-an assignment has the update for every path, along `place_of`
-(`place_update_node`, section 12.8), and uses `path_update_sound` for the
-single in-place steps of it.
+an assignment and of a swap has the update for every path that leads to a
+complete type, along `place_of` (`place_update_node`, section 12.8), and
+uses `path_update_sound` for the single in-place steps of it.
 
 *Default values* (`RepValDefault.thy`): `default_value_rep_zero`: if
 `default_value fuel st ty = Inr v` with the interpreter's tables equal to
@@ -1436,20 +1436,19 @@ and nothing about which cells share:
   passed next to a `ref` to another part of it. It is not part
   of the relation because it fails while the body of `let x = a in ...`
   is evaluated, when the cell of `x` is the place of the writable `a`;
-  inside a term nothing is written, so nothing is needed. The cases that
-  are proved maintain it (a `var` declaration, an assignment, a scope
-  exit, a statement list: section 12.8); the call, which has to establish
-  it for the callee, is not proved (section 12.6 has the argument).
+  inside a term nothing is written, so nothing is needed. Every statement
+  case maintains it (section 12.8); the call, which has to establish it
+  for the callee, is not proved (section 12.6 has the argument).
 
-The definitions `store_owned`, `globals_owned`, `writable_unshared` and
-`state_rep_store` of `StateRep.thy` state ownership with a *root map*
-(cells with the same root may share, others are disjoint). The relation
-does not use them, and nothing is proved about them. One root per cell is
-not enough for the shapes above: a `T[]` view has a region of its own and
-reaches another cell's block, `store_owned` compares the reach of two
-cells with each other and their regions with each other and never the
-reach of one with the region of the other, and `globals_owned` forbids
-every cell that lies in or reaches the block of a global.
+Ownership is not stated with a *root map* over whole cells (cells with the
+same root may share, others are disjoint). One root per cell is not enough
+for the shapes above: a `T[]` view has a region of its own and reaches
+another cell's block, so the reach of one cell has to be compared with the
+region of another, by byte ranges; and a const cell may lie in or reach
+the block of a global. `StateRep.thy` has the notions for one cell
+(`cell_rep`, `cell_reach`, `cell_owned`) and for the globals
+(`globals_rep`); the conditions between cells are `mut_owned` and
+`stmt_inv`.
 
 Two facts about terms that are not lvalues make the sharing above the
 only sharing there is. Both are conclusions of the place claim, proved
@@ -1962,8 +1961,8 @@ numbers are referred to from elsewhere and do not change.
    `stmt_inv` compares byte ranges, so that a `T[]` view of a part of a
    cell passed next to a `ref` into another part satisfies it, and the
    lemma that an assignment needs of it is proved (`prot_write`); the
-   statement cases of section 12.8 maintain it. Open: `swap`, and the
-   call, which has to establish it for the callee (section 12.6).
+   statement cases of section 12.8 maintain it. Open: the call, which has
+   to establish it for the callee (section 12.6).
 4. **Undefined payload bytes of variants.** A model that made every read of
    an undefined byte UB would break at the first variant copy. Settled:
    `MB_Undef` is copyable and only decoding is UB (section 2.1), the
@@ -2045,9 +2044,12 @@ numbers are referred to from elsewhere and do not change.
     therefore gives the address of the descriptor and not its null data
     pointer (`cast_place`, section 3.3). Settled for terms: the place
     claim concludes, for every term and every size, that the place is an
-    address in a live block (`val_at`, section 12.3). The places that
-    statements and calls make (a variable, a parameter, a return buffer)
-    are for the cases that are not proved yet.
+    address in a live block (`val_at`, section 12.3). Settled for
+    statements: the cell of a declared variable is the block of its MiniC
+    variable, and a store, the copies of a swap and the copy of a `return`
+    go through places at which the memory can be read (`lv_place_read`,
+    `ret_buf_ok`), which are addresses in live blocks. The places that a
+    call makes (a parameter, a return buffer) are for the call case.
 13. **A `ref` with an invalid path** (for example into a variant that has
     been re-tagged). Reading it is a `RuntimeError` in Core
     (`CoreTm_Var`), and declaring it is one too (section 3.5), so such
@@ -2056,9 +2058,10 @@ numbers are referred to from elsewhere and do not change.
     `get_value_at_path` of the cell, so the path is valid there (section
     12.5); and the lvalue claim has the validity of the path as a premise.
     Of its consumers, the assignment supplies the premise from the
-    success of the update, and the `ref` declaration from the value that
-    Core reads at the declaration (section 12.8). Open: swap and the
-    `ref` argument, which have to supply it too.
+    success of the update, the swap from the two values that
+    `perform_swap` reads, and the `ref` declaration from the value that
+    Core reads at the declaration (section 12.8). Open: the `ref`
+    argument, which has to supply it too.
 14. **Extern handles.** `hmap` must be a single injection for the whole
     run, so that an extern cannot return the same handle as a different
     pointer. Settled: `hmap` is a parameter of the theorem, shared by all
@@ -2077,9 +2080,12 @@ numbers are referred to from elsewhere and do not change.
     the elements (an update in the heap data, which `path_casts_ok`
     admits) or is a `T[]`-to-`T[n]` cast, which changes category and so
     is the descriptor-to-fixed case of section 3.3. Ghost code may assign
-    at `T[]`, but it is erased before generation. Open: the simulation
-    proof has to turn this argument into the premise `path_casts_ok` of
-    each write. The one whole write through such a cast that executable
+    at `T[]`, but it is erased before generation. Settled for the
+    assignment and the swap: their cases take the completeness of the
+    written type from the typing of the statement, and the update is
+    proved for every path that leads to a complete type
+    (`place_update_node`, section 12.8), with `path_casts_ok` discharged
+    at the single steps. The one whole write through such a cast that executable
     Core does perform is the write-back of a `ref` parameter after an
     extern call (`apply_ref_updates`); risk 18 covers it.
 16. **Pipeline order** (section 10). Ghost erasure must run on the
@@ -2283,8 +2289,6 @@ Deferred:
 - The second half of I1 as first stated, that a term that is not an
   lvalue has a complete type, looking under any array cast. Nothing needed
   it (section 12.7).
-- The definitions `store_owned`, `globals_owned`, `writable_unshared` and
-  `state_rep_store` of `StateRep.thy` are not used (section 4).
 - `extern_rep` should classify parameters and results by the declared
   types (risk 19), and no allocating extern model has been shown to
   satisfy it (section 6.2).
@@ -2599,7 +2603,7 @@ work is in five parts:
 | Part | Content | State |
 | --- | --- | --- |
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
-| 6b | statements without calls | the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements, and the cases of section 12.8: the statement list, the declaration of a `var` and of a `ref`, an assignment (through any path, array casts included), a block, `return`, `while`, `match`. Not proved: `swap` (section 12.6); the statement part of the induction step (`stmt_step`) is proved from the case lemmas, with that one still assumed |
+| 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
 | 6c | Core-to-Core calls: `lower_call`, `lower_function` | claim stated (provisional), not proved |
 | 6d | extern calls, with the fix of `extern_rep` (risk 19) | not started |
 | 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
@@ -2628,13 +2632,32 @@ The statement claims are not used by `term_step`: a term reaches a function
 body only through a call.
 
 The statement cases are lemmas of the same form, `stmt_sim (Suc k) (...)`
-from the claims of the parts at fuel `k` (section 12.8). Proved:
-`stmts_sim_Nil` and `stmts_sim_Cons`, `stmt_sim_VarDecl_Var`,
-`stmt_sim_VarDecl_Ref`, `stmt_sim_Assign`, `stmt_sim_Block`, `stmt_sim_Return`, `stmt_sim_While` and
-`stmt_sim_Match`. The first four that were proved (the list, the `var`,
-the assignment, the block) were chosen to load the statement invariant
-where it was weakest: the composition of two statements, a new mutable
-cell, a store with ownership and sharing, and a scope exit.
+from the claims of the parts at fuel `k` (section 12.8): `stmts_sim_Nil`
+and `stmts_sim_Cons`, `stmt_sim_VarDecl_Var`, `stmt_sim_VarDecl_Ref`,
+`stmt_sim_Assign`, `stmt_sim_Swap`, `stmt_sim_Block`, `stmt_sim_Return`,
+`stmt_sim_While` and `stmt_sim_Match`. Four of them load the statement
+invariant where it is weakest: the composition of two statements (the
+list), a new mutable cell (the `var`), a store with ownership and sharing
+(the assignment), and a scope exit (the block). What 6b proves is the
+theorem `stmt_step` (`SimStmtStep.thy`), in the same locale:
+
+    theorem stmt_step:
+      assumes "⋀j tm. j < n ⟹ term_sim j tm"
+          and "⋀j tms. j < n ⟹ terms_sim j tms"
+          and "⋀j tm. j < n ⟹ place_sim j tm"
+          and "⋀j tm. j < n ⟹ lvalue_sim j tm"
+          and "⋀j stmt. j < n ⟹ stmt_sim j stmt"
+          and "⋀j stmts. j < n ⟹ stmts_sim j stmts"
+      shows "stmts_sim n stmts"
+        and "(⋀g x ty castOpt f tys args. stmt ≠ CoreStmt_VarDeclCall g x ty castOpt f tys args)
+             ⟹ (⋀g lv castOpt f tys args. stmt ≠ CoreStmt_AssignCall g lv castOpt f tys args)
+             ⟹ stmt_sim n stmt"
+
+`interp_statement (Suc k)` evaluates its terms at fuel `k`, so the term
+claims are needed below `n` only, and the call claim not at all (a call
+inside a term is the business of `term_step`). The two statements that
+contain a call are stage 6c's. No statement case has a hypothesis beyond
+the claims of its parts.
 
 ### 12.2 The execution layer (`MiniCExec.thy`)
 
@@ -2955,6 +2978,15 @@ and the statement invariant together (section 12.4 has the notions):
   `SimStmtStore.thy`, `frame_store` (the relation, the invariant and the
   frame clause after a store through a place of a writable location, for
   every path, array casts included);
+- a change of several mutable cells at once (`SimStmtChange.thy`):
+  `frame_change`, the relation, the invariant and the bound on the write
+  set from what holds of each mutable cell, each protected cell and each
+  piece after the change; and its instance for a swap
+  (`SimStmtSwapFrame.thy`, `SimStmtSwap.thy`): `frame_swap_any`, the
+  state after the two writes of a swap of two writable locations of one
+  complete type;
+- a `ref` declaration (`SimStmtBindRef.thy`): `frame_bind_ref` and
+  `frame_bind_alias` (section 12.8);
 - a scope exit (`SimStmtScope.thy`): `frame_scope_exit`, the relation and
   the invariant for the outer environment after `restore_scope` against
   `scope_exit`, with the frame map cut back to the surviving cells
@@ -3323,64 +3355,8 @@ How the cases go:
 ### 12.6 The cases that are not proved: how they are to go
 
 These are sketches, against the definitions of sections 12.3 and 12.4.
-The call claim is provisional. Section 12.8 has the statement cases that
-are proved.
-
-*`Swap`.* Both operands are resolved before anything is written
-(`bind_addr`), and the three copies exchange the bytes at the two places.
-What the case needs, none of it proved:
-
-- *Two locations of one type in one cell.* With the casts dropped
-  (`strip_casts`) the two paths are equal, or neither is a prefix of the
-  other: a strict prefix would make the type a proper part of itself
-  (`genv_acyclic`). If they are equal the two places are the same or have
-  no bytes (`twin_walk` is the model), the two values are the same (the
-  flag of a well-typed array value is that of its type), Core's two
-  updates give the state back, and the three copies change nothing but the
-  temporary. If neither is a prefix, the two places are disjoint byte
-  ranges, by a walk of the two paths together through nodes (`own_at`):
-  two fields or two elements are disjoint ranges, and what is below them
-  stays inside the node or in blocks that only it reaches.
-- *An exchange is not two stores.* When the operand type holds an
-  allocatable array (`swap a[1], a[2]` with elements of type `i32[*]`, or
-  `swap a, b` of two `i32[*]` variables), the two places own one block
-  between the first copy and the third, so the relation does not hold in
-  between, and `frame_store` (whose stored value reaches no block) does
-  not apply. The update lemma is to be generalised first: in `upd_at`, a
-  new leaf value that owns blocks `X'` apart from the node, with the
-  conclusion that the node then reaches no more than what it reached,
-  less what the old leaf reached, plus `X'`. The ownership of the updated
-  node is proved in the step lemmas: for a record and a fixed array,
-  `RepValOwn.thy` has them in that form already (`own_Record_step`,
-  `own_FixedArray_step`, proved: the new component reaches blocks apart
-  from what the other components reach); `upd_at_inplace` still uses the
-  forms of `RepValUpdate.thy`, in which the new component reaches no more
-  than the old one, and `upd_at_desc` has its own proof. The same form of
-  `frame_store` is what an extern call that allocates needs (stage 6d).
-- *From the update lemma to the statement.* Two routes were looked at.
-  (a) Three stores, the first of them virtual: a value that reaches no
-  block is put at the second place (so that the blocks of the second value
-  are reached by nothing), then the second value at the first place, then
-  the first value at the second place, the last two by the generalised
-  `frame_store`. The memory after them is the memory after the three
-  copies whatever the two ranges are (the last write to the second place
-  covers the first), but the Core state has to be shown equal to
-  `perform_swap`'s (two updates that do not alias commute; an update is
-  absorbed by a later one at the same path), the place of each path has to
-  be shown unchanged by the store at the other, and the dummy value must
-  exist at every complete type (the default value, whose bytes are zeros:
-  `default_value_rep_zero`) and must pass the size check that Core makes
-  at an array cast (so the virtual stores go through the path without its
-  trailing casts). (b) One exchange lemma: for two cells, the generalised
-  update in each with the other write apart from it; for one cell, an
-  induction to the node where the two paths part, with the two children
-  updated separately and the nodes above by the present lemmas, in a
-  context of two changed ranges instead of one (the assumptions F1 to F3
-  of `SimPlaceUpdate.thy` were stated without `mem_write` for this); and a
-  second copy of the store context of `SimStmtStore.thy` for two changes.
-- A swap of two cells that hold allocated arrays exchanges what two
-  pieces reach: a piece then reaches a block it did not reach before, but
-  the union of the write set is unchanged, which `wr_le` allows.
+The call claim is provisional. Every statement case that does not contain
+a call is proved (section 12.8).
 
 *Setting up and leaving a callee's frame* (stage 6c). The call's
 statements declare the return buffer or result variable, evaluate the
@@ -3411,10 +3387,15 @@ the type of a `ref` parameter is complete or `T[]`; two targets do not
 alias because the call passed the aliasing check. `pieces_ok`: there is
 no own cell, and two targets are apart by a lemma that 6c has to prove:
 two valid paths of one owned cell, neither a prefix of the other, have
-disjoint places and reach disjoint blocks (from `cell_owned`); targets in
-two cells are apart by `mut_owned`. `share_ok`: an older const cell and a
+disjoint places and reach disjoint blocks (from `cell_owned`; the swap has
+the ingredients, for two leaves of one complete type: the normal form of
+two such paths, `norm_paths_apart`, the two components where they part,
+`two_parts_apart`, and what is below a component, `node_leaf`, all in
+`SimPlaceSwap.thy`); targets in two cells are apart by `mut_owned`. `share_ok`: an older const cell and a
 global were apart from the caller's write set, and every target is inside
-it (`frame_covers`); a new const cell bound to an lvalue is apart from the
+it (`frame_covers`, which is proved for a path without array casts and
+has to be extended to every path: `target_update` and `twin_walk` are the
+tools); a new const cell bound to an lvalue is apart from the
 targets by the aliasing check and the same lemma about two paths, as byte
 ranges; one bound to a term that is not an lvalue is in new blocks with
 everything it reaches (`place_sim`). `aux_stable`: the parameters'
@@ -3463,7 +3444,16 @@ the call claim is not stated with whole cells. `ret_ok` gives
 
 Where the call claim is weakest. Its frame clause and its frame map
 (`F'`, `H'`) were restated with the invariant and have not been used by a
-proof. The lemma about two paths of one owned cell is not proved. And
+proof. It has no clause that bounds what the `ref` arguments reach after
+the call (see the two statements with a call, below). The lemma about two paths of one owned cell is not stated in the
+form that the callee's frame needs. `ptrs_rel` asks that a pointer
+variable at an incomplete type be at a type `T[]` with `T` complete
+(`anchored`, section 12.4), so it cannot hold for a by-value parameter of
+a type such as `{a: i32[]}` or `i32[][2]`; no elaborated program has a
+value of such a type (the front end accepts the parameter type and
+refuses every term that would build the value), so either
+`lower_function` refuses such a parameter or `anchored` is extended to
+read-only values. And
 `call_res_ok` says that the returned aggregate reaches only new blocks,
 which holds for a Core callee (the result is not allocated, at a complete
 type) and needs another argument for an extern function whose return type
@@ -3476,6 +3466,26 @@ then the result is stored as in a `var` declaration (`frame_bind_mut`: a
 call's result is not allocated) or as in an assignment (`frame_store`,
 with the left-hand side resolved by `lvalue_sim` in the state after the
 call), and the two frame clauses compose by `ext_frame_trans`.
+`stmt_post` is what the two cases conclude, and this is where its parts
+are to come from. The run and the names: the call claim and the store.
+The frame clause: the call claim with the caller's write set, then the
+store. `fm_kept` and the heap clause: the frame map of the call claim
+differs from the caller's in `FM_Foot` and `FM_Heap` only, and
+`stmt_post` reports `FM_Heap fm'` in the form in which the claim reports
+`H'`. The store: the result after `cast_call_res` is a scalar value or a
+place in new blocks (`call_res_ok`) whose value Core has checked
+(`value_position`), so that it reaches no block; that is the form of
+result that the stores of `stmt_sim_VarDecl_Var` and of `assign_store`
+take from `call_store`. Two parts of `stmt_post` are not in the
+conclusion of the call claim as it is stated: the invariant of the caller
+in the state after the call, and the bound on its write set there
+(`wr_le`). The first is the argument of "Leaving the frame" above. The
+second does not follow from the frame clause, which lets the bytes inside
+the write set change in any way: it does not say that a piece reaches,
+after the call, only blocks that the write set reached before, or new
+ones. The callee's own `stmt_post` says exactly that of its targets, which
+are the `ref` arguments, so the call claim has to hand it on for the
+locations of the `ref` arguments, next to the frame clause.
 
 *An extern call* (stage 6d). `calls_extern` runs the model; `extern_rep`
 (section 6.2) relates the arguments at their regions, gives the frame
@@ -3599,7 +3609,11 @@ are proved from the interface of section 12.3 and do not unfold
 | `RepValRanges.thy` | `reach_ranges`, the byte ranges that a representation reads outside its own bytes, and its frame lemmas |
 | `RepValUpdate.thy`, `CorePathFacts.thy` | paths without casts have a location (`path_loc_defined`); the location of a path with a prefix; an update with a value that reaches no block (`path_update_unalloc`: the cell reaches no more than before and owns what it reaches); `get` and `update` at a prefix (`update_get_prefix`: the value found there is the updated one up to the flag of an array, `flag_eq`) and at a path that does not alias (`update_get_other`), for paths with array casts; what `interp_lvalue` resolves in writable mode |
 | `SimStmtRel.thy`, `SimStmtBind.thy`, `SimStmtPlace.thy`, `SimStmtStore.thy`, `SimStmtScope.thy` | the interface for statements (section 12.3) |
-| `SimPlaceUpdate.thy` | the update of a value at a place, through any path: `own_at` and `upd_at` (a node, and what its update says), `place_update_node` and `place_update_write`, `twin_walk` (two walks of one path), `target_update` (a store seen from a target of the frame) |
+| `SimPlaceUpdate.thy` | the update of a value at a place, through any path: `own_at` and `upd_at` (a node, and what its update says), `upd_gen` (the same for a new leaf value that owns blocks), `place_update_node`, `place_update_write` and `place_update_own`, `twin_walk` (two walks of one path), `target_update` and `target_update_own` (a store seen from a target of the frame) |
+| `RepValOwn.thy`, `RepValTwo.thy` | a record or a fixed array with one component replaced by a value that owns blocks of its own, and with two components replaced |
+| `CoreTypeAcyclic.thy`, `CorePathNorm.thy` | a type does not contain itself (`no_type_cycle`), so two paths of one type in one value are the same up to casts or neither is a prefix of the other (`same_type_paths`); the normal form of a path, with the casts that are followed by another step dropped (`norm_path`), which has the same type, value and update, and in which two paths that are apart part at two different steps after a common prefix without casts (`norm_paths_apart`) |
+| `SimPlaceSwap.thy`, `SimPlaceSame.thy` | the exchange of two leaves of a node (`exchange_node`) and below a target (`exchange_target`); one leaf replaced and then a write apart (`part_update`, `target_part_update`); a target that neither write is below (`target_untouched`); two paths that differ in casts only lead to one place and one value (`same_place`, `same_path_value`) |
+| `SimStmtChange.thy`, `SimStmtSwapFrame.thy` | `frame_change` and `frame_swap` (section 12.3) |
 | `SimStmtLower.thy` | what does not depend on the states: the helpers of `lower_stmt` only add names (`lower_stmt_used_le`); the environment after a statement is the one that the typing gives (`lower_stmt_env`); introduction and elimination rules for the claims and for `stmt_post`; the size hypotheses of the parts |
 | `SimStmtList.thy` | `stmts_sim_Nil`, `stmts_sim_Cons` |
 | `SimStmtDecl.thy` | `stmt_sim_VarDecl_Var` |
@@ -3610,7 +3624,8 @@ are proved from the interface of section 12.3 and do not unfold
 | `SimStmtRefAddr.thy`, `SimStmtRefFreeze.thy` | `ref_addr` and `ref_freeze`: what the address, or the frozen tree, of the lvalue of a `ref` declaration denotes, now and in every later state |
 | `SimStmtBindRef.thy` | `frame_bind_ref` and `frame_bind_alias`: the relation and the invariant after `bind_ref`, and after `bind_const_local` for a `ref` to a read-only base |
 | `SimStmtRef.thy` | `stmt_sim_VarDecl_Ref` |
-| `SimStmtStep.thy` (not in the session yet) | the cases in which `lower_stmt` fails (fuel 0 is in the claims; a `Ghost` flag; the six ghost forms), and `stmt_step`: the two statement claims at fuel `n` from the seven claims below `n`, for every statement that is not `VarDeclCall` or `AssignCall` |
+| `SimStmtSwap.thy` | `frame_swap_any`, `swap_code` (the temporary and the three moves), `stmt_sim_Swap` |
+| `SimStmtStep.thy` | the cases in which `lower_stmt` fails (fuel 0 is in the claims; a `Ghost` flag; the six ghost forms), and `stmt_step`: the two statement claims at fuel `n` from the seven claims below `n`, for every statement that is not `VarDeclCall` or `AssignCall` |
 
 How the cases go:
 
@@ -3682,6 +3697,69 @@ How the cases go:
   piece). And the value that Core finds at the target's path after the
   update can differ from the updated value in the flag of an array
   (`flag_eq`), which no part of the representation reads.
+- *A swap.* Core resolves both lvalues in the state before the swap,
+  reads the two values, updates the first location with the second value
+  and then, in the store that results, the second location with the first
+  value (`perform_swap`). The generated code binds each address to a
+  pointer variable right after its statements, declares the temporary, and
+  makes three moves. Everything up to and including the first move writes
+  new blocks only, so it is `mext` from the start state, and a place that
+  `lvalue_sim` found is still a place of its path at the end of it (the
+  walk reads only blocks that existed: `lv_place_later`). What is left is
+  two writes, of the bytes of the second place at the first and then of
+  the bytes of the first at the second, and `frame_swap_any` gives the
+  relation, the invariant and the frame clause after them. (The third
+  move of an aggregate evaluates the size of the type between the two
+  writes, where the relation does not hold; the size parameters are still
+  held there by the stability clause, because the first write is inside
+  the write set: `eval_cg_size_sizes`.)
+
+  An exchange is not two stores. When the type holds an allocatable array
+  (`swap a, b` of two `i32[*]` variables, `swap m[0], m[1]` of two such
+  elements), both places hold the bytes of the second value between the
+  two writes, so nothing owns the block of that value there, and
+  `frame_store`, whose stored value reaches no block, does not apply. The
+  proof goes from the start state to the state after both writes, with no
+  relation in between. The two locations have one complete type, so
+  (`genv_same_type_paths`) they are in two cells; or in one cell at paths
+  of which neither is a prefix of the other, casts dropped; or in one cell
+  at paths that differ in casts only.
+
+  In the first two cases (`frame_swap`) the two leaves are apart, and the
+  two writes commute (`mem_write_commute`), so each leaf can be replaced
+  from the start memory, where both places were found. Every mutable cell
+  and every piece of the write set gets one description after both
+  writes: what it reached without the two leaves, plus what the second
+  leaf reached if it holds the first, plus what the first reached if it
+  holds the second. A cell or a target that holds neither leaf is
+  unchanged (`own_at_write_apart`, `target_untouched`); one that holds one
+  of them is updated by a value that owns blocks apart from the rest of
+  it, and the other write is apart from it (`part_update`,
+  `target_part_update`, by `upd_gen`: the update lemma for a new leaf that
+  owns blocks `X'`, after which the node reaches what it reached, less
+  what the old leaf reached, plus `X'`); one that holds both is an
+  exchange inside one node (`exchange_node`): along the common prefix of
+  the two normal forms by `place_update_node` in the context of two
+  changed ranges, and at the node where they part by the two components
+  (`exchange_parts`; elements of the data of a descriptor, or under a
+  view, likewise). `frame_change` then gives the relation and the
+  invariant from these descriptions; it asks that the union of what the
+  mutable cells reach has not grown, and not each cell's reach, because a
+  swap of two cells exchanges what they reach (`wr_le` allows the same of
+  the pieces).
+
+  In the third case (`frame_swap_same`) nothing changes. The two values
+  are equal: they differ at most in the flag of an array value, which
+  their one type decides (`same_path_value`), so each of Core's two
+  updates puts back what was there (`update_self`). The two places are one
+  place, or the type has no bytes (`same_place`): the normal forms of the
+  two paths have their casts at the end, the two walks end at twin places
+  (`twin_walk`), and a walk through casts only, of an array with elements,
+  keeps the place of the elements in sight (the place itself at a fixed
+  type, the data pointer of the descriptor otherwise), which is where a
+  cast to a fixed type ends, while a walk that ends at an allocatable type
+  never left the descriptor it started at. So the two writes write what
+  is there.
 - *A block.* The body's claim is used from the state with an empty stack
   list, in `cg_nested cg` (`stmt_inv_stack`, `stmt_inv_nested`). Then
   `frame_scope_exit`: `scope_exit` succeeds and frees exactly the blocks
