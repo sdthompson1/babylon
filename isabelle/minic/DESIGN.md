@@ -2978,10 +2978,11 @@ and the statement invariant together (section 12.4 has the notions):
   `SimStmtStore.thy`, `frame_store` (the relation, the invariant and the
   frame clause after a store through a place of a writable location, for
   every path, array casts included);
-- a change of several mutable cells at once (`SimStmtChange.thy`):
+- a change of mutable cells (`SimStmtChange.thy`):
   `frame_change`, the relation, the invariant and the bound on the write
   set from what holds of each mutable cell, each protected cell and each
-  piece after the change; and its instance for a swap
+  piece after the change; `frame_store` is its instance for a store into
+  one cell; and its instance for a swap, which changes two at once
   (`SimStmtSwapFrame.thy`, `SimStmtSwap.thy`): `frame_swap_any`, the
   state after the two writes of a swap of two writable locations of one
   complete type;
@@ -3665,6 +3666,8 @@ How the cases go:
   clause; and the write is inside the piece that is written (the cell, or
   the target whose path the path extends), which gives the frame clause.
   The pieces after the store have the ranges they had and reach no more.
+  These are the hypotheses of `frame_change` (below, with the swap) for a
+  change of one cell, and `frame_store` is that instance of it.
 - *The update along a path with array casts* (`SimPlaceUpdate.thy`).
   `path_loc` has no location for a cast that changes the category of an
   array, so the update is proved along `place_of`, one node at a time. A
