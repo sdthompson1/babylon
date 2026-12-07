@@ -252,6 +252,8 @@ session Babylon = "HOL-Library" +
     "codegen/SimStmtRefFreeze"
     "codegen/SimStmtBindRef"
     "codegen/SimStmtRef"
+    "codegen/SimStmtSwap"
+    "codegen/SimStmtStep"
 
     (* front_end *)
     "front_end/BabRenamer"
