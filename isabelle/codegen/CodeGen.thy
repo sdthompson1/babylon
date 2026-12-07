@@ -26,15 +26,20 @@ fun needs_lazy :: "CGEnv \<Rightarrow> CoreTerm \<Rightarrow> bool" where
 | "needs_lazy cg _ = False"
 
 (* Does the lvalue pass through an array cast of an array that has an
-   allocatable dimension? The place of such a cast, and of an index after
-   it, is read from the descriptor of that array (for a cast to a fixed type
-   it is the data pointer), and the array may be reallocated, or swapped,
-   while a ref to the lvalue is live. needs_lazy looks at the static type
-   of the base of an index only, so it does not make such a ref lazy, and a
-   pointer would be left dangling where Core resolves the path again. A
-   ref declaration that is not lazy therefore refuses such an lvalue
-   (CGE_RefCast). The elaborator does not produce one: the surface language
-   has no array cast, and a ref declaration takes no coercion. *)
+   allocatable dimension?
+
+   The code generator does not currently support VarDecl Ref statements where the rhs
+   satisfies `casts_alloc`. The issue is that the place of such a cast, and of an
+   index after it, is read from the descriptor of that array (for a cast to a fixed type
+   it is the data pointer), and the array may be reallocated or swapped while a ref to
+   the lvalue is live. `needs_lazy` looks at the static type of the base of an index only,
+   so it does not make such a ref lazy, and a pointer would be left dangling where Core
+   resolves the path again.
+
+   Rather than fixing this gap, we simply declare that such programs are unsupported
+   by the current code generator. The generator fails (with error CGE_RefCast), instead of
+   generating code, so soundness is not compromised, and the elaborator never produces
+   such programs, so no actual Babylon program would be affected by this. *)
 fun casts_alloc :: "CGEnv \<Rightarrow> CoreTerm \<Rightarrow> bool" where
   "casts_alloc cg (CoreTm_RecordProj t _) = casts_alloc cg t"
 | "casts_alloc cg (CoreTm_VariantProj t _) = casts_alloc cg t"
