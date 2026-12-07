@@ -196,8 +196,8 @@ section \<open>Helpers: the parts of the relation in another state or footprint\
 lemma foot_okD:
   assumes "foot_ok fm st ms"
   shows foot_ok_below: "FM_Foot fm \<subseteq> {..<MM_Next (MS_Mem ms)}"
-    and foot_ok_cell: "\<And>a. a < length (IS_Store st) \<Longrightarrow> fst (FM_Regions fm ! a) \<in> FM_Foot fm"
-    and foot_ok_cell_reach: "\<And>a. a < length (IS_Store st) \<Longrightarrow>
+    and foot_ok_cell: "\<And>a. a < length (IS_Store st) \<Longrightarrow> FM_Alias fm a = None \<Longrightarrow> fst (FM_Regions fm ! a) \<in> FM_Foot fm"
+    and foot_ok_cell_reach: "\<And>a. a < length (IS_Store st) \<Longrightarrow> FM_Alias fm a = None \<Longrightarrow>
           cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<subseteq> FM_Foot fm"
     and foot_ok_global: "\<And>g v ty. fmlookup (IS_Globals st) g = Some v \<Longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty
           \<Longrightarrow> fst (FM_GRegion fm g) \<in> FM_Foot fm"
@@ -322,8 +322,33 @@ proof -
   from 1 2 show ?thesis by blast
 qed
 
+lemma cell_loc_foot [simp]: "cell_loc (fm \<lparr> FM_Foot := F \<rparr>) a path = cell_loc fm a path"
+  by (simp add: cell_loc_def split: option.splits)
+
 lemma loc_root_foot [simp]: "loc_root (fm \<lparr> FM_Foot := F \<rparr>) loc = loc_root fm loc"
   by (cases loc) simp_all
+
+(* The parts of heap_ok and of mut_owned. *)
+lemma heap_okD:
+  assumes "heap_ok fm st ms"
+  shows heap_ok_below: "FM_Heap fm \<subseteq> {..<MM_Next (MS_Mem ms)}"
+    and heap_ok_bound: "\<And>a. a < length (IS_Store st) \<Longrightarrow> FM_Bound fm ! a \<le> MM_Next (MS_Mem ms)"
+    and heap_ok_cell: "\<And>a. a < length (IS_Store st) \<Longrightarrow> FM_Alias fm a = None \<Longrightarrow>
+          cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)
+          \<subseteq> FM_Heap fm \<union> {..<FM_Bound fm ! a}"
+    and heap_ok_global: "\<And>g v ty. fmlookup (IS_Globals st) g = Some v \<Longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty
+          \<Longrightarrow> fst (FM_GRegion fm g) < FM_Base fm"
+    and heap_ok_global_reach: "\<And>g v ty. fmlookup (IS_Globals st) g = Some v \<Longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty
+          \<Longrightarrow> cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g) \<subseteq> {..<FM_Base fm}"
+  using assms unfolding heap_ok_def by blast+
+
+lemma mut_ownedD:
+  assumes "mut_owned fm st ms" and "a \<in> FM_Mut fm"
+  shows mut_len: "a < length (IS_Store st)" and mut_plain: "FM_Alias fm a = None"
+    and mut_complete: "is_complete_type (FM_Typing fm ! a)"
+    and mut_cell_owned: "cell_owned genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+    and mut_heap: "cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<subseteq> FM_Heap fm"
+  using assms unfolding mut_owned_def by blast+
 
 
 section \<open>Interface: the relation in a later state\<close>
@@ -342,29 +367,29 @@ proof -
   (* A cell is the same cell in the later memory. *)
   have creach': "cell_reach genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)
                  = cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
-    if "a < length (IS_Store st)" for a
+    if "a < length (IS_Store st)" and "FM_Alias fm a = None" for a
     by (rule cell_reach_frame[OF ag cin[OF that] creach[OF that]])
   have cowned': "cell_owned genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)
                  = cell_owned genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
-    if "a < length (IS_Store st)" for a
+    if "a < length (IS_Store st)" and "FM_Alias fm a = None" for a
     by (rule cell_owned_frame[OF ag cin[OF that] creach[OF that]])
   have greach': "cell_reach genv enc (MS_Mem ms') ty v (FM_GRegion fm g)
                  = cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g)"
     if "fmlookup (IS_Globals st) g = Some v" and "fmlookup (TE_GlobalVars genv) g = Some ty" for g v ty
     by (rule cell_reach_frame[OF ag gin[OF that] greach[OF that]])
   (* The store and the globals. *)
-  note sr = fr_store[OF fr]
-  have store': "store_rep genv enc hmap (MS_Mem ms') (IS_Store st) (FM_Typing fm) (FM_Regions fm)"
-    unfolding store_rep_def
+  note sr = fr_cells[OF fr]
+  have store': "cells_rep fm st ms'"
+    unfolding cells_rep_def
   proof (intro conjI allI impI)
     show "length (FM_Regions fm) = length (IS_Store st)" and "length (FM_Typing fm) = length (IS_Store st)"
-      using sr unfolding store_rep_def by blast+
+      and "length (FM_Bound fm) = length (IS_Store st)"
+      using sr unfolding cells_rep_def by blast+
   next
-    fix i assume i: "i < length (IS_Store st)"
-    from sr i have cr: "cell_rep genv enc hmap (MS_Mem ms) (FM_Typing fm ! i) (IS_Store st ! i) (FM_Regions fm ! i)"
-      unfolding store_rep_def by blast
+    fix i assume i: "i < length (IS_Store st)" and al: "FM_Alias fm i = None"
+    note cr = cells_rep_cell[OF sr i al]
     show "cell_rep genv enc hmap (MS_Mem ms') (FM_Typing fm ! i) (IS_Store st ! i) (FM_Regions fm ! i)"
-      by (rule cell_rep_frame[OF ag cin[OF i] creach[OF i] venc cr])
+      by (rule cell_rep_frame[OF ag cin[OF i al] creach[OF i al] venc cr])
   qed
   have globals': "globals_rep genv enc hmap (MS_Mem ms') (IS_Globals st) (FM_GRegion fm)"
     unfolding globals_rep_def
@@ -384,10 +409,10 @@ proof -
   proof (intro conjI allI impI)
     show "FM_Foot fm \<subseteq> {..<MM_Next (MS_Mem ms')}" using foot_ok_below[OF foot] nx by auto
   next
-    fix a assume a: "a < length (IS_Store st)"
-    show "fst (FM_Regions fm ! a) \<in> FM_Foot fm" by (rule cin[OF a])
+    fix a assume a: "a < length (IS_Store st)" and al: "FM_Alias fm a = None"
+    show "fst (FM_Regions fm ! a) \<in> FM_Foot fm" by (rule cin[OF a al])
     show "cell_reach genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<subseteq> FM_Foot fm"
-      unfolding creach'[OF a] by (rule creach[OF a])
+      unfolding creach'[OF a al] by (rule creach[OF a al])
   next
     fix g v ty assume g: "fmlookup (IS_Globals st) g = Some v" "fmlookup (TE_GlobalVars genv) g = Some ty"
     show "fst (FM_GRegion fm g) \<in> FM_Foot fm" by (rule gin[OF g])
@@ -396,10 +421,30 @@ proof -
   qed
   (* Ownership. *)
   note mo = fr_owned[OF fr]
-  have mlen: "a < length (IS_Store st)" if "a \<in> FM_Mut fm" for a
-    using mo that unfolding mut_owned_def by blast
+  have mlen: "a < length (IS_Store st)" and mal: "FM_Alias fm a = None" if "a \<in> FM_Mut fm" for a
+    using mo that unfolding mut_owned_def by blast+
   have owned': "mut_owned fm st ms'"
-    using mo unfolding mut_owned_def by (simp add: creach'[OF mlen] cowned'[OF mlen])
+    using mo unfolding mut_owned_def by (simp add: creach'[OF mlen mal] cowned'[OF mlen mal])
+  (* The heap blocks and the bounds. *)
+  note hp = fr_heap[OF fr]
+  have heap': "heap_ok fm st ms'"
+    unfolding heap_ok_def
+  proof (intro conjI allI impI)
+    show "FM_Heap fm \<subseteq> {..<MM_Next (MS_Mem ms')}" using heap_ok_below[OF hp] nx by auto
+  next
+    fix a assume a: "a < length (IS_Store st)"
+    show "FM_Bound fm ! a \<le> MM_Next (MS_Mem ms')" using heap_ok_bound[OF hp a] nx by simp
+  next
+    fix a assume a: "a < length (IS_Store st)" and al: "FM_Alias fm a = None"
+    show "cell_reach genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)
+          \<subseteq> FM_Heap fm \<union> {..<FM_Bound fm ! a}"
+      unfolding creach'[OF a al] by (rule heap_ok_cell[OF hp a al])
+  next
+    fix g v ty assume g: "fmlookup (IS_Globals st) g = Some v" "fmlookup (TE_GlobalVars genv) g = Some ty"
+    show "fst (FM_GRegion fm g) < FM_Base fm" by (rule heap_ok_global[OF hp g])
+    show "cell_reach genv enc (MS_Mem ms') ty v (FM_GRegion fm g) \<subseteq> {..<FM_Base fm}"
+      unfolding greach'[OF g] by (rule heap_ok_global_reach[OF hp g])
+  qed
   (* The variables and the size parameters. *)
   have vars': "vars_rel cg fm st ms'"
     unfolding vars_rel_def
@@ -432,7 +477,7 @@ proof -
     unfolding frame_rel_def
     using fr_wf[OF fr] fr_tables[OF fr] fr_notghost_fun[OF fr] fr_matches[OF fr] fr_mode[OF fr]
       fr_tyargs_complete[OF fr] fr_tyargs_math_free[OF fr] world' wf store' globals' foot' owned'
-      vars' sizes' fr_ret[OF fr]
+      vars' sizes' fr_ret[OF fr] heap' fr_alias[OF fr]
     by - (intro conjI; assumption)
 qed
 
@@ -476,7 +521,7 @@ proof -
   proof -
     have c1: "fst (FM_Regions fm ! a) \<in> F"
       and c2: "cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) \<subseteq> F"
-      if "a < length (IS_Store st)" for a
+      if "a < length (IS_Store st)" and "FM_Alias fm a = None" for a
       using foot_ok_cell[OF foot that] foot_ok_cell_reach[OF foot that] sub by blast+
     have g1: "fst (FM_GRegion fm g) \<in> F"
       and g2: "cell_reach genv enc (MS_Mem ms) ty v (FM_GRegion fm g) \<subseteq> F"
@@ -515,15 +560,19 @@ proof -
       using var_holds_mono[OF h sub] b by simp
   qed
   have matches': "state_matches_env st (CG_TyEnv cg) (FM_Typing ?fm)" using fr_matches[OF fr] by simp
-  have store': "store_rep genv enc hmap (MS_Mem ms) (IS_Store st) (FM_Typing ?fm) (FM_Regions ?fm)"
-    using fr_store[OF fr] by simp
+  have store': "cells_rep ?fm st ms"
+    using fr_cells[OF fr] unfolding cells_rep_def by simp
+  have heap': "heap_ok ?fm st ms"
+    using fr_heap[OF fr] unfolding heap_ok_def by simp
+  have alias': "alias_ok ?fm st"
+    using fr_alias[OF fr] unfolding alias_ok_def by simp
   have globals': "globals_rep genv enc hmap (MS_Mem ms) (IS_Globals st) (FM_GRegion ?fm)"
     using fr_globals[OF fr] by simp
   show ?thesis
     unfolding frame_rel_def
     using fr_wf[OF fr] fr_tables[OF fr] fr_notghost_fun[OF fr] matches' fr_mode[OF fr]
       fr_tyargs_complete[OF fr] fr_tyargs_math_free[OF fr] fr_world[OF fr] fr_mem_wf[OF fr]
-      store' globals' foot' owned' vars' sizes' fr_ret[OF fr]
+      store' globals' foot' owned' vars' sizes' fr_ret[OF fr] heap' alias'
     by - (intro conjI; assumption)
 qed
 

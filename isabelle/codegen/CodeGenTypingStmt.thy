@@ -809,6 +809,7 @@ proof (intro allI impI)
   note sfs = stmt_fits_VarDecl[OF sf]
   have l0: "(if needs_lazy cg lv
              then cg_bind (freeze_lvalue cg lv) (\<lambda>(S, ll). cg_return (S, cg_bind_var cg env' x (VR_Lazy ll)))
+             else if casts_alloc cg lv then cg_fail (CGE_RefCast (CG_Fun cg) x)
              else cg_bind (lower_addr cg lv) (\<lambda>(S, a). cg_bind (local_name (CG_Fun cg) x) (\<lambda>n.
                     cg_return (S @ [MS_DeclScalar n CTy_CharPtr, MS_Assign n a], cg_bind_var cg env' x (VR_Ptr n))))) st
             = Inr ((S, cg'), st')"
@@ -826,7 +827,8 @@ proof (intro allI impI)
     show ?thesis unfolding S using lo okd unfolding cg' by (auto simp: cg_bind_var_def)
   next
     case False
-    from l0[unfolded if_not_P[OF False]] obtain r1 st1 where la': "lower_addr cg lv st = Inr (r1, st1)"
+    have nca: "\<not> casts_alloc cg lv" using l0[unfolded if_not_P[OF False]] by (auto simp: cg_fail_def)
+    from l0[unfolded if_not_P[OF False] if_not_P[OF nca]] obtain r1 st1 where la': "lower_addr cg lv st = Inr (r1, st1)"
       and k1: "(\<lambda>(S, a). cg_bind (local_name (CG_Fun cg) x) (\<lambda>n.
           cg_return (S @ [MS_DeclScalar n CTy_CharPtr, MS_Assign n a], cg_bind_var cg env' x (VR_Ptr n)))) r1 st1 = Inr ((S, cg'), st')"
       by (rule cg_bind_InrE)

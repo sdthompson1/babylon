@@ -122,9 +122,8 @@ proof (rule term_simI)
   have vt1g: "value_has_type genv v1 (ity st ty1)" by (rule fr_term_typed(1)[OF fr ty1 ev1])
   let ?b = "MM_Next (MS_Mem ms1)"
   \<comment> \<open>the declaration, and the relation for the body\<close>
-  have "\<exists>ms2 r. runs ctx ms1 decl ms2 MO_Normal \<and> mext ms1 ms2 \<and> names_ok ms2 s2
-          \<and> frame_rel ?cg' (fm \<lparr> FM_Typing := FM_Typing fm @ [ity st ty1], FM_Regions := FM_Regions fm @ [r],
-                                 FM_Foot := FM_Foot fm \<union> new_blocks ms ms2 \<rparr>) ?st1 ms2"
+  have "\<exists>ms2 fm'. runs ctx ms1 decl ms2 MO_Normal \<and> mext ms1 ms2 \<and> names_ok ms2 s2
+          \<and> FM_Foot fm' = FM_Foot fm \<union> new_blocks ms ms2 \<and> frame_rel ?cg' fm' ?st1 ms2"
   proof (cases "scalar_ty ty1")
     case (Some cty)
     then have decl: "decl = [MS_DeclScalar n cty, MS_Assign n e1]" and rep: "rep = VR_Scalar n cty"
@@ -151,11 +150,11 @@ proof (rule term_simI)
     have ra: "rep_at (fm \<lparr> FM_Foot := ?F \<rparr>) (IS_TyArgs st) ms2 rep ((?b, 0), ity st ty1, [])"
       unfolding rep ity1 using lk Some by simp
     have rk: "rep_kind_ok ty1 rep" unfolding rep using Some by simp
-    have fr': "frame_rel ?cg' (fm \<lparr> FM_Typing := FM_Typing fm @ [ity st ty1], FM_Regions := FM_Regions fm @ [(?b, 0)],
-                                    FM_Foot := ?F \<rparr>) ?st1 ms2"
+    have fr': "frame_rel ?cg' ((fm_push fm (ity st ty1) (?b, 0) (MM_Next (MS_Mem ms2))) \<lparr> FM_Foot := ?F \<rparr>) ?st1 ms2"
       by (rule frame_rel_bind_const[OF fr2 ty1 vt1 _ Fb va ra rk]) simp
     have nm2: "names_ok ms2 s2" by (rule names_ok_new_var[OF nm1 lnf(2) oth])
-    show ?thesis unfolding decl using run ext nm2 fr' by blast
+    have ft: "FM_Foot ((fm_push fm (ity st ty1) (?b, 0) (MM_Next (MS_Mem ms2))) \<lparr> FM_Foot := ?F \<rparr>) = ?F" by simp
+    show ?thesis unfolding decl using run ext nm2 fr' ft by blast
   next
     case None
     then have decl: "decl = [MS_DeclScalar n CTy_CharPtr, MS_Assign n e1]" and rep: "rep = VR_Ptr n"
@@ -190,29 +189,27 @@ proof (rule term_simI)
     have ra: "rep_at (fm \<lparr> FM_Foot := ?F \<rparr>) (IS_TyArgs st) ms2 rep ((blk, off), ity st ty1, [])"
       unfolding rep using vh by (simp add: region_ptr_def q)
     have rk: "rep_kind_ok ty1 rep" unfolding rep by simp
-    have fr': "frame_rel ?cg' (fm \<lparr> FM_Typing := FM_Typing fm @ [ity st ty1], FM_Regions := FM_Regions fm @ [(blk, off)],
-                                    FM_Foot := ?F \<rparr>) ?st1 ms2"
+    have fr': "frame_rel ?cg' ((fm_push fm (ity st ty1) (blk, off) (MM_Next (MS_Mem ms2))) \<lparr> FM_Foot := ?F \<rparr>) ?st1 ms2"
       by (rule frame_rel_bind_const[OF fr2 ty1 vt1 _ Fb va ra rk]) simp
     have nm2: "names_ok ms2 s2" by (rule names_ok_new_var[OF nm1 lnf(2) oth])
-    show ?thesis unfolding decl using run ext nm2 fr' by blast
+    have ft: "FM_Foot ((fm_push fm (ity st ty1) (blk, off) (MM_Next (MS_Mem ms2))) \<lparr> FM_Foot := ?F \<rparr>) = ?F" by simp
+    show ?thesis unfolding decl using run ext nm2 fr' ft by blast
   qed
-  then obtain ms2 r where rund: "runs ctx ms1 decl ms2 MO_Normal" and ext12: "mext ms1 ms2"
+  then obtain ms2 fm' where rund: "runs ctx ms1 decl ms2 MO_Normal" and ext12: "mext ms1 ms2"
     and nm2: "names_ok ms2 s2"
-    and fr': "frame_rel ?cg' (fm \<lparr> FM_Typing := FM_Typing fm @ [ity st ty1], FM_Regions := FM_Regions fm @ [r],
-                                   FM_Foot := FM_Foot fm \<union> new_blocks ms ms2 \<rparr>) ?st1 ms2"
-    by blast
-  let ?fm' = "fm \<lparr> FM_Typing := FM_Typing fm @ [ity st ty1], FM_Regions := FM_Regions fm @ [r],
-                   FM_Foot := FM_Foot fm \<union> new_blocks ms ms2 \<rparr>"
+    and ft': "FM_Foot fm' = FM_Foot fm \<union> new_blocks ms ms2"
+    and fr': "frame_rel ?cg' fm' ?st1 ms2"
+    by (elim exE conjE)
   \<comment> \<open>the body\<close>
   have sz2: "term_szok ?cg' ?st1 t2" unfolding env' szok_bind_const by (rule conjunct2[OF szs])
   from term_simD[OF IH2 low2 fr' nm2 ty2' sz2 ev2] obtain ms3 where
     run2: "runs ctx ms2 S2 ms3 MO_Normal" and ext23: "mext ms2 ms3" and nm3: "names_ok ms3 s'"
-    and r2: "res_ok (FM_Foot ?fm' \<union> new_blocks ms2 ms3) ?st1 ms3 e2 ty v"
+    and r2: "res_ok (FM_Foot fm' \<union> new_blocks ms2 ms3) ?st1 ms3 e2 ty v"
     by blast
   have ext02: "mext ms ms2" by (rule mext_trans[OF ext1 ext12])
   have ext03: "mext ms ms3" by (rule mext_trans[OF ext02 ext23])
-  have Feq: "FM_Foot ?fm' \<union> new_blocks ms2 ms3 = FM_Foot fm \<union> new_blocks ms ms3"
-    using new_blocks_Un[OF mext_next[OF ext02] mext_next[OF ext23]] by auto
+  have Feq: "FM_Foot fm' \<union> new_blocks ms2 ms3 = FM_Foot fm \<union> new_blocks ms ms3"
+    unfolding ft' using new_blocks_Un[OF mext_next[OF ext02] mext_next[OF ext23]] by auto
   have r: "res_ok (FM_Foot fm \<union> new_blocks ms ms3) st ms3 e ty v"
     using res_ok_tyargs[OF tyargs_bind_const, THEN iffD1, OF r2] unfolding e Feq .
   have run: "runs ctx ms S ms3 MO_Normal"

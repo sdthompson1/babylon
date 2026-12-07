@@ -9,12 +9,12 @@ begin
 
 (* This theory defines the part of the state relation of section 4 that does
    not involve the generator's environment: a region per cell of IS_Store
-   whose bytes represent the cell's value, the globals in their blocks, the
-   ownership condition with its sharing exception, and equal worlds. The
-   per-frame part (IS_Locals, IS_Refs, IS_TyArgs to MiniC variables and lazy
-   terms) is stage 6's; it takes the facts defined here as parameters.
-   extern_rep is the hypothesis on the models of extern functions (section
-   6.2); print_i32's model is shown to satisfy it. *)
+   whose bytes represent the cell's value, the blocks that a cell reaches
+   and owns, and the globals in their blocks. The relation itself (the frame
+   map, ownership and sharing between cells, the statement invariant) is
+   stage 6's: SimRel.thy and SimClaims.thy, which use the notions defined
+   here. extern_rep is the hypothesis on the models of extern functions
+   (section 6.2); print_i32's model is shown to satisfy it. *)
 
 
 section \<open>Regions and cells\<close>
@@ -76,56 +76,6 @@ definition globals_rep :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat 
   "globals_rep env enc hmap mem globals gregion =
     (\<forall>g v. fmlookup globals g = Some v \<longrightarrow>
        (\<exists>ty. fmlookup (TE_GlobalVars env) g = Some ty \<and> cell_rep env enc hmap mem ty v (gregion g)))"
-
-
-section \<open>Ownership and sharing\<close>
-
-(* Sharing (section 4): a cell created by bind_const_local (a by-value
-   parameter, a Let variable, a ref to a read-only base) may share its
-   region and heap blocks with the cell it was copied from. The origin map
-   gives every cell its root: the cell it is (transitively) a copy of, or
-   itself. Cells with different roots are disjoint; cells with the same root
-   may share. *)
-definition store_owned :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> MMem
-                           \<Rightarrow> CoreValue list \<Rightarrow> CoreType list \<Rightarrow> Region list \<Rightarrow> (nat \<Rightarrow> nat) \<Rightarrow> bool" where
-  "store_owned env enc mem store storeTyping regions root =
-    ((\<forall>i < length store. cell_owned env enc mem (storeTyping ! i) (store ! i) (regions ! i))
-     \<and> (\<forall>i j. i < length store \<longrightarrow> j < length store \<longrightarrow> i \<noteq> j \<longrightarrow> root i \<noteq> root j \<longrightarrow>
-          regions_disjoint (regions ! i) (gsz env enc (storeTyping ! i)) (regions ! j) (gsz env enc (storeTyping ! j))
-          \<and> cell_reach env enc mem (storeTyping ! i) (store ! i) (regions ! i)
-            \<inter> cell_reach env enc mem (storeTyping ! j) (store ! j) (regions ! j) = {}))"
-
-(* The globals have their own blocks, distinct from each other and from
-   every cell's region and heap blocks. *)
-definition globals_owned :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> MMem \<Rightarrow> (string, CoreValue) fmap \<Rightarrow> (string \<Rightarrow> Region)
-                             \<Rightarrow> CoreValue list \<Rightarrow> CoreType list \<Rightarrow> Region list \<Rightarrow> bool" where
-  "globals_owned env enc mem globals gregion store storeTyping regions =
-    ((\<forall>g v. fmlookup globals g = Some v \<longrightarrow> snd (gregion g) = 0
-        \<and> (\<forall>g' v'. fmlookup globals g' = Some v' \<longrightarrow> g' \<noteq> g \<longrightarrow> fst (gregion g') \<noteq> fst (gregion g))
-        \<and> (\<forall>i < length store. fst (regions ! i) \<noteq> fst (gregion g)
-             \<and> fst (gregion g) \<notin> cell_reach env enc mem (storeTyping ! i) (store ! i) (regions ! i)))
-     \<and> (\<forall>g v ty. fmlookup globals g = Some v \<longrightarrow> fmlookup (TE_GlobalVars env) g = Some ty \<longrightarrow>
-          cell_owned env enc mem ty v (gregion g)))"
-
-(* The invariant the simulation maintains (section 4): every location
-   writable from the current frame (the set W of writable cells: its mutable
-   cells and its ref targets) is referenced by no other live cell. Nothing
-   is proved about it in this stage. *)
-definition writable_unshared :: "(nat \<Rightarrow> nat) \<Rightarrow> nat set \<Rightarrow> nat \<Rightarrow> bool" where
-  "writable_unshared root W n = (\<forall>i \<in> W. root i = i \<and> (\<forall>j < n. j \<noteq> i \<longrightarrow> root j \<noteq> i))"
-
-(* The store-level relation: equal worlds, the store and the globals
-   represented, ownership. The per-frame facts (how IS_Locals, IS_Refs and
-   IS_TyArgs map to MiniC variables, and which cells are writable) are
-   stage 6's parameters. *)
-definition state_rep_store :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat \<Rightarrow> MPtr) \<Rightarrow> 'w InterpState \<Rightarrow> CoreType list
-                               \<Rightarrow> 'w MState \<Rightarrow> Region list \<Rightarrow> (string \<Rightarrow> Region) \<Rightarrow> (nat \<Rightarrow> nat) \<Rightarrow> bool" where
-  "state_rep_store env enc hmap st storeTyping ms regions gregion root =
-    (IS_World st = MS_World ms
-     \<and> store_rep env enc hmap (MS_Mem ms) (IS_Store st) storeTyping regions
-     \<and> globals_rep env enc hmap (MS_Mem ms) (IS_Globals st) gregion
-     \<and> store_owned env enc (MS_Mem ms) (IS_Store st) storeTyping regions root
-     \<and> globals_owned env enc (MS_Mem ms) (IS_Globals st) gregion (IS_Store st) storeTyping regions)"
 
 
 section \<open>The extern hypothesis\<close>

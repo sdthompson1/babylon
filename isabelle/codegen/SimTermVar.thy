@@ -159,17 +159,20 @@ lemma var_root_typed:
     and "value_has_type genv v0 ty0"
 proof (cases loc)
   case (CL_Cell a p)
-  from root have r: "r = FM_Regions fm ! a" and ty0: "ty0 = FM_Typing fm ! a" and p: "p = path"
-    unfolding CL_Cell by simp_all
   have a: "a < length (IS_Store st)"
     by (rule var_loc_cell_bound[OF fr_matches[OF fr] vl[unfolded CL_Cell]])
-  have va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 (IS_Store st ! a)"
-    unfolding r ty0 by (rule frame_rel_cell[OF fr a])
-  have "value_has_type (CG_TyEnv cg) (IS_Store st ! a) (FM_Typing fm ! a)"
-    using fr_matches[OF fr] a unfolding state_matches_env_def store_well_typed_def by blast
-  then have vt: "value_has_type genv (IS_Store st ! a) ty0"
-    unfolding ty0 fr_value_has_type_genv[OF fr] .
-  have lv: "loc_value st loc = get_value_at_path (IS_Store st ! a) path" unfolding CL_Cell p by simp
+  from frame_rel_cell_loc[OF fr a] obtain r' ty0' pfx v0 where
+    cl: "\<And>path. cell_loc fm a path = (r', ty0', pfx @ path)"
+    and va0: "val_at (FM_Foot fm) ms (region_ptr r') ty0' v0"
+    and gv0: "get_value_at_path v0 pfx = Inr (IS_Store st ! a)"
+    and tb: "type_at_path genv ty0' pfx = Some (FM_Typing fm ! a)"
+    and vt0: "value_has_type genv v0 ty0'" by blast
+  from root have r: "r = r'" and ty0: "ty0 = ty0'" and p: "path = pfx @ p"
+    unfolding CL_Cell by (simp_all add: cl)
+  have va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0" unfolding r ty0 by (rule va0)
+  have vt: "value_has_type genv v0 ty0" unfolding ty0 by (rule vt0)
+  have lv: "loc_value st loc = get_value_at_path v0 path"
+    unfolding CL_Cell p cell_loc_path(1)[OF gv0 tb] by simp
   show thesis by (rule that[OF va lv vt])
 next
   case (CL_Global g)
@@ -452,16 +455,6 @@ qed simp_all
 
 section \<open>The address of a variable\<close>
 
-(* The value of a cell has the cell's type. *)
-lemma cell_typed:
-  assumes fr: "frame_rel cg fm st ms" and a: "a < length (IS_Store st)"
-  shows "value_has_type genv (IS_Store st ! a) (FM_Typing fm ! a)"
-proof -
-  have "value_has_type (CG_TyEnv cg) (IS_Store st ! a) (FM_Typing fm ! a)"
-    using fr_matches[OF fr] a unfolding state_matches_env_def store_well_typed_def by blast
-  then show ?thesis unfolding fr_value_has_type_genv[OF fr] .
-qed
-
 (* The address of a variable through its representation (addr_rep): the
    statements (none, unless the representation is a lazy reference with a
    cast to a descriptor type) run, and afterwards the address is a place
@@ -704,22 +697,30 @@ proof (rule lvalue_simI)
     and ra0: "rep_at fm (IS_TyArgs st) ms rep (loc_root fm loc)"
     unfolding vars_rel_def by blast
   from vl fl(1) have loc: "loc = CL_Cell adr path" by simp
-  have ra: "rep_at fm (IS_TyArgs st) ms rep (FM_Regions fm ! adr, FM_Typing fm ! adr, path)"
-    using ra0 unfolding loc by simp
-  note va = frame_rel_cell[OF fr fl(2)] and vt = cell_typed[OF fr fl(2)]
-  from var_addr[OF fr nm ad ra va vt gp] obtain ms' q where
+  from frame_rel_cell_loc[OF fr fl(2)] obtain r ty0 pfx v0 where
+    cl: "\<And>path. cell_loc fm adr path = (r, ty0, pfx @ path)"
+    and va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0"
+    and gv0: "get_value_at_path v0 pfx = Inr (IS_Store st ! adr)"
+    and tb: "type_at_path genv ty0 pfx = Some (FM_Typing fm ! adr)"
+    and vt: "value_has_type genv v0 ty0" by blast
+  have ra: "rep_at fm (IS_TyArgs st) ms rep (r, ty0, pfx @ path)"
+    using ra0 unfolding loc by (simp add: cl)
+  have gp': "get_value_at_path v0 (pfx @ path) = Inr v"
+    unfolding cell_loc_path(1)[OF gv0 tb] by (rule gp)
+  from var_addr[OF fr nm ad ra va vt gp'] obtain ms' q where
     run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
     and ev: "eval_expr enc ms' a = Some (MV_Ptr q)"
     and stb: "stable (FM_Foot fm \<union> new_blocks ms ms') ms' a"
-    and pl: "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-               (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+    and pl0: "place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
+               ty0 (region_ptr r) (pfx @ path) q"
     by blast
+  have pl: "lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q"
+    unfolding lv_place_loc[OF cl] by (rule pl0)
   show "\<exists>ms' q. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
               \<and> adr < length (IS_Store st)
               \<and> stable (FM_Foot fm \<union> new_blocks ms ms') ms' a
               \<and> eval_expr enc ms' a = Some (MV_Ptr q)
-              \<and> place_of (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms')
-                    (FM_Typing fm ! adr) (region_ptr (FM_Regions fm ! adr)) path q"
+              \<and> lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q"
     using run ext nm' fl(2) stb ev pl by blast
 qed
 

@@ -25,6 +25,30 @@ fun needs_lazy :: "CGEnv \<Rightarrow> CoreTerm \<Rightarrow> bool" where
 | "needs_lazy cg (CoreTm_Cast _ t) = needs_lazy cg t"
 | "needs_lazy cg _ = False"
 
+(* Does the lvalue pass through an array cast of an array that has an
+   allocatable dimension?
+
+   The code generator does not currently support VarDecl Ref statements where the rhs
+   satisfies `casts_alloc`. The issue is that the place of such a cast, and of an
+   index after it, is read from the descriptor of that array (for a cast to a fixed type
+   it is the data pointer), and the array may be reallocated or swapped while a ref to
+   the lvalue is live. `needs_lazy` looks at the static type of the base of an index only,
+   so it does not make such a ref lazy, and a pointer would be left dangling where Core
+   resolves the path again.
+
+   Rather than fixing this gap, we simply declare that such programs are unsupported
+   by the current code generator. The generator fails (with error CGE_RefCast), instead of
+   generating code, so soundness is not compromised, and the elaborator never produces
+   such programs, so no actual Babylon program would be affected by this. *)
+fun casts_alloc :: "CGEnv \<Rightarrow> CoreTerm \<Rightarrow> bool" where
+  "casts_alloc cg (CoreTm_RecordProj t _) = casts_alloc cg t"
+| "casts_alloc cg (CoreTm_VariantProj t _) = casts_alloc cg t"
+| "casts_alloc cg (CoreTm_ArrayProj t _) = casts_alloc cg t"
+| "casts_alloc cg (CoreTm_Cast _ t) =
+    ((case core_term_type (CG_TyEnv cg) NotGhost t of Some ty \<Rightarrow> has_alloc_dim ty | None \<Rightarrow> False)
+     \<or> casts_alloc cg t)"
+| "casts_alloc cg _ = False"
+
 (* Freeze an lvalue: capture the base's representation and evaluate every
    array index, once, into a fresh uint64_t variable (Core evaluates the
    indices once too, when it resolves the lvalue). Used for lazy refs,
@@ -158,6 +182,7 @@ where
     (if needs_lazy cg lv then do {
        (S, ll) \<leftarrow> freeze_lvalue cg lv;
        cg_return (S, cg_bind_var cg env' x (VR_Lazy ll)) }
+     else if casts_alloc cg lv then cg_fail (CGE_RefCast (CG_Fun cg) x)
      else do {
        (S, a) \<leftarrow> lower_addr cg lv;
        n \<leftarrow> local_name (CG_Fun cg) x;
