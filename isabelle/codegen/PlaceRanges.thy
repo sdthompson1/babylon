@@ -820,4 +820,44 @@ proof (rule ranges_agreeI)
     by simp
 qed
 
+(* Agreement on ranges and agreement on blocks (mem_agree: the blocks of a
+   set are the same in two memories). *)
+lemma mem_agree_ranges:
+  assumes "mem_agree S mem mem'" and "\<And>b off n. (MP_Addr b off, n) \<in> Rs \<Longrightarrow> b \<in> S"
+  shows "ranges_agree mem mem' Rs"
+proof (rule blocks_agree_ranges[where S = S])
+  show "blocks_agree mem mem' S" using assms(1) unfolding mem_agree_def blocks_agree_def .
+  show "\<And>p n b off. (p, n) \<in> Rs \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<in> S" using assms(2) by blast
+qed
+
+lemma ranges_agree_after:
+  assumes ag: "ranges_agree mem0 mem Rs" and same: "mem_agree S mem mem'"
+    and inS: "\<And>b off n. (MP_Addr b off, n) \<in> Rs \<Longrightarrow> b \<in> S"
+  shows "ranges_agree mem0 mem' Rs"
+proof (rule ranges_agreeI)
+  fix b off n d assume rin: "(MP_Addr b off, n) \<in> Rs" and lk: "fmlookup (MM_Blocks mem0) b = Some d"
+  from ranges_agreeD[OF ag rin lk] obtain d' where lk': "fmlookup (MM_Blocks mem) b = Some d'"
+    and len: "length d' = length d"
+    and eq: "\<And>k. off \<le> k \<Longrightarrow> k < off + n \<Longrightarrow> k < length d \<Longrightarrow> d' ! k = d ! k" by blast
+  have "fmlookup (MM_Blocks mem') b = Some d'" using same inS[OF rin] lk' unfolding mem_agree_def by simp
+  with len eq show "\<exists>d'. fmlookup (MM_Blocks mem') b = Some d' \<and> length d' = length d
+                  \<and> (\<forall>k. off \<le> k \<longrightarrow> k < off + n \<longrightarrow> k < length d \<longrightarrow> d' ! k = d ! k)"
+    by blast
+qed
+
+lemma ranges_agree_before:
+  assumes ag: "ranges_agree mem1 mem3 Rs" and same: "mem_agree S mem1 mem2"
+    and inS: "\<And>b off n. (MP_Addr b off, n) \<in> Rs \<Longrightarrow> b \<in> S"
+  shows "ranges_agree mem2 mem3 Rs"
+proof (rule ranges_agreeI)
+  fix b off n d assume rin: "(MP_Addr b off, n) \<in> Rs" and lk: "fmlookup (MM_Blocks mem2) b = Some d"
+  have lk1: "fmlookup (MM_Blocks mem1) b = Some d" using same inS[OF rin] lk unfolding mem_agree_def by simp
+  from ranges_agreeD[OF ag rin lk1] obtain d' where "fmlookup (MM_Blocks mem3) b = Some d'"
+    and "length d' = length d"
+    and "\<And>k. off \<le> k \<Longrightarrow> k < off + n \<Longrightarrow> k < length d \<Longrightarrow> d' ! k = d ! k" by blast
+  then show "\<exists>d'. fmlookup (MM_Blocks mem3) b = Some d' \<and> length d' = length d
+                  \<and> (\<forall>k. off \<le> k \<longrightarrow> k < off + n \<longrightarrow> k < length d \<longrightarrow> d' ! k = d ! k)"
+    by blast
+qed
+
 end

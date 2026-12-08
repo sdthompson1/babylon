@@ -1,5 +1,5 @@
 theory SimClaims
-  imports SimRelBind RepValRanges
+  imports SimRelBind PlaceRanges
 begin
 
 (* ========================================================================== *)
@@ -479,6 +479,76 @@ definition ret_range :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSta
         None \<Rightarrow> {}
       | Some r \<Rightarrow> {(region_ptr r, gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))})"
 
+(* The data range of a descriptor. *)
+lemma wr_range_desc:
+  assumes "\<not> is_complete_type (CoreTy_Array ety dims)"
+    and "desc_ptr enc bs = Some p" and "desc_sizes enc (length dims) bs = Some sizes"
+  shows "wr_range (CoreTy_Array ety dims) q bs = (p, gsz genv enc ety * sizes_count sizes)"
+  using assms(1) by (simp add: wr_range_def assms(2,3) del: is_complete_type.simps)
+
+(* Frozen places: a value that nothing writes. The place q holds the value v
+   at the type ty in mem0, what the representation reaches is in F, and the
+   later memory mem has the same bytes at q and in every byte range that the
+   representation reads (reach_ranges; ranges_agree also says that the
+   blocks of those ranges are live in mem). So v is represented at q in mem
+   as well, with the same ranges (frozenE), and a walk into the value from q
+   passes the same places in mem as in mem0, each of them frozen
+   (frozen_step, SimAnchor.thy).
+
+   rep_val is not injective, and the value is an argument only so that a
+   walk can follow it: the notion does not depend on which of the values
+   that the bytes represent is taken (frozen_value, SimAnchor.thy). *)
+definition frozen :: "nat set \<Rightarrow> MMem \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> MPtr \<Rightarrow> bool" where
+  "frozen F mem0 mem ty v q \<longleftrightarrow>
+     ptr_in F q
+     \<and> (\<exists>bs. mem_read mem0 q (gsz genv enc ty) = Some bs
+          \<and> rep_val genv enc hmap mem0 ty v bs
+          \<and> reach_blocks genv enc mem0 ty v bs \<subseteq> F
+          \<and> ranges_agree mem0 mem (insert (q, gsz genv enc ty) (reach_ranges genv enc mem0 ty v bs)))"
+
+lemma frozenI:
+  assumes "ptr_in F q" and "mem_read mem0 q (gsz genv enc ty) = Some bs"
+    and "rep_val genv enc hmap mem0 ty v bs" and "reach_blocks genv enc mem0 ty v bs \<subseteq> F"
+    and "ranges_agree mem0 mem (insert (q, gsz genv enc ty) (reach_ranges genv enc mem0 ty v bs))"
+  shows "frozen F mem0 mem ty v q"
+  unfolding frozen_def using assms by blast
+
+lemma frozenE:
+  assumes fz: "frozen F mem0 mem ty v q"
+  obtains bs where "ptr_in F q" and "mem_read mem0 q (gsz genv enc ty) = Some bs"
+    and "mem_read mem q (gsz genv enc ty) = Some bs"
+    and "rep_val genv enc hmap mem0 ty v bs" and "rep_val genv enc hmap mem ty v bs"
+    and "reach_blocks genv enc mem0 ty v bs \<subseteq> F"
+    and "ranges_agree mem0 mem (insert (q, gsz genv enc ty) (reach_ranges genv enc mem0 ty v bs))"
+    and "reach_ranges genv enc mem ty v bs = reach_ranges genv enc mem0 ty v bs"
+    and "reach_blocks genv enc mem ty v bs = reach_blocks genv enc mem0 ty v bs"
+proof -
+  from fz[unfolded frozen_def] obtain bs where pin: "ptr_in F q"
+    and rd: "mem_read mem0 q (gsz genv enc ty) = Some bs"
+    and rep: "rep_val genv enc hmap mem0 ty v bs"
+    and rb: "reach_blocks genv enc mem0 ty v bs \<subseteq> F"
+    and ag: "ranges_agree mem0 mem (insert (q, gsz genv enc ty) (reach_ranges genv enc mem0 ty v bs))"
+    by blast
+  from pin obtain b off where q: "q = MP_Addr b off" by (rule ptr_in_AddrE)
+  have rd': "mem_read mem q (gsz genv enc ty) = Some bs"
+    unfolding q by (rule ranges_agree_read[OF ag _ rd[unfolded q]]) (simp add: q)
+  have ag': "ranges_agree mem0 mem (reach_ranges genv enc mem0 ty v bs)"
+    by (rule ranges_agree_subset[OF ag]) blast
+  note Fr = rep_val_ranges_frame[OF venc rep ag']
+  show thesis by (rule that[OF pin rd rd' rep Fr(1) rb ag Fr(2) Fr(3)])
+qed
+
+(* An array type whose element type is complete: for an incomplete type,
+   the type T[] (or T[,]) of a view of an array of complete elements. *)
+definition array_of_complete :: "CoreType \<Rightarrow> bool" where
+  "array_of_complete ty \<longleftrightarrow> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy)"
+
+lemma array_of_completeI: "is_complete_type elemTy \<Longrightarrow> array_of_complete (CoreTy_Array elemTy dims)"
+  unfolding array_of_complete_def by blast
+
+lemma array_of_complete_Array [simp]: "array_of_complete (CoreTy_Array elemTy dims) = is_complete_type elemTy"
+  unfolding array_of_complete_def by simp
+
 (* The variables that have an address. That a pointer variable holds a
    place of its location (vars_rel) is not enough for a reference that is
    declared on it: `ref r = y.f` computes its pointer from the pointer that
@@ -492,40 +562,45 @@ definition ret_range :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSta
     - at a complete type, the bytes of the value can be read at q (they
       may have been written: a step into a record, a variant or a fixed
       array is an offset and reads nothing);
-    - at an incomplete type, which is T[] with T complete, the descriptor
-      at q has the bytes it had in ms, and its data pointer, unless it is
-      null, is in the footprint and the data can be read there (also when
-      the data has no bytes: an array of elements of size 0 has a data
-      pointer, and its elements are places).
+    - at an incomplete type T[] with T complete, the descriptor at q has
+      the bytes it had in ms, and its data pointer, unless it is null, is
+      in the footprint and the data can be read there (also when the data
+      has no bytes: an array of elements of size 0 has a data pointer, and
+      its elements are places). The data may have been written: it can be
+      the data of a target of the frame;
+    - at any other incomplete type (a record with a field of type T[], an
+      array of descriptors: {a: i32[]}, i32[][2]) the place is frozen, for
+      some value: the bytes at q and every byte range that the
+      representation reads are as they were in ms. The walk into such a
+      value reads descriptors inside it, so nothing less would do; and
+      such a location is read-only (the type of a mutable cell is
+      complete, and so is what its paths lead to, up to one array cast),
+      so nothing less is needed. The front end accepts such a type for a
+      parameter and builds no value of one, so the functions that have
+      such a variable are called from ghost code or from C only; the
+      generator compiles them all the same.
 
-   A pointer variable at a location of any other incomplete type (a record
-   with a field of type T[], an array of descriptors) is not anchored at
-   all: the walk into such a value reads descriptors inside it, which this
-   notion does not follow. Such a location is read-only (the type of a
-   mutable cell is complete, and so is what its paths lead to, up to one
-   array cast), so the notion could be extended by "the value and the
-   bytes it reads are unchanged". The front end accepts such a type for a
-   parameter, but it builds no value of one (a value of an incomplete
-   array type cannot be put into a record or an array), so no elaborated
-   program has a variable of such a type that is ever bound.
+   The value of the third case is under a quantifier because ptrs_rel is
+   about the variables and the Core state, and several lemmas change the
+   state under it (ptrs_rel_cong): with the value at the variable's
+   location as an argument, each of them would have to show that the value
+   of a read-only location did not change. What a walk needs is the value
+   that it follows, and the notion does not depend on the choice
+   (frozen_value).
 
    A variable that is held in a buffer or in a scalar has its cell as its
    place, and the cell is anchored in the same sense (its block is not
-   freed and its bytes can be read).
-
-   Stage 6c has this of a parameter: its variable is in a new block; a
-   target is in no block that the frame may free (pieces_ok) and the
-   descriptor of a target of type T[] is not written (the last clause of
-   aux_rel); a by-value aggregate is a const cell, which is protected
-   (share_ok). *)
+   freed and its bytes can be read). *)
 definition anchored :: "nat set \<Rightarrow> MMem \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> MPtr \<Rightarrow> bool" where
   "anchored F mem0 mem ty q \<longleftrightarrow>
      ptr_in F q
      \<and> (if is_complete_type ty then mem_read mem q (gsz genv enc ty) \<noteq> None
-        else (\<exists>elemTy dims bs. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy
+        else if array_of_complete ty then
+             (\<exists>elemTy dims bs. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy
                 \<and> mem_read mem0 q (gsz genv enc ty) = Some bs \<and> mem_read mem q (gsz genv enc ty) = Some bs
                 \<and> (\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
-                      ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None)))"
+                      ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None))
+        else (\<exists>v. frozen F mem0 mem ty v q))"
 
 lemma anchored_completeI:
   assumes "ptr_in F q" and "is_complete_type ty" and "mem_read mem q (gsz genv enc ty) \<noteq> None"
@@ -540,6 +615,7 @@ lemma anchored_completeD:
 lemma anchored_ptr_in: "anchored F mem0 mem ty q \<Longrightarrow> ptr_in F q"
   unfolding anchored_def by blast
 
+(* The second case: a view of an array of complete elements. *)
 lemma anchored_descI:
   assumes "ptr_in F q" and "\<not> is_complete_type ty"
     and "ty = CoreTy_Array elemTy dims" and "is_complete_type elemTy"
@@ -548,23 +624,24 @@ lemma anchored_descI:
             ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
   shows "anchored F mem0 mem ty q"
 proof -
+  have ac: "array_of_complete ty" unfolding array_of_complete_def using assms(3,4) by blast
   have "\<exists>elemTy dims bs. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy
           \<and> mem_read mem0 q (gsz genv enc ty) = Some bs \<and> mem_read mem q (gsz genv enc ty) = Some bs
           \<and> (\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
                 ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None)"
     using assms(3-7) by blast
-  then show ?thesis unfolding anchored_def if_not_P[OF assms(2)] using assms(1) by (rule_tac conjI)
+  then show ?thesis unfolding anchored_def if_not_P[OF assms(2)] if_P[OF ac] using assms(1) by (rule_tac conjI)
 qed
 
 lemma anchored_descE:
-  assumes "anchored F mem0 mem ty q" and "\<not> is_complete_type ty"
+  assumes "anchored F mem0 mem ty q" and "\<not> is_complete_type ty" and "array_of_complete ty"
   obtains elemTy dims bs where "ty = CoreTy_Array elemTy dims" and "is_complete_type elemTy"
     and "ptr_in F q"
     and "mem_read mem0 q (gsz genv enc ty) = Some bs" and "mem_read mem q (gsz genv enc ty) = Some bs"
     and "\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
             ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
 proof -
-  note A = assms(1)[unfolded anchored_def if_not_P[OF assms(2)]]
+  note A = assms(1)[unfolded anchored_def if_not_P[OF assms(2)] if_P[OF assms(3)]]
   from A[THEN conjunct2] obtain elemTy dims bs where t: "ty = CoreTy_Array elemTy dims"
     and c: "is_complete_type elemTy"
     and r0: "mem_read mem0 q (gsz genv enc ty) = Some bs" and r1: "mem_read mem q (gsz genv enc ty) = Some bs"
@@ -573,6 +650,21 @@ proof -
     by (elim exE conjE)
   show thesis by (rule that[OF t c A[THEN conjunct1] r0 r1 dp])
 qed
+
+(* The third case: any other incomplete type. *)
+lemma anchored_frozenI:
+  assumes "frozen F mem0 mem ty v q" and "\<not> is_complete_type ty" and "\<not> array_of_complete ty"
+  shows "anchored F mem0 mem ty q"
+proof -
+  have pin: "ptr_in F q" by (rule frozenE[OF assms(1)])
+  have "\<exists>v. frozen F mem0 mem ty v q" using assms(1) by blast
+  then show ?thesis unfolding anchored_def if_not_P[OF assms(2)] if_not_P[OF assms(3)] using pin by (rule_tac conjI)
+qed
+
+lemma anchored_frozenE:
+  assumes "anchored F mem0 mem ty q" and "\<not> is_complete_type ty" and "\<not> array_of_complete ty"
+  obtains v where "frozen F mem0 mem ty v q"
+  using assms(1)[unfolded anchored_def if_not_P[OF assms(2)] if_not_P[OF assms(3)]] by blast
 
 definition ptrs_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "ptrs_rel cg fm st ms ms' \<longleftrightarrow>

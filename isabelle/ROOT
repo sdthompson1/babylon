@@ -214,6 +214,7 @@ session Babylon = "HOL-Library" +
     "codegen/SimRelVars"
     "codegen/SimRelBind"
     "codegen/SimClaims"
+    "codegen/SimAnchor"
     "codegen/SimTermBase"
     "codegen/SimTermStore"
     "codegen/SimTerm1"

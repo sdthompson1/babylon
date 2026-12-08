@@ -1,5 +1,5 @@
 theory SimStmtRel
-  imports SimClaims CorePathFacts
+  imports SimAnchor CorePathFacts
 begin
 
 (* ========================================================================== *)
@@ -547,92 +547,6 @@ qed
 (* The value that a variable holds is determined. *)
 lemma var_holds_fun: "var_holds F ms n cty mv \<Longrightarrow> var_holds F' ms n cty' mv' \<Longrightarrow> mv' = mv"
   unfolding var_holds_def by auto
-
-(* Anchoring: in a larger footprint; in a memory that agrees on the
-   footprint; and relative to another memory in which the pointer is
-   anchored as well. *)
-lemma anchored_mono:
-  assumes a: "anchored F mem0 mem ty q" and sub: "F \<subseteq> F'"
-  shows "anchored F' mem0 mem ty q"
-proof (cases "is_complete_type ty")
-  case True
-  show ?thesis
-    by (rule anchored_completeI[OF ptr_in_mono[OF anchored_completeD(1)[OF a True] sub] True
-                                   anchored_completeD(2)[OF a True]])
-next
-  case False
-  from a False obtain elemTy dims bs where t: "ty = CoreTy_Array elemTy dims" and c: "is_complete_type elemTy"
-    and pin: "ptr_in F q"
-    and r0: "mem_read mem0 q (gsz genv enc ty) = Some bs" and r1: "mem_read mem q (gsz genv enc ty) = Some bs"
-    and dp0: "\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
-                ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
-    by (rule anchored_descE)
-  note dp = dp0[rule_format]
-  show ?thesis
-  proof (rule anchored_descI[OF ptr_in_mono[OF pin sub] False t c r0 r1])
-    fix p assume "desc_ptr enc bs = Some p" and "p \<noteq> MP_Null"
-    from dp[OF this] show "ptr_in F' p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
-      using ptr_in_mono[OF _ sub] by blast
-  qed
-qed
-
-lemma anchored_agree:
-  assumes an: "anchored F mem0 mem ty q" and ag: "mem_agree F mem mem'"
-  shows "anchored F mem0 mem' ty q"
-proof -
-  have q: "ptr_in F q" by (rule anchored_ptr_in[OF an])
-  have rd: "mem_read mem' p n = mem_read mem p n" if "ptr_in F p" for p n
-    by (rule mem_read_agree_in[OF ag that])
-  show ?thesis
-  proof (cases "is_complete_type ty")
-    case True
-    have "mem_read mem' q (gsz genv enc ty) \<noteq> None" unfolding rd[OF q] by (rule anchored_completeD(2)[OF an True])
-    then show ?thesis by (rule anchored_completeI[OF q True])
-  next
-    case False
-    from an False obtain elemTy dims bs where t: "ty = CoreTy_Array elemTy dims" and c: "is_complete_type elemTy"
-      and pin: "ptr_in F q"
-      and r0: "mem_read mem0 q (gsz genv enc ty) = Some bs" and r1: "mem_read mem q (gsz genv enc ty) = Some bs"
-      and dp0: "\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
-                  ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
-      by (rule anchored_descE)
-    note dp = dp0[rule_format]
-    have r1': "mem_read mem' q (gsz genv enc ty) = Some bs" unfolding rd[OF q] by (rule r1)
-    show ?thesis
-    proof (rule anchored_descI[OF q False t c r0 r1'])
-      fix p assume "desc_ptr enc bs = Some p" and "p \<noteq> MP_Null"
-      from dp[OF this] show "ptr_in F p \<and> mem_read mem' p (snd (wr_range ty q bs)) \<noteq> None"
-        using rd by simp
-    qed
-  qed
-qed
-
-lemma anchored_rebase:
-  assumes a1: "anchored F mem0 mem1 ty q" and a2: "anchored F mem0 mem2 ty q"
-  shows "anchored F mem1 mem2 ty q"
-proof (cases "is_complete_type ty")
-  case True
-  show ?thesis by (rule anchored_completeI[OF anchored_ptr_in[OF a2] True anchored_completeD(2)[OF a2 True]])
-next
-  case False
-  from a1 False obtain elemTy dims bs where t: "ty = CoreTy_Array elemTy dims" and c: "is_complete_type elemTy"
-    and pin: "ptr_in F q"
-    and b0: "mem_read mem0 q (gsz genv enc ty) = Some bs" and b1: "mem_read mem1 q (gsz genv enc ty) = Some bs"
-    and dp10: "\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
-                ptr_in F p \<and> mem_read mem1 p (snd (wr_range ty q bs)) \<noteq> None"
-    by (rule anchored_descE)
-  note dp1 = dp10[rule_format]
-  from a2 False obtain elemTy2 dims2 bs2 where t2: "ty = CoreTy_Array elemTy2 dims2"
-    and c2: "is_complete_type elemTy2" and pin2: "ptr_in F q"
-    and b0': "mem_read mem0 q (gsz genv enc ty) = Some bs2" and b2: "mem_read mem2 q (gsz genv enc ty) = Some bs2"
-    and dp20: "\<forall>p. desc_ptr enc bs2 = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
-                ptr_in F p \<and> mem_read mem2 p (snd (wr_range ty q bs2)) \<noteq> None"
-    by (rule anchored_descE)
-  note dp2 = dp20[rule_format]
-  from b0 b0' have e: "bs2 = bs" by simp
-  show ?thesis
-    by (rule anchored_descI[OF pin False t c b1 b2[unfolded e]]) (rule dp2[unfolded e]; assumption)
-qed
 
 (* The two clauses of ptrs_rel. *)
 lemma ptrs_relD:
@@ -1518,6 +1432,97 @@ proof -
   show ?thesis
     unfolding stmt_post_def using run nm ef fk hp rest' by (intro exI[of _ ms2] exI[of _ out] exI[of _ fm2] conjI)
 qed
+
+section \<open>A protected cell is frozen\<close>
+
+(* A const cell that has bytes of its own, and a global, are apart from the
+   write set (prot_ok, the sharing clause): the bytes of the cell and the
+   byte ranges that its representation reads are disjoint from the ranges of
+   the write set and in none of its blocks. So in every state that the frame
+   clause allows, they are what they were: the region of the cell is frozen
+   at the cell's type, whatever the type, and so it is anchored. This is
+   how ptrs_rel is established for a by-value aggregate parameter, whose
+   pointer variable holds the region of its const cell.
+
+   RR stands for the range of the return buffer (ret_range), which is in no
+   block of the footprint. *)
+lemma prot_frozen:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes po: "prot_ok fm st ms ty v r"
+    and va: "val_at F ms (region_ptr r) ty v"
+    and ef: "ext_frame (frame_R fm st ms \<union> RR) (frame_X fm st ms) ms ms'"
+    and rr: "\<And>p n b off. (p, n) \<in> RR \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> F"
+  shows "frozen F (MS_Mem ms) (MS_Mem ms') ty v (region_ptr r)"
+proof -
+  from va obtain bs where pin: "ptr_in F (region_ptr r)"
+    and rd: "mem_read (MS_Mem ms) (region_ptr r) (gsz genv enc ty) = Some bs"
+    and rep: "rep_val genv enc hmap (MS_Mem ms) ty v bs"
+    and rb: "reach_blocks genv enc (MS_Mem ms) ty v bs \<subseteq> F"
+    unfolding val_at_def by blast
+  let ?Rs = "insert (region_ptr r, gsz genv enc ty) (reach_ranges genv enc (MS_Mem ms) ty v bs)"
+  have rbytes: "region_bytes genv enc (MS_Mem ms) ty r = Some bs" unfolding region_bytes_def by (rule rd)
+  have cr: "cell_ranges (MS_Mem ms) ty v r = reach_ranges genv enc (MS_Mem ms) ty v bs"
+    unfolding cell_ranges_def rbytes by simp
+  have crb: "cell_reach genv enc (MS_Mem ms) ty v r = reach_blocks genv enc (MS_Mem ms) ty v bs"
+    unfolding cell_reach_def rbytes by simp
+  note P = po[unfolded prot_ok_def cr crb]
+  note P1 = P[THEN conjunct1, rule_format] and P2 = P[THEN conjunct2, THEN conjunct1]
+    and P3 = P[THEN conjunct2, THEN conjunct2]
+  have inF: "b \<in> F" if "(MP_Addr b off, n) \<in> ?Rs" for b off n by (rule frozen_blocks[OF rb pin that])
+  have ag: "ranges_agree (MS_Mem ms) (MS_Mem ms') ?Rs"
+  proof (rule ext_frame_ranges_agree[OF ef])
+    fix p n b off assume rin: "(p, n) \<in> ?Rs" and p: "p = MP_Addr b off"
+    from rin have "p = region_ptr r \<or> (p, n) \<in> reach_ranges genv enc (MS_Mem ms) ty v bs" by auto
+    then show "b \<notin> frame_X fm st ms"
+    proof
+      assume "p = region_ptr r"
+      then have "b = fst r" using p by (simp add: region_ptr_def)
+      with P2 show ?thesis by simp
+    next
+      assume "(p, n) \<in> reach_ranges genv enc (MS_Mem ms) ty v bs"
+      then have "b \<in> reach_blocks genv enc (MS_Mem ms) ty v bs" unfolding reach_ranges_blocks p by blast
+      with P3 show ?thesis by blast
+    qed
+  next
+    fix rg rg' assume rin: "rg \<in> ?Rs" and r': "rg' \<in> frame_R fm st ms \<union> RR"
+    from r' show "ptr_regions_disjoint rg rg'"
+    proof
+      assume fR: "rg' \<in> frame_R fm st ms"
+      from P1[OF fR] rin show ?thesis by auto
+    next
+      assume rR: "rg' \<in> RR"
+      obtain p n where rg: "rg = (p, n)" by (cases rg)
+      obtain p' n' where rg': "rg' = (p', n')" by (cases rg')
+      show ?thesis
+      proof (cases p)
+        case MP_Null
+        then show ?thesis unfolding rg rg' ptr_regions_disjoint_def by simp
+      next
+        case A: (MP_Addr b off)
+        show ?thesis
+        proof (cases p')
+          case MP_Null
+          then show ?thesis unfolding rg rg' ptr_regions_disjoint_def A by simp
+        next
+          case A': (MP_Addr b' off')
+          have "b \<in> F" by (rule inF[OF rin[unfolded rg A]])
+          moreover have "b' \<notin> F" by (rule rr[OF rR[unfolded rg'] A'])
+          ultimately show ?thesis unfolding rg rg' ptr_regions_disjoint_def A A' by auto
+        qed
+      qed
+    qed
+  qed
+  show ?thesis by (rule frozenI[OF pin rd rep rb ag])
+qed
+
+lemma prot_anchored:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes po: "prot_ok fm st ms ty v r"
+    and va: "val_at F ms (region_ptr r) ty v"
+    and ef: "ext_frame (frame_R fm st ms \<union> RR) (frame_X fm st ms) ms ms'"
+    and rr: "\<And>p n b off. (p, n) \<in> RR \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> F"
+  shows "anchored F (MS_Mem ms) (MS_Mem ms') ty (region_ptr r)"
+  by (rule frozen_anchored, rule prot_frozen[OF po va ef]) (rule rr; assumption)
 
 end
 
