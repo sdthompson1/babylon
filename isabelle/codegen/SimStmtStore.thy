@@ -772,12 +772,19 @@ proof -
   qed
   have tgt2: "\<exists>v. get_value_at_path (?s2 ! a) pa = Inr v" if "(a, pa, q1) \<in> FM_Wr fm" for a pa q1
     by (rule fstore_tgt_valid[OF that, unfolded fstore2_store])
+  have keep2: "\<exists>v. get_value_at_path (?s2 ! a) pa = Inr v" if k: "(a, pa) \<in> FM_Keep fm" for a pa
+  proof -
+    from keep_okD(2)[OF si_keep[OF si] k] obtain v0 where g0: "get_value_at_path (IS_Store st ! a) pa = Inr v0" ..
+    have wl': "FM_StoreBase fm \<le> adr \<or> (\<exists>p0 q0 rest. (adr, p0, q0) \<in> FM_Wr fm \<and> path = p0 @ rest)"
+      using wl fm_ownD(1)[of adr fm st] by blast
+    show ?thesis by (rule keep_write[OF si_keep[OF si] k wl' adr upd g0])
+  qed
   show "frame_rel cg fm st2 ms2" unfolding st2 ms2
-    by (rule frame_change(1)[OF fr si len2 nm2 fstore_next wf2 rok ef sm' mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule frame_change(1)[OF fr si len2 nm2 fstore_next wf2 rok ef sm' mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
   show "stmt_inv cg fm st2 ms2" unfolding st2 ms2
-    by (rule frame_change(2)[OF fr si len2 nm2 fstore_next wf2 rok ef sm' mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule frame_change(2)[OF fr si len2 nm2 fstore_next wf2 rok ef sm' mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
   show "wr_le ms (frame_R fm st2 ms2) (frame_X fm st2 ms2) (frame_R fm st ms) (frame_X fm st ms)" unfolding st2 ms2
-    by (rule frame_change(3)[OF fr si len2 nm2 fstore_next wf2 rok ef sm' mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule frame_change(3)[OF fr si len2 nm2 fstore_next wf2 rok ef sm' mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
 qed
 
 end

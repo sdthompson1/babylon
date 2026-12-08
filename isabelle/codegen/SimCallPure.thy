@@ -189,7 +189,7 @@ qed
    through one, nothing otherwise (so that ret_range is empty then).
 
    The callee's frame map has the footprint F1 with the blocks of the
-   parameters, no target, and the bases at the call. *)
+   parameters, no target, no kept path, and the bases at the call. *)
 lemma call_enter_pure:
   fixes st stn :: "'w InterpState" and ms1 ms0 :: "'w MState"
   assumes fr: "frame_rel cg fm st ms1"
@@ -246,7 +246,7 @@ proof -
   let ?cgf = "fun_cg m f cf info"
   define F0 where "F0 = F1 \<union> {?N1 ..< MM_Next (MS_Mem ms0)}"
   define fm0 where "fm0 = fm \<lparr> FM_Fun := f, FM_Foot := F0, FM_Base := ?N1,
-                                FM_StoreBase := length (IS_Store st), FM_Ret := R, FM_Wr := {} \<rparr>"
+                                FM_StoreBase := length (IS_Store st), FM_Ret := R, FM_Wr := {}, FM_Keep := {} \<rparr>"
   note cn = check_fun_names_Inr[OF chk]
   have dps: "distinct (map fst ?ps)" by (rule cn(4))
   have lps: "length ?ps = ?nr + ?nt + ?n" by (rule fun_params_length[OF len])
@@ -424,6 +424,7 @@ proof -
       then show ?thesis
         unfolding pi(7) pi(4) pi(2) fm0R fm0H fm0F rty R using bh pr0 by (simp add: region_ptr_def)
     qed
+    show "FM_Keep fmn = {}" unfolding pi(14) fm0_def by simp
   qed
   have foot: "FM_Foot fmn = F1 \<union> {?N1 ..< MM_Next (MS_Mem ms0)}" unfolding pi(2) fm0F F0_def ..
   have lenn: "length (IS_Store stn) = length (IS_Store st) + ?n" using pi(12) by simp

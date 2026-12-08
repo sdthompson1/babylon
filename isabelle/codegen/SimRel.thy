@@ -131,7 +131,10 @@ section \<open>The frame map\<close>
       through one.
     - FM_Wr: the targets of the frame's ref parameters, each a cell of a
       caller with a path, and the pointer that the parameter holds. With
-      the frame's own mutable cells they are what the frame can write. *)
+      the frame's own mutable cells they are what the frame can write.
+    - FM_Keep: the kept paths, each a cell of a caller with a path: the
+      targets of the callers of this frame, which have to be valid paths
+      again when the frame returns (keep_ok, SimClaims.thy). *)
 record FrameMap =
   FM_Fun       :: string
   FM_Typing    :: "CoreType list"
@@ -146,6 +149,7 @@ record FrameMap =
   FM_Bound     :: "nat list"
   FM_Alias     :: "nat \<Rightarrow> (Region \<times> CoreType \<times> LValuePath list) option"
   FM_Wr        :: "(nat \<times> LValuePath list \<times> MPtr) set"
+  FM_Keep      :: "(nat \<times> LValuePath list) set"
 
 (* Where a cell is: its region and its type, with the path into it; or, for
    an alias cell, the region and the type of its base with the path of the

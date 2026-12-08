@@ -1636,15 +1636,27 @@ proof -
       "piece fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>) (WT_Target a pa q1) = Some (rg, X2)" by blast
     then show ?thesis by (auto simp: piece_def split: option.splits sum.splits)
   qed
+  have keep2: "\<exists>v. get_value_at_path (?s2 ! a) pa = Inr v" if k: "(a, pa) \<in> FM_Keep fm" for a pa
+  proof -
+    from keep_okD(2)[OF si_keep[OF si] k] obtain v0 where g0: "get_value_at_path (IS_Store st ! a) pa = Inr v0" ..
+    have wl1': "FM_StoreBase fm \<le> a1 \<or> (\<exists>p0 q0 rest. (a1, p0, q0) \<in> FM_Wr fm \<and> p1 = p0 @ rest)"
+      using wl1 fm_ownD(1)[of a1 fm st] by blast
+    have wl2': "FM_StoreBase fm \<le> a2 \<or> (\<exists>p0 q0 rest. (a2, p0, q0) \<in> FM_Wr fm \<and> p2 = p0 @ rest)"
+      using wl2 fm_ownD(1)[of a2 fm st] by blast
+    from keep_write[OF si_keep[OF si] k wl1' ad1 u1 g0]
+    obtain v1 where g1: "get_value_at_path ((IS_Store st)[a1 := u] ! a) pa = Inr v1" ..
+    have ad2': "a2 < length ((IS_Store st)[a1 := u])" using ad2 by simp
+    show ?thesis by (rule keep_write[OF si_keep[OF si] k wl2' ad2' u2 g1])
+  qed
   show "frame_rel cg fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>)"
-    by (rule frame_change(1)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule frame_change(1)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
   show "stmt_inv cg fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>)"
-    by (rule frame_change(2)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule frame_change(2)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
   show "ext_frame (frame_R fm st ms) (frame_X fm st ms) ms (ms \<lparr> MS_Mem := mem2 \<rparr>)" by (rule tw(4))
   show "wr_le ms (frame_R fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>))
                  (frame_X fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>))
                  (frame_R fm st ms) (frame_X fm st ms)"
-    by (rule frame_change(3)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule frame_change(3)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
 qed
 
 

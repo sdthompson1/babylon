@@ -2775,6 +2775,7 @@ state has:
 | `FM_Alias` | the *alias cells*, which have no bytes of their own: for each, the region and the type of its base (a const cell or a global) and the path of the cell's location in the base |
 | `FM_Base`, `FM_StoreBase`, `FM_Ret` | the first block and the first cell of this frame, and the region of the return buffer; read only by the statement and call claims |
 | `FM_Wr` | the *targets* of the frame's `ref` parameters: for each, the cell (of a caller), the path, and the pointer that the parameter holds; read only by the statement and call claims |
+| `FM_Keep` | the *kept paths*: cells of the callers with paths, which have to be valid paths when the frame returns (the targets of the callers); read only by clause 7 of the statement invariant |
 
 *Where a cell is.* `cell_loc fm a path` is the region and the type of the
 cell `a` with the path, `(FM_Regions fm ! a, FM_Typing fm ! a, path)`; for
@@ -3385,6 +3386,32 @@ inside a term. Its clauses, with the reason for each:
    they reach, the pieces of the write set and the blocks of the frame's
    variables are all in the footprint; so a `return` can write it
    (`frame_rel_keeps`).
+7. `keep_ok` (the kept paths): every path of `FM_Keep` is in a cell older
+   than the frame (below `FM_StoreBase`) and is valid; and every target
+   of the frame in that cell either extends it, as a list (`pt = p @
+   rest`), or does not alias it. The clause is there for the frame's
+   callers: when a call returns, `targets_ok` of the caller asks that
+   each of its targets be a valid path again, and Core's frame theorem for
+   a call (`interp_function_call_frame`) is at the granularity of cells
+   (a cell changes only if it is the base of a `ref` argument), so it says
+   nothing of a target of the caller that lies in the same cell as a
+   passed `ref` at another path; nor does the callee's invariant, whose
+   second clause speaks of the callee's targets. So the frame map of a
+   callee holds the targets of its caller, and the caller's kept paths,
+   as its kept paths. A write of the frame is at a path that extends one
+   of its targets or is in a cell of its own, so it leaves a kept path
+   valid: in the first case of the clause because an update below a path
+   keeps the path (`update_get_prefix`), in the second because the two do
+   not alias (`update_get_other`; `keep_write`, `SimStmtRel.thy`). The
+   path has to be extended as a list and not up to casts: an update *at*
+   `[f]` can make `[f, cast]` invalid. Validity cannot be dropped from
+   `targets_ok` instead: a target that became valid again later would add
+   a range to `frame_R`, against `wr_le`. The clause reads the frame map
+   through `FM_Keep`, `FM_Wr` and `FM_StoreBase` and the state through
+   the cells below `FM_StoreBase` (`keep_ok_cong`), so only a store has
+   anything to show; `fm_kept` keeps `FM_Keep`. The frame of a function
+   that is entered without `ref` parameters (section 12.9) has no kept
+   path: nothing that existed before is written while it runs.
 
 And: the frame's blocks and cells are above `FM_Base` and `FM_StoreBase`;
 every block of the stack list of the current scope is below `MM_Next` and
@@ -3397,7 +3424,7 @@ set of the state *before* the statement and the return region; the store
 has not become shorter, and the frame map is kept for the cells that
 existed before (`fm_kept`: the type, the region, the bound, whether the
 cell is an alias and whether it is mutable; also the function, the bases,
-the return region, the targets; the footprint does not shrink, a freed
+the return region, the targets, the kept paths; the footprint does not shrink, a freed
 block stays in it); a heap block that is new to the frame map is a new
 block; the relation and the invariant hold for the state that Core gives
 (with the environment after the statement, or with some environment of
@@ -3624,26 +3651,16 @@ call needs:
   `path_step_ranges`, `PlaceRanges.thy`, are the two halves of it for one
   step).
 - *The caller's targets are valid paths after the call* (`targets_ok` of
-  the caller). Core's frame theorem for a call
-  (`interp_function_call_frame`) is at the granularity of cells: a cell
-  changes only if it is the base of a `ref` argument. For a target of the
-  caller in the same cell as a passed `ref` but at another path, nothing
-  that is proved says that its path is still valid: the callee's invariant
-  at its exit speaks of the callee's targets only. (A target of the caller
-  that a passed `ref` extends is valid because the callee's target is.)
-  The way that is expected to be the shortest: the statement invariant
-  carries the paths that the callers need to stay valid, in a new field of
-  the frame map (the callee's holds the targets and the kept paths of its
-  caller), with the clause that every kept path is valid and that every
-  target of the frame either extends it or does not alias it. A store
-  keeps the clause by `update_get_prefix` and `update_get_other`, which is
-  how `frame_store` and `frame_swap` keep the validity of the targets
-  (`tgt2` of `frame_change`); no other statement changes a cell that is
-  older than the frame. The alternatives are a frame theorem for Core at
-  the granularity of paths (an induction over the interpreter of the size
-  of `CoreInterpFrame.thy`), or the validity read off the bytes (the tags
-  and descriptors along the caller's path are outside the callee's write
-  set), which needs the first fact above in a stronger form.
+  the caller). This is what clause 7 of the invariant, the kept paths
+  (section 12.4), is for, and the statements keep it. What is open is the
+  entry: the frame map of a callee that is entered with targets has to
+  have the caller's targets and the caller's kept paths as its `FM_Keep`,
+  and `keep_ok` for it holds because a `ref` argument in a cell older
+  than the caller's frame extends a target of the caller as a list
+  (`env_wr` and what `interp_lvalue` resolves in writable mode), and two
+  targets of the caller do not alias (`lvalues_alias_extend`). At the
+  exit, the callee's `keep_ok` is the validity of the caller's targets
+  and of the caller's kept paths in the store that Core hands back.
 
 And `call_res_ok` says that the returned aggregate reaches only new
 blocks, which holds for a Core callee (the result is not allocated, at a
@@ -4088,8 +4105,8 @@ result is used.)
 
 *The callee's frame map* (`call_enter_pure`). It is the caller's frame map
 with `FM_Fun` the callee; `FM_Base` the value of `MM_Next` at the
-`MS_Call` and `FM_StoreBase` the length of the store; no target; the
-footprint `F1` with the blocks of the parameters, where `F1` is the
+`MS_Call` and `FM_StoreBase` the length of the store; no target and no
+kept path; the footprint `F1` with the blocks of the parameters, where `F1` is the
 caller's footprint with the blocks that the arguments' statements
 allocated; and one new const cell per parameter (`fm_push`), with the
 `MM_Next` of the entry state as its bound. The region of a parameter's
@@ -4122,7 +4139,7 @@ the globals are visible in the callee as `vars_rel` asks.
 
 *The invariant at entry* (`stmt_inv_entry0`). With no target and no
 mutable cell of its own the frame's write set is empty (`wr_tags_empty`),
-so the clauses about targets and pieces say nothing, `share_ok` is about
+so the clauses about targets, pieces and kept paths say nothing, `share_ok` is about
 an empty set of ranges, and every state that the frame clause allows keeps
 the whole footprint: the only range that may be written is the return
 buffer, which is outside it. So `aux_stable` is `aux_rel` in the entry

@@ -282,7 +282,7 @@ lemma frame_rel_enter0:
     and sizes: "\<forall>i < length tys. var_holds F0 ms0 (size_param (FI_TyArgs info ! i)) CTy_U64
                                     (MV_U64 (int (gsz genv enc (ity st (tys ! i)))))"
     and fm0: "fm0 = fm \<lparr> FM_Fun := f, FM_Foot := F0, FM_Base := MM_Next (MS_Mem ms1),
-                         FM_StoreBase := length (IS_Store st), FM_Ret := R, FM_Wr := {} \<rparr>"
+                         FM_StoreBase := length (IS_Store st), FM_Ret := R, FM_Wr := {}, FM_Keep := {} \<rparr>"
   shows "frame_rel (par_cg f cf info 0) fm0 (cleared st info tys) ms0"
 proof -
   let ?st0 = "cleared st info tys"
@@ -537,7 +537,8 @@ definition par_inv :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> nat \
      \<and> FM_Ret fmk = FM_Ret fm0 \<and> FM_Wr fmk = FM_Wr fm0 \<and> FM_GRegion fmk = FM_GRegion fm0
      \<and> IS_TyArgs stk = IS_TyArgs st0 \<and> IS_Refs stk = fmempty
      \<and> length (IS_Store stk) = length (IS_Store st0) + k
-     \<and> (\<forall>x a. fmlookup (IS_Locals stk) x = Some a \<longrightarrow> x |\<in>| IS_ConstLocals stk \<and> length (IS_Store st0) \<le> a)"
+     \<and> (\<forall>x a. fmlookup (IS_Locals stk) x = Some a \<longrightarrow> x |\<in>| IS_ConstLocals stk \<and> length (IS_Store st0) \<le> a)
+     \<and> FM_Keep fmk = FM_Keep fm0"
 
 lemma par_inv_0: "IS_Refs st0 = fmempty \<Longrightarrow> IS_Locals st0 = fmempty \<Longrightarrow> par_inv fm0 st0 0 fm0 st0"
   unfolding par_inv_def by simp
@@ -552,6 +553,7 @@ lemma par_invD:
     and pi_tyargs: "IS_TyArgs stk = IS_TyArgs st0" and pi_refs: "IS_Refs stk = fmempty"
     and pi_len: "length (IS_Store stk) = length (IS_Store st0) + k"
     and pi_locals: "\<And>x a. fmlookup (IS_Locals stk) x = Some a \<Longrightarrow> x |\<in>| IS_ConstLocals stk \<and> length (IS_Store st0) \<le> a"
+    and pi_keep: "FM_Keep fmk = FM_Keep fm0"
   using assms unfolding par_inv_def by blast+
 
 (* The fold of process_one_arg over the arguments of a function whose

@@ -146,6 +146,7 @@ lemma stmt_inv_entry0:
            \<exists>r. FM_Ret fm = Some r \<and> fst r \<notin> FM_Heap fm
                \<and> ptr_range_ok (MS_Mem ms) (region_ptr r) (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))
                \<and> var_holds (FM_Foot fm) ms ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
+    and keep: "FM_Keep fm = {}"
   shows "stmt_inv cg fm st ms"
 proof -
   have tags: "wr_tags fm st = {}" by (rule wr_tags_empty[OF wr mut])
@@ -206,7 +207,8 @@ proof -
     show "aux_rel cg fm st ms ms'" by (rule aux_rel_keeps[OF now k]) (simp add: wr)
   qed
   show ?thesis
-    unfolding stmt_inv_def using env targets pieces share aux retb base sbase stack by (intro conjI)
+    unfolding stmt_inv_def using env targets pieces share aux retb base sbase stack keep_ok_empty[OF keep]
+    by (intro conjI)
 qed
 
 end

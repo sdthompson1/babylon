@@ -124,7 +124,7 @@ proof -
   have base: "FM_Base fm \<le> MM_Next (MS_Mem ?ms2)" using si_base[OF si] by (simp add: nx)
   show "stmt_inv cg fm st ?ms2"
     unfolding stmt_inv_def
-    using si_env[OF si] si_targets[OF si] pieces share aux retb base si_store_base[OF si] stack
+    using si_env[OF si] si_targets[OF si] pieces share aux retb base si_store_base[OF si] stack si_keep[OF si]
     by (intro conjI)
 qed
 

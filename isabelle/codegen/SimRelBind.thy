@@ -79,7 +79,7 @@ lemma fm_push_simps [simp]:
   "FM_GRegion (fm_push fm ty r bnd) = FM_GRegion fm" "FM_Fun (fm_push fm ty r bnd) = FM_Fun fm"
   "FM_Heap (fm_push fm ty r bnd) = FM_Heap fm" "FM_Base (fm_push fm ty r bnd) = FM_Base fm"
   "FM_StoreBase (fm_push fm ty r bnd) = FM_StoreBase fm" "FM_Ret (fm_push fm ty r bnd) = FM_Ret fm"
-  "FM_Wr (fm_push fm ty r bnd) = FM_Wr fm"
+  "FM_Wr (fm_push fm ty r bnd) = FM_Wr fm" "FM_Keep (fm_push fm ty r bnd) = FM_Keep fm"
   by (simp_all add: fm_push_def)
 
 

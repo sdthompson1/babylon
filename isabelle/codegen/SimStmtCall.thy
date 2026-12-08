@@ -9,7 +9,7 @@ begin
 
 (* `var x: ty = f<tys>(args)` and `lv = f<tys>(args)`, each with an optional
    cast of the result. Both are proved from the statement form of the call
-   claim (call_stmt_sim, below) at lower fuel: the call's statements
+   claim (call_stmt_sim, SimClaims.thy) at lower fuel: the call's statements
    run to a state in which the caller's relation and invariant hold again,
    for the state that Core's call returns, and the result is where
    call_res_ok says. What follows the call is what follows the term of a
@@ -52,86 +52,6 @@ lemma value_has_type_unit: "value_has_type env v (CoreTy_Record []) \<Longrighta
 
 context codegen_sim
 begin
-
-section \<open>The statement form of the call claim\<close>
-
-(* The call claim for the two call statements. Against call_sim: the callee
-   may have ref parameters, the statement invariant of the caller is a
-   premise (a ref argument is a location that the caller can write, inside
-   its write set and apart from what it protects), and the conclusion is
-   that of a statement that continues: the frame clause with the caller's
-   write set, and the caller's relation and invariant for the state that
-   Core's call returns, under a frame map that differs from the caller's in
-   the footprint and the heap blocks, with a write set that has not grown
-   but by new blocks. The environment is the caller's: a call declares
-   temporaries only. The result is as in call_sim. *)
-definition call_stmt_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreTerm list \<Rightarrow> bool" where
-  "call_stmt_sim fuel f tys args \<longleftrightarrow>
-    (\<forall>cg s S res s' fm (st :: 'w InterpState) ms info st' v.
-       lower_call cg f tys args s = Inr ((S, res), s') \<longrightarrow>
-       frame_rel cg fm st ms \<longrightarrow> stmt_inv cg fm st ms \<longrightarrow> names_ok ms s \<longrightarrow>
-       fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info \<longrightarrow>
-       call_args_typed (CG_TyEnv cg) info tys args \<longrightarrow>
-       list_all is_complete_type tys \<longrightarrow> list_all (is_runtime_type (CG_TyEnv cg)) tys \<longrightarrow>
-       (\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue (CG_TyEnv cg) (args ! i)) \<longrightarrow>
-       (\<forall>t \<in> set args. term_szok cg st t) \<longrightarrow> (\<forall>ty \<in> set tys. szok st ty) \<longrightarrow>
-       szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) \<longrightarrow>
-       callok st (f, tys) \<longrightarrow>
-       interp_function_call d fuel st f tys args = Inr (st', v) \<longrightarrow>
-       (\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
-              \<and> fm_kept fm fm' (length (IS_Store st))
-              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
-              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
-              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v))"
-
-lemma call_stmt_simI:
-  assumes "\<And>cg s S res s' fm (st :: 'w InterpState) ms info st' v.
-       lower_call cg f tys args s = Inr ((S, res), s') \<Longrightarrow>
-       frame_rel cg fm st ms \<Longrightarrow> stmt_inv cg fm st ms \<Longrightarrow> names_ok ms s \<Longrightarrow>
-       fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info \<Longrightarrow>
-       call_args_typed (CG_TyEnv cg) info tys args \<Longrightarrow>
-       list_all is_complete_type tys \<Longrightarrow> list_all (is_runtime_type (CG_TyEnv cg)) tys \<Longrightarrow>
-       \<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue (CG_TyEnv cg) (args ! i) \<Longrightarrow>
-       \<forall>t \<in> set args. term_szok cg st t \<Longrightarrow> \<forall>ty \<in> set tys. szok st ty \<Longrightarrow>
-       szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) \<Longrightarrow>
-       callok st (f, tys) \<Longrightarrow>
-       interp_function_call d fuel st f tys args = Inr (st', v) \<Longrightarrow>
-       \<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
-              \<and> fm_kept fm fm' (length (IS_Store st))
-              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
-              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
-              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
-  shows "call_stmt_sim fuel f tys args"
-  unfolding call_stmt_sim_def by (intro allI impI) (rule assms; assumption)
-
-lemma call_stmt_simD:
-  assumes "call_stmt_sim fuel f tys args" and "lower_call cg f tys args s = Inr ((S, res), s')"
-    and "frame_rel cg fm st ms" and "stmt_inv cg fm st ms" and "names_ok ms s"
-    and "fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info"
-    and "call_args_typed (CG_TyEnv cg) info tys args"
-    and "list_all is_complete_type tys" and "list_all (is_runtime_type (CG_TyEnv cg)) tys"
-    and "\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue (CG_TyEnv cg) (args ! i)"
-    and "\<forall>t \<in> set args. term_szok cg st t" and "\<forall>ty \<in> set tys. szok st ty"
-    and "szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info))"
-    and "callok st (f, tys)"
-    and "interp_function_call d fuel st f tys args = Inr (st', v)"
-  shows "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
-              \<and> fm_kept fm fm' (length (IS_Store st))
-              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
-              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
-              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
-  by (rule assms(1)[unfolded call_stmt_sim_def, rule_format,
-        OF assms(2-9) assms(10)[rule_format] assms(11)[rule_format] assms(12)[rule_format] assms(13-15)])
-
 
 section \<open>The typing and the sizes of a call statement\<close>
 

@@ -821,6 +821,41 @@ lemma fm_ownD:
   shows "FM_StoreBase fm \<le> a" and "a < length (IS_Store st)" and "a \<in> FM_Mut fm"
   using assms unfolding fm_own_def by blast+
 
+(* A kept path after one write of the frame: at a path that extends a
+   target, or in a cell of the frame's own. *)
+lemma keep_write:
+  fixes st :: "'w InterpState"
+  assumes ko: "keep_ok fm st" and k: "(a, p) \<in> FM_Keep fm"
+    and wl: "FM_StoreBase fm \<le> adr \<or> (\<exists>p0 q0 rest. (adr, p0, q0) \<in> FM_Wr fm \<and> path = p0 @ rest)"
+    and adr: "adr < length s"
+    and upd: "update_value_at_path (s ! adr) path x = Inr w"
+    and gv: "get_value_at_path (s ! a) p = Inr v"
+  shows "\<exists>v'. get_value_at_path (s[adr := w] ! a) p = Inr v'"
+proof (cases "a = adr")
+  case False
+  then show ?thesis using gv by simp
+next
+  case True
+  note K = keep_okD[OF ko k]
+  from wl K(1) True obtain p0 q0 rest where t: "(a, p0, q0) \<in> FM_Wr fm" and pa: "path = p0 @ rest" by auto
+  have "\<exists>v'. get_value_at_path w p = Inr v'"
+    using K(3)[OF t]
+  proof
+    assume "\<exists>r. p0 = p @ r"
+    then obtain r where p0: "p0 = p @ r" ..
+    have upd': "update_value_at_path (s ! adr) (p @ (r @ rest)) x = Inr w" using upd unfolding pa p0 by simp
+    from update_get_prefix[OF upd'] show ?thesis by blast
+  next
+    assume "\<not> lvalues_alias (a, p) (a, p0)"
+    then have na: "\<not> lvalues_alias (a, p0) (a, p)" using lvalues_alias_sym by blast
+    note ext = lvalues_alias_extend[OF na, of rest]
+    have "get_value_at_path w p = Inr v"
+      by (rule update_get_other[OF upd ext(1)[folded pa] ext(2)[folded pa] gv[unfolded True]])
+    then show ?thesis by blast
+  qed
+  then show ?thesis unfolding True using adr by simp
+qed
+
 (* aux_rel holds now. *)
 lemma si_aux_now: "stmt_inv cg fm st ms \<Longrightarrow> aux_rel cg fm st ms ms"
   by (rule si_aux[unfolded aux_stable_def, rule_format, OF _ ext_frame_refl])
@@ -1239,7 +1274,7 @@ proof -
   have base: "FM_Base fm \<le> MM_Next (MS_Mem ms')" using si_base[OF si] nx by simp
   show ?thesis
     unfolding stmt_inv_def
-    using si_env[OF si] si_targets[OF si] pieces share aux retb base si_store_base[OF si] stack
+    using si_env[OF si] si_targets[OF si] pieces share aux retb base si_store_base[OF si] stack si_keep[OF si]
     by (intro conjI)
 qed
 
@@ -1292,7 +1327,7 @@ proof -
   qed
   show ?thesis
     unfolding stmt_inv_def
-    using si_env[OF si] si_targets[OF si] pieces share aux retb si_base[OF si] si_store_base[OF si]
+    using si_env[OF si] si_targets[OF si] pieces share aux retb si_base[OF si] si_store_base[OF si] si_keep[OF si]
     by (intro conjI) simp_all
 qed
 

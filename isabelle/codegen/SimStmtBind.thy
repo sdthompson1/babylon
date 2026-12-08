@@ -247,7 +247,7 @@ proof -
     and fG: "FM_GRegion fm' = FM_GRegion fm" and fFun: "FM_Fun fm' = FM_Fun fm"
     and fH: "FM_Heap fm' = FM_Heap fm" and fBase: "FM_Base fm' = FM_Base fm"
     and fSB: "FM_StoreBase fm' = FM_StoreBase fm" and fRet: "FM_Ret fm' = FM_Ret fm"
-    and fWr: "FM_Wr fm' = FM_Wr fm"
+    and fWr: "FM_Wr fm' = FM_Wr fm" and fK: "FM_Keep fm' = FM_Keep fm"
     by (simp_all add: fm' lenT)
   have sS: "IS_Store st' = IS_Store st @ [v1]" and sG: "IS_Globals st' = IS_Globals st"
     and sA: "IS_TyArgs st' = IS_TyArgs st" and sW: "IS_World st' = IS_World st"
@@ -794,8 +794,10 @@ proof -
   have B2: "FM_StoreBase fm' \<le> length (IS_Store st')" using si_store_base[OF si] by (simp add: fSB sS)
   have B3: "\<forall>c \<in> set (MS_Stack ms'). c < MM_Next (MS_Mem ms') \<and> c \<notin> FM_Heap fm'"
     using si_stack[OF si1] by (simp add: fH)
+  have inv_keep: "keep_ok fm' st'"
+    by (rule keep_ok_cong[OF si_keep[OF si] fK fWr fSB]) (use si_store_base[OF si] in \<open>simp add: sS nth_append\<close>)
   have SI: "stmt_inv cg' fm' st' ms'"
-    unfolding stmt_inv_def by (intro conjI inv_env inv_tg inv_pc inv_sh inv_aux inv_ret B1 B2 B3)
+    unfolding stmt_inv_def by (intro conjI inv_env inv_tg inv_pc inv_sh inv_aux inv_ret B1 B2 B3 inv_keep)
 
   (* 4. The write set grew by a range in a new block. *)
   have WL: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
@@ -804,7 +806,7 @@ proof -
   (* 5. The frame map is kept for the old cells. *)
   have FK: "fm_kept fm fm' ?N"
     unfolding fm_kept_def
-    by (auto simp: fFun fBase fSB fRet fG fWr fF fM oT oR oA fB nth_append lenB)
+    by (auto simp: fFun fBase fSB fRet fG fWr fK fF fM oT oR oA fB nth_append lenB)
 
   show "frame_rel cg' fm' (bind_mutable_local x v1 st) ms'" using F1 unfolding st'_def .
   show "stmt_inv cg' fm' (bind_mutable_local x v1 st) ms'" using SI unfolding st'_def .

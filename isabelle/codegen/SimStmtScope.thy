@@ -30,6 +30,9 @@ lemma fm_cut_fields [simp]:
   "FM_Bound (fm_cut fm n) = take n (FM_Bound fm)"
   by (simp_all add: fm_cut_def)
 
+lemma fm_cut_keep [simp]: "FM_Keep (fm_cut fm n) = FM_Keep fm"
+  by (simp add: fm_cut_def)
+
 (* fm_kept, clause by clause. *)
 lemma se_fm_keptD:
   assumes "fm_kept fm fm' n"
@@ -42,6 +45,7 @@ lemma se_fm_keptD:
     and fmk_bound: "\<And>a. a < n \<Longrightarrow> FM_Bound fm' ! a = FM_Bound fm ! a"
     and fmk_alias: "\<And>a. a < n \<Longrightarrow> FM_Alias fm' a = FM_Alias fm a"
     and fmk_mut: "\<And>a. a < n \<Longrightarrow> (a \<in> FM_Mut fm' \<longleftrightarrow> a \<in> FM_Mut fm)"
+    and fmk_keep: "FM_Keep fm' = FM_Keep fm"
   using assms unfolding fm_kept_def by blast+
 
 (* aux_rel, targets_ok and pieces_ok, clause by clause. *)
@@ -998,6 +1002,17 @@ next
     using r' rb' rh' rf' ok' by (intro exI[of _ r] conjI)
 qed
 
+(* The kept paths are in cells older than the frame, which the exit keeps. *)
+lemma sx_keep: "keep_ok fmc str"
+proof (rule keep_ok_cong[OF si_keep[OF si']])
+  show "FM_Keep fmc = FM_Keep fm'" by (simp add: fmc)
+  show "FM_Wr fmc = FM_Wr fm'" by (simp add: sx_fmc)
+  show "FM_StoreBase fmc = FM_StoreBase fm'" by (simp add: sx_fmc)
+  fix a assume "a < FM_StoreBase fm'"
+  then have "a < n" using si_store_base[OF si] unfolding fmk_store_base[OF fk] ndef by simp
+  then show "IS_Store str ! a = IS_Store st' ! a" by (rule sx_store)
+qed
+
 lemma sx_stmt_inv: "stmt_inv cg fmc str ms2"
 proof -
   have base: "FM_Base fmc \<le> MM_Next (MS_Mem ms2)" using sx_base sx_next by (simp add: sx_fmc nx2)
@@ -1007,7 +1022,7 @@ proof -
     unfolding stk2 sx_fmc nx2 using sx_stack sx_next by fastforce
   show ?thesis
     unfolding stmt_inv_def
-    using sx_env_wr sx_targets_ok sx_pieces_ok sx_share_ok sx_aux_stable sx_ret_buf base sb stack
+    using sx_env_wr sx_targets_ok sx_pieces_ok sx_share_ok sx_aux_stable sx_ret_buf base sb stack sx_keep
     by (intro conjI)
 qed
 

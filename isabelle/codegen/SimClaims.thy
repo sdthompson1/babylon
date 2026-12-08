@@ -19,6 +19,7 @@ begin
      stmt_sim     lower_stmt            against interp_statement
      stmts_sim    lower_stmts           against interp_statement_list
      call_sim     lower_call            against interp_function_call
+     call_stmt_sim  the same, for the call of a call statement
 
    lower_addr has two readings and so two claims. Each case of the induction
    step is a lemma that takes the claims it needs, at lower fuel, as
@@ -35,9 +36,11 @@ begin
 
    The term, term-list, place and lvalue claims are proved in stage 6a. The
    statement claims are proved in stage 6b (SimStmt*.thy), for the
-   statements without calls. The call claim is stated here in the form
-   without ref parameters and is used, as an assumption, by the case of a
-   call inside a term; stage 6c proves it for a function that has a body. *)
+   statements without calls. The call claim has two forms: call_sim,
+   without ref parameters, is the assumption of the case of a call inside a
+   term; call_stmt_sim, with the statement invariant of the caller as a
+   premise, is the assumption of the two call statements. Stage 6c proves
+   them for a function that has a body. *)
 
 (* What a frame can write is made of pieces: its own mutable cells, and the
    targets of its ref parameters. A piece is named by a tag. *)
@@ -746,7 +749,50 @@ lemma ret_buf_okD:
 lemma ret_buf_ok_base: "ret_buf_ok cg fm st ms \<Longrightarrow> \<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm"
   unfolding ret_buf_ok_def by blast
 
-(* The statement invariant: the six clauses; the frame's blocks and cells
+(* 7. The kept paths. A target of a caller has to be a valid path again
+      when this frame returns (targets_ok of the caller), and the frame's
+      own invariant speaks of its own targets only. So the frame map holds
+      the paths that the callers need (FM_Keep: the targets of the caller,
+      and its kept paths), in cells older than the frame; each is valid,
+      and every target of the frame either extends it, as a list, or does
+      not alias it. A write of the frame is at a path that extends one of
+      its targets, or in a cell of its own: it keeps a kept path valid in
+      the first case (update_get_prefix) and leaves its value alone in the
+      second (update_get_other). Core's frame theorem for a call
+      (interp_function_call_frame) is at the granularity of cells and
+      does not say this of two paths of one cell. *)
+definition keep_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
+  "keep_ok fm st \<longleftrightarrow>
+     (\<forall>(a, p) \<in> FM_Keep fm.
+        a < FM_StoreBase fm \<and> (\<exists>v. get_value_at_path (IS_Store st ! a) p = Inr v)
+        \<and> (\<forall>pt q. (a, pt, q) \<in> FM_Wr fm \<longrightarrow> (\<exists>rest. pt = p @ rest) \<or> \<not> lvalues_alias (a, p) (a, pt)))"
+
+lemma keep_okD:
+  assumes "keep_ok fm st" and "(a, p) \<in> FM_Keep fm"
+  shows "a < FM_StoreBase fm" and "\<exists>v. get_value_at_path (IS_Store st ! a) p = Inr v"
+    and "\<And>pt q. (a, pt, q) \<in> FM_Wr fm \<Longrightarrow> (\<exists>rest. pt = p @ rest) \<or> \<not> lvalues_alias (a, p) (a, pt)"
+  using assms unfolding keep_ok_def by blast+
+
+lemma keep_ok_empty: "FM_Keep fm = {} \<Longrightarrow> keep_ok fm st"
+  unfolding keep_ok_def by simp
+
+(* The clause reads the frame map through FM_Keep, FM_Wr and FM_StoreBase,
+   and the state through the cells below FM_StoreBase. *)
+lemma keep_ok_cong:
+  assumes "keep_ok fm st" and "FM_Keep fm' = FM_Keep fm" and "FM_Wr fm' = FM_Wr fm"
+    and "FM_StoreBase fm' = FM_StoreBase fm"
+    and "\<And>a. a < FM_StoreBase fm \<Longrightarrow> IS_Store st' ! a = IS_Store st ! a"
+  shows "keep_ok fm' st'"
+  unfolding keep_ok_def assms(2,3,4)
+proof (intro ballI, clarify)
+  fix a p assume k: "(a, p) \<in> FM_Keep fm"
+  note K = keep_okD[OF assms(1) k]
+  show "a < FM_StoreBase fm \<and> (\<exists>v. get_value_at_path (IS_Store st' ! a) p = Inr v)
+        \<and> (\<forall>pt q. (a, pt, q) \<in> FM_Wr fm \<longrightarrow> (\<exists>rest. pt = p @ rest) \<or> \<not> lvalues_alias (a, p) (a, pt))"
+    using K(1) K(2) K(3) assms(5)[OF K(1)] by simp
+qed
+
+(* The statement invariant: the seven clauses; the frame's blocks and cells
    are above its bases; and no block of the stack list of the current scope
    is a heap block (so that the scope exit frees no block that a cell may
    still reach: heap_ok, SimRel.thy). *)
@@ -755,7 +801,8 @@ definition stmt_inv :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpStat
      env_wr fm st \<and> targets_ok fm st \<and> pieces_ok fm st ms \<and> share_ok fm st ms
      \<and> aux_stable cg fm st ms \<and> ret_buf_ok cg fm st ms
      \<and> FM_Base fm \<le> MM_Next (MS_Mem ms) \<and> FM_StoreBase fm \<le> length (IS_Store st)
-     \<and> (\<forall>b \<in> set (MS_Stack ms). b < MM_Next (MS_Mem ms) \<and> b \<notin> FM_Heap fm)"
+     \<and> (\<forall>b \<in> set (MS_Stack ms). b < MM_Next (MS_Mem ms) \<and> b \<notin> FM_Heap fm)
+     \<and> keep_ok fm st"
 
 lemma stmt_invD:
   assumes "stmt_inv cg fm st ms"
@@ -764,6 +811,7 @@ lemma stmt_invD:
     and si_ret: "ret_buf_ok cg fm st ms"
     and si_base: "FM_Base fm \<le> MM_Next (MS_Mem ms)" and si_store_base: "FM_StoreBase fm \<le> length (IS_Store st)"
     and si_stack: "\<forall>b \<in> set (MS_Stack ms). b < MM_Next (MS_Mem ms) \<and> b \<notin> FM_Heap fm"
+    and si_keep: "keep_ok fm st"
   using assms unfolding stmt_inv_def by blast+
 
 (* How a function hands back the value v (the three RetKinds): as the MiniC
@@ -801,7 +849,8 @@ definition stmts_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreS
      \<and> (\<forall>c \<in> set (stmts_calls stmts). callok st c)"
 
 (* What a statement keeps of the frame map: the function, the bases, the
-   return region, the regions of the globals and the targets; the footprint
+   return region, the regions of the globals, the targets and the kept
+   paths; the footprint
    does not shrink (a block that a scope exit frees stays in it); and, for
    the n cells that existed before, the type, the region, the bound,
    whether the cell is an alias and whether it is mutable. *)
@@ -809,6 +858,7 @@ definition fm_kept :: "FrameMap \<Rightarrow> FrameMap \<Rightarrow> nat \<Right
   "fm_kept fm fm' n \<longleftrightarrow>
      FM_Fun fm' = FM_Fun fm \<and> FM_Base fm' = FM_Base fm \<and> FM_StoreBase fm' = FM_StoreBase fm
      \<and> FM_Ret fm' = FM_Ret fm \<and> FM_GRegion fm' = FM_GRegion fm \<and> FM_Wr fm' = FM_Wr fm
+     \<and> FM_Keep fm' = FM_Keep fm
      \<and> FM_Foot fm \<subseteq> FM_Foot fm'
      \<and> (\<forall>a < n. FM_Typing fm' ! a = FM_Typing fm ! a \<and> FM_Regions fm' ! a = FM_Regions fm ! a
                  \<and> FM_Bound fm' ! a = FM_Bound fm ! a \<and> FM_Alias fm' a = FM_Alias fm a
@@ -885,6 +935,38 @@ definition stmts_sim :: "nat \<Rightarrow> CoreStatement list \<Rightarrow> bool
        core_statement_list_ghost_free stmts \<longrightarrow> stmts_szok cg st stmts \<longrightarrow>
        interp_statement_list d fuel st stmts = Inr res \<longrightarrow>
        stmt_post cg' s' fm st ms S res)"
+
+(* The call claim for the two call statements. Against call_sim: the callee
+   may have ref parameters, the statement invariant of the caller is a
+   premise (a ref argument is a location that the caller can write, inside
+   its write set and apart from what it protects), and the conclusion is
+   that of a statement that continues: the frame clause with the caller's
+   write set, and the caller's relation and invariant for the state that
+   Core's call returns, under a frame map that differs from the caller's in
+   the footprint and the heap blocks, with a write set that has not grown
+   but by new blocks. The environment is the caller's: a call declares
+   temporaries only. The result is as in call_sim. *)
+definition call_stmt_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreTerm list \<Rightarrow> bool" where
+  "call_stmt_sim fuel f tys args \<longleftrightarrow>
+    (\<forall>cg s S res s' fm (st :: 'w InterpState) ms info st' v.
+       lower_call cg f tys args s = Inr ((S, res), s') \<longrightarrow>
+       frame_rel cg fm st ms \<longrightarrow> stmt_inv cg fm st ms \<longrightarrow> names_ok ms s \<longrightarrow>
+       fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info \<longrightarrow>
+       call_args_typed (CG_TyEnv cg) info tys args \<longrightarrow>
+       list_all is_complete_type tys \<longrightarrow> list_all (is_runtime_type (CG_TyEnv cg)) tys \<longrightarrow>
+       (\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue (CG_TyEnv cg) (args ! i)) \<longrightarrow>
+       (\<forall>t \<in> set args. term_szok cg st t) \<longrightarrow> (\<forall>ty \<in> set tys. szok st ty) \<longrightarrow>
+       szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) \<longrightarrow>
+       callok st (f, tys) \<longrightarrow>
+       interp_function_call d fuel st f tys args = Inr (st', v) \<longrightarrow>
+       (\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
+              \<and> fm_kept fm fm' (length (IS_Store st))
+              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
+              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
+              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v))"
 
 
 section \<open>Introduction and elimination\<close>
@@ -1075,6 +1157,51 @@ proof -
               (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
   show thesis by (rule that[of ms']) (use A in blast)+
 qed
+
+lemma call_stmt_simI:
+  assumes "\<And>cg s S res s' fm (st :: 'w InterpState) ms info st' v.
+       lower_call cg f tys args s = Inr ((S, res), s') \<Longrightarrow>
+       frame_rel cg fm st ms \<Longrightarrow> stmt_inv cg fm st ms \<Longrightarrow> names_ok ms s \<Longrightarrow>
+       fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info \<Longrightarrow>
+       call_args_typed (CG_TyEnv cg) info tys args \<Longrightarrow>
+       list_all is_complete_type tys \<Longrightarrow> list_all (is_runtime_type (CG_TyEnv cg)) tys \<Longrightarrow>
+       \<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue (CG_TyEnv cg) (args ! i) \<Longrightarrow>
+       \<forall>t \<in> set args. term_szok cg st t \<Longrightarrow> \<forall>ty \<in> set tys. szok st ty \<Longrightarrow>
+       szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) \<Longrightarrow>
+       callok st (f, tys) \<Longrightarrow>
+       interp_function_call d fuel st f tys args = Inr (st', v) \<Longrightarrow>
+       \<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
+              \<and> fm_kept fm fm' (length (IS_Store st))
+              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
+              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
+              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+  shows "call_stmt_sim fuel f tys args"
+  unfolding call_stmt_sim_def by (intro allI impI) (rule assms; assumption)
+
+lemma call_stmt_simD:
+  assumes "call_stmt_sim fuel f tys args" and "lower_call cg f tys args s = Inr ((S, res), s')"
+    and "frame_rel cg fm st ms" and "stmt_inv cg fm st ms" and "names_ok ms s"
+    and "fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info"
+    and "call_args_typed (CG_TyEnv cg) info tys args"
+    and "list_all is_complete_type tys" and "list_all (is_runtime_type (CG_TyEnv cg)) tys"
+    and "\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue (CG_TyEnv cg) (args ! i)"
+    and "\<forall>t \<in> set args. term_szok cg st t" and "\<forall>ty \<in> set tys. szok st ty"
+    and "szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info))"
+    and "callok st (f, tys)"
+    and "interp_function_call d fuel st f tys args = Inr (st', v)"
+  shows "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
+              \<and> fm_kept fm fm' (length (IS_Store st))
+              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
+              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
+              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+  by (rule assms(1)[unfolded call_stmt_sim_def, rule_format,
+        OF assms(2-9) assms(10)[rule_format] assms(11)[rule_format] assms(12)[rule_format] assms(13-15)])
 
 end
 
