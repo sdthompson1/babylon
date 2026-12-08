@@ -2595,7 +2595,9 @@ exist; section 10 records what it needs.
 `codegen_correct` (section 8) is proved by one induction on the fuel of the
 Core interpreter, for its six functions together, in the manner of the
 match compiler's simulation (`core_passes/MatchCompilePassSimTerms.thy`).
-There are seven *claims*, each a predicate on the fuel (section 12.4);
+There are eight *claims*, each a predicate on the fuel (section 12.4):
+six for the functions of the interpreter other than the call, and two for
+the call (inside a term, and as a statement);
 every case of the induction step is a lemma that takes the claims it needs
 at lower fuel as assumptions; one induction ties the knot at the end. The
 work is in five parts:
@@ -2604,7 +2606,7 @@ work is in five parts:
 | --- | --- | --- |
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
 | 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
-| 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form with `ref` parameters and the two statements that contain a call are not proved (section 12.6) |
+| 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form for the two call statements, `call_stmt_sim`, is stated (section 12.4) and the two statements are proved from it (section 12.8), so that `stmt_step` is about every statement; `call_stmt_sim` itself is not proved for any function (section 12.6) |
 | 6d | extern calls, with the fix of `extern_rep` (risk 19) | not started |
 | 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
 
@@ -2635,10 +2637,11 @@ The statement cases are lemmas of the same form, `stmt_sim (Suc k) (...)`
 from the claims of the parts at fuel `k` (section 12.8): `stmts_sim_Nil`
 and `stmts_sim_Cons`, `stmt_sim_VarDecl_Var`, `stmt_sim_VarDecl_Ref`,
 `stmt_sim_Assign`, `stmt_sim_Swap`, `stmt_sim_Block`, `stmt_sim_Return`,
-`stmt_sim_While` and `stmt_sim_Match`. Four of them load the statement
+`stmt_sim_While`, `stmt_sim_Match`, and the two statements with a call,
+`stmt_sim_VarDeclCall` and `stmt_sim_AssignCall`. Four of them load the statement
 invariant where it is weakest: the composition of two statements (the
 list), a new mutable cell (the `var`), a store with ownership and sharing
-(the assignment), and a scope exit (the block). What 6b proves is the
+(the assignment), and a scope exit (the block). Together they give the
 theorem `stmt_step` (`SimStmtStep.thy`), in the same locale:
 
     theorem stmt_step:
@@ -2648,16 +2651,15 @@ theorem `stmt_step` (`SimStmtStep.thy`), in the same locale:
           and "⋀j tm. j < n ⟹ lvalue_sim j tm"
           and "⋀j stmt. j < n ⟹ stmt_sim j stmt"
           and "⋀j stmts. j < n ⟹ stmts_sim j stmts"
-      shows "stmts_sim n stmts"
-        and "(⋀g x ty castOpt f tys args. stmt ≠ CoreStmt_VarDeclCall g x ty castOpt f tys args)
-             ⟹ (⋀g lv castOpt f tys args. stmt ≠ CoreStmt_AssignCall g lv castOpt f tys args)
-             ⟹ stmt_sim n stmt"
+          and "⋀j f tys args. j < n ⟹ call_stmt_sim j f tys args"
+      shows "stmts_sim n stmts" and "stmt_sim n stmt"
 
-`interp_statement (Suc k)` evaluates its terms at fuel `k`, so the term
-claims are needed below `n` only, and the call claim not at all (a call
-inside a term is the business of `term_step`). The two statements that
-contain a call are stage 6c's. No statement case has a hypothesis beyond
-the claims of its parts.
+`interp_statement (Suc k)` evaluates its terms and runs its call at fuel
+`k`, so the claims are needed below `n` only. The call claim that
+`stmt_step` assumes is the form for the two call statements,
+`call_stmt_sim` (section 12.4); a call inside a term is the business of
+`term_step`, which assumes `call_sim`. No statement case has a hypothesis
+beyond the claims of its parts.
 
 The call part of the step is the theorem `call_step` (`SimCallClaim.thy`),
 in the same locale:
@@ -2676,7 +2678,10 @@ claim in its form without `ref` parameters (section 12.4), the one that
 `term_step` assumes. The hypothesis that `f` has a body is all that is
 asked of `f`: a function of the module without a body is an extern
 function, whose case is stage 6d, and stage 6e combines the two by cases
-on `CF_Body`. Section 12.9 says how the proof goes.
+on `CF_Body`. Section 12.9 says how the proof goes. There is no such
+theorem yet for `call_stmt_sim`: it is proved for no function (section
+12.6), so the induction of stage 6e cannot be run until it is, for a
+function with a body here and for an extern function in stage 6d.
 
 ### 12.2 The execution layer (`MiniCExec.thy`)
 
@@ -3036,9 +3041,9 @@ and the statement invariant together (section 12.4 has the notions):
   `scope_exit`, with the frame map cut back to the surviving cells
   (`fm_cut`).
 
-### 12.4 The claims (`SimClaims.thy`)
+### 12.4 The claims (`SimClaims.thy`, `SimStmtCall.thy`)
 
-All seven are about a Core run in `NotGhost` mode from a state related to
+All eight are about a Core run in `NotGhost` mode from a state related to
 the MiniC state, of a term or statement that is typed in `NotGhost` mode
 in the generator's environment, all of whose types fit at the actual sizes
 and all of whose call sites respect the dynamic size bound (`term_szok cg
@@ -3142,8 +3147,36 @@ and concludes nothing about `st'` but its world: with no target the
 callee's write set at entry is empty, and its one user in a term, a pure
 call, has `st' = st` from Core (`pure_call_state`) and the relation from
 `frame_rel_mext`. A call that has `ref` parameters occurs only as a
-statement of its own; its claim needs the statement invariant of the
-caller as a premise and is not stated yet (section 12.6).
+statement of its own, and has the second claim.
+
+**`call_stmt_sim fuel f tys args`** (`SimStmtCall.thy`) is the call claim
+for the two call statements. Its premises are those of `call_sim` without
+the restriction to `Var` parameters, with every `ref` argument a writable
+lvalue (`is_writable_lvalue`, from the typing of the call) and with the
+statement invariant of the caller, `stmt_inv cg fm st ms`. The invariant
+is a premise because the callee's invariant on entry needs the caller's:
+that a `ref` argument resolves to a location the caller can write
+(`lvalue_writable`), that it is inside the caller's write set, and that
+the caller's const cells and the globals are apart from it (`share_ok`).
+It cannot be a premise of `call_sim`, which `term_step` uses where no
+invariant is available. The conclusion is that of a statement that
+continues, with the caller's environment `cg` unchanged (a call declares
+temporaries only): the statements run to some `ms'` with `names_ok`; the
+frame clause with the caller's write set, `ext_frame (frame_R fm st ms)
+(frame_X fm st ms) ms ms'`; a frame map `fm'` with `fm_kept fm fm'` (it
+differs from the caller's in the footprint and the heap blocks) and
+`FM_Heap fm' ⊆ FM_Heap fm ∪ new_blocks ms ms'`; `frame_rel cg fm' st' ms'`
+and `stmt_inv cg fm' st' ms'` for the state `st'` that Core's call
+returns; `wr_le` of the write set after the call against the one before;
+and `call_res_ok` as in `call_sim`, relative to `FM_Foot fm' ∪ new_blocks
+ms ms'`. The frame clause is stated with the whole write set of the
+caller and not with the locations of the `ref` arguments: the caller's
+invariant is a premise, so the arguments are inside its write set, and the
+whole write set is what `stmt_post` of the two statements asks for. What
+the claim does not say and its users take from Core: the store has the
+length it had and the type arguments, the locals and the references are
+the caller's (`interp_function_call_frame`), and the returned value has
+the instantiated return type (`call_value_typed`, from type soundness).
 
 `ext_frame R X ms ms'` is the frame clause of the statement and call
 claims on the MiniC side. A statement or a call writes cells and frees
@@ -3472,27 +3505,19 @@ How the cases go:
 ### 12.6 The cases that are not proved: how they are to go
 
 These are sketches, against the definitions of sections 12.3 and 12.4.
-Every statement case that does not contain a call is proved (section
-12.8), and so is the call of a function that has a body and no `ref`
-parameter (section 12.9).
+Every statement case is proved (section 12.8), the two statements with a
+call from the claim `call_stmt_sim` (section 12.4); and `call_sim` is
+proved for a function that has a body (section 12.9).
 
-*The call claim with `ref` parameters* (stage 6c). A second claim beside
-`call_sim`, for a call that is a statement of its own. Its premises are
-those of `call_sim` without the restriction to `Var` parameters, with the
-`ref` arguments writable lvalues and with the statement invariant of the
-caller. The invariant is a premise because the callee's invariant on
-entry needs the caller's: that a `ref` argument resolves to a location
-the caller can write (`lvalue_writable`), that it is inside the caller's
-write set (`frame_covers`), and that the caller's const cells and the
-globals are apart from it (`share_ok`). It cannot be a premise of
-`call_sim`, which `term_step` uses where no invariant is available. The
-claim concludes the run and the names; the frame clause with the caller's
-write set; the relation between the state that Core returns and the final
-MiniC state, for a frame map that differs from the caller's in the
-footprint and the heap blocks only (a footprint `F'` between the old one
-and the old one with the new blocks, heap blocks `H'` inside the old ones
-with the new blocks); the caller's statement invariant there; `wr_le`; and
-`call_res_ok`.
+*`call_stmt_sim` for a function that has a body* (stage 6c) is not proved.
+The proof has the shape of section 12.9: the declaration of the return
+buffer or of the result variable, the arguments, the entry of the callee's
+frame, the body by `stmts_sim` at the lower fuel, the exit. What is new
+against section 12.9 is the `ref` arguments, the callee's invariant on
+entry when there are targets, and the caller's relation and invariant
+after the call, which section 12.9 does not need (there the caller's
+state is unchanged and its memory is extended). The next three paragraphs
+say how these are expected to go.
 
 *Entering a frame with targets* (stage 6c). Section 12.9 has the frame map
 and the entry of a callee without `ref` parameters. With them, a `ref`
@@ -3569,48 +3594,61 @@ target, 4 bytes, and not the cell of `r`: this is why the frame clause of
 the call claim is not stated with whole cells. `ret_ok` gives
 `call_res_ok`.
 
-What is open in this form. The claim is not stated in Isabelle. The
-lemma about two paths of one owned cell is not stated in the form that
-the callee's frame needs, and `frame_covers` is proved for a path without
-array casts only. After the call, `targets_ok` of the *caller* asks that
-every target of the caller be a valid path again; Core's frame theorem
-for a call (`interp_function_call_frame`) is at the granularity of cells
-(a cell changes only if it is the base of a `ref` argument), so for a
-target of the caller in the same cell as a passed `ref` but at another
-path nothing that is proved says the path is still valid. Either a frame
-theorem for Core at the granularity of paths, or the validity read off
-the bytes (the tags and descriptors along the caller's path are outside
-the callee's write set), has to supply it. And `call_res_ok` says that
-the returned aggregate reaches only new blocks, which holds for a Core
-callee (the result is not allocated, at a complete type) and needs
-another argument for an extern function whose return type is incomplete.
+What is open in this form. Four facts about one owned cell and paths
+into it carry the argument, and none of them is proved in the form that a
+call needs:
 
-*The two statements with a call* (`VarDeclCall`, `AssignCall`; stage 6c).
-The claim with `ref` parameters gives the relation and the invariant for
-the state after the call and the frame clause; then the result is stored as in a `var` declaration (`frame_bind_mut`: a
-call's result is not allocated) or as in an assignment (`frame_store`,
-with the left-hand side resolved by `lvalue_sim` in the state after the
-call), and the two frame clauses compose by `ext_frame_trans`.
-`stmt_post` is what the two cases conclude, and this is where its parts
-are to come from. The run and the names: the call claim and the store.
-The frame clause: the call claim with the caller's write set, then the
-store. `fm_kept` and the heap clause: the frame map of the call claim
-differs from the caller's in `FM_Foot` and `FM_Heap` only, and
-`stmt_post` reports `FM_Heap fm'` in the form in which the claim reports
-`H'`. The store: the result after `cast_call_res` is a scalar value or a
-place in new blocks (`call_res_ok`) whose value Core has checked
-(`value_position`), so that it reaches no block; that is the form of
-result that the stores of `stmt_sim_VarDecl_Var` and of `assign_store`
-take from `call_store`. Two parts of `stmt_post` are why the claim has
-to conclude more than `call_sim` does: the invariant of the caller in the
-state after the call, and the bound on its write set there (`wr_le`). The
-first is the argument of "Leaving a frame with targets" above. The second
-does not follow from the frame clause, which lets the bytes inside
-the write set change in any way: it does not say that a piece reaches,
-after the call, only blocks that the write set reached before, or new
-ones. The callee's own `stmt_post` says exactly that of its targets, which
-are the `ref` arguments, so the call claim has to hand it on for the
-locations of the `ref` arguments, next to the frame clause.
+- *Two paths.* Two valid paths of one owned cell, neither a prefix of the
+  other up to casts, have disjoint places; the byte ranges and the blocks
+  that the two values reach are disjoint, for any two types (a by-value
+  argument may be a view); and the walk to the one reads no byte that a
+  write inside the other's piece can change. This gives `pieces_ok` for
+  the callee's targets at entry and for the caller's at exit (from
+  `mut_owned` of the callee's relation, which is about every mutable
+  cell), `share_ok` for a by-value argument that is an lvalue, and the
+  part of `aux_stable` that is about the places of the targets. Stage 6b
+  has it for two leaves of one complete type (`exchange_node`).
+- *A location is inside the write set* (`frame_covers`), for every path:
+  the range and the blocks of a `ref` argument are inside the piece of
+  the caller that it extends, or in a block that the piece reaches. It is
+  proved for a path without array casts. It turns the callee's frame
+  clause into the caller's and the old cells' protection in the caller
+  into protection in the callee.
+- *What a piece reaches after the call.* `wr_le` for the caller says that
+  its pieces reach, after the call, only blocks that its write set
+  reached before, or new ones. The callee's `stmt_post` says this of the
+  targets. A piece of the caller with a target of the callee below it
+  reaches what the target's value reaches and what the bytes outside the
+  target lead to, which the call did not change: this decomposition of
+  `reach_blocks` along a path is not stated (`reach_ranges_bytes` and
+  `path_step_ranges`, `PlaceRanges.thy`, are the two halves of it for one
+  step).
+- *The caller's targets are valid paths after the call* (`targets_ok` of
+  the caller). Core's frame theorem for a call
+  (`interp_function_call_frame`) is at the granularity of cells: a cell
+  changes only if it is the base of a `ref` argument. For a target of the
+  caller in the same cell as a passed `ref` but at another path, nothing
+  that is proved says that its path is still valid: the callee's invariant
+  at its exit speaks of the callee's targets only. (A target of the caller
+  that a passed `ref` extends is valid because the callee's target is.)
+  The way that is expected to be the shortest: the statement invariant
+  carries the paths that the callers need to stay valid, in a new field of
+  the frame map (the callee's holds the targets and the kept paths of its
+  caller), with the clause that every kept path is valid and that every
+  target of the frame either extends it or does not alias it. A store
+  keeps the clause by `update_get_prefix` and `update_get_other`, which is
+  how `frame_store` and `frame_swap` keep the validity of the targets
+  (`tgt2` of `frame_change`); no other statement changes a cell that is
+  older than the frame. The alternatives are a frame theorem for Core at
+  the granularity of paths (an induction over the interpreter of the size
+  of `CoreInterpFrame.thy`), or the validity read off the bytes (the tags
+  and descriptors along the caller's path are outside the callee's write
+  set), which needs the first fact above in a stronger form.
+
+And `call_res_ok` says that the returned aggregate reaches only new
+blocks, which holds for a Core callee (the result is not allocated, at a
+complete type) and needs another argument for an extern function whose
+return type is incomplete.
 
 *An extern call* (stage 6d). `calls_extern` runs the model; `extern_rep`
 (section 6.2) relates the arguments at their regions, gives the frame
@@ -3626,8 +3664,9 @@ state, and the blocks of `frame_X` may change in any way, so this can be
 said.
 
 *Tying the knot* (stage 6e). The induction on the fuel uses `term_step`,
-`stmt_step` and the call part of the step: `call_step` for a function with
-a body, the extern case of stage 6d for one without. The call of the Core
+`stmt_step` and the call part of the step, for both call claims:
+`call_step` and its counterpart for `call_stmt_sim` for a function with a
+body, the extern cases of stage 6d for one without. The call of the Core
 `main` from the generated `main` is expected to be an instance of
 `call_sim`, for a frame map that has the globals and no cell: `check_main`
 gives `main` no parameter, no type parameter and the unit return type, so
@@ -3757,7 +3796,8 @@ are proved from the interface of section 12.3 and do not unfold
 | `SimStmtBindRef.thy` | `frame_bind_ref` and `frame_bind_alias`: the relation and the invariant after `bind_ref`, and after `bind_const_local` for a `ref` to a read-only base |
 | `SimStmtRef.thy` | `stmt_sim_VarDecl_Ref` |
 | `SimStmtSwap.thy` | `frame_swap_any`, `swap_code` (the temporary and the three moves), `stmt_sim_Swap` |
-| `SimStmtStep.thy` | the cases in which `lower_stmt` fails (fuel 0 is in the claims; a `Ghost` flag; the six ghost forms), and `stmt_step`: the two statement claims at fuel `n` from the seven claims below `n`, for every statement that is not `VarDeclCall` or `AssignCall` |
+| `SimStmtCall.thy` | the claim `call_stmt_sim` (section 12.4); the result of a call as the result of a term (`call_res_expr_ok`) and its cast (`cast_result_run`, `call_res_cast`); the declaration of a local with the store of its first value (`decl_init_run`, `decl_unit_run`); `stmt_sim_VarDeclCall`, `stmt_sim_AssignCall` |
+| `SimStmtStep.thy` | the cases in which `lower_stmt` fails (fuel 0 is in the claims; a `Ghost` flag; the six ghost forms), and `stmt_step`: the two statement claims at fuel `n` from the claims below `n`, for every statement |
 
 How the cases go:
 
@@ -3799,6 +3839,37 @@ How the cases go:
   The pieces after the store have the ranges they had and reach no more.
   These are the hypotheses of `frame_change` (below, with the swap) for a
   change of one cell, and `frame_store` is that instance of it.
+- *The two statements with a call* (`VarDeclCall`, `AssignCall`). The
+  claim `call_stmt_sim` at the lower fuel gives the state after the
+  call's statements: the caller's relation and invariant for the state
+  `st1` that Core's call returns, under a frame map `fm1` kept from the
+  caller's, the frame clause with the caller's write set, `wr_le`, and the
+  result (`call_res_ok`). Core's call puts the mode, the type arguments
+  and the variables back and keeps the length of the store
+  (`interp_function_call_frame`), so the size hypotheses and the
+  instantiated types are those of the caller. What follows is what
+  follows the term of a `var` declaration or of an assignment, from
+  `(fm1, st1)`. The result of the call is the result of a term of the
+  instantiated return type (`call_res_expr_ok`: the value, or the return
+  buffer, loaded if the instantiated type is scalar). The optional cast
+  (`cast_call_res`) is a numeric cast of the value or an array cast of
+  the place (`cast_result_run`, with `cast_place_ok` of the term case); its
+  statements are `mext`. Core applies the cast and checks the value in the
+  caller's state before the call (`value_position`), so the value reaches
+  no block (`value_position_reach`), and it is typed by type soundness
+  (`call_value_typed`, `apply_cast_opt_sound`). Then, for a declaration,
+  the new variable and the store of its first value (`decl_init_run`, the
+  common part with `stmt_sim_VarDecl_Var`) and `frame_bind_mut`; for an
+  assignment, `assign_store` with the left-hand side resolved by
+  `lvalue_sim` in the state after the call, which is Core's order, and
+  `frame_store`. The frame clause of the call and the statements after it
+  compose by `ext_frame_trans` (`ext_frame_then_mext` for the part that is
+  `mext`), `fm_kept` and `wr_le` by transitivity. A call that returns the
+  unit type has no result (`CR_Unit`) and `call_store` gives no statement:
+  the variable is declared and holds the unit value, which has no bytes
+  (`decl_unit_run`); and Core's update of the left-hand side with the unit
+  value puts back the value that was there (`update_value_at_path_same`),
+  so the state after the call is the state after the assignment.
 - *The update along a path with array casts* (`SimPlaceUpdate.thy`).
   `path_loc` has no location for a cast that changes the category of an
   array, so the update is proved along `place_of`, one node at a time. A
