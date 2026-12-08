@@ -3547,10 +3547,24 @@ state is unchanged and its memory is extended). The next three paragraphs
 say how these are expected to go.
 
 *Entering a frame with targets* (stage 6c). Section 12.9 has the frame map
-and the entry of a callee without `ref` parameters. With them, a `ref`
-argument is evaluated by `lvalue_sim`, and the callee's frame map has
+and the entry of a callee without `ref` parameters. Two steps of the
+general entry are proved (`SimCallCore.thy`). Core's side, `call_core`:
+every argument is evaluated as a writable lvalue and as a term in the
+caller's state; the argument of a `ref` parameter resolved to a location;
+and for two arguments one of which is a `ref`, the locations that they
+resolve to in the mode that is not writable do not alias. And the
+arguments, `call_args_loc`: in the state after the statements of all of
+them, every result is valid as in section 12.9, and every argument that is
+passed by pointer and that Core resolves as an lvalue, in either mode,
+evaluates to a place of the location that it resolved to (`arg_loc`). The
+two facts about one argument are the place claim and the lvalue claim
+about the same statements (`runs_det`); the premise of the lvalue claim,
+that the path is valid, holds because the argument was evaluated as a term
+too (`lvalue_value_path`). This covers a `ref` argument and a by-value
+argument that is an lvalue alike. What follows is not proved. The callee's
+frame map has
 `FM_Wr` the targets: for each `ref` parameter the cell and the path that
-`interp_lvalue` gave and the pointer that `lvalue_sim` gave, which the
+`interp_lvalue` gave and the pointer that `call_args_loc` gave, which the
 parameter's variable holds. A `ref` parameter is an entry of `IS_Refs`,
 and its representation is the `VR_Ptr` clause of `rep_at` as it stands.
 
@@ -4089,6 +4103,7 @@ scalar result the store into the result variable.
 | `SimCallRet.thy` | leaving: `call_leave_pure`, from `stmt_post` of the body in its `Return` branch |
 | `SimCallStep.thy` | the `MS_Call`: `call_run_pure` (entering, the body by `stmts_sim`, leaving), `callee_szok` (the size hypothesis of the body), `call_core_pure` (Core's side of a successful call), `ext_frame_call` (the frame clause of the whole call) |
 | `SimCallClaim.thy` | what the typing of a call gives (`call_ret_well_kinded`, `call_ret_complete`, `call_result_typed`), the arguments and the call from the state after the declaration (`call_mid_pure`), `call_sim_body`, `call_step` |
+| `SimCallCore.thy` | for a call with any parameters (the first two steps towards `call_stmt_sim`, section 12.6): Core's side with the `ref` arguments' locations and the outcome of the aliasing check (`call_core`, `call_args_alias_NoneD`); an lvalue that resolves and evaluates has a valid path with that value (`lvalue_value_path`); a run has one result (`runs_det`); the arguments with the locations of those that are lvalues (`arg_loc`, `call_args_loc`) |
 
 *Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the
 interpreter's function the body and the parameter names of the module's.
