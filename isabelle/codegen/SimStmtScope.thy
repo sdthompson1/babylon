@@ -681,11 +681,15 @@ proof -
   have mode: "IS_Ghost str = NotGhost" using fr_mode[OF fr] by (simp add: sx_str)
   have tc: "typesubst_complete (IS_TyArgs str)" using fr_tyargs_complete[OF fr] by (simp add: sx_str)
   have tm: "\<forall>ty \<in> fmran' (IS_TyArgs str). math_free ty" using fr_tyargs_math_free[OF fr] by (simp add: sx_str)
+  have funs: "funs_rel str" by (rule funs_rel_cong[OF fr_funs[OF fr']]) (simp add: str)
+  have gv: "gvars_ok fmc ms2"
+    by (rule gvars_ok_cong[OF fr_gvars[OF fr]]) (simp_all add: ef_globals[OF ef2] sx_fmc fmk_gregion[OF fk])
+  have hf: "FM_Heap fmc \<subseteq> FM_Foot fmc" using fr_heap_foot[OF fr'] by (simp add: sx_fmc)
   show ?thesis
     unfolding frame_rel_def
     using fr_wf[OF fr] fr_tables[OF fr] fr_notghost_fun[OF fr] sx_matches mode tc tm world wf2
       sx_cells_rep sx_globals_rep sx_foot_ok sx_mut_owned sx_vars[OF ar_vars[OF sx_aux2]]
-      sx_sizes[OF ar_sizes[OF sx_aux2]] fr_ret[OF fr] sx_heap_ok sx_alias_ok
+      sx_sizes[OF ar_sizes[OF sx_aux2]] fr_ret[OF fr] sx_heap_ok sx_alias_ok funs gv hf
     by - (intro conjI; assumption)
 qed
 

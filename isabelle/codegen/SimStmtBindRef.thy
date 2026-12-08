@@ -346,6 +346,9 @@ proof -
     show "CG_Ret cg' = ret_kind (TE_ReturnType (CG_TyEnv cg'))" unfolding ret' rty' by (rule retk)
     show "heap_ok fm' st' ms'" using fr_heap[OF fr2] by (simp add: heap_ok_def sS sG)
     show "alias_ok fm' st'" using fr_alias[OF fr2] by (simp add: alias_ok_def sS sG)
+    show "funs_rel st'" by (rule funs_rel_cong[OF fr_funs[OF fr]]) (simp add: st'_def)
+    show "gvars_ok fm' ms'" by (rule gvars_ok_cong[OF fr_gvars[OF fr2] refl]) (simp add: fG)
+    show "FM_Heap fm' \<subseteq> FM_Foot fm'" using fr_heap_foot[OF fr2] by (simp add: fH)
   qed
 
   (* 2. The invariant, clause by clause. *)
@@ -773,6 +776,9 @@ proof -
         with tp g1 show ?thesis unfolding eq e nT nS by blast
       qed
     qed
+    show "funs_rel st'" by (rule funs_rel_cong[OF fr_funs[OF fr]]) (simp add: st'_def Let_def)
+    show "gvars_ok fm' ms'" by (rule gvars_ok_cong[OF fr_gvars[OF fr1] refl]) (simp add: fG)
+    show "FM_Heap fm' \<subseteq> FM_Foot fm'" using fr_heap_foot[OF fr1] by (auto simp: fH fF)
   qed
 
   (* 2. The invariant, clause by clause. *)

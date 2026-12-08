@@ -43,7 +43,10 @@ proof -
     and th: "those (map ?f arms) = Some ls"
     and f: "\<forall>ty \<in> set (l @ concat ls). szok st ty"
     unfolding stmt_szok_def by (auto split: option.splits)
-  show "term_szok cg st scrut" unfolding term_all_def using ts f by auto
+  from sz have cs: "\<forall>c \<in> set (term_calls scrut). callok st c"
+    and ca: "\<forall>c \<in> set (concat (map (stmts_calls \<circ> snd) arms)). callok st c"
+    unfolding stmt_szok_def by simp_all
+  show "term_szok cg st scrut" unfolding term_all_def term_tys_all_def using ts f cs by auto
   show "stmts_szok (cg_nested cg) st body" if mem: "(pat, body) \<in> set arms" for pat body
   proof -
     from mem have "?f (pat, body) \<in> set (map ?f arms)" by (simp only: set_map) (rule imageI)
@@ -51,7 +54,8 @@ proof -
       y: "stmts_types ((CG_TyEnv cg) \<lparr> TE_ProofTopLevel := False \<rparr>) body = Some y" and yl: "y \<in> set ls"
       by auto
     from f yl have "\<forall>ty \<in> set y. szok st ty" by auto
-    then show ?thesis unfolding stmts_szok_def cg_nested_def using y by simp
+    moreover from ca mem have "\<forall>c \<in> set (stmts_calls body). callok st c" by force
+    ultimately show ?thesis unfolding stmts_szok_def cg_nested_def using y by simp
   qed
 qed
 

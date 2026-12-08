@@ -54,7 +54,7 @@ qed
 lemma stmt_szok_Swap:
   assumes "stmt_szok cg st (CoreStmt_Swap g lhs rhs)"
   shows "term_szok cg st lhs" and "term_szok cg st rhs"
-  using assms unfolding stmt_szok_def term_all_def by (auto split: option.splits)
+  using assms unfolding stmt_szok_def term_all_def term_tys_all_def by (auto split: option.splits)
 
 (* A place found in one state is a place in every later state: the walk
    reads only blocks that existed. *)

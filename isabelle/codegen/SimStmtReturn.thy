@@ -147,7 +147,7 @@ proof (rule stmt_simI)
   from ct have tt: "core_term_type ?env NotGhost t = Some ?rty" by (auto split: if_splits)
   from ex obtain v where ev: "interp_term d k st t = Inr v" and res: "res = Return st v"
     by (auto split: sum.splits)
-  from sz have tsz: "term_szok cg st t" unfolding stmt_szok_def term_all_def by simp
+  from sz have tsz: "term_szok cg st t" unfolding stmt_szok_def term_all_def term_tys_all_def by simp
   note rkd = fr_ret[OF fr]
   (* After the statements of the term: a MS_Return that changes nothing. *)
   have post_same: "stmt_post cg s2 fm st ms (S1 @ [MS_Return oe]) (Return st v)"

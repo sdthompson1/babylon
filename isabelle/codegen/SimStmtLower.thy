@@ -329,6 +329,9 @@ section \<open>Sizes\<close>
 lemma szok_cong: "IS_TyArgs st' = IS_TyArgs st \<Longrightarrow> szok st' = szok st"
   unfolding szok_def asz_def by simp
 
+lemma callok_cong: "IS_TyArgs st' = IS_TyArgs st \<Longrightarrow> callok st' = callok st"
+  unfolding callok_def asz_def by simp
+
 lemma stmts_szok_Nil [simp]: "stmts_szok cg st []"
   unfolding stmts_szok_def by simp
 
@@ -340,9 +343,11 @@ proof -
   from assms(1,2) obtain l l2 where st: "stmt_types (CG_TyEnv cg) a = Some l"
     and ss: "stmts_types env1 stmts = Some l2" and f: "\<forall>ty \<in> set (l @ l2). szok st ty"
     unfolding stmts_szok_def by (auto split: option.splits)
-  show "stmt_szok cg st a" using st f unfolding stmt_szok_def by auto
+  from assms(1) have c: "\<forall>c \<in> set (stmt_calls a @ stmts_calls stmts). callok st c"
+    unfolding stmts_szok_def by simp
+  show "stmt_szok cg st a" using st f c unfolding stmt_szok_def by auto
   show "stmts_szok cg1 st1 stmts"
-    using ss f unfolding stmts_szok_def assms(3) szok_cong[OF assms(4)] by auto
+    using ss f c unfolding stmts_szok_def assms(3) szok_cong[OF assms(4)] callok_cong[OF assms(4)] by auto
 qed
 
 lemma stmt_szok_Block:
@@ -353,12 +358,12 @@ lemma stmt_szok_Block:
 lemma stmt_szok_VarDecl:
   assumes "stmt_szok cg st (CoreStmt_VarDecl g x vor ty tm)"
   shows "szok st ty" and "term_szok cg st tm"
-  using assms unfolding stmt_szok_def term_all_def by auto
+  using assms unfolding stmt_szok_def term_all_def term_tys_all_def by auto
 
 lemma stmt_szok_Assign:
   assumes "stmt_szok cg st (CoreStmt_Assign g lhs rhs)"
   shows "term_szok cg st lhs" and "term_szok cg st rhs"
-  using assms unfolding stmt_szok_def term_all_def by (auto split: option.splits)
+  using assms unfolding stmt_szok_def term_all_def term_tys_all_def by (auto split: option.splits)
 
 end
 

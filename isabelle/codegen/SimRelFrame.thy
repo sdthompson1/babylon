@@ -358,6 +358,7 @@ lemma frame_rel_keeps:
   assumes fr: "frame_rel cg fm st ms" and k: "keeps (FM_Foot fm) ms ms'"
     and w: "MS_World ms' = MS_World ms" and wf: "mem_wf (MS_Mem ms')"
     and nx: "MM_Next (MS_Mem ms) \<le> MM_Next (MS_Mem ms')"
+    and gl: "MS_Globals ms' = MS_Globals ms"
   shows "frame_rel cg fm st ms'"
 proof -
   note ag = keeps_agree[OF k]
@@ -477,7 +478,8 @@ proof -
     unfolding frame_rel_def
     using fr_wf[OF fr] fr_tables[OF fr] fr_notghost_fun[OF fr] fr_matches[OF fr] fr_mode[OF fr]
       fr_tyargs_complete[OF fr] fr_tyargs_math_free[OF fr] world' wf store' globals' foot' owned'
-      vars' sizes' fr_ret[OF fr] heap' fr_alias[OF fr]
+      vars' sizes' fr_ret[OF fr] heap' fr_alias[OF fr] fr_funs[OF fr] gvars_ok_cong[OF fr_gvars[OF fr] gl refl]
+      fr_heap_foot[OF fr]
     by - (intro conjI; assumption)
 qed
 
@@ -502,7 +504,7 @@ lemma frame_rel_mextw:
   assumes fr: "frame_rel cg fm st ms" and mx: "mextw n ms ms'" and sub: "FM_Foot fm \<subseteq> {..<n}"
   shows "frame_rel cg fm st ms'"
   by (rule frame_rel_keeps[OF fr mextw_keeps[OF mx sub] mextw_world[OF mx]
-        mextw_wf[OF mx fr_mem_wf[OF fr]] mextw_next[OF mx]])
+        mextw_wf[OF mx fr_mem_wf[OF fr]] mextw_next[OF mx] mextw_globals[OF mx]])
 
 lemma frame_rel_mext:
   assumes "frame_rel cg fm st ms" and "mext ms ms'"
@@ -568,11 +570,13 @@ proof -
     using fr_alias[OF fr] unfolding alias_ok_def by simp
   have globals': "globals_rep genv enc hmap (MS_Mem ms) (IS_Globals st) (FM_GRegion ?fm)"
     using fr_globals[OF fr] by simp
+  have gvars': "gvars_ok ?fm ms" by (rule gvars_ok_cong[OF fr_gvars[OF fr]]) simp_all
+  have hf': "FM_Heap ?fm \<subseteq> FM_Foot ?fm" using fr_heap_foot[OF fr] sub by auto
   show ?thesis
     unfolding frame_rel_def
     using fr_wf[OF fr] fr_tables[OF fr] fr_notghost_fun[OF fr] matches' fr_mode[OF fr]
       fr_tyargs_complete[OF fr] fr_tyargs_math_free[OF fr] fr_world[OF fr] fr_mem_wf[OF fr]
-      store' globals' foot' owned' vars' sizes' fr_ret[OF fr] heap' alias'
+      store' globals' foot' owned' vars' sizes' fr_ret[OF fr] heap' alias' fr_funs[OF fr] gvars' hf'
     by - (intro conjI; assumption)
 qed
 

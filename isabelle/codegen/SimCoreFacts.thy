@@ -24,22 +24,22 @@ begin
 
 section \<open>Every type of a term satisfies a predicate\<close>
 
-definition term_all :: "(CoreType \<Rightarrow> bool) \<Rightarrow> CoreTyEnv \<Rightarrow> CoreTerm \<Rightarrow> bool" where
-  "term_all Q env tm = (\<exists>tys. term_types env tm = Some tys \<and> (\<forall>ty \<in> set tys. Q ty))"
+definition term_tys_all :: "(CoreType \<Rightarrow> bool) \<Rightarrow> CoreTyEnv \<Rightarrow> CoreTerm \<Rightarrow> bool" where
+  "term_tys_all Q env tm = (\<exists>tys. term_types env tm = Some tys \<and> (\<forall>ty \<in> set tys. Q ty))"
 
-lemma term_fits_term_all: "term_fits env tm = term_all (fits env) env tm"
-  by (simp add: term_fits_def term_all_def)
+lemma term_fits_term_tys_all: "term_fits env tm = term_tys_all (fits env) env tm"
+  by (simp add: term_fits_def term_tys_all_def)
 
-lemma term_all_type:
-  assumes "term_all Q env tm"
+lemma term_tys_all_type:
+  assumes "term_tys_all Q env tm"
   obtains ty where "core_term_type env NotGhost tm = Some ty" and "Q ty"
-  using assms unfolding term_all_def term_types.simps[of env tm]
+  using assms unfolding term_tys_all_def term_types.simps[of env tm]
   by (auto split: option.splits)
 
 (* One layer of term_types: the type of the term, then the types of its
    subterms. *)
-lemma term_all_unfold:
-  assumes "term_all Q env tm"
+lemma term_tys_all_unfold:
+  assumes "term_tys_all Q env tm"
   shows "\<exists>ty tys. core_term_type env NotGhost tm = Some ty \<and> Q ty
           \<and> (case tm of
               CoreTm_LitArray _ tms \<Rightarrow> map_option concat (those (map (term_types env) tms))
@@ -69,113 +69,197 @@ lemma term_all_unfold:
             | CoreTm_Sizeof t \<Rightarrow> term_types env t
             | _ \<Rightarrow> Some []) = Some tys
           \<and> (\<forall>ty \<in> set tys. Q ty)"
-  using assms unfolding term_all_def term_types.simps[of env tm]
+  using assms unfolding term_tys_all_def term_types.simps[of env tm]
   by (auto split: option.splits)
 
-lemma term_all_of_those:
+lemma term_tys_all_of_those:
   assumes "those (map (term_types env) ts) = Some ls" and "\<forall>ty \<in> set (concat ls). Q ty" and "t \<in> set ts"
-  shows "term_all Q env t"
+  shows "term_tys_all Q env t"
 proof -
   from those_Some_elem[OF assms(1), of "term_types env t"] assms(3) obtain l where "term_types env t = Some l" "l \<in> set ls"
     by auto
-  then show ?thesis using assms(2) by (auto simp: term_all_def)
+  then show ?thesis using assms(2) by (auto simp: term_tys_all_def)
 qed
 
 (* The destructors, one per term form that has subterms. *)
-lemma term_all_LitArray:
-  assumes "term_all Q env (CoreTm_LitArray ety tms)" and "t \<in> set tms"
-  shows "term_all Q env t"
+lemma term_tys_all_LitArray:
+  assumes "term_tys_all Q env (CoreTm_LitArray ety tms)" and "t \<in> set tms"
+  shows "term_tys_all Q env t"
 proof -
-  from term_all_unfold[OF assms(1)] obtain ty tys ls where th: "those (map (term_types env) tms) = Some ls"
+  from term_tys_all_unfold[OF assms(1)] obtain ty tys ls where th: "those (map (term_types env) tms) = Some ls"
     and tys: "tys = ty # concat ls" and f: "\<forall>ty \<in> set tys. Q ty"
     by (auto split: option.splits)
-  show ?thesis using term_all_of_those[OF th _ assms(2)] f tys by simp
+  show ?thesis using term_tys_all_of_those[OF th _ assms(2)] f tys by simp
 qed
 
-lemma term_all_Cast: "term_all Q env (CoreTm_Cast ty t) \<Longrightarrow> term_all Q env t"
-  using term_all_unfold[of Q env "CoreTm_Cast ty t"] by (auto simp: term_all_def split: option.splits)
+lemma term_tys_all_Cast: "term_tys_all Q env (CoreTm_Cast ty t) \<Longrightarrow> term_tys_all Q env t"
+  using term_tys_all_unfold[of Q env "CoreTm_Cast ty t"] by (auto simp: term_tys_all_def split: option.splits)
 
-lemma term_all_Unop: "term_all Q env (CoreTm_Unop op t) \<Longrightarrow> term_all Q env t"
-  using term_all_unfold[of Q env "CoreTm_Unop op t"] by (auto simp: term_all_def split: option.splits)
+lemma term_tys_all_Unop: "term_tys_all Q env (CoreTm_Unop op t) \<Longrightarrow> term_tys_all Q env t"
+  using term_tys_all_unfold[of Q env "CoreTm_Unop op t"] by (auto simp: term_tys_all_def split: option.splits)
 
-lemma term_all_Binop: "term_all Q env (CoreTm_Binop op t1 t2) \<Longrightarrow> term_all Q env t1 \<and> term_all Q env t2"
-  using term_all_unfold[of Q env "CoreTm_Binop op t1 t2"] by (auto simp: term_all_def split: option.splits)
+lemma term_tys_all_Binop: "term_tys_all Q env (CoreTm_Binop op t1 t2) \<Longrightarrow> term_tys_all Q env t1 \<and> term_tys_all Q env t2"
+  using term_tys_all_unfold[of Q env "CoreTm_Binop op t1 t2"] by (auto simp: term_tys_all_def split: option.splits)
 
-lemma term_all_Let:
-  assumes "term_all Q env (CoreTm_Let x t1 t2)" and "core_term_type env NotGhost t1 = Some rhsTy"
-  shows "term_all Q env t1 \<and> term_all Q (let_env env x rhsTy) t2"
+lemma term_tys_all_Let:
+  assumes "term_tys_all Q env (CoreTm_Let x t1 t2)" and "core_term_type env NotGhost t1 = Some rhsTy"
+  shows "term_tys_all Q env t1 \<and> term_tys_all Q (let_env env x rhsTy) t2"
 proof -
-  from term_all_unfold[OF assms(1)] obtain ty tys l1 l2 where
+  from term_tys_all_unfold[OF assms(1)] obtain ty tys l1 l2 where
     "term_types env t1 = Some l1" "term_types (let_env env x rhsTy) t2 = Some l2"
     "tys = ty # l1 @ l2" "\<forall>ty \<in> set tys. Q ty"
     using assms(2) by (auto split: option.splits)
-  then show ?thesis by (auto simp: term_all_def)
+  then show ?thesis by (auto simp: term_tys_all_def)
 qed
 
-lemma term_all_FunctionCall:
-  assumes "term_all Q env (CoreTm_FunctionCall f tys args)"
-  shows "(\<forall>t \<in> set args. term_all Q env t) \<and> (\<forall>ty \<in> set tys. Q ty)"
+lemma term_tys_all_FunctionCall:
+  assumes "term_tys_all Q env (CoreTm_FunctionCall f tys args)"
+  shows "(\<forall>t \<in> set args. term_tys_all Q env t) \<and> (\<forall>ty \<in> set tys. Q ty)"
 proof -
-  from term_all_unfold[OF assms(1)] obtain ty tys' ls where th: "those (map (term_types env) args) = Some ls"
+  from term_tys_all_unfold[OF assms(1)] obtain ty tys' ls where th: "those (map (term_types env) args) = Some ls"
     and tys': "tys' = ty # tys @ concat ls" and f: "\<forall>ty \<in> set tys'. Q ty"
     by (auto split: option.splits)
-  show ?thesis using term_all_of_those[OF th, of Q] f tys' by auto
+  show ?thesis using term_tys_all_of_those[OF th, of Q] f tys' by auto
 qed
 
-lemma term_all_VariantCtor:
-  "term_all Q env (CoreTm_VariantCtor c tys t) \<Longrightarrow> term_all Q env t \<and> (\<forall>ty \<in> set tys. Q ty)"
-  using term_all_unfold[of Q env "CoreTm_VariantCtor c tys t"] by (auto simp: term_all_def split: option.splits)
+lemma term_tys_all_VariantCtor:
+  "term_tys_all Q env (CoreTm_VariantCtor c tys t) \<Longrightarrow> term_tys_all Q env t \<and> (\<forall>ty \<in> set tys. Q ty)"
+  using term_tys_all_unfold[of Q env "CoreTm_VariantCtor c tys t"] by (auto simp: term_tys_all_def split: option.splits)
 
-lemma term_all_Record:
-  assumes "term_all Q env (CoreTm_Record flds)" and "(f, t) \<in> set flds"
-  shows "term_all Q env t"
+lemma term_tys_all_Record:
+  assumes "term_tys_all Q env (CoreTm_Record flds)" and "(f, t) \<in> set flds"
+  shows "term_tys_all Q env t"
 proof -
-  from term_all_unfold[OF assms(1)] obtain ty tys ls where th: "those (map (term_types env \<circ> snd) flds) = Some ls"
+  from term_tys_all_unfold[OF assms(1)] obtain ty tys ls where th: "those (map (term_types env \<circ> snd) flds) = Some ls"
     and tys: "tys = ty # concat ls" and fi: "\<forall>ty \<in> set tys. Q ty"
     by (auto split: option.splits)
   have th': "those (map (term_types env) (map snd flds)) = Some ls" using th by (simp add: map_map[symmetric] comp_def)
   have mem: "t \<in> set (map snd flds)" using assms(2) by (force simp: image_iff)
-  show ?thesis using term_all_of_those[OF th' _ mem] fi tys by simp
+  show ?thesis using term_tys_all_of_those[OF th' _ mem] fi tys by simp
 qed
 
-lemma term_all_RecordProj: "term_all Q env (CoreTm_RecordProj t f) \<Longrightarrow> term_all Q env t"
-  using term_all_unfold[of Q env "CoreTm_RecordProj t f"] by (auto simp: term_all_def split: option.splits)
+lemma term_tys_all_RecordProj: "term_tys_all Q env (CoreTm_RecordProj t f) \<Longrightarrow> term_tys_all Q env t"
+  using term_tys_all_unfold[of Q env "CoreTm_RecordProj t f"] by (auto simp: term_tys_all_def split: option.splits)
 
-lemma term_all_VariantProj: "term_all Q env (CoreTm_VariantProj t c) \<Longrightarrow> term_all Q env t"
-  using term_all_unfold[of Q env "CoreTm_VariantProj t c"] by (auto simp: term_all_def split: option.splits)
+lemma term_tys_all_VariantProj: "term_tys_all Q env (CoreTm_VariantProj t c) \<Longrightarrow> term_tys_all Q env t"
+  using term_tys_all_unfold[of Q env "CoreTm_VariantProj t c"] by (auto simp: term_tys_all_def split: option.splits)
 
-lemma term_all_ArrayProj:
-  assumes "term_all Q env (CoreTm_ArrayProj t idxs)"
-  shows "term_all Q env t \<and> (\<forall>i \<in> set idxs. term_all Q env i)"
+lemma term_tys_all_ArrayProj:
+  assumes "term_tys_all Q env (CoreTm_ArrayProj t idxs)"
+  shows "term_tys_all Q env t \<and> (\<forall>i \<in> set idxs. term_tys_all Q env i)"
 proof -
-  from term_all_unfold[OF assms(1)] obtain ty tys l ls where tt: "term_types env t = Some l"
+  from term_tys_all_unfold[OF assms(1)] obtain ty tys l ls where tt: "term_types env t = Some l"
     and th: "those (map (term_types env) idxs) = Some ls"
     and tys: "tys = ty # l @ concat ls" and f: "\<forall>ty \<in> set tys. Q ty"
     by (auto split: option.splits)
-  show ?thesis using term_all_of_those[OF th, of Q] f tys tt by (auto simp: term_all_def)
+  show ?thesis using term_tys_all_of_those[OF th, of Q] f tys tt by (auto simp: term_tys_all_def)
 qed
 
-lemma term_all_Match:
-  assumes "term_all Q env (CoreTm_Match s arms)"
-  shows "term_all Q env s \<and> (\<forall>(p, body) \<in> set arms. term_all Q env body)"
+lemma term_tys_all_Match:
+  assumes "term_tys_all Q env (CoreTm_Match s arms)"
+  shows "term_tys_all Q env s \<and> (\<forall>(p, body) \<in> set arms. term_tys_all Q env body)"
 proof -
-  from term_all_unfold[OF assms(1)] obtain ty tys l ls where ts: "term_types env s = Some l"
+  from term_tys_all_unfold[OF assms(1)] obtain ty tys l ls where ts: "term_types env s = Some l"
     and th: "those (map (term_types env \<circ> snd) arms) = Some ls"
     and tys: "tys = ty # l @ concat ls" and f: "\<forall>ty \<in> set tys. Q ty"
     by (auto split: option.splits)
   have th': "those (map (term_types env) (map snd arms)) = Some ls" using th by (simp add: map_map[symmetric] comp_def)
   show ?thesis
   proof (intro conjI ballI)
-    show "term_all Q env s" using ts f tys by (auto simp: term_all_def)
+    show "term_tys_all Q env s" using ts f tys by (auto simp: term_tys_all_def)
     fix pb assume "pb \<in> set arms"
     then have "snd pb \<in> set (map snd arms)" by auto
-    then have "term_all Q env (snd pb)" using term_all_of_those[OF th', of Q] f tys by auto
-    then show "case pb of (p, body) \<Rightarrow> term_all Q env body" by (cases pb) auto
+    then have "term_tys_all Q env (snd pb)" using term_tys_all_of_those[OF th', of Q] f tys by auto
+    then show "case pb of (p, body) \<Rightarrow> term_tys_all Q env body" by (cases pb) auto
   qed
 qed
 
-lemma term_all_Sizeof: "term_all Q env (CoreTm_Sizeof t) \<Longrightarrow> term_all Q env t"
-  using term_all_unfold[of Q env "CoreTm_Sizeof t"] by (auto simp: term_all_def split: option.splits)
+lemma term_tys_all_Sizeof: "term_tys_all Q env (CoreTm_Sizeof t) \<Longrightarrow> term_tys_all Q env t"
+  using term_tys_all_unfold[of Q env "CoreTm_Sizeof t"] by (auto simp: term_tys_all_def split: option.splits)
+
+(* Every type of a term satisfies Q, and every call site in it satisfies C.
+   (The simulation takes Q to be "fits at the actual sizes" and C to be "the
+   sizes of the type arguments are within the callee's bound": szok and
+   callok, SimRel.thy.) *)
+definition term_all :: "(CoreType \<Rightarrow> bool) \<Rightarrow> (string \<times> CoreType list \<Rightarrow> bool) \<Rightarrow> CoreTyEnv \<Rightarrow> CoreTerm \<Rightarrow> bool" where
+  "term_all Q C env tm = (term_tys_all Q env tm \<and> (\<forall>c \<in> set (term_calls tm). C c))"
+
+lemma term_allI: "term_tys_all Q env tm \<Longrightarrow> (\<And>c. c \<in> set (term_calls tm) \<Longrightarrow> C c) \<Longrightarrow> term_all Q C env tm"
+  unfolding term_all_def by blast
+
+lemma term_all_tys: "term_all Q C env tm \<Longrightarrow> term_tys_all Q env tm"
+  unfolding term_all_def by blast
+
+lemma term_all_calls: "term_all Q C env tm \<Longrightarrow> c \<in> set (term_calls tm) \<Longrightarrow> C c"
+  unfolding term_all_def by blast
+
+lemma term_all_type:
+  assumes "term_all Q C env tm"
+  obtains ty where "core_term_type env NotGhost tm = Some ty" and "Q ty"
+  using term_tys_all_type[OF term_all_tys[OF assms]] .
+
+lemma term_all_LitArray:
+  assumes "term_all Q C env (CoreTm_LitArray ety tms)" and "t \<in> set tms"
+  shows "term_all Q C env t"
+  using term_tys_all_LitArray[OF term_all_tys[OF assms(1)] assms(2)] assms
+  unfolding term_all_def by auto
+
+lemma term_all_Cast: "term_all Q C env (CoreTm_Cast ty t) \<Longrightarrow> term_all Q C env t"
+  using term_tys_all_Cast[of Q env ty t] unfolding term_all_def by auto
+
+lemma term_all_Unop: "term_all Q C env (CoreTm_Unop op t) \<Longrightarrow> term_all Q C env t"
+  using term_tys_all_Unop[of Q env op t] unfolding term_all_def by auto
+
+lemma term_all_Binop: "term_all Q C env (CoreTm_Binop op t1 t2) \<Longrightarrow> term_all Q C env t1 \<and> term_all Q C env t2"
+  using term_tys_all_Binop[of Q env op t1 t2] unfolding term_all_def by auto
+
+lemma term_all_Let:
+  assumes "term_all Q C env (CoreTm_Let x t1 t2)" and "core_term_type env NotGhost t1 = Some rhsTy"
+  shows "term_all Q C env t1 \<and> term_all Q C (let_env env x rhsTy) t2"
+  using term_tys_all_Let[OF term_all_tys[OF assms(1)] assms(2)] assms(1)
+  unfolding term_all_def by auto
+
+(* A call: the arguments, the type arguments, and the call site itself. *)
+lemma term_all_FunctionCall:
+  assumes "term_all Q C env (CoreTm_FunctionCall f tys args)"
+  shows "(\<forall>t \<in> set args. term_all Q C env t) \<and> (\<forall>ty \<in> set tys. Q ty)"
+  using term_tys_all_FunctionCall[OF term_all_tys[OF assms]] assms
+  unfolding term_all_def by auto
+
+lemma term_all_FunctionCall_site: "term_all Q C env (CoreTm_FunctionCall f tys args) \<Longrightarrow> C (f, tys)"
+  unfolding term_all_def by simp
+
+lemma term_all_VariantCtor:
+  "term_all Q C env (CoreTm_VariantCtor c tys t) \<Longrightarrow> term_all Q C env t \<and> (\<forall>ty \<in> set tys. Q ty)"
+  using term_tys_all_VariantCtor[of Q env c tys t] unfolding term_all_def by auto
+
+lemma term_all_Record:
+  assumes "term_all Q C env (CoreTm_Record flds)" and "(f, t) \<in> set flds"
+  shows "term_all Q C env t"
+  using term_tys_all_Record[OF term_all_tys[OF assms(1)] assms(2)] assms
+  unfolding term_all_def by force
+
+lemma term_all_RecordProj: "term_all Q C env (CoreTm_RecordProj t f) \<Longrightarrow> term_all Q C env t"
+  using term_tys_all_RecordProj[of Q env t f] unfolding term_all_def by auto
+
+lemma term_all_VariantProj: "term_all Q C env (CoreTm_VariantProj t c) \<Longrightarrow> term_all Q C env t"
+  using term_tys_all_VariantProj[of Q env t c] unfolding term_all_def by auto
+
+lemma term_all_ArrayProj:
+  assumes "term_all Q C env (CoreTm_ArrayProj t idxs)"
+  shows "term_all Q C env t \<and> (\<forall>i \<in> set idxs. term_all Q C env i)"
+  using term_tys_all_ArrayProj[OF term_all_tys[OF assms]] assms
+  unfolding term_all_def by auto
+
+lemma term_all_Match:
+  assumes "term_all Q C env (CoreTm_Match s arms)"
+  shows "term_all Q C env s \<and> (\<forall>(p, body) \<in> set arms. term_all Q C env body)"
+  using term_tys_all_Match[OF term_all_tys[OF assms]] assms
+  unfolding term_all_def by force
+
+lemma term_all_Sizeof: "term_all Q C env (CoreTm_Sizeof t) \<Longrightarrow> term_all Q C env t"
+  using term_tys_all_Sizeof[of Q env t] unfolding term_all_def by auto
+
 
 
 section \<open>Runtime types have no mathematical types\<close>

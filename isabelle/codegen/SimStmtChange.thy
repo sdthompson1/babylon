@@ -409,7 +409,8 @@ proof -
     unfolding frame_rel_def
     using fr_wf[OF fr] fr_tables[OF fr] fr_notghost_fun[OF fr] sm mode tyc tymf world wf fch_cells_rep
       fch_globals_rep fch_foot fch_mut_owned fch_vars fch_sizes fr_ret[OF fr] fch_heap fch_alias
-    by (intro conjI)
+      funs_rel_cong[OF fr_funs[OF fr], of st2] gvars_ok_cong[OF fr_gvars[OF fr], of ms2 fm] fr_heap_foot[OF fr]
+    by (intro conjI) (simp_all add: st2 ms2)
 qed
 
 subsection \<open>The pieces after the change\<close>

@@ -72,7 +72,7 @@ qed
 lemma stmt_szok_While:
   assumes "stmt_szok cg st (CoreStmt_While g c invs decr body)"
   shows "term_szok cg st c" and "stmts_szok (cg_nested cg) st body"
-  using assms unfolding stmt_szok_def stmts_szok_def term_all_def cg_nested_def
+  using assms unfolding stmt_szok_def stmts_szok_def term_all_def term_tys_all_def cg_nested_def
   by (auto split: option.splits)
 
 (* The size hypothesis of a statement reads the Core state through the type
@@ -80,7 +80,7 @@ lemma stmt_szok_While:
 lemma stmt_szok_cong:
   assumes "stmt_szok cg st stmt" and "IS_TyArgs st' = IS_TyArgs st"
   shows "stmt_szok cg st' stmt"
-  using assms(1) unfolding stmt_szok_def szok_cong[OF assms(2)] .
+  using assms(1) unfolding stmt_szok_def szok_cong[OF assms(2)] callok_cong[OF assms(2)] .
 
 (* The state after a scope exit has the variables of the state before the
    scope, when the globals are the same. *)

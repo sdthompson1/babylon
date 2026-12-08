@@ -468,6 +468,16 @@ lemma genv_math_free: "tables_math_free genv"
   using gf genv_wf unfolding core_module_ghost_free_def by (intro ghost_free_tables_math_free) blast+
 
 
+(* The names in use when the functions are lowered: the functions, the
+   globals, main, and what the initialisers of the globals took. *)
+definition fun_used :: "string fset" where
+  "fun_used =
+     (case lower_globals m \<lparr> CS_Counter = 0,
+                              CS_Used = fset_of_list (module_fun_names m) |\<union>| fmdom (TE_GlobalVars genv) |\<union>| {|''main''|} \<rparr> of
+        Inr (r, gst') \<Rightarrow> CS_Used gst'
+      | Inl e \<Rightarrow> {||})"
+
+
 section \<open>Sizes and instantiated types\<close>
 
 (* The actual size assignment of a state: the size of the type that each
@@ -512,8 +522,29 @@ lemma same_tables_size_fits:
 definition szok :: "'w InterpState \<Rightarrow> CoreType \<Rightarrow> bool" where
   "szok st ty \<longleftrightarrow> size_fits genv (enc_ptr_size enc) (asz st) ty"
 
+(* A call site f<tys> respects the dynamic size bound (DESIGN.md section
+   3.2): at the actual sizes, the size of every type argument is within the
+   static bound of the callee for its type parameter. For a call site of
+   the running function this is sizeable_call_bound (SizeBound.thy), from
+   the bound of the running function (sizes_rel); it is what gives the
+   callee its own bound. Like szok, it depends on the state through
+   IS_TyArgs only. *)
+definition callok :: "'w InterpState \<Rightarrow> string \<times> CoreType list \<Rightarrow> bool" where
+  "callok st c \<longleftrightarrow>
+     (\<forall>info i. fmlookup (TE_Functions genv) (fst c) = Some info \<longrightarrow>
+        i < length (snd c) \<longrightarrow> i < length (FI_TyArgs info) \<longrightarrow>
+        type_size genv (enc_ptr_size enc) (asz st) (snd c ! i) \<le> fun_bound P m (fst c) (FI_TyArgs info ! i))"
+
+lemma callokD:
+  assumes "callok st (f, tys)" and "fmlookup (TE_Functions genv) f = Some info"
+    and "i < length tys" and "i < length (FI_TyArgs info)"
+  shows "type_size genv (enc_ptr_size enc) (asz st) (tys ! i) \<le> fun_bound P m f (FI_TyArgs info ! i)"
+  using assms unfolding callok_def by fastforce
+
+(* Every type of a term fits at the actual sizes, and every call site in it
+   respects the dynamic size bound. *)
 abbreviation term_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> bool" where
-  "term_szok cg st tm \<equiv> term_all (szok st) (CG_TyEnv cg) tm"
+  "term_szok cg st tm \<equiv> term_all (szok st) (callok st) (CG_TyEnv cg) tm"
 
 
 section \<open>Values in memory\<close>
@@ -738,6 +769,52 @@ definition alias_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool
                 \<or> (\<exists>g. fmlookup (IS_Globals st) g = Some v0 \<and> fmlookup (TE_GlobalVars genv) g = Some ty
                        \<and> r = FM_GRegion fm g))))"
 
+(* The functions of the Core state are those of the module: the interpreter
+   runs, for f, the body and the parameter names of CM_Functions m, which
+   are what the generator lowered. (state_matches_env relates IS_Functions
+   to the signatures only: the body is some statement list that is typed.)
+   make_interp_state builds such a state and the interpreter never changes
+   IS_Functions. *)
+definition funs_rel :: "'w InterpState \<Rightarrow> bool" where
+  "funs_rel st \<longleftrightarrow>
+     (\<forall>f cf. fmlookup (CM_Functions m) f = Some cf \<longrightarrow>
+        (\<exists>ifn. fmlookup (IS_Functions st) f = Some ifn \<and> map fst (IF_Args ifn) = CF_Args cf
+           \<and> (case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E))))"
+
+lemma funs_relD:
+  assumes "funs_rel st" and "fmlookup (CM_Functions m) f = Some cf"
+  obtains ifn where "fmlookup (IS_Functions st) f = Some ifn" and "map fst (IF_Args ifn) = CF_Args cf"
+    and "\<And>body. CF_Body cf = Some body \<Longrightarrow> IF_Body ifn = Inl body"
+    and "CF_Body cf = None \<Longrightarrow> \<exists>E. IF_Body ifn = Inr E"
+proof -
+  from assms obtain ifn where a: "fmlookup (IS_Functions st) f = Some ifn" "map fst (IF_Args ifn) = CF_Args cf"
+    and b: "case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E)"
+    unfolding funs_rel_def by blast
+  show thesis by (rule that[OF a]) (use b in \<open>simp_all split: option.splits\<close>)
+qed
+
+lemma funs_rel_cong: "funs_rel st \<Longrightarrow> IS_Functions st' = IS_Functions st \<Longrightarrow> funs_rel st'"
+  unfolding funs_rel_def by simp
+
+(* The global variables of the MiniC state. Every global constant of the
+   module is a MiniC global, of the kind that global_rep says, in the block
+   of its region; and every MiniC global has a name that was in use when
+   the functions were lowered (fun_used), so that the generator's fresh
+   names are fresh in a callee's state too. vars_rel says the first of a
+   global only while no local shadows it, and a function starts with no
+   locals but its parameters. No statement changes MS_Globals. *)
+definition gvars_ok :: "FrameMap \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "gvars_ok fm ms \<longleftrightarrow>
+     fmdom (MS_Globals ms) |\<subseteq>| fun_used
+     \<and> (\<forall>g ty. fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
+          (\<exists>b. FM_GRegion fm g = (b, 0)
+             \<and> fmlookup (MS_Globals ms) g
+                 = Some (case scalar_ty ty of Some cty \<Rightarrow> MVar_Scalar cty b | None \<Rightarrow> MVar_Buf b)))"
+
+lemma gvars_ok_cong:
+  "gvars_ok fm ms \<Longrightarrow> MS_Globals ms' = MS_Globals ms \<Longrightarrow> FM_GRegion fm' = FM_GRegion fm \<Longrightarrow> gvars_ok fm' ms'"
+  unfolding gvars_ok_def by simp
+
 (* The per-frame relation. Clause by clause:
     1. the environment of the generator is well formed, has the tables of
        the module, and is that of a function that is not ghost;
@@ -756,7 +833,10 @@ definition alias_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool
    10. the size parameters hold the sizes, within the static bound;
    11. CG_Ret is the kind of the function's return type;
    12. what a cell reaches is a heap block or older than the cell;
-   13. an alias cell holds the value of the location it is a name for. *)
+   13. an alias cell holds the value of the location it is a name for;
+   14. the functions of the Core state are those of the module;
+   15. the globals of the module are MiniC globals, in their regions;
+   16. the heap blocks are in the footprint. *)
 definition frame_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "frame_rel cg fm st ms \<longleftrightarrow>
      tyenv_well_formed (CG_TyEnv cg) \<and> same_tables (CG_TyEnv cg)
@@ -774,7 +854,10 @@ definition frame_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSta
      \<and> sizes_rel cg fm st ms
      \<and> CG_Ret cg = ret_kind (TE_ReturnType (CG_TyEnv cg))
      \<and> heap_ok fm st ms
-     \<and> alias_ok fm st"
+     \<and> alias_ok fm st
+     \<and> funs_rel st
+     \<and> gvars_ok fm ms
+     \<and> FM_Heap fm \<subseteq> FM_Foot fm"
 
 lemma frame_relD:
   assumes "frame_rel cg fm st ms"
@@ -794,6 +877,9 @@ lemma frame_relD:
     and fr_ret: "CG_Ret cg = ret_kind (TE_ReturnType (CG_TyEnv cg))"
     and fr_heap: "heap_ok fm st ms"
     and fr_alias: "alias_ok fm st"
+    and fr_funs: "funs_rel st"
+    and fr_gvars: "gvars_ok fm ms"
+    and fr_heap_foot: "FM_Heap fm \<subseteq> FM_Foot fm"
   using assms unfolding frame_rel_def by blast+
 
 (* The parts of cells_rep. *)

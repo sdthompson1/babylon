@@ -19,15 +19,6 @@ begin
 
 section \<open>The pieces of the generator\<close>
 
-(* The names in use when the functions are lowered: the functions, the
-   globals, main, and what the initialisers of the globals took. *)
-definition fun_used :: "string fset" where
-  "fun_used =
-     (case lower_globals m \<lparr> CS_Counter = 0,
-                              CS_Used = fset_of_list (module_fun_names m) |\<union>| fmdom (TE_GlobalVars genv) |\<union>| {|''main''|} \<rparr> of
-        Inr (r, gst') \<Rightarrow> CS_Used gst'
-      | Inl e \<Rightarrow> {||})"
-
 lemma generated_parts:
   obtains globals init gst' funs where
     "check_module_names m = None" and "check_main m mainName = None"

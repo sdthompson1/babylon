@@ -35,9 +35,9 @@ begin
 
    The term, term-list, place and lvalue claims are proved in stage 6a. The
    statement claims are proved in stage 6b (SimStmt*.thy), for the
-   statements without calls. The call claim is stated here and not proved:
-   it is provisional, and stage 6c may revise it. It is used, as an
-   assumption, by the case of a call inside a term. *)
+   statements without calls. The call claim is stated here in the form
+   without ref parameters and is used, as an assumption, by the case of a
+   call inside a term; stage 6c proves it for a function that has a body. *)
 
 (* What a frame can write is made of pieces: its own mutable cells, and the
    targets of its ref parameters. A piece is named by a tag. *)
@@ -348,24 +348,25 @@ definition call_res_ok :: "nat set \<Rightarrow> 'w InterpState \<Rightarrow> 'w
           (\<exists>p q. res = CR_Place p \<and> stable F ms' p \<and> eval_expr enc ms' p = Some (MV_Ptr q)
                  \<and> val_at (new_blocks ms ms') ms' q (ity st irty) v))"
 
-(* The call claim (provisional; stage 6c). The typing of the call is taken
-   apart, as in the match compiler's call_sim, so that the claim serves a
-   pure call inside a term and an impure call in a statement.
+(* The call claim, in the form without ref parameters. It is the assumption
+   of the term step (a call inside a term is a call of a pure function,
+   which has none), and stage 6e uses it for the call of the Core main. The
+   typing of the call is taken apart, as in the match compiler's call_sim.
 
    The call's statements declare the return buffer or the result variable,
-   evaluate the arguments and execute the MS_Call. Afterwards the relation
-   holds between the state that Core returns and the MiniC state, with a
-   frame map that differs from the old one in the footprint and in the heap
-   blocks only (the caller's store has the same cells: restore_scope cuts
-   the callee's off; an extern call may have allocated and freed heap
-   blocks).
+   evaluate the arguments and execute the MS_Call. With no ref parameter the
+   callee can write nothing that existed before: the frame clause has the
+   empty write set (with equal worlds it is mext, ext_frame_mext). The
+   claim needs no invariant of the caller, and it concludes nothing about
+   the Core state that the call returns except its world: a pure call
+   returns the state it was given (pure_call_state), and the relation holds
+   again by frame_rel_mext.
 
-   The frame clause: the call wrote only through its ref arguments. It is
-   stated against any write set that covers the locations of the ref
-   arguments (loc_covered), so that the caller can take its own write set
-   (a ref argument is a writable lvalue of the caller), and a call with no
-   ref parameter (every call inside a term) can take the empty one, which
-   with the equal worlds gives mext (ext_frame_mext). *)
+   callok is the dynamic size bound of this call site; the callee's own
+   bound comes from it.
+
+   A call that has ref parameters is a statement of its own; its claim has
+   the statement invariant of the caller as a premise (stage 6c, part 3). *)
 definition call_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreTerm list \<Rightarrow> bool" where
   "call_sim fuel f tys args \<longleftrightarrow>
     (\<forall>cg s S res s' fm (st :: 'w InterpState) ms info st' v.
@@ -373,18 +374,13 @@ definition call_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType list \<R
        frame_rel cg fm st ms \<longrightarrow> names_ok ms s \<longrightarrow>
        fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info \<longrightarrow>
        call_args_typed (CG_TyEnv cg) info tys args \<longrightarrow>
-       (\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue (CG_TyEnv cg) (args ! i)) \<longrightarrow>
+       list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info) \<longrightarrow>
        (\<forall>t \<in> set args. term_szok cg st t) \<longrightarrow> (\<forall>ty \<in> set tys. szok st ty) \<longrightarrow>
        szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) \<longrightarrow>
+       callok st (f, tys) \<longrightarrow>
        interp_function_call d fuel st f tys args = Inr (st', v) \<longrightarrow>
-       (\<exists>ms' F' H'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
-                            interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
-                            loc_covered fm st ms a path R X)
-                       \<longrightarrow> ext_frame R X ms ms')
-              \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
-              \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-              \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
+       (\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
               \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
                     (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v))"
 
@@ -789,12 +785,17 @@ definition ret_ok :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState 
                        (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))) = Some bs
                  \<and> rep_val genv enc hmap mem0 (ity st (TE_ReturnType (CG_TyEnv cg))) v bs))"
 
-(* Every type of a statement fits at the actual sizes. *)
+(* Every type of a statement fits at the actual sizes, and every call site
+   in it respects the dynamic size bound (callok, SimRel.thy). *)
 definition stmt_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreStatement \<Rightarrow> bool" where
-  "stmt_szok cg st stmt \<longleftrightarrow> (\<exists>tys. stmt_types (CG_TyEnv cg) stmt = Some tys \<and> (\<forall>ty \<in> set tys. szok st ty))"
+  "stmt_szok cg st stmt \<longleftrightarrow>
+     (\<exists>tys. stmt_types (CG_TyEnv cg) stmt = Some tys \<and> (\<forall>ty \<in> set tys. szok st ty))
+     \<and> (\<forall>c \<in> set (stmt_calls stmt). callok st c)"
 
 definition stmts_szok :: "CGEnv \<Rightarrow> 'w InterpState \<Rightarrow> CoreStatement list \<Rightarrow> bool" where
-  "stmts_szok cg st stmts \<longleftrightarrow> (\<exists>tys. stmts_types (CG_TyEnv cg) stmts = Some tys \<and> (\<forall>ty \<in> set tys. szok st ty))"
+  "stmts_szok cg st stmts \<longleftrightarrow>
+     (\<exists>tys. stmts_types (CG_TyEnv cg) stmts = Some tys \<and> (\<forall>ty \<in> set tys. szok st ty))
+     \<and> (\<forall>c \<in> set (stmts_calls stmts). callok st c)"
 
 (* What a statement keeps of the frame map: the function, the bases, the
    return region, the regions of the globals and the targets; the footprint
@@ -1027,70 +1028,47 @@ lemma lvalue_simD:
     and "lv_place (FM_Foot fm \<union> new_blocks ms ms') fm ms' adr path q"
   using assms unfolding lvalue_sim_def by blast
 
+lemma call_simI:
+  assumes "\<And>cg s S res s' fm (st :: 'w InterpState) ms info st' v.
+       lower_call cg f tys args s = Inr ((S, res), s') \<Longrightarrow>
+       frame_rel cg fm st ms \<Longrightarrow> names_ok ms s \<Longrightarrow>
+       fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info \<Longrightarrow>
+       call_args_typed (CG_TyEnv cg) info tys args \<Longrightarrow>
+       list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info) \<Longrightarrow>
+       \<forall>t \<in> set args. term_szok cg st t \<Longrightarrow> \<forall>ty \<in> set tys. szok st ty \<Longrightarrow>
+       szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) \<Longrightarrow>
+       callok st (f, tys) \<Longrightarrow>
+       interp_function_call d fuel st f tys args = Inr (st', v) \<Longrightarrow>
+       \<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
+              \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+  shows "call_sim fuel f tys args"
+  unfolding call_sim_def by (intro allI impI assms)
+
 lemma call_simD:
   assumes "call_sim fuel f tys args" and "lower_call cg f tys args s = Inr ((S, res), s')"
     and "frame_rel cg fm st ms" and "names_ok ms s"
     and "fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info"
     and "call_args_typed (CG_TyEnv cg) info tys args"
-    and "\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue (CG_TyEnv cg) (args ! i)"
+    and "list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info)"
     and "\<forall>t \<in> set args. term_szok cg st t" and "\<forall>ty \<in> set tys. szok st ty"
     and "szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info))"
+    and "callok st (f, tys)"
     and "interp_function_call d fuel st f tys args = Inr (st', v)"
-  obtains ms' F' H' where "runs ctx ms S ms' MO_Normal" and "names_ok ms' s'"
-    and "\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
-                    interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
-                    loc_covered fm st ms a path R X)
-               \<longrightarrow> ext_frame R X ms ms'"
-    and "FM_Foot fm \<subseteq> F'" and "F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'"
-    and "H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'"
-    and "frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'"
+  obtains ms' where "runs ctx ms S ms' MO_Normal" and "names_ok ms' s'"
+    and "ext_frame {} {} ms ms'" and "IS_World st' = MS_World ms'"
     and "call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
            (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
 proof -
-  from assms(1)[unfolded call_sim_def, rule_format, OF assms(2-6) assms(7)[rule_format] assms(8)[rule_format]
-         assms(9)[rule_format] assms(10,11)]
-  have "\<exists>ms' F' H'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-        \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
-                      interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
-                      loc_covered fm st ms a path R X)
-                 \<longrightarrow> ext_frame R X ms ms')
-        \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
-        \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-        \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
-        \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-              (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" .
-  then obtain ms' where "\<exists>F' H'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-        \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
-                      interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
-                      loc_covered fm st ms a path R X)
-                 \<longrightarrow> ext_frame R X ms ms')
-        \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
-        \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-        \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
-        \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-              (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
-  then obtain F' where "\<exists>H'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-        \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
-                      interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
-                      loc_covered fm st ms a path R X)
-                 \<longrightarrow> ext_frame R X ms ms')
-        \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
-        \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-        \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
-        \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-              (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
-  then obtain H' where
+  from assms(1)[unfolded call_sim_def, rule_format, OF assms(2-7) assms(8)[rule_format] assms(9)[rule_format]
+         assms(10-12)]
+  obtain ms' where
     A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-        \<and> (\<forall>R X. (\<forall>i a path fuel'. i < length args \<longrightarrow> fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
-                      interp_lvalue d fuel' True st (args ! i) = Inr (a, path) \<longrightarrow>
-                      loc_covered fm st ms a path R X)
-                 \<longrightarrow> ext_frame R X ms ms')
-        \<and> FM_Foot fm \<subseteq> F' \<and> F' \<subseteq> FM_Foot fm \<union> new_blocks ms ms'
-        \<and> H' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-        \<and> frame_rel cg (fm \<lparr> FM_Foot := F', FM_Heap := H' \<rparr>) st' ms'
+        \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
         \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
               (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
-  show thesis by (rule that[of ms' F' H']) (use A in blast)+
+  show thesis by (rule that[of ms']) (use A in blast)+
 qed
 
 end

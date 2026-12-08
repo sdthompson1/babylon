@@ -254,6 +254,7 @@ proof -
     and sGh: "IS_Ghost st' = IS_Ghost st"
     and sL: "IS_Locals st' = fmupd x ?N (IS_Locals st)" and sRf: "IS_Refs st' = fmdrop x (IS_Refs st)"
     and sC: "IS_ConstLocals st' = fminus (IS_ConstLocals st) {|x|}"
+    and sFn: "IS_Functions st' = IS_Functions st"
     by (simp_all add: st'_def Let_def)
   have vloc: "\<And>y. var_loc st' y = (if y = x then Some (CL_Cell ?N []) else var_loc st y)"
     unfolding st'_def by (rule var_loc_bind_mutable)
@@ -324,7 +325,7 @@ proof -
   have F1: "frame_rel cg' fm' st' ms'"
     unfolding fm'
     by (rule frame_rel_push[OF fr1 cgV wf' tables' notghost' retk tvs lkx lko matches'[folded st'_def]
-              sS sG sA sW sGh vloc subF belowF vaF raF kind bndle rbnd Mc])
+              sS sG sA sW sGh vloc subF belowF vaF raF kind bndle rbnd Mc sFn])
 
   (* 2. The pieces of the new state: those of the old one, and the new
      cell, which is a range in the block b and reaches nothing. *)
