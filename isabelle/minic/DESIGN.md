@@ -2604,7 +2604,7 @@ work is in five parts:
 | --- | --- | --- |
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
 | 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
-| 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim is stated (provisional) and not proved |
+| 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form with `ref` parameters and the two statements that contain a call are not proved (section 12.6) |
 | 6d | extern calls, with the fix of `extern_rep` (risk 19) | not started |
 | 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
 
@@ -2658,6 +2658,25 @@ claims are needed below `n` only, and the call claim not at all (a call
 inside a term is the business of `term_step`). The two statements that
 contain a call are stage 6c's. No statement case has a hypothesis beyond
 the claims of its parts.
+
+The call part of the step is the theorem `call_step` (`SimCallClaim.thy`),
+in the same locale:
+
+    theorem call_step:
+      assumes "⋀j tm. j < n ⟹ term_sim j tm"
+          and "⋀j tm. j < n ⟹ place_sim j tm"
+          and "⋀j stmts. j < n ⟹ stmts_sim j stmts"
+          and "fmlookup (CM_Functions m) f = Some cf"
+          and "CF_Body cf = Some body"
+      shows "call_sim n f tys args"
+
+`interp_function_call (Suc k)` evaluates the arguments and runs the body at
+fuel `k`, so the claims are needed below `n` only. `call_sim` is the call
+claim in its form without `ref` parameters (section 12.4), the one that
+`term_step` assumes. The hypothesis that `f` has a body is all that is
+asked of `f`: a function of the module without a body is an extern
+function, whose case is stage 6d, and stage 6e combines the two by cases
+on `CF_Body`. Section 12.9 says how the proof goes.
 
 ### 12.2 The execution layer (`MiniCExec.thy`)
 
@@ -2852,6 +2871,29 @@ The clauses, with the reason for each:
     written. Its base is an older const cell that has bytes of its own,
     or a global; the value of the cell is the value at the path in the
     base's value, and its type the type there.
+14. `funs_rel`: the functions of the Core state are those of the module.
+    For every function `f` of `CM_Functions m`, `IS_Functions st` has an
+    entry with the parameter names of the module's function and, if the
+    function has a body, with that body (an extern function otherwise).
+    `state_matches_env` relates `IS_Functions` to the signatures only:
+    there the body is some statement list that is typed. The interpreter
+    runs the body it finds in the state and the generated program runs the
+    lowering of the module's, so without this clause the call claim would
+    be false for a related state whose function table holds another typed
+    body. `make_interp_state` builds a state with this property and the
+    interpreter never changes `IS_Functions`.
+15. `gvars_ok`: every global constant of the module is a MiniC global, of
+    the kind that `global_rep` says, in the block of its region; and every
+    MiniC global has a name that was in use when the functions were lowered
+    (`fun_used`: the functions, the globals, `main`, and what the
+    initialisers of the globals took). `vars_rel` says the first of a
+    global only while no local shadows it, and a callee starts with no
+    locals but its parameters; the second is what makes a fresh name of the
+    generator fresh in a callee's state. No statement changes `MS_Globals`.
+16. `FM_Heap fm ⊆ FM_Foot fm`: the heap blocks are in the footprint. A
+    block that a call's statements allocate (the return buffer, a
+    parameter) is therefore no heap block, and a footprint bounds the heap
+    blocks that a frame's mutable cells reach.
 
 *Alias cells.* For `ref r = lv` whose base variable is read-only, Core
 copies the value into a new const cell (`bind_const_local`), and the
@@ -2917,8 +2959,9 @@ unfold the relation:
 
 - later states: `frame_rel_mext` (the relation survives the statements of
   a term), `frame_rel_mextw` (and statements that write blocks above the
-  footprint), `frame_rel_keeps`, `frame_rel_stack`, `frame_rel_foot` (a
-  larger footprint, below `MM_Next`);
+  footprint), `frame_rel_keeps` (a state that keeps the footprint, with
+  the same globals), `frame_rel_stack`, `frame_rel_foot` (a larger
+  footprint, below `MM_Next`);
 - results: `res_ok_keeps`, `res_ok_mono`, `place_ok_keeps`, `val_at_keeps`,
   `val_at_mono`, `stable_keeps` and the rules that build `stable` for each
   expression form; `res_ok_scalarI/D`, `res_ok_placeI/D`, `place_okI/E`;
@@ -2998,10 +3041,20 @@ and the statement invariant together (section 12.4 has the notions):
 All seven are about a Core run in `NotGhost` mode from a state related to
 the MiniC state, of a term or statement that is typed in `NotGhost` mode
 in the generator's environment, all of whose types fit at the actual sizes
-(`term_szok cg st tm`: every type in `term_types` satisfies `size_fits` at
-`enc_ptr_size enc` under the size assignment `asz st`; stage 6e gets it
-from `sizeable_fun_type_fits` and the dynamic bound), and whose lowering
-succeeded. Each concludes that the generated statements *run* (`runs`, so
+and all of whose call sites respect the dynamic size bound (`term_szok cg
+st tm`: every type in `term_types` satisfies `size_fits` at `enc_ptr_size
+enc` under the size assignment `asz st`, which is `szok st`; and every call
+site `f<tys>` in `term_calls` satisfies `callok st`: at the sizes `asz st`,
+the size of each type argument is at most `fun_bound P m f` of the type
+parameter it instantiates. `stmt_szok` and `stmts_szok` are the same over
+`stmt_types` and `stmt_calls`), and whose lowering succeeded. Both parts
+of the size hypothesis read the state through `IS_TyArgs` only. For the
+body of a function they come from the static soundness of
+`core_module_sizeable` (`sizeable_fun_type_fits`, `sizeable_call_bound`)
+and `sizes_rel` at the function's entry (`callee_szok`, section 12.9); the
+second part is there because no claim otherwise knows that a call it meets
+is a call site of the running function, and the callee's `sizes_rel` cannot
+be established without the bound. Each concludes that the generated statements *run* (`runs`, so
 some MiniC fuel suffices and there is no undefined behaviour) to a state
 that the claim describes.
 
@@ -3070,18 +3123,27 @@ premise. Every consumer has it: an assignment and a swap write through
 the path, and a `ref` declaration and a `ref` argument evaluate the term
 as an rvalue too (section 10).
 
-**`call_sim fuel f tys args`** (provisional) is about `lower_call` against
-`interp_function_call`, with the typing of the call taken apart
-(`call_args_typed`, the `ref` arguments writable lvalues) so that it
-serves a pure call inside a term and an impure call in a statement. Its
+**`call_sim fuel f tys args`** is the call claim in its form *without
+`ref` parameters*: about `lower_call` against `interp_function_call`, with
+the typing of the call taken apart (`call_args_typed`; the type arguments
+complete and runtime types, which Core's typing of a call in executable
+code checks and the callee runs at), for a function all of whose parameters
+are by value (`Var`), under `callok st (f, tys)`, the sizes of the
+arguments, the type arguments and the instantiated return type. Its
 conclusion: the statements run to some `ms'` with `names_ok`; the frame
-clause (below); the relation holds between the state that Core returns and
-`ms'`, for the frame map with a footprint `F'` between the old one and the
-old one with the new blocks and a set of heap blocks `H'` inside the old
-one with the new blocks; and `call_res_ok`: a scalar declared return type
-comes back as a stable expression with the value, the unit type as nothing
-with `v = CV_Record []`, anything else as a pointer into the return buffer
-with `val_at (new_blocks ms ms')` at the instantiated return type.
+clause `ext_frame {} {} ms ms'` (below: nothing that existed before the
+call's statements was written or freed); `IS_World st' = MS_World ms'` for
+the state `st'` that Core returns; and `call_res_ok`: a scalar declared
+return type comes back as a stable expression with the value, the unit
+type as nothing with `v = CV_Record []`, anything else as a pointer into
+the return buffer with `val_at (new_blocks ms ms')` at the instantiated
+return type. The claim has no invariant of the caller among its premises
+and concludes nothing about `st'` but its world: with no target the
+callee's write set at entry is empty, and its one user in a term, a pure
+call, has `st' = st` from Core (`pure_call_state`) and the relation from
+`frame_rel_mext`. A call that has `ref` parameters occurs only as a
+statement of its own; its claim needs the statement invariant of the
+caller as a premise and is not stated yet (section 12.6).
 
 `ext_frame R X ms ms'` is the frame clause of the statement and call
 claims on the MiniC side. A statement or a call writes cells and frees
@@ -3387,10 +3449,11 @@ How the cases go:
 - *`FunctionCall`*: the callee is pure, so the state that the call returns
   is the state before it (`pure_call_state`: equal locals, refs, type
   arguments, store and world, by the frame, world and static-parts lemmas
-  of the interpreter), the call claim's `ext_frame` has nothing to write
-  and is `mext`, and its relation for the returned state is the relation
-  for `st`. The result is `call_res_ok`; a unit result is given a dummy
-  place.
+  of the interpreter), the call claim's frame clause `ext_frame {} {}` with
+  the equal worlds is `mext` (`ext_frame_mext`), and the relation for the
+  returned state is the relation for `st` in the later state
+  (`frame_rel_mext`). The result is `call_res_ok`; a unit result is given
+  a dummy place.
 - *`Default`*: zero bytes represent the default value
   (`default_value_rep_zero`) and reach no block (`reach_blocks_zero`).
 - *`Sizeof`*: for a fixed array type the sizes are literals and the
@@ -3409,27 +3472,35 @@ How the cases go:
 ### 12.6 The cases that are not proved: how they are to go
 
 These are sketches, against the definitions of sections 12.3 and 12.4.
-The call claim is provisional. Every statement case that does not contain
-a call is proved (section 12.8).
+Every statement case that does not contain a call is proved (section
+12.8), and so is the call of a function that has a body and no `ref`
+parameter (section 12.9).
 
-*Setting up and leaving a callee's frame* (stage 6c). The call's
-statements declare the return buffer or result variable, evaluate the
-arguments (a scalar by value by `term_sim`, an aggregate by value by
-`place_sim`, a `ref` by `lvalue_sim`; the size arguments by
-`eval_cg_size`) and execute `MS_Call`. `calls_fun` declares the
-parameters. The callee's frame map is the caller's with: one new const
-cell per by-value parameter (a scalar in the parameter's own block; an
-aggregate with the place of the argument as its region, `VR_Ptr` with the
-empty path), each with the current `MM_Next` as its bound; `FM_StoreBase`
-the length of the store and `FM_Base` the value of `MM_Next` at the call;
-`FM_Ret` the return buffer; and `FM_Wr` the targets: for each `ref`
-parameter the cell and the path that `interp_lvalue` gave and the pointer
-that `lvalue_sim` gave, which the parameter's variable holds. A `ref`
-parameter is an entry of `IS_Refs`, and its representation is the `VR_Ptr`
-clause of `rep_at` as it stands. `sizes_rel` for the callee needs the
-dynamic size bound: the callee's instantiation is the call site's type
-arguments under the caller's, and the static soundness of
-`core_module_sizeable` bounds it by `fun_bound` of the callee.
+*The call claim with `ref` parameters* (stage 6c). A second claim beside
+`call_sim`, for a call that is a statement of its own. Its premises are
+those of `call_sim` without the restriction to `Var` parameters, with the
+`ref` arguments writable lvalues and with the statement invariant of the
+caller. The invariant is a premise because the callee's invariant on
+entry needs the caller's: that a `ref` argument resolves to a location
+the caller can write (`lvalue_writable`), that it is inside the caller's
+write set (`frame_covers`), and that the caller's const cells and the
+globals are apart from it (`share_ok`). It cannot be a premise of
+`call_sim`, which `term_step` uses where no invariant is available. The
+claim concludes the run and the names; the frame clause with the caller's
+write set; the relation between the state that Core returns and the final
+MiniC state, for a frame map that differs from the caller's in the
+footprint and the heap blocks only (a footprint `F'` between the old one
+and the old one with the new blocks, heap blocks `H'` inside the old ones
+with the new blocks); the caller's statement invariant there; `wr_le`; and
+`call_res_ok`.
+
+*Entering a frame with targets* (stage 6c). Section 12.9 has the frame map
+and the entry of a callee without `ref` parameters. With them, a `ref`
+argument is evaluated by `lvalue_sim`, and the callee's frame map has
+`FM_Wr` the targets: for each `ref` parameter the cell and the path that
+`interp_lvalue` gave and the pointer that `lvalue_sim` gave, which the
+parameter's variable holds. A `ref` parameter is an entry of `IS_Refs`,
+and its representation is the `VR_Ptr` clause of `rep_at` as it stands.
 
 The callee's `stmt_inv` on entry, clause by clause. `env_wr`: the callee
 has no mutable local yet, and the path of each reference is the path of
@@ -3472,9 +3543,11 @@ row, 12 bytes at offset 0, and `b` views the second, 12 bytes at offset
 write is inside the piece (`frame_covers`), and `prot_write` keeps the
 representation of `b`: that lemma is proved, for exactly this situation.
 
-Leaving the frame. The body runs by `stmts_sim`. `call_fun` frees the
-callee's blocks and restores the caller's variables; `restore_scope` cuts
-the store back. The callee's relation at the end is about the whole
+Leaving a frame with targets. Section 12.9 has the exit of a callee
+without `ref` parameters, which concludes nothing about the caller's
+relation. Here the body runs by `stmts_sim`, `call_fun` frees the
+callee's blocks and restores the caller's variables, and `restore_scope`
+cuts the store back. The callee's relation at the end is about the whole
 store, so it gives the representation, the footprint, the ownership and
 the heap clause of the caller's cells in the final memory, and the freed
 blocks are not reached by them for the same reason as at a scope exit
@@ -3496,26 +3569,25 @@ target, 4 bytes, and not the cell of `r`: this is why the frame clause of
 the call claim is not stated with whole cells. `ret_ok` gives
 `call_res_ok`.
 
-Where the call claim is weakest. Its frame clause and its frame map
-(`F'`, `H'`) were restated with the invariant and have not been used by a
-proof. It has no clause that bounds what the `ref` arguments reach after
-the call (see the two statements with a call, below). The lemma about two paths of one owned cell is not stated in the
-form that the callee's frame needs. `ptrs_rel` for a by-value aggregate
-parameter, of any type (`{a: i32[]}` and `i32[][2]` included), is
-`prot_anchored` (section 12.4); it asks that the range of the return
-buffer be in no block of the parameter's cell, and `ret_buf_ok` says that
-the return region is outside the footprint only for a function that
-returns through a buffer, so the callee's frame map should have a return
-region only then. And
-`call_res_ok` says that the returned aggregate reaches only new blocks,
-which holds for a Core callee (the result is not allocated, at a complete
-type) and needs another argument for an extern function whose return type
-is incomplete.
+What is open in this form. The claim is not stated in Isabelle. The
+lemma about two paths of one owned cell is not stated in the form that
+the callee's frame needs, and `frame_covers` is proved for a path without
+array casts only. After the call, `targets_ok` of the *caller* asks that
+every target of the caller be a valid path again; Core's frame theorem
+for a call (`interp_function_call_frame`) is at the granularity of cells
+(a cell changes only if it is the base of a `ref` argument), so for a
+target of the caller in the same cell as a passed `ref` but at another
+path nothing that is proved says the path is still valid. Either a frame
+theorem for Core at the granularity of paths, or the validity read off
+the bytes (the tags and descriptors along the caller's path are outside
+the callee's write set), has to supply it. And `call_res_ok` says that
+the returned aggregate reaches only new blocks, which holds for a Core
+callee (the result is not allocated, at a complete type) and needs
+another argument for an extern function whose return type is incomplete.
 
 *The two statements with a call* (`VarDeclCall`, `AssignCall`; stage 6c).
-The call claim gives the relation for the state after the call and the
-frame clause; the invariant for that state is re-established as above;
-then the result is stored as in a `var` declaration (`frame_bind_mut`: a
+The claim with `ref` parameters gives the relation and the invariant for
+the state after the call and the frame clause; then the result is stored as in a `var` declaration (`frame_bind_mut`: a
 call's result is not allocated) or as in an assignment (`frame_store`,
 with the left-hand side resolved by `lvalue_sim` in the state after the
 call), and the two frame clauses compose by `ext_frame_trans`.
@@ -3529,11 +3601,11 @@ differs from the caller's in `FM_Foot` and `FM_Heap` only, and
 place in new blocks (`call_res_ok`) whose value Core has checked
 (`value_position`), so that it reaches no block; that is the form of
 result that the stores of `stmt_sim_VarDecl_Var` and of `assign_store`
-take from `call_store`. Two parts of `stmt_post` are not in the
-conclusion of the call claim as it is stated: the invariant of the caller
-in the state after the call, and the bound on its write set there
-(`wr_le`). The first is the argument of "Leaving the frame" above. The
-second does not follow from the frame clause, which lets the bytes inside
+take from `call_store`. Two parts of `stmt_post` are why the claim has
+to conclude more than `call_sim` does: the invariant of the caller in the
+state after the call, and the bound on its write set there (`wr_le`). The
+first is the argument of "Leaving a frame with targets" above. The second
+does not follow from the frame clause, which lets the bytes inside
 the write set change in any way: it does not say that a piece reaches,
 after the call, only blocks that the write set reached before, or new
 ones. The callee's own `stmt_post` says exactly that of its targets, which
@@ -3553,9 +3625,14 @@ write set is stated over the places that the targets have in the current
 state, and the blocks of `frame_X` may change in any way, so this can be
 said.
 
-*Tying the knot* (stage 6e). The induction on the fuel uses `term_step`
-and the statement and call parts of the step; `term_szok` and
-`stmt_szok` come from `sizeable_fun_type_fits` and `sizes_rel`.
+*Tying the knot* (stage 6e). The induction on the fuel uses `term_step`,
+`stmt_step` and the call part of the step: `call_step` for a function with
+a body, the extern case of stage 6d for one without. The call of the Core
+`main` from the generated `main` is expected to be an instance of
+`call_sim`, for a frame map that has the globals and no cell: `check_main`
+gives `main` no parameter, no type parameter and the unit return type, so
+the premise that every parameter is by value and the size premises hold
+trivially.
 
 ### 12.7 What the term proof found
 
@@ -3903,3 +3980,126 @@ How the cases go:
   dimension: the generator refuses that declaration (`CGE_RefCast`,
   section 3.5), because the pointer would not be stable (a swap of two
   allocatable arrays moves their data).
+
+### 12.9 The call of a function without `ref` parameters
+
+`call_sim` (section 12.4) for a function of the module that has a body,
+`call_sim_body`, from `term_sim`, `place_sim` and `stmts_sim` at the fuel
+below; `call_step` (section 12.1) is its statement for every fuel. The
+proof follows the generated statements: the declaration of the return
+buffer or of the result variable, the arguments, the `MS_Call`, and for a
+scalar result the store into the result variable.
+
+| Theory | Content |
+| --- | --- |
+| `SimCallFun.thy` | the function that a call runs: `generated_body` (the `MFun` that the program has for a function with a body: its parameters `fun_params`, its return type, and its body, the lowering of the Core body in the environment `fun_cg` from the generator state that `check_fun_names` leaves), `generated_body_typed` (the body is typed in that environment in `NotGhost` mode and is ghost free), `fun_info_exec` (no function of the module is ghost, has a ghost parameter or a contract) |
+| `SimCallBind.thy` | `bind_params`: the i-th parameter is a scalar variable in block `MM_Next + i` that holds its argument; older blocks, the globals and the world are unchanged (`bind_params_Some`, `bind_params_exists`, `bind_params_wf`) |
+| `SimCallEnter.thy` | the generator environment after `k` parameters (`par_cg`; with all of them it is `fun_cg`), the Core state before any argument is bound (`cleared`, `callee_tyargs`), the relation for it (`frame_rel_enter0`), one by-value parameter (`frame_rel_param`) and the fold over all of them (`frame_rel_params`) |
+| `SimCallEntry.thy` | a represented value is frozen, so anchored, in its own memory (`val_at_frozen`, `val_at_anchored`); `ptrs_rel` in the state itself (`ptrs_rel_now`); the statement invariant of a frame with no target and no mutable cell of its own (`stmt_inv_entry0`) |
+| `SimCallArgs.thy` | the arguments as `lower_call` lowers them (`call_args_sim`): `place_sim` for a parameter that is passed by pointer, `term_sim` for a scalar one; every result is valid after the last statement (`arg_ok`) |
+| `SimCallPure.thy` | entering: `call_enter_pure`, the relation, the statement invariant and `names_ok` between the two states that the body starts in |
+| `SimCallRet.thy` | leaving: `call_leave_pure`, from `stmt_post` of the body in its `Return` branch |
+| `SimCallStep.thy` | the `MS_Call`: `call_run_pure` (entering, the body by `stmts_sim`, leaving), `callee_szok` (the size hypothesis of the body), `call_core_pure` (Core's side of a successful call), `ext_frame_call` (the frame clause of the whole call) |
+| `SimCallClaim.thy` | what the typing of a call gives (`call_ret_well_kinded`, `call_ret_complete`, `call_result_typed`), the arguments and the call from the state after the declaration (`call_mid_pure`), `call_sim_body`, `call_step` |
+
+*Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the
+interpreter's function the body and the parameter names of the module's.
+The module is ghost free, so no parameter is ghost and every argument is
+evaluated in the caller's state itself (`arg_state` is the identity), the
+function has no contract and `checked_call` is `call_body`. A successful
+call therefore is: every argument evaluates, in the caller's state `st`, to
+a value; `process_one_arg` folded over the cleared state gives the state
+`stn` that the body starts in; the body runs to `Return post v`; `v` passes
+`value_position` in `st`; and the state returned is `restore_scope st
+post`. (Core also evaluates every argument as an lvalue, for the `ref`
+parameters and for the aliasing check; with no `ref` parameter neither
+result is used.)
+
+*The callee's frame map* (`call_enter_pure`). It is the caller's frame map
+with `FM_Fun` the callee; `FM_Base` the value of `MM_Next` at the
+`MS_Call` and `FM_StoreBase` the length of the store; no target; the
+footprint `F1` with the blocks of the parameters, where `F1` is the
+caller's footprint with the blocks that the arguments' statements
+allocated; and one new const cell per parameter (`fm_push`), with the
+`MM_Next` of the entry state as its bound. The region of a parameter's
+cell is where the bytes of its value are (`param_arg_ok`): for a scalar
+parameter the block of the parameter's own variable, which `bind_params`
+filled with the encoded value; for any other parameter the place that the
+argument's address denotes, which the parameter's variable holds
+(`VR_Ptr` with the empty path). Core binds such a parameter to a copy of
+the value and the generated code passes the address; with no `ref`
+parameter nothing can write the place while the callee runs, so the two
+agree, and the cell may lie inside a cell of the caller or in a temporary
+of the call. The caller's cells stay in the frame map: the relation is
+about the whole store. The return region `FM_Ret` is the return buffer if
+the function returns through one and nothing otherwise, so that the range
+that a `return` may write (`ret_range`) is empty for the other two return
+kinds. The buffer is declared by the call's own statements before the
+arguments are evaluated; it is in no block of `F1`, which is `ret_buf_ok`
+for the callee.
+
+The type of a parameter at the callee's type arguments is the type of the
+argument at the caller's (`callee_ity`, from `apply_subst_compose_zip`),
+and the size parameters hold the sizes of the call's type arguments under
+the caller's instantiation, which `callok` of the call site bounds by
+`fun_bound` of the callee: that is `sizes_rel` for the callee
+(`frame_rel_enter0`). `names_ok` holds for the generator state after
+`check_fun_names`: the names bound in the callee's state are its
+parameters and the globals, and the globals are in `fun_used`
+(`gvars_ok`). No parameter is named like a global (`check_fun_names`), so
+the globals are visible in the callee as `vars_rel` asks.
+
+*The invariant at entry* (`stmt_inv_entry0`). With no target and no
+mutable cell of its own the frame's write set is empty (`wr_tags_empty`),
+so the clauses about targets and pieces say nothing, `share_ok` is about
+an empty set of ranges, and every state that the frame clause allows keeps
+the whole footprint: the only range that may be written is the return
+buffer, which is outside it. So `aux_stable` is `aux_rel` in the entry
+state carried along `keeps`, and `ptrs_rel` in the entry state is
+`ptrs_rel_now`: the place of every pointer variable holds a value, and a
+place that holds a value is frozen in its own memory. This is where the
+third case of `anchored` (section 12.4) is used for a by-value parameter
+of any type.
+
+*The body* (`call_run_pure`). The statement-list claim at the fuel below,
+for the lowering of the body in `fun_cg`, with the size hypothesis of
+`callee_szok`: the callee's sizes are within its static bound (`sizes_rel`
+for its type parameters, zero for every other name), so every type of the
+body fits (`sizeable_fun_type_fits`) and every call site in the body
+respects the bound of its callee (`sizeable_call_bound`).
+
+*Leaving* (`call_leave_pure`). `stmt_post` of the body in its `Return`
+branch (a body that ends without a `return` is an error in Core) gives the
+outcome `MO_Return` with the value as the `RetKind` says (`ret_ok`), so
+`check_return` succeeds; the frame clause of the body with the write set
+at entry, which is empty: nothing older than the frame was written or
+freed, except bytes of the return buffer. The stack list of the callee at
+its end is the parameters' blocks and blocks that the body declared, all
+live and distinct, so `scope_exit` succeeds and frees exactly them. Hence
+every block older than the call is as it was, except the return buffer,
+which is live with its length. The world of the final state is the world
+of the state that Core returns (`fr_world` of the callee's relation at its
+end).
+
+*The result and the frame clause* (`call_sim_body`). The frame clause of
+the claim, `ext_frame {} {}`, is from the state before the call's
+statements (`ext_frame_call`): relative to it the return buffer and the
+result variable are new blocks, and the stack list grew by the blocks that
+the call's statements declared, which are still live. For a function that
+returns through the buffer, `ret_ok` says that the bytes of the buffer
+represent the value in some memory. The value passed Core's check when
+the call returned (`value_position`) and has the instantiated return type
+(`call_result_typed`, from type soundness), which is complete
+(`call_ret_complete`); so it reaches no block in any memory
+(`unallocated_reach_empty`), the bytes represent it in the final memory
+too (`rep_val_frame`), and the buffer is a place of the value in a new
+block that reaches nothing: `call_res_ok`. For a scalar return type the
+`MS_Call` stores the returned value in the result variable, a write to a
+block that the call's statements declared. For the unit type nothing comes
+back, and the typing of the value makes it `CV_Record []`.
+
+*What the form without `ref` parameters does not need.* The caller's
+statement invariant; the aliasing check of the call (it compares a `ref`
+argument with another argument); the second reading of `lower_addr`
+(`lvalue_sim`); and any statement about the Core state that the call
+returns other than its world.
