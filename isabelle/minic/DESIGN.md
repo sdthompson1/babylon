@@ -82,7 +82,7 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/SimCoreFacts.thy` | facts about the Core side: `term_all`, the environment and state of a `Let`, a pure call returns the state it was given, the result of a call is not allocated |
 | `codegen/SimLower.thy` | lowering only adds names to `CS_Used` |
 | `codegen/SimRel.thy`, `SimRelFrame.thy`, `SimRelVars.thy`, `SimRelBind.thy` | the locale `codegen_sim`, the frame map, the per-frame relation `frame_rel`, results (`val_at`, `stable`, `res_ok`), and the interface lemmas of the relation (section 12.3) |
-| `codegen/SimClaims.thy` | the claims of the simulation (section 12.4) |
+| `codegen/SimClaims.thy` | the claims of the simulation, the statement invariant, `anchored` and `frozen` (section 12.4) |
 | `codegen/SimTermBase.thy`, `SimTermStore.thy`, `SimPlace.thy`, `SimPlaceCast.thy` | steps common to the term cases: declarations, scopes, stores into temporaries, the address computations as steps of `place_of` |
 | `codegen/SimTerm1.thy`, `SimTermVar.thy`, `SimTermProj.thy`, `SimTermCast.thy`, `SimTermCtl.thy`, `SimTermMatch.thy`, `SimTermLet.thy`, `SimTermCall.thy`, `SimTermAgg.thy`, `SimTermArr.thy`, `SimTermAddr.thy` | the term cases, one lemma per equation of `lower_term` and `lower_addr` (section 12.5) |
 | `codegen/SimTermStep.thy` | `term_step`, the term part of the induction step (section 12.1) |
@@ -2604,7 +2604,7 @@ work is in five parts:
 | --- | --- | --- |
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
 | 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
-| 6c | Core-to-Core calls: `lower_call`, `lower_function` | claim stated (provisional), not proved |
+| 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim is stated (provisional) and not proved |
 | 6d | extern calls, with the fix of `extern_rep` (risk 19) | not started |
 | 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
 
@@ -3199,34 +3199,87 @@ inside a term. Its clauses, with the reason for each:
    and it relates the state `ms` of the invariant with the later state
    `ms'`. A pointer variable holds the same pointer `q` in both, and `q`
    is *anchored* in `ms'`; a variable that is held in a buffer or in a
-   scalar has its cell anchored. `anchored F mem0 mem ty q`: `q` is in the
-   footprint; at a complete type the bytes can be read at `q` in `mem`
-   (they may have been written: a step into a record, a variant or a
-   fixed array is an offset and reads nothing); at an incomplete type the
-   type is `T[]` with `T` complete, the descriptor at `q` has in `mem` the
-   bytes it had in `mem0`, and its data pointer, unless it is null, is in
-   the footprint and the data range can be read there (also when the
-   range is empty: an array of elements of size 0 has a data pointer, and
-   its elements are places). That a pointer variable holds *a* place of
+   scalar has its cell anchored. That a pointer variable holds *a* place of
    its location (`vars_rel`) is not enough for a reference that is
    declared on it: `ref r = y.f` computes its pointer once, from the
    pointer that `y` holds at the declaration, so that pointer has to be
    the one `y` holds later, and the walk from it has to be possible later
    (section 12.8).
 
-   A pointer variable at a location of an incomplete type that is not
-   `T[]` with `T` complete (a record with a field of type `T[]`, an array
-   of descriptors) is not anchored at all, so the invariant cannot hold
-   with such a variable in scope: the walk into such a value reads
-   descriptors inside it, which `anchored` does not follow. Such a
-   location is read-only (the type of a mutable cell is complete, and so
-   is what its paths lead to, up to one array cast). The front end accepts
-   such a type for a parameter but builds no value of one (a value of an
-   incomplete array type cannot be put into a record or an array), so no
-   elaborated program binds such a variable. Stage 6c, which binds the
-   parameters, has to refuse such a parameter in the generator or extend
-   `anchored` to read-only values ("the value and the byte ranges it reads
-   are unchanged", with `reach_ranges`).
+   `anchored F mem0 mem ty q` says that `q` is in the footprint and, by
+   the type, one of three things:
+
+   - *a complete type*: the bytes can be read at `q` in `mem`. They may
+     have been written: a step into a record, a variant or a fixed array
+     is an offset and reads nothing.
+   - *an incomplete type `T[]` with `T` complete* (`array_of_complete`):
+     the descriptor at `q` has in `mem` the bytes it had in `mem0`, and
+     its data pointer, unless it is null, is in the footprint and the data
+     range can be read there (also when the range is empty: an array of
+     elements of size 0 has a data pointer, and its elements are places).
+     The data may have been written: it can be the data of a target of
+     the frame.
+   - *any other incomplete type* (a record with a field of type `T[]`, an
+     array of descriptors: `{a: i32[]}`, `i32[][2]`): the place is
+     *frozen* for some value, `∃v. frozen F mem0 mem ty v q`.
+
+   `frozen F mem0 mem ty v q`: `q` is in the footprint; the bytes at `q`
+   in `mem0` represent `v` at `ty`; what they reach is in `F`; and `mem`
+   agrees with `mem0` (`ranges_agree`) on the bytes at `q` and on every
+   byte range that the representation reads (`reach_ranges`). So the value
+   is represented at `q` in `mem` too, with the same ranges (`frozenE`).
+   The walk into a value of the third kind reads descriptors inside it, so
+   nothing less than this would do; and a location of such a type is
+   read-only (the type of a mutable cell is complete, and so is what its
+   paths lead to, up to one array cast), so nothing less is needed. The
+   front end accepts such a type for a parameter (`function f(p: {arr:
+   i32[], n: i32})`) and builds no value of one (a value of an incomplete
+   array type cannot be put into a record or an array), so such a function
+   is called from ghost code or from C only. The generator compiles it all
+   the same, and the invariant can hold in its body.
+
+   The second case is not the third restricted to a type: the data of a
+   view may be written, and a frozen place may not. A frozen place is
+   anchored at every type (`frozen_anchored`).
+
+   The value of the third case is under a quantifier because `ptrs_rel`
+   speaks of the variables and of the Core state, and several lemmas
+   change the state under it (`ptrs_rel_cong`); with the value at the
+   variable's location as an argument, each would have to show that the
+   value of a read-only location did not change. `rep_val` is not
+   injective (the flag of an array value, the handle of an extern value),
+   but `frozen` does not depend on which of the values that the bytes
+   represent is taken (`frozen_value`), because the byte ranges are
+   determined by the bytes (`reach_ranges_bytes`, `PlaceRanges.thy`: the
+   fields are aligned with the field types, the tag gives the
+   constructor, the sizes of an array come from its dimensions or from
+   its descriptor). So a walk takes the value it follows.
+
+   What is proved of the two notions (`SimAnchor.thy`): each holds with a
+   larger footprint (`_mono`), in a memory that agrees on the footprint
+   (`_agree`), relative to another memory in which the place is anchored
+   or frozen as well (`_rebase`), and with a larger footprint relative to
+   a memory that agrees on the smaller one (`_shift`). `frozen_rebase`
+   turns two agreements with one memory into an agreement of the two
+   others; `ranges_agree mem mem'` says nothing of a block that is dead
+   in `mem`, so this needs that the ranges of a represented value are in
+   live blocks (`reach_ranges_live`). One step from a frozen place, of any
+   kind, array casts included, is the same place in the later memory and
+   is frozen again (`frozen_step`; the descriptor that a cast of a fixed
+   array to a descriptor type makes is outside the value, in a new block,
+   and the two memories have to agree on it), and likewise along a whole
+   path (`frozen_place_of`). The three lemmas for a step from an anchored
+   place of one of the first two kinds are `anchor_step_here`,
+   `anchor_step_desc` and `anchor_step_cast`.
+
+   How it is established for a cell that nothing writes: a const cell
+   that has bytes of its own, and a global, are apart from the write set
+   (`prot_ok`, clause 4), so in every state that the frame clause allows
+   the region of the cell is frozen at the cell's type, whatever the
+   type, and so anchored (`prot_frozen`, `prot_anchored`, `SimStmtRel.thy`;
+   the range of the return buffer has to be in no block of the cell).
+   This is the form in which stage 6c has it of a by-value aggregate
+   parameter, whose pointer variable holds the region of its const cell.
 6. `ret_buf_ok`: the return region `FM_Ret`, if there is one, is in a
    block older than the frame (so the range of the return buffer in the
    frame clause is in no block that the frame allocates); and a function
@@ -3447,14 +3500,13 @@ Where the call claim is weakest. Its frame clause and its frame map
 (`F'`, `H'`) were restated with the invariant and have not been used by a
 proof. It has no clause that bounds what the `ref` arguments reach after
 the call (see the two statements with a call, below). The lemma about two paths of one owned cell is not stated in the
-form that the callee's frame needs. `ptrs_rel` asks that a pointer
-variable at an incomplete type be at a type `T[]` with `T` complete
-(`anchored`, section 12.4), so it cannot hold for a by-value parameter of
-a type such as `{a: i32[]}` or `i32[][2]`; no elaborated program has a
-value of such a type (the front end accepts the parameter type and
-refuses every term that would build the value), so either
-`lower_function` refuses such a parameter or `anchored` is extended to
-read-only values. And
+form that the callee's frame needs. `ptrs_rel` for a by-value aggregate
+parameter, of any type (`{a: i32[]}` and `i32[][2]` included), is
+`prot_anchored` (section 12.4); it asks that the range of the return
+buffer be in no block of the parameter's cell, and `ret_buf_ok` says that
+the return region is outside the footprint only for a function that
+returns through a buffer, so the callee's frame map should have a return
+region only then. And
 `call_res_ok` says that the returned aggregate reaches only new blocks,
 which holds for a Core callee (the result is not allocated, at a complete
 type) and needs another argument for an extern function whose return type
@@ -3608,6 +3660,8 @@ are proved from the interface of section 12.3 and do not unfold
 | Theory | Content |
 | --- | --- |
 | `RepValRanges.thy` | `reach_ranges`, the byte ranges that a representation reads outside its own bytes, and its frame lemmas |
+| `PlaceRanges.thy` | the ranges along a walk: the bytes and the ranges of a component lie inside those of the whole (`path_step_ranges`, `step_place_ranges`, with `covered`); the ranges are determined by the bytes (`reach_ranges_bytes`) and are in live blocks (`reach_ranges_live`) |
+| `SimAnchor.thy` | `anchored` and `frozen` (section 12.4) in other memories and one step further: the transfer lemmas, `frozen_value`, `frozen_anchored`, `frozen_step`, the three `anchor_step` lemmas, and `walk_anch` with its steps |
 | `RepValUpdate.thy`, `CorePathFacts.thy` | paths without casts have a location (`path_loc_defined`); the location of a path with a prefix; an update with a value that reaches no block (`path_update_unalloc`: the cell reaches no more than before and owns what it reaches); `get` and `update` at a prefix (`update_get_prefix`: the value found there is the updated one up to the flag of an array, `flag_eq`) and at a path that does not alias (`update_get_other`), for paths with array casts; what `interp_lvalue` resolves in writable mode |
 | `SimStmtRel.thy`, `SimStmtBind.thy`, `SimStmtPlace.thy`, `SimStmtStore.thy`, `SimStmtScope.thy` | the interface for statements (section 12.3) |
 | `SimPlaceUpdate.thy` | the update of a value at a place, through any path: `own_at` and `upd_at` (a node, and what its update says), `upd_gen` (the same for a new leaf value that owns blocks), `place_update_node`, `place_update_write` and `place_update_own`, `twin_walk` (two walks of one path), `target_update` and `target_update_own` (a store seen from a target of the frame) |
@@ -3622,7 +3676,7 @@ are proved from the interface of section 12.3 and do not unfold
 | `SimStmtBlock.thy` | `stmt_sim_Block` |
 | `SimStmtCtl.thy` | `stmt_res`, the conclusion `stmt_post` with the run as a parameter: its composition (`stmt_res_seq`), under `mext`, through a scope (`stmt_res_scope`) and at a `break` (`frame_scope_break`) |
 | `SimStmtReturn.thy`, `SimStmtWhile.thy`, `SimStmtMatch.thy` | `stmt_sim_Return`, `stmt_sim_While`, `stmt_sim_Match` |
-| `SimStmtRefAddr.thy`, `SimStmtRefFreeze.thy` | `ref_addr` and `ref_freeze`: what the address, or the frozen tree, of the lvalue of a `ref` declaration denotes, now and in every later state |
+| `SimStmtRefAddr.thy`, `SimStmtRefFreeze.thy` | `ref_addr` and `ref_freeze`: what the address, or the tree with its indices frozen, of the lvalue of a `ref` declaration denotes, now and in every later state |
 | `SimStmtBindRef.thy` | `frame_bind_ref` and `frame_bind_alias`: the relation and the invariant after `bind_ref`, and after `bind_const_local` for a `ref` to a read-only base |
 | `SimStmtRef.thy` | `stmt_sim_VarDecl_Ref` |
 | `SimStmtSwap.thy` | `frame_swap_any`, `swap_code` (the temporary and the three moves), `stmt_sim_Swap` |
@@ -3818,7 +3872,16 @@ How the cases go:
   anchored; and it is anchored there. A step into a record, a variant or
   a fixed array is an offset; a step from a descriptor reads the
   descriptor, which is unchanged; a cast to a descriptor type gives a
-  descriptor in a new block. (`lvalue_sim` would not do: `place_of` is a
+  descriptor in a new block. Inside the induction the clause about the
+  other memories carries `walk_anch` (`SimAnchor.thy`): the place is
+  anchored at a complete type or at `T[]` with `T` complete, or it is
+  frozen with the value that the walk has there, which is the case of a
+  base of any other incomplete type (a read-only value with descriptors
+  inside it) and of everything below it; a step of the first kind is one
+  of the three `anchor_step` lemmas and a step of the second is
+  `frozen_step`. An anchored base gives `walk_anch` for the value at the
+  base, and `walk_anch` gives `anchored` at the end, so the statement of
+  `ref_addr` speaks of `anchored` only. (`lvalue_sim` would not do: `place_of` is a
   relation at a cast to a descriptor type, so it does not link the address
   with the pointer that the base variable holds; it speaks of one state;
   and `interp_lvalue` fails on a global base.) The anchoring of `q0` comes
