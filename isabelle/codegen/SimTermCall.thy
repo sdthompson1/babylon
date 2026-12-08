@@ -19,10 +19,12 @@ lemma pure_call_typed_info:
   obtains info where "fmlookup (TE_Functions env) f = Some info"
     and "list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info)"
     and "\<not> FI_Impure info"
+    and "list_all is_complete_type tys" and "list_all (is_runtime_type env) tys"
 proof -
   from assms obtain info where info: "fmlookup (TE_Functions env) f = Some info"
     by (auto split: option.splits)
   from assms info have "list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info)" and "\<not> FI_Impure info"
+    and "list_all is_complete_type tys" and "list_all (is_runtime_type env) tys"
     by (auto simp: Let_def split: if_splits)
   with info show thesis by (rule that)
 qed
@@ -80,6 +82,7 @@ proof (rule term_sim_ownI)
   from pure_call_typed_info[OF ty] obtain info where
     info: "fmlookup (TE_Functions ?env) f = Some info"
     and vars: "list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info)"
+    and tcp: "list_all is_complete_type tys" and trt: "list_all (is_runtime_type ?env) tys"
     by blast
   let ?subst = "fmap_of_list (zip (FI_TyArgs info) tys)"
   let ?irty = "apply_subst ?subst (FI_ReturnType info)"
@@ -130,7 +133,7 @@ proof (rule term_sim_ownI)
   obtain ms1 where run1: "runs ctx ms S1 ms1 MO_Normal" and nm1: "names_ok ms1 s1"
     and ef: "ext_frame {} {} ms ms1" and w1: "IS_World st' = MS_World ms1"
     and cr: "call_res_ok (FM_Foot fm \<union> new_blocks ms ms1) st ms ms1 (FI_ReturnType info) ?irty res v"
-    by (rule call_simD[OF IH lc fr nm info ct(1) vars conjunct1[OF szs] conjunct2[OF szs] szr
+    by (rule call_simD[OF IH lc fr nm info ct(1) tcp trt vars conjunct1[OF szs] conjunct2[OF szs] szr
           term_all_FunctionCall_site[OF sz] call])
   have w: "MS_World ms1 = MS_World ms"
     using w1 fr_world[OF fr] unfolding st' by simp

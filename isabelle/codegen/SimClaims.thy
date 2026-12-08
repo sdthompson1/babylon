@@ -363,7 +363,9 @@ definition call_res_ok :: "nat set \<Rightarrow> 'w InterpState \<Rightarrow> 'w
    again by frame_rel_mext.
 
    callok is the dynamic size bound of this call site; the callee's own
-   bound comes from it.
+   bound comes from it. That the type arguments are complete and runtime
+   types is part of the typing of a call in executable code (it is not in
+   call_args_typed); the callee runs at them (clause 3 of the relation).
 
    A call that has ref parameters is a statement of its own; its claim has
    the statement invariant of the caller as a premise (stage 6c, part 3). *)
@@ -374,6 +376,7 @@ definition call_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType list \<R
        frame_rel cg fm st ms \<longrightarrow> names_ok ms s \<longrightarrow>
        fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info \<longrightarrow>
        call_args_typed (CG_TyEnv cg) info tys args \<longrightarrow>
+       list_all is_complete_type tys \<longrightarrow> list_all (is_runtime_type (CG_TyEnv cg)) tys \<longrightarrow>
        list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info) \<longrightarrow>
        (\<forall>t \<in> set args. term_szok cg st t) \<longrightarrow> (\<forall>ty \<in> set tys. szok st ty) \<longrightarrow>
        szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) \<longrightarrow>
@@ -1034,6 +1037,7 @@ lemma call_simI:
        frame_rel cg fm st ms \<Longrightarrow> names_ok ms s \<Longrightarrow>
        fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info \<Longrightarrow>
        call_args_typed (CG_TyEnv cg) info tys args \<Longrightarrow>
+       list_all is_complete_type tys \<Longrightarrow> list_all (is_runtime_type (CG_TyEnv cg)) tys \<Longrightarrow>
        list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info) \<Longrightarrow>
        \<forall>t \<in> set args. term_szok cg st t \<Longrightarrow> \<forall>ty \<in> set tys. szok st ty \<Longrightarrow>
        szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) \<Longrightarrow>
@@ -1051,6 +1055,7 @@ lemma call_simD:
     and "frame_rel cg fm st ms" and "names_ok ms s"
     and "fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info"
     and "call_args_typed (CG_TyEnv cg) info tys args"
+    and "list_all is_complete_type tys" and "list_all (is_runtime_type (CG_TyEnv cg)) tys"
     and "list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info)"
     and "\<forall>t \<in> set args. term_szok cg st t" and "\<forall>ty \<in> set tys. szok st ty"
     and "szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info))"
@@ -1061,8 +1066,8 @@ lemma call_simD:
     and "call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
            (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
 proof -
-  from assms(1)[unfolded call_sim_def, rule_format, OF assms(2-7) assms(8)[rule_format] assms(9)[rule_format]
-         assms(10-12)]
+  from assms(1)[unfolded call_sim_def, rule_format, OF assms(2-9) assms(10)[rule_format] assms(11)[rule_format]
+         assms(12-14)]
   obtain ms' where
     A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
         \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
