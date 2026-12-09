@@ -3670,10 +3670,14 @@ The rest of the callee's invariant on entry, and the caller's relation and
 invariant in the callee's final memory, are not proved; the rest of this
 section says how they are expected to go. (Three theories that are not in
 the session yet, `SimCallEnterInv.thy`, `SimCallView.thy` and
-`SimCallStmt.thy`, prove the step theorem for `call_stmt_sim` from four
-lemmas that are stated there and not proved; of the callee's invariant on
-entry they prove every clause but the sharing clause and the stability
-clause.) The callee's
+`SimCallStmt.thy`, prove the step theorem for `call_stmt_sim` from five
+lemmas that are stated there and not proved: `ce_share_loc`,
+`ce_apart_ref` and `ce_aux` at the entry, `call_args_apart` for the
+arguments, `call_view` for the exit. Of the callee's invariant on entry
+they prove every clause but the stability clause, the sharing clause up
+to a by-value argument that is an lvalue in a mutable cell of the caller,
+and clause 8 up to the descriptor of a `ref` parameter of a view type.)
+The callee's
 frame map has
 `FM_Wr` the targets: for each `ref` parameter the cell and the path that
 `interp_lvalue` gave and the pointer that `call_args_loc` gave, which the
@@ -3696,11 +3700,10 @@ two such paths, `norm_paths_apart`, the two components where they part,
 `two_parts_apart`, and what is below a component, `node_leaf`, all in
 `SimPlaceSwap.thy`); targets in two cells are apart by `mut_owned`. `share_ok`: an older const cell and a
 global were apart from the caller's write set, and every target is inside
-it (`frame_covers`, which is proved for a path without array casts and
-has to be extended to every path: `target_update` and `twin_walk` are the
-tools); a new const cell bound to an lvalue is apart from the
-targets by the aliasing check and the same lemma about two paths, as byte
-ranges; one bound to a term that is not an lvalue is in new blocks with
+it (`ce_wr_inside`, below); a new const cell bound to an lvalue is apart
+from the targets by the aliasing check and the same lemma about two
+paths, as byte ranges (`ce_share_loc`, not proved); one bound to a term
+that is not an lvalue is in new blocks with
 everything it reaches (`place_sim`). `aux_stable`: the parameters'
 variables are in new blocks, and the place of a target does not depend on
 the bytes of the targets.
@@ -3811,24 +3814,34 @@ not:
     callee has as its region the descriptor that the caller's pointer
     variable points to; clause 8 of the caller (`ptrs_apart`) says that
     it is apart from the caller's write set, which contains the callee's.
-    The callee's own clause 8 at entry (`ce_apart`) is stated and not
-    proved: a by-value aggregate parameter holds the region of its const
-    cell, which is protected; a `ref` parameter of a view type holds the
-    descriptor of its argument, which is new, or a `T[*]` in a cell of
-    the caller (apart from the data, which is the piece), or the view of
-    a pointer variable of the caller.
-- *A location is inside the write set* (`frame_covers`), for every path:
-  the range and the blocks of a `ref` argument are inside the piece of
-  the caller that it extends, or in a block that the piece reaches. It is
-  proved relative to the cell (`loc_piece_in_cell`: for a location in an
-  own mutable cell of the caller this is the claim), and `gnode_walk`
-  is the same relative to any node; relative to a *target* of the caller
-  that the path extends, it needs in addition that the piece does not
-  depend on the place at which a walk passes the target's path (two walks
-  of one path differ in the descriptors of views only: `twin_walk`).
-  `frame_covers` itself is proved for a path without array casts. It
-  turns the callee's frame clause into the caller's and the old cells'
-  protection in the caller into protection in the callee.
+    The callee's own clause 8 at entry (`ce_apart`): a by-value
+    aggregate parameter holds the region of its const cell, which is
+    protected (proved, from the sharing clause); a `ref` parameter of a
+    view type holds the descriptor of its argument, which is new, or a
+    `T[*]` in a cell of the caller (apart from the data, which is the
+    piece), or the view of a pointer variable of the caller (stated,
+    `ce_apart_ref`, not proved).
+- *A location is inside the write set*, for every path: the range and
+  the blocks of a `ref` argument are inside the piece of the caller that
+  it extends, or in a block that the piece reaches (`ce_wr_inside`,
+  `SimCallEnterInv.thy`, proved; `ce_R_inside`, `ce_X_sub`). For a
+  location in an own mutable cell of the caller it is
+  `loc_piece_in_cell`. For one whose path extends the path `p0` of a
+  target of the caller, the walk to it passes a place of `p0`, from which
+  `gnode_walk` gives the claim; that place may be another one than the
+  caller's pointer (two walks of one path differ in the descriptors of
+  views only, `twin_walk`), and the piece is the same at both
+  (`twin_piece`). The geometry is taken in the callee's own relation,
+  where the caller's cells and pieces are what they were
+  (`ce_piece_old`). It turns the callee's frame clause into the caller's,
+  and protection in the caller into protection in the callee
+  (`prot_in_inside`, `ce_prot`): this is the sharing clause for the
+  caller's const cells, for the globals and for an argument that is
+  protected in the caller (`ce_share_old`, `ce_share_global`,
+  `ce_share_new`); the cell of a scalar parameter is a new block
+  (`prot_in_blocks`). (`frame_covers`, the same notion for the frame's
+  own statements, is proved for a path without array casts and is used
+  by no case.)
 - *What a piece reaches after the call.* `wr_le` for the caller says that
   its pieces reach, after the call, only blocks that its write set
   reached before, or new ones. The callee's `stmt_post` says this of the
