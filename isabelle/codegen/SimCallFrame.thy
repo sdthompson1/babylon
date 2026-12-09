@@ -253,6 +253,26 @@ lemma parg_lv_place:
   shows "lv_place G fmk ms a p q = lv_place G fm0 ms a p q"
   unfolding lv_place_def cell_ty_def cell_ptr_def cell_pfx_def parg_cell_loc[OF assms] ..
 
+(* The cells that the parameters made: each is the cell of a by-value
+   parameter, no alias cell, with the value, type and region that the
+   argument's hypothesis (NC, a parameter of frame_rel_pargs) describes. *)
+definition pcells :: "(nat \<Rightarrow> CoreValue \<Rightarrow> CoreType \<Rightarrow> Region \<Rightarrow> bool) \<Rightarrow> 'w InterpState
+                      \<Rightarrow> (string \<times> VarOrRef \<times> GhostOrNot) list \<Rightarrow> nat \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
+  "pcells NC st0 ifargs k fmk stk \<longleftrightarrow>
+     (\<forall>c. length (IS_Store st0) \<le> c \<longrightarrow> c < length (IS_Store stk) \<longrightarrow>
+        FM_Alias fmk c = None
+        \<and> (\<exists>i < k. fst (snd (ifargs ! i)) = Var
+               \<and> NC i (IS_Store stk ! c) (FM_Typing fmk ! c) (FM_Regions fmk ! c)))"
+
+lemma pcells_0: "pcells NC st0 ifargs 0 fm0 st0"
+  unfolding pcells_def by simp
+
+lemma pcellsD:
+  assumes "pcells NC st0 ifargs k fmk stk" and "length (IS_Store st0) \<le> c" and "c < length (IS_Store stk)"
+  shows "FM_Alias fmk c = None"
+    and "\<exists>i < k. fst (snd (ifargs ! i)) = Var \<and> NC i (IS_Store stk ! c) (FM_Typing fmk ! c) (FM_Regions fmk ! c)"
+  using assms unfolding pcells_def by blast+
+
 lemma card_Var_Suc:
   "card {i. i < Suc k \<and> fst (snd (ifargs ! i)) = Var}
    = card {i. i < k \<and> fst (snd (ifargs ! i)) = Var} + (if fst (snd (ifargs ! k)) = Var then 1 else 0)"
@@ -286,7 +306,8 @@ lemma frame_rel_pargs:
                  \<and> rep_at fm0 tya ms0 (param_rep (CF_Args cf ! i) (fst (FI_TmArgs info ! i)) Var)
                       (r, apply_subst tya (fst (FI_TmArgs info ! i)), [])
                  \<and> cell_reach genv enc (MS_Mem ms0) (apply_subst tya (fst (FI_TmArgs info ! i))) v r
-                    \<subseteq> FM_Heap fm0 \<union> {..<bnd})"
+                    \<subseteq> FM_Heap fm0 \<union> {..<bnd}
+                 \<and> NC i v (apply_subst tya (fst (FI_TmArgs info ! i))) r)"
     and argr: "\<forall>i < n. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> (\<exists>adr path q w. rrs ! i = Inr (adr, path)
                  \<and> vrs ! i = Inr w \<and> adr < length (IS_Store st0)
                  \<and> type_at_path genv (FM_Typing fm0 ! adr) path = Some (apply_subst tya (fst (FI_TmArgs info ! i)))
@@ -297,20 +318,22 @@ lemma frame_rel_pargs:
     and k: "k \<le> n" and fr: "frame_rel (par_cg f cf info k) fmk stk ms0"
     and inv: "parg_inv fm0 st0 ifargs rrs k fmk stk"
     and fold: "fold process_one_arg (drop k (zip ifargs (zip rrs vrs))) (Inr stk) = Inr stn"
-  shows "\<exists>fmn. frame_rel (par_cg f cf info n) fmn stn ms0 \<and> parg_inv fm0 st0 ifargs rrs n fmn stn"
-  using k fr inv fold
+    and pc: "pcells NC st0 ifargs k fmk stk"
+  shows "\<exists>fmn. frame_rel (par_cg f cf info n) fmn stn ms0 \<and> parg_inv fm0 st0 ifargs rrs n fmn stn
+           \<and> pcells NC st0 ifargs n fmn stn"
+  using k fr inv fold pc
 proof (induction "n - k" arbitrary: k fmk stk)
   case 0
   then have kn: "k = n" by simp
   have "drop k (zip ifargs (zip rrs vrs)) = []" unfolding kn using la lr lv by simp
   with "0.prems"(4) have "stk = stn" by simp
-  with "0.prems"(2,3) show ?case unfolding kn by blast
+  with "0.prems"(2,3,5) show ?case unfolding kn by blast
 next
   case (Suc j)
   let ?tuples = "zip ifargs (zip rrs vrs)"
   let ?x = "CF_Args cf ! k"
   from Suc.hyps(2) have kn: "k < n" by simp
-  note frk = Suc.prems(2) and invk = Suc.prems(3)
+  note frk = Suc.prems(2) and invk = Suc.prems(3) and pck = Suc.prems(5)
   note pg = parg_invD[OF invk]
   have lt: "length ?tuples = n" using la lr lv by simp
   have dr: "drop k ?tuples = (ifargs ! k, rrs ! k, vrs ! k) # drop (Suc k) ?tuples"
@@ -338,6 +361,7 @@ next
       and va: "val_at (FM_Foot fm0) ms0 (region_ptr r) (apply_subst tya pty) v"
       and ra: "rep_at fm0 tya ms0 (param_rep ?x pty Var) (r, apply_subst tya pty, [])"
       and rb: "cell_reach genv enc (MS_Mem ms0) (apply_subst tya pty) v r \<subseteq> FM_Heap fm0 \<union> {..<bnd}"
+      and nc: "NC k v (apply_subst tya pty) r"
       by auto
     let ?st' = "bind_const_local ?x v stk"
     let ?fm' = "fm_push fmk (ity stk pty) r bnd"
@@ -376,7 +400,38 @@ next
       from pg(15)[OF lk0] show "\<exists>i < Suc k. fst (ifargs ! i) = y \<and> fst (snd (ifargs ! i)) = Ref \<and> rrs ! i = Inr ap"
         using less_SucI by blast
     qed (use pg in \<open>simp_all add: Let_def cd\<close>)
-    from IH[OF _ fr' inv' fold'] kn show ?thesis by simp
+    have lenR: "length (FM_Regions fmk) = length (IS_Store stk)" by (rule cells_rep_regions[OF fr_cells[OF frk]])
+    have pc': "pcells NC st0 ifargs (Suc k) ?fm' ?st'"
+      unfolding pcells_def
+    proof (intro allI impI)
+      fix c assume c0: "length (IS_Store st0) \<le> c" and c1: "c < length (IS_Store ?st')"
+      show "FM_Alias ?fm' c = None
+            \<and> (\<exists>i < Suc k. fst (snd (ifargs ! i)) = Var
+                   \<and> NC i (IS_Store ?st' ! c) (FM_Typing ?fm' ! c) (FM_Regions ?fm' ! c))"
+      proof (cases "c < length (IS_Store stk)")
+        case True
+        note P = pcellsD[OF pck c0 True]
+        from P(2) obtain i where i: "i < k" and iv: "fst (snd (ifargs ! i)) = Var"
+          and nci: "NC i (IS_Store stk ! c) (FM_Typing fmk ! c) (FM_Regions fmk ! c)" by blast
+        have "NC i (IS_Store ?st' ! c) (FM_Typing ?fm' ! c) (FM_Regions ?fm' ! c)"
+          using nci True lenT lenR by (simp add: Let_def nth_append)
+        moreover have "FM_Alias ?fm' c = None" using P(1) by simp
+        ultimately show ?thesis using i iv less_SucI by blast
+      next
+        case False
+        with c1 have ceq: "c = length (IS_Store stk)" by (simp add: Let_def)
+        have e1: "(FM_Typing fmk @ [t]) ! length (IS_Store stk) = t" for t
+          unfolding lenT[symmetric] by simp
+        have e2: "(FM_Regions fmk @ [t]) ! length (IS_Store stk) = t" for t
+          unfolding lenR[symmetric] by simp
+        have "NC k (IS_Store ?st' ! c) (FM_Typing ?fm' ! c) (FM_Regions ?fm' ! c)"
+          using nc unfolding ceq by (simp add: Let_def ta e1 e2)
+        moreover have "FM_Alias ?fm' c = None" unfolding ceq using lenT by simp
+        moreover have "fst (snd (ifargs ! k)) = Var" by (simp add: ik Var)
+        ultimately show ?thesis by blast
+      qed
+    qed
+    from IH[OF _ fr' inv' fold' pc'] kn show ?thesis by simp
   next
     case Ref
     from argr[rule_format, OF kn] kth Ref obtain adr path q w where rk: "rrs ! k = Inr (adr, path)"
@@ -436,7 +491,21 @@ next
         from pg(15)[OF this] show ?thesis using less_SucI by blast
       qed
     qed (use pg in \<open>simp_all add: cd\<close>)
-    from IH[OF _ fr' inv' fold'] kn show ?thesis by simp
+    have pc': "pcells NC st0 ifargs (Suc k) fmk ?st'"
+      unfolding pcells_def
+    proof (intro allI impI)
+      fix c assume c0: "length (IS_Store st0) \<le> c" and c1: "c < length (IS_Store ?st')"
+      from c1 have c1': "c < length (IS_Store stk)" by simp
+      note P = pcellsD[OF pck c0 c1']
+      from P(2) obtain i where i: "i < k" and iv: "fst (snd (ifargs ! i)) = Var"
+        and nci: "NC i (IS_Store stk ! c) (FM_Typing fmk ! c) (FM_Regions fmk ! c)" by blast
+      have "NC i (IS_Store ?st' ! c) (FM_Typing fmk ! c) (FM_Regions fmk ! c)" using nci by simp
+      then show "FM_Alias fmk c = None
+            \<and> (\<exists>i < Suc k. fst (snd (ifargs ! i)) = Var
+                   \<and> NC i (IS_Store ?st' ! c) (FM_Typing fmk ! c) (FM_Regions fmk ! c))"
+        using P(1) i iv less_SucI by blast
+    qed
+    from IH[OF _ fr' inv' fold' pc'] kn show ?thesis by simp
   qed
 qed
 
