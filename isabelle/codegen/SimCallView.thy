@@ -420,6 +420,279 @@ next
   qed
 qed simp_all
 
+section \<open>The walk to a descriptor: general lemmas\<close>
+
+lemma desc_at_NilD:
+  "desc_at mem b ty v bs [] \<Longrightarrow> \<exists>elemTy dims off. ty = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                                   \<and> desc_ptr enc bs = Some (MP_Addr b off)"
+  unfolding desc_at_def by auto
+
+lemma desc_at_ConsD:
+  assumes "desc_at mem b ty v bs (s # path)"
+  shows "\<exists>ty1 v1 bs1 l1. \<not> is_cast s \<and> step_get v s = Some v1
+            \<and> path_step genv enc mem ty bs s = Some (ty1, bs1, l1) \<and> desc_at mem b ty1 v1 bs1 path"
+proof -
+  from assms obtain vd elemTy dims bsd l off where n: "no_cast (s # path)"
+    and gv: "get_value_at_path v (s # path) = Inr vd"
+    and pl: "path_loc genv enc mem ty bs (s # path) = Some (CoreTy_Array elemTy dims, bsd, l)"
+    and nf: "\<not> dims_all_fixed dims" and dp: "desc_ptr enc bsd = Some (MP_Addr b off)"
+    unfolding desc_at_def by blast
+  from n have nc: "\<not> is_cast s" and n': "no_cast path" by (simp_all add: no_cast_Cons is_cast_iff)
+  from gv obtain v1 where sg: "step_get v s = Some v1" and gv1: "get_value_at_path v1 path = Inr vd"
+    unfolding get_value_at_path_Cons by blast
+  from path_loc_ConsD[OF pl] obtain ty1 bs1 l1 l' where ps: "path_step genv enc mem ty bs s = Some (ty1, bs1, l1)"
+    and pl1: "path_loc genv enc mem ty1 bs1 path = Some (CoreTy_Array elemTy dims, bsd, l')" by blast
+  have "desc_at mem b ty1 v1 bs1 path" unfolding desc_at_def using n' gv1 pl1 nf dp by blast
+  with nc sg ps show ?thesis by blast
+qed
+
+(* The block of a descriptor at a path is reached. *)
+lemma desc_at_reach:
+  assumes da: "desc_at mem b ty v bs path" and rep: "rep_val genv enc hmap mem ty v bs"
+  shows "b \<in> reach_blocks genv enc mem ty v bs"
+proof -
+  from da obtain vd elemTy dims bsd l off where gv: "get_value_at_path v path = Inr vd"
+    and pl: "path_loc genv enc mem ty bs path = Some (CoreTy_Array elemTy dims, bsd, l)"
+    and nf: "\<not> dims_all_fixed dims" and dp: "desc_ptr enc bsd = Some (MP_Addr b off)"
+    unfolding desc_at_def by blast
+  have repd: "rep_val genv enc hmap mem (CoreTy_Array elemTy dims) vd bsd" by (rule path_loc_rep[OF venc rep pl gv])
+  then obtain al sizes elems where vd: "vd = CV_Array al sizes elems" by (cases vd) simp_all
+  have "b \<in> reach_blocks genv enc mem (CoreTy_Array elemTy dims) vd bsd"
+    unfolding vd by (rule desc_data_reached[OF nf dp])
+  with path_loc_reach[OF venc rep pl gv] show ?thesis by blast
+qed
+
+(* A path that ends with a step that is no cast has no cast in its normal
+   form. *)
+lemma norm_path_snoc: "\<not> is_cast s \<Longrightarrow> norm_path (p @ [s]) = strip_casts p @ [s]"
+  by (induction p) (simp_all add: strip_casts_filter)
+
+(* Casts change neither the elements of an array nor its sizes. *)
+lemma casts_step_get:
+  "\<forall>x \<in> set cs. is_cast x \<Longrightarrow> get_value_at_path vk cs = Inr v \<Longrightarrow> \<not> is_cast s \<Longrightarrow> step_get v s = step_get vk s"
+proof (induction cs arbitrary: vk)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons c cs)
+  from Cons.prems(2) obtain v1 where s1: "step_get vk c = Some v1" and g1: "get_value_at_path v1 cs = Inr v"
+    unfolding get_value_at_path_Cons by blast
+  from Cons.prems(1) obtain dims where c: "c = LVPath_ArrayCast dims" by (auto simp: is_cast_iff)
+  have e: "step_get v1 s = step_get vk s"
+    using s1 Cons.prems(3) unfolding c by (cases vk; cases s) (auto split: if_splits)
+  have "\<forall>x \<in> set cs. is_cast x" using Cons.prems(1) by simp
+  from Cons.IH[OF this g1 Cons.prems(3)] e show ?case by simp
+qed
+
+lemma casts_array:
+  "\<forall>x \<in> set cs. is_cast x \<Longrightarrow> cs \<noteq> [] \<Longrightarrow> get_value_at_path vk cs = Inr v
+   \<Longrightarrow> \<exists>al sizes elems al'. vk = CV_Array al sizes elems \<and> v = CV_Array al' sizes elems"
+proof (induction cs arbitrary: vk)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons c cs)
+  from Cons.prems(3) obtain v1 where s1: "step_get vk c = Some v1" and g1: "get_value_at_path v1 cs = Inr v"
+    unfolding get_value_at_path_Cons by blast
+  from Cons.prems(1) obtain dims where c: "c = LVPath_ArrayCast dims" by (auto simp: is_cast_iff)
+  from s1 obtain al sizes elems where vk: "vk = CV_Array al sizes elems"
+    and v1: "v1 = CV_Array (allocatable_dims dims) sizes elems"
+    unfolding c by (cases vk) (auto split: if_splits)
+  show ?case
+  proof (cases "cs = []")
+    case True
+    with g1 have "v = v1" by simp
+    then show ?thesis using vk v1 by blast
+  next
+    case False
+    have "\<forall>x \<in> set cs. is_cast x" using Cons.prems(1) by simp
+    from Cons.IH[OF this False g1] v1 vk show ?thesis by auto
+  qed
+qed
+
+(* One step, at the entry and at the exit of a callee. The node has the type
+   ty in both memories; the bytes that say where its components are (the tag
+   of a variant, a descriptor) are the same. Then a step that the later value
+   and memory take is a step of the earlier ones, to the same place. *)
+lemma step_sync:
+  assumes rep: "rep_val genv enc hmap mem ty v bs" and rep': "rep_val genv enc hmap mem' ty v' bs'"
+    and tag: "\<forall>dt args. ty = CoreTy_Datatype dt args \<longrightarrow> take (tag_size genv dt) bs' = take (tag_size genv dt) bs"
+    and desc: "\<forall>elemTy dims. ty = CoreTy_Array elemTy dims \<longrightarrow> \<not> dims_all_fixed dims \<longrightarrow> bs' = bs"
+    and ps: "path_step genv enc mem' ty bs' s = Some (ty1, bs1', l1)" and sg: "step_get v' s = Some v1'"
+    and nc: "\<not> is_cast s"
+  shows "\<exists>v1 bs1. step_get v s = Some v1 \<and> path_step genv enc mem ty bs s = Some (ty1, bs1, l1)"
+proof (cases ty)
+  case (CoreTy_Record ftys)
+  from ps obtain f where s: "s = LVPath_RecordProj f" unfolding CoreTy_Record by (cases s) simp_all
+  from ps obtain fty where mt: "map_of ftys f = Some fty" and ty1: "ty1 = fty"
+    and l1: "l1 = PL_Here (field_offset genv (enc_ptr_size enc) (\<lambda>_. 0) ftys f)"
+    unfolding CoreTy_Record s by (auto split: option.splits)
+  from rep obtain fvs where v: "v = CV_Record fvs" unfolding CoreTy_Record by (cases v) simp_all
+  from rep[unfolded v CoreTy_Record]
+  have flds: "list_all2 (\<lambda>(n1, v) (n2, fty). n1 = n2 \<and>
+           rep_val genv enc hmap mem fty v
+             (slice (field_offset genv (enc_ptr_size enc) (\<lambda>_. 0) ftys n2) (gsz genv enc fty) bs)) fvs ftys"
+    by simp
+  have names: "map fst fvs = map fst ftys" using flds by (induction fvs ftys rule: list_all2_induct) auto
+  have "f \<in> set (map fst ftys)" using map_of_SomeD[OF mt] by force
+  then have "map_of fvs f \<noteq> None" unfolding names[symmetric] by (simp add: map_of_eq_None_iff)
+  then obtain w where "map_of fvs f = Some w" by auto
+  then show ?thesis unfolding v s CoreTy_Record using mt ty1 l1 by simp
+next
+  case (CoreTy_Datatype dt args)
+  from ps obtain c where s: "s = LVPath_VariantProj c" unfolding CoreTy_Datatype by (cases s) simp_all
+  from sg obtain payload' where v': "v' = CV_Variant c payload'" unfolding s by (cases v') (auto split: if_splits)
+  from rep obtain ctor payload where v: "v = CV_Variant ctor payload" unfolding CoreTy_Datatype by (cases v) simp_all
+  from rep_val_Variant_E[OF rep[unfolded v]] obtain dt0 args0 tyvars payloadTy where
+    ty0: "ty = CoreTy_Datatype dt0 args0"
+    and lk0: "fmlookup (TE_DataCtors genv) ctor = Some (dt0, tyvars, payloadTy)"
+    and lt0: "length tyvars = length args0" and cin0: "ctor \<in> set (dt_ctors genv dt0)"
+    and len0: "length bs = gsz genv enc (CoreTy_Datatype dt0 args0)"
+    and tag0: "take (tag_size genv dt0) bs = encode_val enc (MV_Int Unsigned (tag_bits genv dt0) (int (ctor_tag genv dt0 ctor)))"
+    and r0: "rep_val genv enc hmap mem (apply_subst (fmap_of_list (zip tyvars args0)) payloadTy) payload
+           (slice (tag_size genv dt0) (gsz genv enc (apply_subst (fmap_of_list (zip tyvars args0)) payloadTy)) bs)"
+    by blast
+  from rep_val_Variant_E[OF rep'[unfolded v']] obtain dt1 args1 tyvars' payloadTy' where
+    ty1': "ty = CoreTy_Datatype dt1 args1"
+    and lk1: "fmlookup (TE_DataCtors genv) c = Some (dt1, tyvars', payloadTy')"
+    and lt1: "length tyvars' = length args1" and cin1: "c \<in> set (dt_ctors genv dt1)"
+    and len1: "length bs' = gsz genv enc (CoreTy_Datatype dt1 args1)"
+    and tag1: "take (tag_size genv dt1) bs' = encode_val enc (MV_Int Unsigned (tag_bits genv dt1) (int (ctor_tag genv dt1 c)))"
+    and r1: "rep_val genv enc hmap mem' (apply_subst (fmap_of_list (zip tyvars' args1)) payloadTy') payload'
+           (slice (tag_size genv dt1) (gsz genv enc (apply_subst (fmap_of_list (zip tyvars' args1)) payloadTy')) bs')"
+    by blast
+  from ty0 ty1' CoreTy_Datatype have d0: "dt0 = dt" and d1: "dt1 = dt" by simp_all
+  note cin = cin0[unfolded d0] and cin' = cin1[unfolded d1]
+  have vt: "val_has_ty (MV_Int Unsigned (tag_bits genv dt) (int (ctor_tag genv dt ctor))) (CTy_Int Unsigned (tag_bits genv dt))"
+    using ctor_tag_fits[OF cin genv_tags] by simp
+  have vt': "val_has_ty (MV_Int Unsigned (tag_bits genv dt) (int (ctor_tag genv dt c))) (CTy_Int Unsigned (tag_bits genv dt))"
+    using ctor_tag_fits[OF cin' genv_tags] by simp
+  have te: "take (tag_size genv dt) bs' = take (tag_size genv dt) bs" using tag CoreTy_Datatype by blast
+  have ee: "encode_val enc (MV_Int Unsigned (tag_bits genv dt) (int (ctor_tag genv dt ctor)))
+            = encode_val enc (MV_Int Unsigned (tag_bits genv dt) (int (ctor_tag genv dt c)))"
+    by (rule trans[OF tag0[unfolded d0, symmetric] trans[OF te[symmetric] tag1[unfolded d1]]])
+  have "Some (MV_Int Unsigned (tag_bits genv dt) (int (ctor_tag genv dt ctor)))
+        = Some (MV_Int Unsigned (tag_bits genv dt) (int (ctor_tag genv dt c)))"
+    unfolding decode_val_encode_val[OF venc vt, symmetric] decode_val_encode_val[OF venc vt', symmetric] ee ..
+  then have "ctor_tag genv dt ctor = ctor_tag genv dt c" by simp
+  then have cc: "ctor = c" using ctor_tag_inj[OF cin cin'] by simp
+  from ps lk1 show ?thesis unfolding v s CoreTy_Datatype cc by (auto split: option.splits if_splits)
+next
+  case (CoreTy_Array elemTy dims)
+  from ps nc obtain idx where s: "s = LVPath_ArrayProj idx" unfolding CoreTy_Array by (cases s) simp_all
+  from rep obtain al sizes elems where v: "v = CV_Array al sizes elems" unfolding CoreTy_Array by (cases v) simp_all
+  note repA = rep[unfolded v CoreTy_Array]
+  let ?esz = "gsz genv enc elemTy"
+  show ?thesis
+  proof (cases "dims_all_fixed dims")
+    case True
+    note E = rep_val_FixedArray_E[OF repA True]
+    from ps have ib: "index_in_bounds (dims_sizes dims) idx" and ty1: "ty1 = elemTy"
+      and l1: "l1 = PL_Here (elem_offset ?esz (dims_sizes dims) idx)"
+      unfolding CoreTy_Array s using True by (auto split: if_splits)
+    have "idx |\<in>| fmdom elems" unfolding E(2) E(1) using ib by (simp add: fset_of_list_elem in_all_indices_iff)
+    then obtain w where lk: "fmlookup elems idx = Some w" by (rule fmdomE)
+    show ?thesis unfolding v s CoreTy_Array using True ib ty1 l1 lk by simp
+  next
+    case False
+    have be: "bs' = bs" using desc CoreTy_Array False by blast
+    from rep_val_Desc_E[OF repA False] obtain p where
+      D: "sizes_match_dims sizes dims" "fmdom elems = fset_of_list (all_indices sizes)"
+         "sizes_valid sizes" "sizes_count sizes < u64_max" "?esz * sizes_count sizes < u64_max"
+         "length bs = desc_size (enc_ptr_size enc) (length dims)" "desc_dims_ok enc sizes bs"
+         "take (enc_ptr_size enc) bs = encode_ptr enc p"
+      and empty: "sizes_count sizes = 0 \<Longrightarrow> p = MP_Null"
+      and nonempty: "sizes_count sizes \<noteq> 0 \<Longrightarrow> \<exists>data. data_region_ok mem (allocatable_dims dims) p
+                         (?esz * sizes_count sizes) data
+                         \<and> (\<forall>idx v. fmlookup elems idx = Some v \<longrightarrow>
+                              rep_val genv enc hmap mem elemTy v (slice (elem_offset ?esz sizes idx) ?esz data))"
+      by blast
+    have ptr: "desc_ptr enc bs = Some p" by (rule desc_ptr_of_take[OF venc D(8)])
+    have szs: "desc_sizes enc (length dims) bs = Some sizes"
+      using desc_sizes_of_dims_ok[OF venc D(3) D(7)] sizes_match_dims_length[OF D(1)] by simp
+    from ps[unfolded CoreTy_Array s be] False ptr szs have ib: "index_in_bounds sizes idx" and ty1: "ty1 = elemTy"
+      and l1: "l1 = PL_Mem (ptr_off p (elem_offset ?esz sizes idx))"
+      by (auto split: if_splits option.splits)
+    have nz: "sizes_count sizes \<noteq> 0" using index_in_bounds_count_pos[OF ib] by simp
+    from nonempty[OF nz] obtain data where
+      reg: "data_region_ok mem (allocatable_dims dims) p (?esz * sizes_count sizes) data" by blast
+    have rd: "mem_read mem p (?esz * sizes_count sizes) = Some data" using reg by (simp add: data_region_ok_def)
+    have rde: "mem_read mem (ptr_off p (elem_offset ?esz sizes idx)) ?esz
+               = Some (slice (elem_offset ?esz sizes idx) ?esz data)"
+      by (rule mem_read_sub[OF rd elem_offset_bound[OF ib]])
+    have "idx |\<in>| fmdom elems" unfolding D(2) using ib by (simp add: fset_of_list_elem in_all_indices_iff)
+    then obtain w where lk: "fmlookup elems idx = Some w" by (rule fmdomE)
+    show ?thesis unfolding v s CoreTy_Array using False ptr szs ib rde lk ty1 l1 by simp
+  qed
+qed (use ps in simp_all)
+
+(* A path without casts has one place. *)
+lemma cf_place_unique:
+  assumes rd: "mem_read mem q0 (gsz genv enc ty) = Some bs" and rep: "rep_val genv enc hmap mem ty v bs"
+    and nc: "no_cast path" and gv: "get_value_at_path v path = Inr v1"
+    and p1: "place_of G genv enc mem ty q0 path q" and p2: "place_of G' genv enc mem ty q0 path q'"
+  shows "q' = q"
+  using place_path_loc[OF rd rep nc gv p1] place_path_loc[OF rd rep nc gv p2] by auto
+
+(* A component of a location in a mutable cell: a step that is no cast, from
+   any place of the location, leads to the one place of the path without
+   casts. *)
+lemma loc_child:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and mut: "a \<in> FM_Mut fm"
+    and po: "place_of G genv enc (MS_Mem ms) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
+    and tp: "type_at_path genv (FM_Typing fm ! a) p = Some ty"
+    and gv: "get_value_at_path (IS_Store st ! a) p = Inr v"
+    and rd: "mem_read (MS_Mem ms) q (gsz genv enc ty) = Some bs"
+    and ps: "path_step genv enc (MS_Mem ms) ty bs s = Some (ty1, bs1, l)" and sg: "step_get v s = Some v1"
+    and nc: "\<not> is_cast s"
+  shows "place_of UNIV genv enc (MS_Mem ms) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a))
+           (strip_casts p @ [s]) (loc_ptr q l)"
+    and "type_at_path genv (FM_Typing fm ! a) (strip_casts p @ [s]) = Some ty1"
+    and "get_value_at_path (IS_Store st ! a) (strip_casts p @ [s]) = Inr v1"
+    and "gnode (MS_Mem ms) ty1 (loc_ptr q l) v1 bs1"
+    and "wr_reach (MS_Mem ms) ty1 v1 bs1 \<subseteq> wr_reach (MS_Mem ms) ty v bs"
+proof -
+  let ?T = "FM_Typing fm ! a" and ?rp = "region_ptr (FM_Regions fm ! a)" and ?v0 = "IS_Store st ! a"
+  let ?M = "MS_Mem ms"
+  from gnode_cell[OF fr mut] obtain bsc where n0: "gnode ?M ?T ?rp ?v0 bsc" by blast
+  note rdc = gnodeD(1)[OF n0] and repc = gnodeD(2)[OF n0]
+  from gnode_walk[OF n0 po gv] tp obtain bs0 where nd0: "gnode ?M ty q v bs0" by auto
+  have "bs0 = bs" using gnodeD(1)[OF nd0] rd by simp
+  note nd = nd0[unfolded this]
+  have t1: "type_at_path genv ty [s] = Some ty1" using path_step_type[OF ps, of "[]"] by simp
+  obtain bq oq where q: "q = MP_Addr bq oq" using rd by (cases q) (auto simp: mem_read_def)
+  have pin: "ptr_in UNIV (loc_ptr q l)"
+  proof (cases l)
+    case (PL_Here o1)
+    then show ?thesis unfolding q by simp
+  next
+    case (PL_Mem p')
+    from path_step_Mem_read[OF ps[unfolded PL_Mem]] show ?thesis
+      unfolding PL_Mem by (cases p') (auto simp: mem_read_def)
+  qed
+  have notcast: "\<not> (\<exists>elemTy dims dims'. ty = CoreTy_Array elemTy dims \<and> s = LVPath_ArrayCast dims')"
+    using nc by auto
+  have sp: "step_place UNIV genv enc ?M ty q s (loc_ptr q l)"
+    unfolding step_place_other[OF notcast] using rd ps pin q by auto
+  from gnode_step[OF nd sp t1 sg] obtain bs1x where n1: "gnode ?M ty1 (loc_ptr q l) v1 bs1x"
+    and w1: "wr_reach ?M ty1 v1 bs1x \<subseteq> wr_reach ?M ty v bs" by blast
+  from step_pathD[OF nd sp t1 sg nc gnodeD(1)[OF n1]] ps have "bs1x = bs1" by auto
+  note n1' = n1[unfolded this] and w1' = w1[unfolded this]
+  have po1: "place_of UNIV genv enc ?M ?T ?rp (p @ [s]) (loc_ptr q l)"
+    unfolding place_of_snoc using place_of_mono[OF po subset_UNIV] tp sp t1 by blast
+  have "get_value_at_path v [s] = Inr v1" unfolding get_value_at_path_Cons using sg by simp
+  from get_value_at_path_appendI[OF gv this] have gv1: "get_value_at_path ?v0 (p @ [s]) = Inr v1" .
+  have tp1: "type_at_path genv ?T (p @ [s]) = Some ty1" by (simp add: type_at_path_append tp t1)
+  note N = norm_path_snoc[OF nc, of p]
+  show "place_of UNIV genv enc ?M ?T ?rp (strip_casts p @ [s]) (loc_ptr q l)"
+    using place_of_norm[OF repc rdc po1 gv1] unfolding N .
+  show "type_at_path genv ?T (strip_casts p @ [s]) = Some ty1" using type_at_norm_path[OF tp1] unfolding N .
+  show "get_value_at_path ?v0 (strip_casts p @ [s]) = Inr v1" using get_at_norm_path[OF gv1] unfolding N .
+  show "gnode ?M ty1 (loc_ptr q l) v1 bs1" by (rule n1')
+  show "wr_reach ?M ty1 v1 bs1 \<subseteq> wr_reach ?M ty v bs" by (rule w1')
+qed
+
 end
 
 
