@@ -345,10 +345,11 @@ proof (intro allI impI)
     rdc: "mem_read (MS_Mem ms1) (region_ptr ?r) (gsz genv enc ?T) = Some bsc"
     and repc: "rep_val genv enc hmap (MS_Mem ms1) ?T (IS_Store st ! adr) bsc" by blast
   have rp: "region_ptr ?r = MP_Addr (fst ?r) (snd ?r)" by (simp add: region_ptr_def)
-  have wrange: "wr_range ty q bs = (q, gsz genv enc ty)" using cty by (simp add: wr_range_def)
+  have wrange: "\<not> empty_array ty \<Longrightarrow> wr_range ty q bs = (q, gsz genv enc ty)"
+    by (rule wr_range_complete[OF cty])
   have wreach: "wr_reach (MS_Mem ms1) ty v bs = reach_blocks genv enc (MS_Mem ms1) ty v bs"
     using cty by (simp add: wr_reach_def)
-  have "range_in (q, gsz genv enc ty) (frame_R fm st ms1) (frame_X fm st ms1)
+  have "(empty_array ty \<or> range_in (q, gsz genv enc ty) (frame_R fm st ms1) (frame_X fm st ms1))
         \<and> reach_blocks genv enc (MS_Mem ms1) ty v bs \<subseteq> frame_X fm st ms1"
     using wl
   proof
@@ -398,18 +399,47 @@ proof (intro allI impI)
     note s = path_loc_sub[OF rd1 rep1 pl2[unfolded ty0] gr q0]
     from s(1) rdq q have bs0: "bs0 = bs" by simp
     have tag: "WT_Target adr p q0 \<in> wr_tags fm st" using t by simp
-    from pc c1 have pc': "piece fm st ms1 (WT_Target adr p q0)
-                          = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms1) ty1 v1 bs1)"
-      by (simp add: wr_range_def wr_reach_def q0)
-    note R = frame_R_I[OF tag pc'] and X = frame_X_I[OF tag pc']
-    from s(4) q obtain b off where qa: "q = MP_Addr b off"
-      and w: "(b = b0 \<and> off0 \<le> off \<and> off + gsz genv enc ty \<le> off0 + gsz genv enc ty1)
-              \<or> b \<in> reach_blocks genv enc (MS_Mem ms1) ty1 v1 bs1" by auto
-    show ?thesis using range_inI[OF qa w R X] s(3) X bs0 by blast
+    show ?thesis
+    proof (cases "empty_array ty1")
+      case em: True
+      (* Nothing is below a fixed array with no elements. *)
+      from empty_array_rep(5)[OF rep1 em] obtain al sizes where v1e: "v1 = CV_Array al sizes fmempty" by blast
+      from em obtain elemTy dims where t1e: "ty1 = CoreTy_Array elemTy dims" unfolding empty_array_def by blast
+      have r0: "rest = []"
+      proof (cases rest)
+        case (Cons s r')
+        from nc[unfolded pa] have ncs: "\<forall>dims. s \<noteq> LVPath_ArrayCast dims"
+          unfolding Cons by (auto simp: no_cast_append no_cast_def)
+        from gr[unfolded v1e Cons] ncs show ?thesis by (cases s) (auto split: option.splits if_splits)
+      qed simp
+      from tp' tp1 have "ty = ty1" by (simp add: pa r0)
+      with em have ety: "empty_array ty" by simp
+      from s(2)[unfolded bs0] have "rep_val genv enc hmap (MS_Mem ms1) ty v bs" .
+      from empty_array_rep(2)[OF this ety, of "MS_Mem ms1"] ety show ?thesis by simp
+    next
+      case ne: False
+      from pc c1 ne have pc': "piece fm st ms1 (WT_Target adr p q0)
+                            = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms1) ty1 v1 bs1)"
+        by (simp add: wr_range_def wr_reach_def q0)
+      note R = frame_R_I[OF tag pc'] and X = frame_X_I[OF tag pc']
+      from s(4) q obtain b off where qa: "q = MP_Addr b off"
+        and w: "(b = b0 \<and> off0 \<le> off \<and> off + gsz genv enc ty \<le> off0 + gsz genv enc ty1)
+                \<or> b \<in> reach_blocks genv enc (MS_Mem ms1) ty1 v1 bs1" by auto
+      show ?thesis using range_inI[OF qa w R X] s(3) X bs0 by blast
+    qed
   qed
-  then show "range_in (wr_range ty q bs) (frame_R fm st ms) (frame_X fm st ms \<union> new_blocks ms ms1)
-             \<and> wr_reach (MS_Mem ms1) ty v bs \<subseteq> frame_X fm st ms \<union> new_blocks ms ms1"
-    unfolding wrange wreach wrs range_in_def by auto
+  then have A: "empty_array ty \<or> range_in (q, gsz genv enc ty) (frame_R fm st ms1) (frame_X fm st ms1)"
+    and B: "reach_blocks genv enc (MS_Mem ms1) ty v bs \<subseteq> frame_X fm st ms1" by blast+
+  have "empty_array ty \<or> range_in (wr_range ty q bs) (frame_R fm st ms) (frame_X fm st ms \<union> new_blocks ms ms1)"
+  proof (cases "empty_array ty")
+    case False
+    with A have "range_in (q, gsz genv enc ty) (frame_R fm st ms1) (frame_X fm st ms1)" by simp
+    then show ?thesis unfolding wrange[OF False] wrs range_in_def by auto
+  qed simp
+  moreover have "wr_reach (MS_Mem ms1) ty v bs \<subseteq> frame_X fm st ms \<union> new_blocks ms ms1"
+    using B unfolding wreach wrs by auto
+  ultimately show "(empty_array ty \<or> range_in (wr_range ty q bs) (frame_R fm st ms) (frame_X fm st ms \<union> new_blocks ms ms1))
+             \<and> wr_reach (MS_Mem ms1) ty v bs \<subseteq> frame_X fm st ms \<union> new_blocks ms ms1" by blast
 qed
 
 
@@ -500,6 +530,18 @@ next
   from mem_write_block_length_any[OF wr[unfolded p0] lk] obtain data' where
     "fmlookup (MM_Blocks mem') b1 = Some data'" and "length data' = length data" by blast
   with le show ?thesis unfolding MP_Addr by (simp add: ptr_range_ok_def)
+qed
+
+(* What can be read can be read after a write. *)
+lemma write_read_ex:
+  assumes wr: "mem_write mem (MP_Addr b off) new = Some mem'" and rd: "mem_read mem q n = Some bs"
+  shows "\<exists>bs'. mem_read mem' q n = Some bs'"
+proof -
+  from mem_read_Some_block[OF rd] obtain b1 off1 dd where q: "q = MP_Addr b1 off1"
+    and lk: "fmlookup (MM_Blocks mem) b1 = Some dd" and le: "off1 + n \<le> length dd" by blast
+  from mem_write_block_length_any[OF wr lk] obtain dd' where "fmlookup (MM_Blocks mem') b1 = Some dd'"
+    and "length dd' = length dd" by blast
+  with le show ?thesis unfolding q by (simp add: mem_read_def)
 qed
 
 (* The bytes of a mutable cell: they represent its value, which owns what

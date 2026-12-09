@@ -195,6 +195,7 @@ proof -
     tp1: "type_at_path genv (FM_Typing fm ! adr) p0 = Some ty1"
     and gp: "get_value_at_path (IS_Store st ! adr) p0 = Inr v1"
     and rd1: "mem_read (MS_Mem ms) q00 (gsz genv enc ty1) = Some bs1"
+    and rep1: "rep_val genv enc hmap (MS_Mem ms) ty1 v1 bs1"
     and pc: "piece fm st ms (WT_Target adr p0 q00) = Some (wr_range ty1 q00 bs1, wr_reach (MS_Mem ms) ty1 v1 bs1)"
     by (elim exE conjE)
   have tag: "WT_Target adr p0 q00 \<in> wr_tags fm st" using t by simp
@@ -203,12 +204,19 @@ proof -
              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
   proof (intro allI impI)
     fix b0 off0 assume c1: "is_complete_type ty1" and q00: "q00 = MP_Addr b0 off0"
-    have pc': "piece fm st ms (WT_Target adr p0 q00)
-               = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
-      using pc c1 by (simp add: wr_range_def wr_reach_def q00)
-    from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
-    have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
-    with frame_X_I[OF tag pc'] show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1" by auto
+    show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1"
+    proof (cases "empty_array ty1")
+      case True
+      from empty_array_rep(2)[OF rep1 True, of "MS_Mem ms"] show ?thesis by simp
+    next
+      case nem: False
+      have pc': "piece fm st ms (WT_Target adr p0 q00)
+                 = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
+        using pc c1 nem by (simp add: wr_range_def wr_reach_def q00)
+      from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
+      have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
+      with frame_X_I[OF tag pc'] show ?thesis by auto
+    qed
   qed
   have nbc': "\<forall>bc offc. region_ptr (FM_Regions fm ! adr) = MP_Addr bc offc
                 \<longrightarrow> bc \<notin> reach_blocks genv enc (MS_Mem ms) (FM_Typing fm ! adr) (IS_Store st ! adr) bsc"
@@ -240,7 +248,9 @@ lemma fstore_target_in:
            \<and> ((b = b0 \<and> off0 \<le> off \<and> off + length bs' \<le> off0 + n0) \<or> b \<in> X0)"
 proof -
   from fstore_tgt[OF t pa qa] obtain ty1 v1 bs1 wp where
-    rd1: "mem_read (MS_Mem ms) q00 (gsz genv enc ty1) = Some bs1"
+    tp1: "type_at_path genv (FM_Typing fm ! adr) p0 = Some ty1"
+    and gp: "get_value_at_path (IS_Store st ! adr) p0 = Inr v1"
+    and rd1: "mem_read (MS_Mem ms) q00 (gsz genv enc ty1) = Some bs1"
     and pc: "piece fm st ms (WT_Target adr p0 q00) = Some (wr_range ty1 q00 bs1, wr_reach (MS_Mem ms) ty1 v1 bs1)"
     and D: "(bs' = [] \<and> (\<exists>al sizes al'. v1 = CV_Array al sizes fmempty \<and> wp = CV_Array al' sizes fmempty))
             \<or> (is_complete_type ty1 \<and> upd_at (MS_Mem ms) m' b off (length bs') ty1 q00 v1 bs1 wp)
@@ -268,9 +278,24 @@ proof -
     have w: "b \<in> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1
           \<or> (\<exists>off0. q00 = MP_Addr b off0 \<and> off0 \<le> off \<and> off + length bs' \<le> off0 + gsz genv enc ty1)" by simp
     from mem_read_Some_block[OF rd1] obtain b00 off00 where q00: "q00 = MP_Addr b00 off00" by blast
+    from target_facts(8)[OF fr si t] obtain tyx vx bsx where
+      "type_at_path genv (FM_Typing fm ! adr) p0 = Some tyx"
+      and "get_value_at_path (IS_Store st ! adr) p0 = Inr vx"
+      and "mem_read (MS_Mem ms) q00 (gsz genv enc tyx) = Some bsx"
+      and repx: "rep_val genv enc hmap (MS_Mem ms) tyx vx bsx" by (elim exE conjE)
+    with tp1 gp rd1 have rep1: "rep_val genv enc hmap (MS_Mem ms) ty1 v1 bs1" by simp
+    have nem: "\<not> empty_array ty1"
+    proof
+      assume em: "empty_array ty1"
+      have lp: "Suc 0 \<le> length bs'" using ne by (cases bs') simp_all
+      have r0: "reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1 = {}" by (rule empty_array_rep(2)[OF rep1 em])
+      from w[unfolded r0 empty_array_gsz[OF em]] obtain off0 where "off0 \<le> off" and "off + length bs' \<le> off0 + 0"
+        by blast
+      with lp show False by arith
+    qed
     have pc': "piece fm st ms (WT_Target adr p0 q00)
                = Some ((MP_Addr b00 off00, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
-      using pc c(1) by (simp add: wr_range_def wr_reach_def q00)
+      using pc c(1) nem by (simp add: wr_range_def wr_reach_def q00)
     show ?thesis using pc' w unfolding q00 by blast
   next
     case (v elemTy dimsN blk od data)
@@ -672,11 +697,21 @@ next
       show ?thesis
       proof (cases "is_complete_type ty")
         case True
-        have rgq: "wr_range ty q1 bs = (q1, gsz genv enc ty)"
-          and xr: "wr_reach (MS_Mem ms) ty v bs = reach_blocks genv enc (MS_Mem ms) ty v bs"
-          using True by (simp_all add: wr_range_def wr_reach_def)
-        note k = apart_write[OF rd rep wr' ap(1)[unfolded rgq] ap(2)[unfolded xr]]
-        show ?thesis using k(1,4) True by (simp add: wr_reach_def)
+        show ?thesis
+        proof (cases "empty_array ty")
+          case em: True
+          (* A fixed array with no elements: no bytes, and it reaches nothing. *)
+          from write_read_ex[OF wr' rd] obtain bs2 where r2: "mem_read m' q1 (gsz genv enc ty) = Some bs2" by blast
+          have "bs2 = bs" using mem_read_length[OF r2] mem_read_length[OF rd] by (simp add: empty_array_gsz[OF em])
+          with r2 empty_array_rep(2)[OF rep em] True show ?thesis by (simp add: wr_reach_def)
+        next
+          case nem: False
+          have rgq: "wr_range ty q1 bs = (q1, gsz genv enc ty)" by (rule wr_range_complete[OF True nem])
+          have xr: "wr_reach (MS_Mem ms) ty v bs = reach_blocks genv enc (MS_Mem ms) ty v bs"
+            using True by (simp add: wr_reach_def)
+          note k = apart_write[OF rd rep wr' ap(1)[unfolded rgq] ap(2)[unfolded xr]]
+          show ?thesis using k(1,4) True by (simp add: wr_reach_def)
+        qed
       next
         case inc: False
         with cmp obtain elemTy dims where ta: "ty = CoreTy_Array elemTy dims" and nf: "\<not> dims_all_fixed dims"

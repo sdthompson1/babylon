@@ -46,6 +46,21 @@ begin
    targets of its ref parameters. A piece is named by a tag. *)
 datatype WrTag = WT_Cell nat | WT_Target nat "LValuePath list" MPtr
 
+(* A fixed array type with no elements. A value of it has no bytes and no
+   elements; and it is the one type whose values have no place of their
+   own: the cast of a view with no elements to such a type stays at the
+   descriptor of the view (step_place; the data pointer of that descriptor
+   is null), and that descriptor may be a temporary. *)
+definition empty_array :: "CoreType \<Rightarrow> bool" where
+  "empty_array ty \<longleftrightarrow> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> dims_all_fixed dims \<and> dims_count dims = 0)"
+
+lemma empty_array_Array [simp]:
+  "empty_array (CoreTy_Array elemTy dims) = (dims_all_fixed dims \<and> dims_count dims = 0)"
+  unfolding empty_array_def by simp
+
+lemma empty_array_gsz: "empty_array ty \<Longrightarrow> gsz env enc ty = 0"
+  unfolding empty_array_def by auto
+
 context codegen_sim
 begin
 
@@ -253,10 +268,15 @@ section \<open>What a frame can write\<close>
    inside a mutable cell is T[] with T complete (the cell's type is
    complete, and an array cast keeps the element type): not the
    descriptor, which is a view and cannot be assigned, but the data it
-   points to, and what the elements reach. *)
+   points to, and what the elements reach.
+
+   A fixed array with no elements has no range: nothing is written through
+   it, and its place may be the descriptor of a view (empty_array), about
+   whose whereabouts no claim says anything. Every other place of a
+   location in a mutable cell is determined by the cell (SimCallGeom.thy). *)
 definition wr_range :: "CoreType \<Rightarrow> MPtr \<Rightarrow> MByte list \<Rightarrow> MPtr \<times> nat" where
   "wr_range ty q bs =
-     (if is_complete_type ty then (q, gsz genv enc ty)
+     (if is_complete_type ty then (if empty_array ty then (MP_Null, 0) else (q, gsz genv enc ty))
       else (case ty of
               CoreTy_Array elemTy dims \<Rightarrow>
                 (case (desc_ptr enc bs, desc_sizes enc (length dims) bs) of
@@ -269,6 +289,39 @@ definition wr_reach :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Ri
      (if is_complete_type ty then reach_blocks genv enc mem ty v bs
       else reach_blocks genv enc mem ty v bs
            - (case desc_ptr enc bs of Some (MP_Addr blk off) \<Rightarrow> {blk} | _ \<Rightarrow> {}))"
+
+lemma wr_range_complete:
+  "is_complete_type ty \<Longrightarrow> \<not> empty_array ty \<Longrightarrow> wr_range ty q bs = (q, gsz genv enc ty)"
+  by (simp add: wr_range_def)
+
+lemma wr_range_empty: "is_complete_type ty \<Longrightarrow> empty_array ty \<Longrightarrow> wr_range ty q bs = (MP_Null, 0)"
+  by (simp add: wr_range_def)
+
+(* A value of an empty fixed array type: no bytes, no elements, and it
+   reaches nothing, in any memory. *)
+lemma empty_array_rep:
+  assumes "rep_val genv enc hmap mem ty v bs" and "empty_array ty"
+  shows "bs = []" and "reach_blocks genv enc mem' ty v bs = {}" and "val_owned genv enc mem' ty v bs"
+    and "rep_val genv enc hmap mem' ty v bs"
+    and "\<exists>al sizes. v = CV_Array al sizes fmempty \<and> sizes_count sizes = 0"
+proof -
+  from assms(2) obtain elemTy dims where ty: "ty = CoreTy_Array elemTy dims" and fx: "dims_all_fixed dims"
+    and z: "dims_count dims = 0" unfolding empty_array_def by blast
+  from assms(1)[unfolded ty] obtain al sizes elems where v: "v = CV_Array al sizes elems"
+    by (cases v) simp_all
+  note E = rep_val_FixedArray_E[OF assms(1)[unfolded ty v] fx]
+  have cnt: "sizes_count sizes = 0" unfolding E(1) using z by simp
+  have noel: "\<And>idx. fmlookup elems idx = None" by (rule no_elems_of_count_0[OF E(2) cnt])
+  have el: "elems = fmempty" by (rule fmap_ext) (simp add: noel)
+  show "bs = []" using E(3) cnt by simp
+  show "reach_blocks genv enc mem' ty v bs = {}" unfolding ty v using fx noel by simp
+  show "val_owned genv enc mem' ty v bs" unfolding ty v using fx noel by simp
+  show "rep_val genv enc hmap mem' ty v bs"
+    unfolding ty v
+    by (rule rep_val_FixedArray_I[OF fx _ E(2)])
+       (use E(1) E(3) noel sizes_match_dims_fixed_I[OF fx] in simp_all)
+  show "\<exists>al sizes. v = CV_Array al sizes fmempty \<and> sizes_count sizes = 0" using v el cnt by blast
+qed
 
 (* The frame's own mutable cells: the ones it made, in scope or shadowed. *)
 definition fm_own :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> nat set" where
@@ -319,7 +372,8 @@ definition range_in :: "MPtr \<times> nat \<Rightarrow> (MPtr \<times> nat) set 
    state that the statements of a term lead to (its place may be a
    descriptor that those statements build), what can be written through it
    is inside the write set or in a new block. This is what a store through
-   the location needs, and what a call needs of its ref arguments. *)
+   the location needs, and what a call needs of its ref arguments. (A fixed
+   array with no elements has no range: wr_range.) *)
 definition loc_covered :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> nat \<Rightarrow> LValuePath list
                             \<Rightarrow> (MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> bool" where
   "loc_covered fm st ms a path R X \<longleftrightarrow>
@@ -328,7 +382,7 @@ definition loc_covered :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> '
         type_at_path genv (cell_ty fm a) (cell_pfx fm a @ path) = Some ty \<longrightarrow>
         get_value_at_path (IS_Store st ! a) path = Inr v \<longrightarrow>
         mem_read (MS_Mem ms1) q (gsz genv enc ty) = Some bs \<longrightarrow>
-        range_in (wr_range ty q bs) R (X \<union> new_blocks ms ms1)
+        (empty_array ty \<or> range_in (wr_range ty q bs) R (X \<union> new_blocks ms ms1))
         \<and> wr_reach (MS_Mem ms1) ty v bs \<subseteq> X \<union> new_blocks ms ms1)"
 
 

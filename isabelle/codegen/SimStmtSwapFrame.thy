@@ -287,6 +287,7 @@ proof -
     tp1: "type_at_path genv (FM_Typing fm ! a) p0 = Some ty1"
     and gp: "get_value_at_path (IS_Store st ! a) p0 = Inr v1"
     and rd1: "mem_read (MS_Mem ms) q00 (gsz genv enc ty1) = Some bs1"
+    and rep1: "rep_val genv enc hmap (MS_Mem ms) ty1 v1 bs1"
     and pc: "piece fm st ms (WT_Target a p0 q00) = Some (wr_range ty1 q00 bs1, wr_reach (MS_Mem ms) ty1 v1 bs1)"
     by (elim exE conjE)
   have tag: "WT_Target a p0 q00 \<in> wr_tags fm st" using t by simp
@@ -294,12 +295,19 @@ proof -
              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
   proof (intro allI impI)
     fix b0 off0 assume c1: "is_complete_type ty1" and q00: "q00 = MP_Addr b0 off0"
-    have pc': "piece fm st ms (WT_Target a p0 q00)
-               = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
-      using pc c1 by (simp add: wr_range_def wr_reach_def q00)
-    from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
-    have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
-    with frame_X_I[OF tag pc'] show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1" by auto
+    show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1"
+    proof (cases "empty_array ty1")
+      case True
+      from empty_array_rep(2)[OF rep1 True, of "MS_Mem ms"] show ?thesis by simp
+    next
+      case nem: False
+      have pc': "piece fm st ms (WT_Target a p0 q00)
+                 = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
+        using pc c1 nem by (simp add: wr_range_def wr_reach_def q00)
+      from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
+      have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
+      with frame_X_I[OF tag pc'] show ?thesis by auto
+    qed
   qed
   have nbc': "\<forall>bc offc. region_ptr (FM_Regions fm ! a) = MP_Addr bc offc
                 \<longrightarrow> bc \<notin> reach_blocks genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) bsc"
@@ -485,6 +493,7 @@ proof -
     tp1: "type_at_path genv (FM_Typing fm ! adr) p0 = Some ty1"
     and gp: "get_value_at_path (IS_Store st ! adr) p0 = Inr v1"
     and rd1: "mem_read (MS_Mem ms) q00 (gsz genv enc ty1) = Some bs1"
+    and rep1: "rep_val genv enc hmap (MS_Mem ms) ty1 v1 bs1"
     and pc: "piece fm st ms (WT_Target adr p0 q00) = Some (wr_range ty1 q00 bs1, wr_reach (MS_Mem ms) ty1 v1 bs1)"
     by (elim exE conjE)
   have tag: "WT_Target adr p0 q00 \<in> wr_tags fm st" using t by simp
@@ -492,12 +501,19 @@ proof -
              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
   proof (intro allI impI)
     fix b0 off0 assume c1: "is_complete_type ty1" and q00: "q00 = MP_Addr b0 off0"
-    have pc': "piece fm st ms (WT_Target adr p0 q00)
-               = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
-      using pc c1 by (simp add: wr_range_def wr_reach_def q00)
-    from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
-    have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
-    with frame_X_I[OF tag pc'] show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1" by auto
+    show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1"
+    proof (cases "empty_array ty1")
+      case True
+      from empty_array_rep(2)[OF rep1 True, of "MS_Mem ms"] show ?thesis by simp
+    next
+      case nem: False
+      have pc': "piece fm st ms (WT_Target adr p0 q00)
+                 = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
+        using pc c1 nem by (simp add: wr_range_def wr_reach_def q00)
+      from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
+      have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
+      with frame_X_I[OF tag pc'] show ?thesis by auto
+    qed
   qed
   have nbc': "\<forall>bc offc. region_ptr (FM_Regions fm ! adr) = MP_Addr bc offc
                 \<longrightarrow> bc \<notin> reach_blocks genv enc (MS_Mem ms) (FM_Typing fm ! adr) (IS_Store st ! adr) bsc"
@@ -544,9 +560,15 @@ proof -
           \<or> (\<exists>off0. q00 = MP_Addr b off0 \<and> off0 \<le> off \<and> off + gsz genv enc ty' \<le> off0 + gsz genv enc ty1)"
       unfolding leno by simp
     from mem_read_Some_block[OF rd1] obtain b00 off00 where q00: "q00 = MP_Addr b00 off00" by blast
+    have nem: "\<not> empty_array ty1"
+    proof
+      assume em: "empty_array ty1"
+      from w empty_array_rep(2)[OF rep1 em, of "MS_Mem ms"] empty_array_gsz[OF em, of genv enc] ne
+      show False by auto
+    qed
     have pc': "piece fm st ms (WT_Target adr p0 q00)
                = Some ((MP_Addr b00 off00, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
-      using pc c(1) by (simp add: wr_range_def wr_reach_def q00)
+      using pc c(1) nem by (simp add: wr_range_def wr_reach_def q00)
     show ?thesis using pc' w unfolding q00 by blast
   next
     case (v elemTy dimsN blk od data)

@@ -1004,7 +1004,7 @@ proof -
     have "b \<in> FM_Foot fm" if b: "fst rg = MP_Addr b off" for b off
     proof (cases "is_complete_type ty")
       case True
-      then have "fst rg = q" unfolding rg wr_range_def by simp
+      then have "fst rg = q" using b unfolding rg wr_range_def by (simp split: if_splits)
       with b tf(6) show ?thesis by simp
     next
       case False

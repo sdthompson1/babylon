@@ -807,8 +807,21 @@ proof -
       then show ?thesis using False len by simp
     qed
     have cc: "is_complete_type ?T2 = is_complete_type ?T1" unfolding c1 c2 using True by simp
+    have ee: "empty_array ?T2 = empty_array ?T1"
+    proof (cases "dims_all_fixed dims")
+      case fx: True
+      with True have fx': "dims_all_fixed dims'" by simp
+      have "dims_sizes dims' = dims_sizes dims"
+        using sizes_match_dims_fixed[OF md fx] sizes_match_dims_fixed[OF md' fx'] by simp
+      then have "sizes_count (dims_sizes dims') = sizes_count (dims_sizes dims)" by simp
+      then have "dims_count dims' = dims_count dims" by simp
+      then show ?thesis using fx fx' by simp
+    next
+      case False
+      with True show ?thesis by simp
+    qed
     have wr: "wr_range ?T2 q1 b = wr_range ?T1 q1 b" for b
-      unfolding wr_range_def gs cc CoreType.case len ..
+      unfolding wr_range_def gs cc ee CoreType.case len ..
     have anc2: "anchored G mem mem3 ?T2 q"
     proof (cases "is_complete_type ?T1")
       case cT1: True
