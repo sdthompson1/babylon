@@ -462,19 +462,283 @@ next
   from arg_ok_eval[OF ok[unfolded v] sc] show ?thesis unfolding v by simp
 qed
 
+(* An lvalue whose base variable is in a cell and that evaluates as a term
+   resolves, in the mode that is not writable, to a location of that cell.
+   (An lvalue whose base is a global does not resolve.) *)
+lemma lvalue_resolves:
+  fixes st :: "'w InterpState"
+  shows "interp_term d k st lv = Inr v \<Longrightarrow> lvalue_base_name lv = Some y \<Longrightarrow> var_loc st y = Some (CL_Cell a p)
+         \<Longrightarrow> \<exists>path. interp_lvalue d k False st lv = Inr (a, path)"
+proof (induction k arbitrary: lv v)
+  case 0
+  then show ?case by simp
+next
+  case (Suc k)
+  show ?case
+  proof (cases lv)
+    case (CoreTm_Var x)
+    with Suc.prems(2) have "x = y" by simp
+    with Suc.prems(3) show ?thesis unfolding CoreTm_Var by (auto simp: var_loc_def split: option.splits)
+  next
+    case (CoreTm_RecordProj t f)
+    from Suc.prems(1) obtain v1 where e: "interp_term d k st t = Inr v1"
+      unfolding CoreTm_RecordProj by (auto split: sum.splits)
+    from Suc.prems(2) have b: "lvalue_base_name t = Some y" unfolding CoreTm_RecordProj by simp
+    from Suc.IH[OF e b Suc.prems(3)] show ?thesis unfolding CoreTm_RecordProj by auto
+  next
+    case (CoreTm_VariantProj t c)
+    from Suc.prems(1) obtain v1 where e: "interp_term d k st t = Inr v1"
+      unfolding CoreTm_VariantProj by (auto split: sum.splits)
+    from Suc.prems(2) have b: "lvalue_base_name t = Some y" unfolding CoreTm_VariantProj by simp
+    from Suc.IH[OF e b Suc.prems(3)] show ?thesis unfolding CoreTm_VariantProj by auto
+  next
+    case (CoreTm_ArrayProj t idxs)
+    from Suc.prems(1) obtain v1 ivs idx where e: "interp_term d k st t = Inr v1"
+      and iv: "value_position_list st (interp_term_list d k st idxs) = Inr ivs"
+      and ix: "interpret_index_vals ivs = Inr idx"
+      unfolding CoreTm_ArrayProj by (auto split: sum.splits CoreValue.splits option.splits)
+    from Suc.prems(2) have b: "lvalue_base_name t = Some y" unfolding CoreTm_ArrayProj by simp
+    from Suc.IH[OF e b Suc.prems(3)] iv ix show ?thesis unfolding CoreTm_ArrayProj by auto
+  next
+    case (CoreTm_Cast ty t)
+    from Suc.prems(2) obtain ety dims where ty: "ty = CoreTy_Array ety dims"
+      and b: "lvalue_base_name t = Some y"
+      unfolding CoreTm_Cast by (cases ty) (auto split: if_splits)
+    from Suc.prems(1) obtain v1 where e: "interp_term d k st t = Inr v1"
+      unfolding CoreTm_Cast ty by (auto simp: Let_def split: sum.splits)
+    from Suc.IH[OF e b Suc.prems(3)] show ?thesis unfolding CoreTm_Cast ty by auto
+  qed (use Suc.prems in simp_all)
+qed
+
+(* The pointer at the base of a walk (the variable's own, or that of the root
+   of the tree of a lazy reference) at a read-only location is protected. *)
+lemma walk_base_apart_ro:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms"
+    and lk: "fmlookup (CG_Vars cg) y = Some rep"
+    and vl: "var_loc st y = Some loc" and ro: "ro_loc fm loc" and root: "loc_root fm loc = (r, ty0, pb @ pv)"
+    and wb: "walk_base fm st ms (rep_base rep) r ty0 pb q0 tyb vb"
+    and nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = []"
+    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll"
+  shows "ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms True tyb q0"
+proof (cases "\<exists>ll. rep = VR_Lazy ll")
+  case False
+  then have nlz: "\<forall>ll. rep \<noteq> VR_Lazy ll" by simp
+  with nl have pv: "pv = []" by simp
+  have root': "loc_root fm loc = (r, ty0, pb)" using root pv by simp
+  have wb': "walk_base fm st ms rep r ty0 pb q0 tyb vb" using wb rep_base_not_lazy[OF nlz] by simp
+  show ?thesis by (rule base_ptr_apart_ro[OF fr si lk nlz vl ro root' wb'])
+next
+  case True
+  then obtain ll where rep: "rep = VR_Lazy ll" by blast
+  from lzt rep have tb: "tyb = ity st (ll_base_ty ll)" by simp
+  have wb': "walk_base fm st ms (ll_base ll) r ty0 pb q0 tyb vb" using wb rep by simp
+  from walk_baseD(1)[OF wb'] obtain a0 where ra: "rep_addr (ll_base ll) = Some a0"
+    and ev0: "eval_expr enc ms a0 = Some (MV_Ptr q0)" by blast
+  note rat = walk_baseD(2)[OF wb'] and tpb = walk_baseD(4)[OF wb']
+  have rt: "ro_loc fm loc = True" using ro by simp
+  have buf: ?thesis if p0: "pb = []" and q0: "q0 = region_ptr r"
+  proof -
+    from tpb p0 have tb0: "tyb = ty0" by simp
+    from ro_root_prot[OF fr si vl ro root] obtain v0 where va: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0"
+      and po: "prot_ok fm st ms ty0 v0 r" by blast
+    obtain b off where r: "r = (b, off)" by (cases r)
+    have rp: "region_ptr r = MP_Addr b off" unfolding r region_ptr_def by simp
+    note pi = po[unfolded prot_ok_in r]
+    from va obtain bs where rd: "mem_read (MS_Mem ms) (region_ptr r) (gsz genv enc ty0) = Some bs"
+      and rpv: "rep_val genv enc hmap (MS_Mem ms) ty0 v0 bs" unfolding val_at_def by blast
+    have pa: "prot_at (frame_R fm st ms) (frame_X fm st ms) (MS_Mem ms) ty0 v0 (MP_Addr b off)"
+      by (rule prot_in_at[OF pi rd[unfolded rp] rpv rpv])
+    show ?thesis unfolding tb0 q0 rp by (rule prot_at_apart[OF va[unfolded rp] pa])
+  qed
+  show ?thesis
+  proof (cases "ll_base ll")
+    case (VR_Ptr n)
+    from ra have a0: "a0 = ME_Var n" unfolding VR_Ptr by simp
+    from rat[unfolded VR_Ptr] obtain q where vh: "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)" by auto
+    from var_holds_eval(1)[OF vh] ev0 have q: "q = q0" unfolding a0 by simp
+    from pa_lazy[OF si_apart[OF si] lk[unfolded rep] VR_Ptr vl vh[unfolded q]] show ?thesis unfolding rt tb .
+  next
+    case (VR_Buf n)
+    from rat[unfolded VR_Buf] obtain b where p0: "pb = []"
+      and lkb: "MiniCSemantics.lookup_var ms n = Some (MVar_Buf b)" and r: "r = (b, 0)" by auto
+    from ra have a0: "a0 = ME_AddrOf n" unfolding VR_Buf by simp
+    from ev0 lkb have q0: "q0 = region_ptr r" unfolding a0 r region_ptr_def by simp
+    show ?thesis by (rule buf[OF p0 q0])
+  next
+    case (VR_Scalar n c)
+    from rat[unfolded VR_Scalar] obtain b where p0: "pb = []"
+      and lkb: "MiniCSemantics.lookup_var ms n = Some (MVar_Scalar c b)" and r: "r = (b, 0)" by auto
+    from ra have a0: "a0 = ME_AddrOf n" unfolding VR_Scalar by simp
+    from ev0 lkb have q0: "q0 = region_ptr r" unfolding a0 r region_ptr_def by simp
+    show ?thesis by (rule buf[OF p0 q0])
+  next
+    case (VR_Lazy l2)
+    with ra show ?thesis by simp
+  qed
+qed
+
+(* The expression e evaluates to a place of v in the blocks of N, which are
+   new: the storage of an argument that is not an lvalue. *)
+definition arg_new :: "nat set \<Rightarrow> nat set \<Rightarrow> 'w MState \<Rightarrow> MExpr \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> bool" where
+  "arg_new F N ms e ty v \<longleftrightarrow>
+     stable (F \<union> N) ms e \<and> (\<exists>q. eval_expr enc ms e = Some (MV_Ptr q) \<and> val_at N ms q ty v)"
+
+lemma arg_new_later:
+  fixes ms ms' :: "'w MState"
+  assumes an: "arg_new F N ms e ty v" and kp: "keeps (F \<union> N) ms ms'" and sub: "N \<subseteq> N'"
+  shows "arg_new F N' ms' e ty v"
+proof -
+  from an obtain q where stb: "stable (F \<union> N) ms e" and ev: "eval_expr enc ms e = Some (MV_Ptr q)"
+    and va: "val_at N ms q ty v" unfolding arg_new_def by blast
+  note sk = stable_keeps[OF stb kp]
+  have FN: "F \<union> N \<subseteq> F \<union> N'" using sub by blast
+  have kn: "keeps N ms ms'" by (rule keeps_mono[OF kp]) simp
+  have va': "val_at N' ms' q ty v" by (rule val_at_mono[OF val_at_keeps[OF va kn] sub])
+  show ?thesis unfolding arg_new_def using stable_mono[OF sk(1) FN] sk(2) ev va' by auto
+qed
+
+(* The list of arguments once more (call_args_sim, call_args_loc,
+   call_args_walk): an argument that is passed by pointer and is not an
+   lvalue is in storage of its own, the second conclusion of the place
+   claim, in the state after all the arguments. *)
+lemma call_args_new:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes T: "\<And>tm. term_sim k tm" and PL: "\<And>tm. place_sim k tm"
+  shows "cg_mapM (lower_arg cg) (zip args ps) s = Inr (argsL, s')
+    \<Longrightarrow> frame_rel cg fm st ms \<Longrightarrow> names_ok ms s
+    \<Longrightarrow> length ps = length args \<Longrightarrow> length tys = length args \<Longrightarrow> length vs = length args
+    \<Longrightarrow> \<forall>i < length args. core_term_type (CG_TyEnv cg) NotGhost (args ! i) = Some (tys ! i)
+                           \<and> term_szok cg st (args ! i) \<and> interp_term d k st (args ! i) = Inr (vs ! i)
+    \<Longrightarrow> \<exists>ms'. runs ctx ms (concat (map fst argsL)) ms' MO_Normal \<and> mext ms ms'
+            \<and> (\<forall>i < length args. param_by_ptr (fst (ps ! i)) (fst (snd (ps ! i))) \<longrightarrow> \<not> is_lvalue (args ! i) \<longrightarrow>
+                    arg_new (FM_Foot fm) (new_blocks ms ms') ms' (snd (argsL ! i)) (ity st (tys ! i)) (vs ! i))"
+proof (induction args arbitrary: ps tys vs s argsL ms)
+  case Nil
+  from Nil.prems(1) have "argsL = []" by simp
+  then show ?case by (intro exI[of _ ms]) simp
+next
+  case (Cons a args)
+  note low = Cons.prems(1) and fr = Cons.prems(2) and nm = Cons.prems(3)
+  from Cons.prems(4) obtain p ps' where ps: "ps = p # ps'" and lps: "length ps' = length args"
+    by (cases ps) auto
+  from Cons.prems(5) obtain ty1 tys' where tys: "tys = ty1 # tys'" and ltys: "length tys' = length args"
+    by (cases tys) auto
+  from Cons.prems(6) obtain v1 vs' where vs: "vs = v1 # vs'" and lvs: "length vs' = length args"
+    by (cases vs) auto
+  obtain pty vor g where p: "p = (pty, vor, g)" by (rule prod_cases3)
+  from Cons.prems(7)[rule_format, of 0] have ty1: "core_term_type (CG_TyEnv cg) NotGhost a = Some ty1"
+    and sz1: "term_szok cg st a" and ev1: "interp_term d k st a = Inr v1"
+    unfolding tys vs by simp_all
+  have rest: "\<forall>i < length args. core_term_type (CG_TyEnv cg) NotGhost (args ! i) = Some (tys' ! i)
+                           \<and> term_szok cg st (args ! i) \<and> interp_term d k st (args ! i) = Inr (vs' ! i)"
+  proof (intro allI impI)
+    fix i assume "i < length args"
+    then have "Suc i < length (a # args)" by simp
+    from Cons.prems(7)[rule_format, OF this]
+    show "core_term_type (CG_TyEnv cg) NotGhost (args ! i) = Some (tys' ! i)
+          \<and> term_szok cg st (args ! i) \<and> interp_term d k st (args ! i) = Inr (vs' ! i)"
+      unfolding tys vs by simp
+  qed
+  from low obtain r1 s1 rs' where
+    low1: "(if param_by_ptr pty vor then lower_addr cg a else lower_term cg a) s = Inr (r1, s1)"
+    and low2: "cg_mapM (lower_arg cg) (zip args ps') s1 = Inr (rs', s')" and aL: "argsL = r1 # rs'"
+    unfolding ps p by (auto elim!: cg_bind_InrE)
+  obtain S1 e1 where r1: "r1 = (S1, e1)" by (cases r1)
+  \<comment> \<open>the first argument\<close>
+  have "\<exists>ms1. runs ctx ms S1 ms1 MO_Normal \<and> mext ms ms1 \<and> names_ok ms1 s1
+            \<and> (param_by_ptr pty vor \<longrightarrow> \<not> is_lvalue a \<longrightarrow>
+                 arg_new (FM_Foot fm) (new_blocks ms ms1) ms1 e1 (ity st ty1) v1)"
+  proof (cases "param_by_ptr pty vor")
+    case True
+    with low1 have la: "lower_addr cg a s = Inr ((S1, e1), s1)" unfolding r1 by simp
+    from PL[unfolded place_sim_def, rule_format, OF la fr nm ty1 sz1 ev1] obtain ms1 where
+      run1: "runs ctx ms S1 ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
+      and po: "place_ok (FM_Foot fm \<union> new_blocks ms ms1) st ms1 e1 ty1 v1"
+      and nw: "\<not> is_lvalue a \<longrightarrow>
+                 (\<exists>q. eval_expr enc ms1 e1 = Some (MV_Ptr q) \<and> val_at (new_blocks ms ms1) ms1 q (ity st ty1) v1)"
+      by (elim exE conjE)
+    have "\<not> is_lvalue a \<longrightarrow> arg_new (FM_Foot fm) (new_blocks ms ms1) ms1 e1 (ity st ty1) v1"
+      using nw po unfolding arg_new_def place_ok_def by blast
+    with run1 ext1 nm1 show ?thesis by blast
+  next
+    case False
+    with low1 have lt: "lower_term cg a s = Inr ((S1, e1), s1)" unfolding r1 by simp
+    from term_simD[OF T lt fr nm ty1 sz1 ev1] obtain ms1 where
+      "runs ctx ms S1 ms1 MO_Normal" "mext ms ms1" "names_ok ms1 s1"
+      by blast
+    then show ?thesis using False by auto
+  qed
+  then obtain ms1 where run1: "runs ctx ms S1 ms1 MO_Normal" and ext1: "mext ms ms1"
+    and nm1: "names_ok ms1 s1"
+    and an1: "param_by_ptr pty vor \<longrightarrow> \<not> is_lvalue a \<longrightarrow>
+                arg_new (FM_Foot fm) (new_blocks ms ms1) ms1 e1 (ity st ty1) v1"
+    by blast
+  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext1])
+  \<comment> \<open>the others\<close>
+  from Cons.IH[OF low2 fr1 nm1 lps ltys lvs rest] obtain ms2 where
+    run2: "runs ctx ms1 (concat (map fst rs')) ms2 MO_Normal" and ext2: "mext ms1 ms2"
+    and an2: "\<forall>i < length args. param_by_ptr (fst (ps' ! i)) (fst (snd (ps' ! i))) \<longrightarrow> \<not> is_lvalue (args ! i) \<longrightarrow>
+                arg_new (FM_Foot fm) (new_blocks ms1 ms2) ms2 (snd (rs' ! i)) (ity st (tys' ! i)) (vs' ! i)"
+    by blast
+  have run: "runs ctx ms (concat (map fst argsL)) ms2 MO_Normal"
+    unfolding aL r1 using runs_append[OF run1 run2] by simp
+  have ext: "mext ms ms2" by (rule mext_trans[OF ext1 ext2])
+  have n1: "new_blocks ms ms1 \<subseteq> new_blocks ms ms2" and n2: "new_blocks ms1 ms2 \<subseteq> new_blocks ms ms2"
+    using new_blocks_foot_Un(2)[OF ext1 ext2] by blast+
+  have an: "\<forall>i < length (a # args). param_by_ptr (fst (ps ! i)) (fst (snd (ps ! i))) \<longrightarrow>
+               \<not> is_lvalue ((a # args) ! i) \<longrightarrow>
+               arg_new (FM_Foot fm) (new_blocks ms ms2) ms2 (snd (argsL ! i)) (ity st (tys ! i)) (vs ! i)"
+  proof (intro allI impI)
+    fix i assume i: "i < length (a # args)" and bp: "param_by_ptr (fst (ps ! i)) (fst (snd (ps ! i)))"
+      and nlv: "\<not> is_lvalue ((a # args) ! i)"
+    show "arg_new (FM_Foot fm) (new_blocks ms ms2) ms2 (snd (argsL ! i)) (ity st (tys ! i)) (vs ! i)"
+    proof (cases i)
+      case 0
+      from bp have "param_by_ptr pty vor" unfolding 0 ps p by simp
+      moreover from nlv have "\<not> is_lvalue a" unfolding 0 by simp
+      ultimately have a1: "arg_new (FM_Foot fm) (new_blocks ms ms1) ms1 e1 (ity st ty1) v1" using an1 by simp
+      show ?thesis unfolding 0 aL r1 tys vs
+        using arg_new_later[OF a1 later_keeps[OF fr ext1 ext2] n1] by simp
+    next
+      case (Suc j)
+      with i have j: "j < length args" by simp
+      from bp have "param_by_ptr (fst (ps' ! j)) (fst (snd (ps' ! j)))" unfolding Suc ps by simp
+      moreover from nlv have "\<not> is_lvalue (args ! j)" unfolding Suc by simp
+      ultimately have a2: "arg_new (FM_Foot fm) (new_blocks ms1 ms2) ms2 (snd (rs' ! j))
+                             (ity st (tys' ! j)) (vs' ! j)" using an2 j by simp
+      show ?thesis unfolding Suc aL tys vs
+        using arg_new_later[OF a2 keeps_refl n2] by simp
+    qed
+  qed
+  show ?case using run ext an by (intro exI[of _ ms2]) simp
+qed
+
 (* The list of arguments: call_args_loc, and for every argument what keeps a
    by-value argument that is passed by pointer apart from the targets
-   (arg_apart, SimCallEnterInv.thy). *)
+   (arg_apart, SimCallEnterInv.thy). By what the argument is:
+    - not an lvalue: in new blocks with what it reaches (call_args_new), and
+      the write set is in the footprint;
+    - an lvalue whose base variable is at a read-only location (a const
+      cell, an alias cell, a global): the pointer of the base is protected
+      (the sharing clause for a cell with bytes of its own or a global,
+      clause 8 of the invariant for a pointer variable), and a part of a
+      protected value is protected (prot_at_walk along the walk of
+      call_args_walk; the descriptor of a view that a cast made on the way
+      is in a new block);
+    - an lvalue whose base variable is in a mutable cell: it resolves in
+      the mode that is not writable (lvalue_resolves), to a location of that
+      cell, and the address is a place of it (call_args_loc). *)
 lemma call_args_apart:
   fixes st :: "'w InterpState" and ms :: "'w MState"
   assumes T: "\<And>tm. term_sim k tm" and PL: "\<And>tm. place_sim k tm" and LV: "\<And>tm. lvalue_sim k tm"
     and TS: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms"
-  shows "cg_mapM (lower_arg cg) (zip args ps) s = Inr (argsL, s')
-    \<Longrightarrow> frame_rel cg fm st ms \<Longrightarrow> stmt_inv cg fm st ms \<Longrightarrow> names_ok ms s
-    \<Longrightarrow> length ps = length args \<Longrightarrow> length tys = length args \<Longrightarrow> length vs = length args
-    \<Longrightarrow> \<forall>i < length args. core_term_type (CG_TyEnv cg) NotGhost (args ! i) = Some (tys ! i)
-                           \<and> term_szok cg st (args ! i) \<and> interp_term d k st (args ! i) = Inr (vs ! i)
-    \<Longrightarrow> \<exists>ms'. runs ctx ms (concat (map fst argsL)) ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+    and lm: "cg_mapM (lower_arg cg) (zip args ps) s = Inr (argsL, s')"
+    and fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms" and nm: "names_ok ms s"
+    and l1: "length ps = length args" and l2: "length tys = length args" and l3: "length vs = length args"
+    and pre: "\<forall>i < length args. core_term_type (CG_TyEnv cg) NotGhost (args ! i) = Some (tys ! i)
+                           \<and> term_szok cg st (args ! i) \<and> interp_term d k st (args ! i) = Inr (vs ! i)"
+  shows "\<exists>ms'. runs ctx ms (concat (map fst argsL)) ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
             \<and> length argsL = length args
             \<and> (\<forall>i < length args. arg_ok (FM_Foot fm \<union> new_blocks ms ms') st ms'
                                     (fst (ps ! i)) (fst (snd (ps ! i))) (snd (argsL ! i)) (tys ! i) (vs ! i))
@@ -483,7 +747,130 @@ lemma call_args_apart:
             \<and> (\<forall>i < length args. \<forall>av. eval_expr enc ms' (snd (argsL ! i)) = Some av \<longrightarrow>
                     arg_apart k (FM_Foot fm \<union> new_blocks ms ms') fm st ms' (fst (ps ! i)) (fst (snd (ps ! i)))
                       (args ! i) av (ity st (tys ! i)) (vs ! i))"
-  sorry
+proof -
+  from call_args_loc[OF T PL LV lm fr nm l1 l2 l3 pre] obtain ms1 where
+    run1: "runs ctx ms (concat (map fst argsL)) ms1 MO_Normal" and x1: "mext ms ms1"
+    and nm1: "names_ok ms1 s'" and lenL: "length argsL = length args"
+    and ok: "\<forall>i < length args. arg_ok (FM_Foot fm \<union> new_blocks ms ms1) st ms1
+                (fst (ps ! i)) (fst (snd (ps ! i))) (snd (argsL ! i)) (tys ! i) (vs ! i)"
+    and loc: "\<forall>i < length args. param_by_ptr (fst (ps ! i)) (fst (snd (ps ! i))) \<longrightarrow>
+                arg_loc k (FM_Foot fm \<union> new_blocks ms ms1) fm st ms1 (args ! i) (snd (argsL ! i))"
+    by (elim exE conjE)
+  from call_args_walk[OF T PL TS lm fr nm l1 l2 l3 pre] obtain msw where
+    runw: "runs ctx ms (concat (map fst argsL)) msw MO_Normal"
+    and aww: "\<forall>i < length args. param_by_ptr (fst (ps ! i)) (fst (snd (ps ! i))) \<longrightarrow>
+                arg_walk cg k (new_blocks ms msw) fm st msw (args ! i) (snd (argsL ! i))
+                  (ity st (tys ! i)) (vs ! i)"
+    by blast
+  have mw: "msw = ms1" by (rule runs_det(1)[OF runw run1])
+  from call_args_new[OF T PL lm fr nm l1 l2 l3 pre] obtain msn where
+    runn: "runs ctx ms (concat (map fst argsL)) msn MO_Normal"
+    and ann: "\<forall>i < length args. param_by_ptr (fst (ps ! i)) (fst (snd (ps ! i))) \<longrightarrow> \<not> is_lvalue (args ! i) \<longrightarrow>
+                arg_new (FM_Foot fm) (new_blocks ms msn) msn (snd (argsL ! i)) (ity st (tys ! i)) (vs ! i)"
+    by blast
+  have mn: "msn = ms1" by (rule runs_det(1)[OF runn run1])
+  let ?T = "new_blocks ms ms1"
+  let ?F1 = "FM_Foot fm \<union> new_blocks ms ms1"
+  let ?R = "frame_R fm st ms1" and ?X = "frame_X fm st ms1"
+  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr x1])
+  have si1: "stmt_inv cg fm st ms1" by (rule stmt_inv_mext[OF fr si x1])
+  have fb: "FM_Foot fm \<subseteq> {..<MM_Next (MS_Mem ms)}" by (rule fr_foot_below[OF fr])
+  have TF: "?T \<inter> FM_Foot fm = {}" using fb by (auto simp: new_blocks_def)
+  have RF: "b \<in> FM_Foot fm" if "(MP_Addr b off, n) \<in> ?R" for b off n by (rule frame_R_foot[OF fr1 si1 that])
+  have XF: "?X \<subseteq> FM_Foot fm" by (rule frame_X_foot[OF fr1 si1])
+  have TR: "b \<notin> ?T" if "(MP_Addr b off, n) \<in> ?R" for b off n using RF[OF that] TF by blast
+  have TX: "?T \<inter> ?X = {}" using XF TF by blast
+  have ap: "arg_apart k ?F1 fm st ms1 (fst (ps ! i)) (fst (snd (ps ! i))) (args ! i) av (ity st (tys ! i)) (vs ! i)"
+    if i: "i < length args" and eav: "eval_expr enc ms1 (snd (argsL ! i)) = Some av" for i av
+    unfolding arg_apart_def
+  proof (intro impI)
+    let ?pty = "fst (ps ! i)" and ?e = "snd (argsL ! i)" and ?ty = "ity st (tys ! i)"
+    let ?v = "vs ! i" and ?a = "args ! i"
+    assume vr: "fst (snd (ps ! i)) = Var" and ns: "\<not> is_scalar ?pty"
+    have bp: "param_by_ptr ?pty (fst (snd (ps ! i)))" using ns by (simp add: param_by_ptr_def)
+    from ok[rule_format, OF i] bp have po: "place_ok ?F1 st ms1 ?e (tys ! i) ?v" by (simp add: arg_ok_def)
+    then obtain q where eq: "eval_expr enc ms1 ?e = Some (MV_Ptr q)" and vq: "val_at ?F1 ms1 q ?ty ?v"
+      unfolding place_ok_def by blast
+    from vq have "ptr_in ?F1 q" unfolding val_at_def by blast
+    then obtain b off where q: "q = MP_Addr b off" and bF: "b \<in> ?F1" by (rule ptr_in_AddrE)
+    have avq: "av = MV_Ptr (MP_Addr b off)" using eav eq q by simp
+    have alt: "(\<exists>adr path. interp_lvalue d k False st ?a = Inr (adr, path) \<and> adr \<in> FM_Mut fm
+                   \<and> lv_place ?F1 fm ms1 adr path (MP_Addr b off))
+               \<or> prot_ok fm st ms1 ?ty ?v (b, off)"
+    proof (cases "lvalue_base_name ?a")
+      case None
+      then have nlv: "\<not> is_lvalue ?a" by (simp add: is_lvalue_def)
+      from ann[unfolded mn, rule_format, OF i bp nlv] obtain q' where
+        eq': "eval_expr enc ms1 ?e = Some (MV_Ptr q')" and vn: "val_at ?T ms1 q' ?ty ?v"
+        unfolding arg_new_def by blast
+      from eq eq' q have q': "q' = MP_Addr b off" by simp
+      from vn[unfolded q' val_at_def] obtain bs where pin: "ptr_in ?T (MP_Addr b off)"
+        and rd: "mem_read (MS_Mem ms1) (MP_Addr b off) (gsz genv enc ?ty) = Some bs"
+        and rb: "reach_blocks genv enc (MS_Mem ms1) ?ty ?v bs \<subseteq> ?T" by blast
+      from pin have bT: "b \<in> ?T" by (rule ptr_in_AddrE) simp
+      have rp: "region_ptr (b, off) = MP_Addr b off" by (simp add: region_ptr_def)
+      have rbytes: "region_bytes genv enc (MS_Mem ms1) ?ty (b, off) = Some bs"
+        unfolding region_bytes_def rp by (rule rd)
+      have crb: "cell_reach genv enc (MS_Mem ms1) ?ty ?v (b, off) = reach_blocks genv enc (MS_Mem ms1) ?ty ?v bs"
+        unfolding cell_reach_def rbytes by simp
+      have "prot_in ?R ?X (MS_Mem ms1) ?ty ?v (b, off)"
+      proof (rule prot_in_blocks[where B = "FM_Foot fm"])
+        show "fst (b, off) \<notin> FM_Foot fm" using bT TF by auto
+        show "cell_reach genv enc (MS_Mem ms1) ?ty ?v (b, off) \<inter> FM_Foot fm = {}"
+          unfolding crb using rb TF by blast
+        show "b' \<in> FM_Foot fm" if "(MP_Addr b' off', n) \<in> ?R" for b' off' n by (rule RF[OF that])
+        show "?X \<subseteq> FM_Foot fm" by (rule XF)
+      qed
+      then show ?thesis unfolding prot_ok_in by blast
+    next
+      case (Some y)
+      from aww[unfolded mw, rule_format, OF i bp] have aw: "arg_walk cg k ?T fm st ms1 ?a ?e ?ty ?v" .
+      from aw Some obtain qw rep loc r ty0 v0 pb pv rest q0 tyb vb where
+        ev: "eval_expr enc ms1 ?e = Some (MV_Ptr qw)" and stb: "stable (FM_Foot fm \<union> ?T) ms1 ?e"
+        and lk: "fmlookup (CG_Vars cg) y = Some rep" and vl: "var_loc st y = Some loc"
+        and root: "loc_root fm loc = (r, ty0, pb @ pv)"
+        and va: "val_at (FM_Foot fm) ms1 (region_ptr r) ty0 v0" and vt: "value_has_type genv v0 ty0"
+        and lval: "loc_value st loc = get_value_at_path v0 (pb @ pv)"
+        and gvb: "get_value_at_path v0 pb = Inr vb"
+        and wb: "walk_base fm st ms1 (rep_base rep) r ty0 pb q0 tyb vb"
+        and gv: "get_value_at_path vb rest = Inr ?v" and tp: "type_at_path genv tyb rest = Some ?ty"
+        and pl: "place_ofT ?T (FM_Foot fm \<union> ?T) genv enc (MS_Mem ms1) tyb q0 rest qw"
+        and cl: "\<forall>w adr path. interp_lvalue d k w st ?a = Inr (adr, path) \<longrightarrow>
+                    cell_loc fm adr path = (r, ty0, pb @ rest)"
+        and nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = []"
+        and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll"
+        by (rule arg_walkE)
+      have qw: "qw = MP_Addr b off" using eq q ev by simp
+      show ?thesis
+      proof (cases "ro_loc fm loc")
+        case True
+        have bap: "ptr_apart (FM_Foot fm) ?R ?X ms1 True tyb q0"
+          by (rule walk_base_apart_ro[OF fr1 si1 lk vl True root wb nl lzt])
+        have pa0: "prot_at ?R ?X (MS_Mem ms1) tyb vb q0" by (rule apart_prot_at[OF bap walk_baseD(5)[OF wb]])
+        have pa1: "prot_at ?R ?X (MS_Mem ms1) ?ty ?v qw" by (rule prot_at_walk[OF TR TX pl pa0 gv tp])
+        from prot_at_in[OF pa1[unfolded qw]] show ?thesis unfolding prot_ok_in by blast
+      next
+        case False
+        then obtain c p where lc: "loc = CL_Cell c p" and cm: "c \<in> FM_Mut fm" by (cases loc) simp_all
+        have evi: "interp_term d k st ?a = Inr ?v" using pre[rule_format, OF i] by blast
+        from lvalue_resolves[OF evi Some vl[unfolded lc]] obtain path where
+          lv: "interp_lvalue d k False st ?a = Inr (c, path)" by blast
+        from loc[rule_format, OF i bp, unfolded arg_loc_def, rule_format, OF lv] obtain q2 where
+          eq2: "eval_expr enc ms1 ?e = Some (MV_Ptr q2)" and lp: "lv_place ?F1 fm ms1 c path q2" by blast
+        from eq eq2 q have "q2 = MP_Addr b off" by simp
+        with lv cm lp show ?thesis by blast
+      qed
+    qed
+    show "\<exists>b off. av = MV_Ptr (MP_Addr b off)
+           \<and> ((\<exists>adr path. interp_lvalue d k False st ?a = Inr (adr, path) \<and> adr \<in> FM_Mut fm
+                  \<and> lv_place ?F1 fm ms1 adr path (MP_Addr b off))
+              \<or> prot_ok fm st ms1 ?ty ?v (b, off))"
+      using avq alt by blast
+  qed
+  show ?thesis
+    apply (rule exI[of _ ms1])
+    using run1 x1 nm1 lenL ok loc ap by blast
+qed
 
 
 section \<open>The arguments and the MS_Call\<close>
