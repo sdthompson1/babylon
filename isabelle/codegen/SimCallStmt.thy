@@ -190,10 +190,12 @@ proof -
                  (\<exists>b. rvals = [MV_Ptr (MP_Addr b 0)] \<and> R = Some (b, 0) \<and> b < ?N1 \<and> b \<notin> F1
                       \<and> ptr_range_ok (MS_Mem ms1) (MP_Addr b 0) (gsz genv enc (ity st (apply_subst subst ?rty))))"
     using rbuf by blast
+  have rbne0: "\<forall>r' r. FM_Ret fm = Some r' \<longrightarrow> R = Some r \<longrightarrow> fst r' \<noteq> fst r"
+    using rbuf rnone by auto
   have "\<exists>fmn. frame_rel ?cgf fmn stn ms0 \<and> stmt_inv ?cgf fmn stn ms0 \<and> names_ok ms0 st1
            \<and> parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn"
     by (rule call_enter[OF fr si info len dist chk tylen tywk tycp tyrt cok F1 F1b bp lr ls la sv subst
-          rbuf0 rnone lvs alen args refs rrsdef evs nal apart Tnew TF1 walks ifn ifl ifv lrr fold fm0_def W_def K_def])
+          rbuf0 rnone rbne0 lvs alen args refs rrsdef evs nal apart Tnew TF1 walks ifn ifl ifv lrr fold fm0_def W_def K_def])
   then obtain fmn where frn: "frame_rel ?cgf fmn stn ms0" and sin: "stmt_inv ?cgf fmn stn ms0"
     and nmn: "names_ok ms0 st1"
     and pinv: "parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn"

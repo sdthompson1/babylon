@@ -428,7 +428,7 @@ proof -
       and clw: "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
                   cell_loc fm adr path = (rw, ty0w, pb @ restw)"
       and nlw: "(\<forall>ll. repw \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb restw)"
-      and lztw: "\<forall>ll. repw = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
+      and lztw: "\<forall>ll. repw = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll"
       by (elim exE conjE)
     have m1: "ms1' = ms1" by (rule runs_det(1)[OF runw run1])
     from evw[unfolded m1] eva have qw: "qw = q" by simp

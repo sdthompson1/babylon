@@ -121,7 +121,7 @@ definition arg_walk :: "CGEnv \<Rightarrow> nat \<Rightarrow> nat set \<Rightarr
           \<and> (\<forall>w adr path. interp_lvalue d k w st a = Inr (adr, path) \<longrightarrow>
                 cell_loc fm adr path = (r, ty0, pb @ rest))
           \<and> ((\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [])
-          \<and> (\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll))))"
+          \<and> (\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll)))"
 
 lemma arg_walkE:
   assumes "arg_walk cg k T fm st ms a e ty v" and "lvalue_base_name a = Some y"
@@ -138,7 +138,7 @@ lemma arg_walkE:
     and "\<forall>w adr path. interp_lvalue d k w st a = Inr (adr, path) \<longrightarrow>
             cell_loc fm adr path = (r, ty0, pb @ rest)"
     and "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = []"
-    and "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
+    and "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll"
 proof -
   from assms(1)[unfolded arg_walk_def, rule_format, OF assms(2)] obtain q rep loc r ty0 v0 pb pv rest q0 tyb vb where
     f: "eval_expr enc ms e = Some (MV_Ptr q)" "stable (FM_Foot fm \<union> T) ms e"
@@ -153,7 +153,7 @@ proof -
        "\<forall>w adr path. interp_lvalue d k w st a = Inr (adr, path) \<longrightarrow>
             cell_loc fm adr path = (r, ty0, pb @ rest)"
        "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = []"
-       "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
+       "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll"
     by (elim exE conjE)
   show thesis by (rule that[OF f])
 qed
@@ -179,7 +179,7 @@ proof (intro allI impI)
     and cl: "\<forall>w adr path. interp_lvalue d k w st a = Inr (adr, path) \<longrightarrow>
                 cell_loc fm adr path = (r, ty0, pb @ rest)"
     and nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = []"
-    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
+    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll"
     by (rule arg_walkE)
   have kf: "keeps (FM_Foot fm) ms ms'" by (rule keeps_mono[OF kp]) simp
   have FT: "FM_Foot fm \<union> T \<subseteq> FM_Foot fm \<union> T'" using sub by blast
@@ -203,7 +203,7 @@ proof (intro allI impI)
           \<and> (\<forall>w adr path. interp_lvalue d k w st a = Inr (adr, path) \<longrightarrow>
                 cell_loc fm adr path = (r, ty0, pb @ rest))
           \<and> ((\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [])
-          \<and> (\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll))"
+          \<and> (\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll)"
     apply (rule exI[of _ q], rule exI[of _ rep], rule exI[of _ loc], rule exI[of _ r], rule exI[of _ ty0])
     apply (rule exI[of _ v0], rule exI[of _ pb], rule exI[of _ pv], rule exI[of _ rest], rule exI[of _ q0])
     apply (rule exI[of _ tyb], rule exI[of _ vb])
@@ -240,7 +240,7 @@ proof (intro allI impI)
     and cl: "\<forall>w adr path. interp_lvalue d k w st a = Inr (adr, path) \<longrightarrow>
                 cell_loc fm adr path = (r, ty0, pb @ rest)"
     and nl0: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg a \<longrightarrow> no_alloc_cast genv tyb rest)"
-    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
+    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll"
     by (elim exE conjE)
   have m1: "ms1' = ms1" by (rule runs_det(1)[OF run' run])
   note ext = ext'[unfolded m1]
@@ -261,7 +261,7 @@ proof (intro allI impI)
           \<and> (\<forall>w adr path. interp_lvalue d k w st a = Inr (adr, path) \<longrightarrow>
                 cell_loc fm adr path = (r, ty0, pb @ rest))
           \<and> ((\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [])
-          \<and> (\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll))"
+          \<and> (\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll) \<and> length pv = ll_steps ll)"
     apply (rule exI[of _ q], rule exI[of _ rep], rule exI[of _ loc], rule exI[of _ r], rule exI[of _ ty0])
     apply (rule exI[of _ v0], rule exI[of _ pb], rule exI[of _ pv], rule exI[of _ rest], rule exI[of _ q0])
     apply (rule exI[of _ tyb], rule exI[of _ vb])
@@ -685,6 +685,57 @@ next
     then show ?thesis unfolding wr_reach_def using False dpp ne by simp
   qed
 qed
+
+section \<open>The root of the tree of a lazy reference\<close>
+
+(* The path of the root of a lazy reference's tree is the path of the
+   reference without its last ll_steps steps, in whatever state the tree is
+   read. *)
+lemma ll_at_base:
+  fixes ms :: "'w MState"
+  shows "(rep :: VarRep) = rep"
+    and "ll_at fm tyargs ms ll (r, ty, path)
+         \<Longrightarrow> \<exists>pb pv. path = pb @ pv \<and> length pv = ll_steps ll \<and> rep_at fm tyargs ms (ll_base ll) (r, ty, pb)"
+proof (induction rep and ll arbitrary: and path)
+  case (LL_Base rep sty)
+  then show ?case by simp
+next
+  case (LL_Field ll f sty)
+  from LL_Field.prems obtain path1 where p: "path = path1 @ [LVPath_RecordProj f]"
+    and la: "ll_at fm tyargs ms ll (r, ty, path1)" by auto
+  from LL_Field.IH[OF la] obtain pb pv where p1: "path1 = pb @ pv" and ln: "length pv = ll_steps ll"
+    and rb: "rep_at fm tyargs ms (ll_base ll) (r, ty, pb)" by blast
+  have "path = pb @ (pv @ [LVPath_RecordProj f])" unfolding p p1 by simp
+  moreover have "length (pv @ [LVPath_RecordProj f]) = ll_steps (LL_Field ll f sty)" using ln by simp
+  ultimately show ?case using rb by (metis ll_base.simps(2))
+next
+  case (LL_Payload ll c sty)
+  from LL_Payload.prems obtain path1 where p: "path = path1 @ [LVPath_VariantProj c]"
+    and la: "ll_at fm tyargs ms ll (r, ty, path1)" by auto
+  from LL_Payload.IH[OF la] obtain pb pv where p1: "path1 = pb @ pv" and ln: "length pv = ll_steps ll"
+    and rb: "rep_at fm tyargs ms (ll_base ll) (r, ty, pb)" by blast
+  have "path = pb @ (pv @ [LVPath_VariantProj c])" unfolding p p1 by simp
+  moreover have "length (pv @ [LVPath_VariantProj c]) = ll_steps (LL_Payload ll c sty)" using ln by simp
+  ultimately show ?case using rb by (metis ll_base.simps(3))
+next
+  case (LL_Index ll vs sty)
+  from LL_Index.prems obtain path1 idx where p: "path = path1 @ [LVPath_ArrayProj idx]"
+    and la: "ll_at fm tyargs ms ll (r, ty, path1)" by auto
+  from LL_Index.IH[OF la] obtain pb pv where p1: "path1 = pb @ pv" and ln: "length pv = ll_steps ll"
+    and rb: "rep_at fm tyargs ms (ll_base ll) (r, ty, pb)" by blast
+  have "path = pb @ (pv @ [LVPath_ArrayProj idx])" unfolding p p1 by simp
+  moreover have "length (pv @ [LVPath_ArrayProj idx]) = ll_steps (LL_Index ll vs sty)" using ln by simp
+  ultimately show ?case using rb by (metis ll_base.simps(4))
+next
+  case (LL_Cast ll sty)
+  from LL_Cast.prems obtain path1 dims where p: "path = path1 @ [LVPath_ArrayCast dims]"
+    and la: "ll_at fm tyargs ms ll (r, ty, path1)" by auto
+  from LL_Cast.IH[OF la] obtain pb pv where p1: "path1 = pb @ pv" and ln: "length pv = ll_steps ll"
+    and rb: "rep_at fm tyargs ms (ll_base ll) (r, ty, pb)" by blast
+  have "path = pb @ (pv @ [LVPath_ArrayCast dims])" unfolding p p1 by simp
+  moreover have "length (pv @ [LVPath_ArrayCast dims]) = ll_steps (LL_Cast ll sty)" using ln by simp
+  ultimately show ?case using rb by (metis ll_base.simps(5))
+qed simp_all
 
 end
 
