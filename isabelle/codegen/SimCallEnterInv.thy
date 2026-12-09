@@ -35,6 +35,76 @@ definition arg_apart :: "nat \<Rightarrow> nat set \<Rightarrow> FrameMap \<Righ
               \<or> prot_ok fm st ms ty v (b, off))))"
 
 
+section \<open>Protection against a write set that is inside another\<close>
+
+(* A range that is disjoint from rg, in a block that is not in X, is
+   disjoint from every range that is inside rg or in a block of X. *)
+lemma disjoint_inside:
+  assumes d: "ptr_regions_disjoint rho rg" and nx: "\<And>b off. fst rho = MP_Addr b off \<Longrightarrow> b \<notin> X"
+    and ins: "inside rg' rg X"
+  shows "ptr_regions_disjoint rho rg'"
+proof (cases "fst rho")
+  case MP_Null
+  then show ?thesis unfolding ptr_regions_disjoint_def by simp
+next
+  case A: (MP_Addr b off)
+  show ?thesis
+  proof (cases "fst rg'")
+    case MP_Null
+    then show ?thesis unfolding ptr_regions_disjoint_def A by simp
+  next
+    case A': (MP_Addr b' off')
+    from ins[unfolded inside_def, rule_format, OF A'] show ?thesis
+    proof
+      assume "b' \<in> X"
+      with nx[OF A] have "b \<noteq> b'" by blast
+      then show ?thesis unfolding ptr_regions_disjoint_def A A' by simp
+    next
+      assume "\<exists>off1. fst rg = MP_Addr b' off1 \<and> off1 \<le> off' \<and> off' + snd rg' \<le> off1 + snd rg"
+      then obtain off1 where f: "fst rg = MP_Addr b' off1" and l1: "off1 \<le> off'"
+        and l2: "off' + snd rg' \<le> off1 + snd rg" by blast
+      from d[unfolded ptr_regions_disjoint_def A f]
+      have "b \<noteq> b' \<or> off + snd rho \<le> off1 \<or> off1 + snd rg \<le> off" by simp
+      then show ?thesis unfolding ptr_regions_disjoint_def A A' using l1 l2 by auto
+    qed
+  qed
+qed
+
+(* What is protected against a write set is protected against a write set
+   that is inside it (every range inside one of its ranges or in one of its
+   blocks; the blocks among its blocks). *)
+lemma prot_in_inside:
+  assumes pi: "prot_in R X mem ty v r"
+    and ins: "\<And>rg'. rg' \<in> R' \<Longrightarrow> \<exists>rg \<in> R. inside rg' rg X" and sub: "X' \<subseteq> X"
+  shows "prot_in R' X' mem ty v r"
+proof -
+  note P = pi[unfolded prot_in_def]
+  have nr: "fst r \<notin> X" and nc: "cell_reach genv enc mem ty v r \<inter> X = {}" using P by blast+
+  have own: "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg'" if "rg' \<in> R'" for rg'
+  proof -
+    from ins[OF that] obtain rg where rg: "rg \<in> R" and i: "inside rg' rg X" by blast
+    from P rg have d: "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg" by blast
+    show ?thesis by (rule disjoint_inside[OF d _ i]) (use nr in \<open>simp add: region_ptr_def\<close>)
+  qed
+  have rng: "ptr_regions_disjoint rho rg'" if "rg' \<in> R'" and rho: "rho \<in> cell_ranges mem ty v r" for rg' rho
+  proof -
+    from ins[OF that(1)] obtain rg where rg: "rg \<in> R" and i: "inside rg' rg X" by blast
+    from P rg rho have d: "ptr_regions_disjoint rho rg" by blast
+    show ?thesis
+    proof (rule disjoint_inside[OF d _ i])
+      fix b off assume f: "fst rho = MP_Addr b off"
+      from rho obtain bs where rb: "region_bytes genv enc mem ty r = Some bs"
+        and m: "rho \<in> reach_ranges genv enc mem ty v bs"
+        unfolding cell_ranges_def by (auto split: option.splits)
+      from f m have "(MP_Addr b off, snd rho) \<in> reach_ranges genv enc mem ty v bs" by (metis prod.collapse)
+      then have "b \<in> cell_reach genv enc mem ty v r" unfolding cell_reach_def rb reach_ranges_blocks by auto
+      with nc show "b \<notin> X" by blast
+    qed
+  qed
+  show ?thesis unfolding prot_in_def using own rng nr nc sub by blast
+qed
+
+
 section \<open>The invariant at entry, clause by clause\<close>
 
 (* The setting: the hypotheses of call_enter, and the frame map fmn that
@@ -354,29 +424,251 @@ qed
 
 (* The three clauses that are the content of the entry. *)
 
+(* The two memories agree on the blocks that existed at the call. *)
+lemma ce_agree1: "mem_agree F1 (MS_Mem ms1) (MS_Mem ms0)"
+  unfolding mem_agree_def using bp_old[OF bp] F1b by auto
+
+lemma ce_agree: "mem_agree (FM_Foot fm) (MS_Mem ms1) (MS_Mem ms0)"
+  by (rule mem_agree_mono[OF ce_agree1 F1])
+
+(* The place of a target, in the callee's frame map and memory. *)
+lemma ce_lv_place:
+  assumes tw: "(a, p, q) \<in> W"
+  shows "lv_place (FM_Foot fmn) fmn ms0 a p q"
+proof -
+  note T = ce_target[OF tw]
+  from T(1) have lp: "lv_place F1 fm ms1 a p q" by blast
+  have "lv_place (FM_Foot fmn) fm ms0 a p q"
+    using lp unfolding lv_place_def ce_fields(8) by (intro place_of_mono[OF place_of_agree[OF ce_agree1]]) auto
+  then have "lv_place (FM_Foot fmn) fm0 ms0 a p q"
+    by (subst lv_place_fm_cong[of fm0 fm]) (simp_all add: fm0)
+  then show ?thesis
+    by (subst parg_lv_place[OF pinv]) (simp_all add: T(2))
+qed
+
 (* The pieces are the targets: valid paths of mutable cells, no two of which
    alias. (F1: two paths of one owned cell.) *)
 lemma ce_pieces: "pieces_ok fmn stn ms0"
 proof (rule pieces_ok_targets[OF frn ce_own ce_targets_ok])
-  fix a p q assume t: "(a, p, q) \<in> FM_Wr fmn"
-  then have tw: "(a, p, q) \<in> W" unfolding ce_fields(2) .
-  note T = ce_target[OF tw]
-  from T(1) have lp: "lv_place F1 fm ms1 a p q" by blast
-  have ag: "mem_agree F1 (MS_Mem ms1) (MS_Mem ms0)"
-    unfolding mem_agree_def using bp_old[OF bp] F1b by auto
-  have "lv_place (FM_Foot fmn) fm ms0 a p q"
-    using lp unfolding lv_place_def ce_fields(8) by (intro place_of_mono[OF place_of_agree[OF ag]]) auto
-  then have "lv_place (FM_Foot fmn) fm0 ms0 a p q"
-    by (subst lv_place_fm_cong[of fm0 fm]) (simp_all add: fm0)
-  then show "lv_place (FM_Foot fmn) fmn ms0 a p q"
-    by (subst parg_lv_place[OF pinv]) (simp_all add: T(2))
+  fix a p q assume "(a, p, q) \<in> FM_Wr fmn"
+  then have "(a, p, q) \<in> W" unfolding ce_fields(2) .
+  then show "lv_place (FM_Foot fmn) fmn ms0 a p q" by (rule ce_lv_place)
 qed
+
+(* F2: the callee's write set is inside the caller's. A target of the
+   callee is in an own cell of the caller, and then its piece is inside the
+   piece of that cell (loc_piece_in_cell); or its path extends the path p0
+   of a target of the caller, and then its piece is inside the piece of that
+   target: the walk to it passes a place of p0 (gnode_walk from there),
+   which may be another place than the caller's pointer, but the piece is
+   the same at both (twin_walk, twin_piece). The geometry is taken in the
+   callee's own relation, where the caller's cells are what they were and
+   the caller's pieces are the same (ce_piece_old). *)
+lemma ce_piece_old:
+  assumes t: "t \<in> wr_tags fm st"
+  shows "piece fmn stn ms0 t = piece fm st ms1 t"
+proof -
+  have "piece fmn stn ms0 t = piece fm st ms0 t"
+  proof (cases t)
+    case (WT_Cell a)
+    with t have "a \<in> fm_own fm st" by simp
+    then have al: "a < length (IS_Store st)" by (rule fm_ownD(2))
+    show ?thesis unfolding WT_Cell piece_def cell_range_def by (simp add: ce_old[OF al])
+  next
+    case (WT_Target a p q)
+    with t have "(a, p, q) \<in> FM_Wr fm" by simp
+    then have al: "a < length (IS_Store st)" by (rule target_facts(2)[OF fr si])
+    show ?thesis unfolding WT_Target piece_def
+      by (simp add: ce_old[OF al] cong: option.case_cong sum.case_cong)
+  qed
+  also have "\<dots> = piece fm st ms1 t" by (rule piece_agree[OF fr si ce_agree t])
+  finally show ?thesis .
+qed
+
+lemma ce_wr_inside:
+  assumes tw: "(a, p, q) \<in> W" and pc: "piece fmn stn ms0 (WT_Target a p q) = Some (rg, X)"
+  shows "\<exists>t0 \<in> wr_tags fm st. \<exists>rg0 X0. piece fm st ms1 t0 = Some (rg0, X0) \<and> inside rg rg0 X0 \<and> X \<subseteq> X0"
+proof -
+  note T = ce_target[OF tw]
+  note alt = T(2) and am = T(3) and al = T(4)
+  have amn: "a \<in> FM_Mut fmn" unfolding ce_fields(1) by (rule am)
+  note lpn = ce_lv_place[OF tw]
+  let ?T = "FM_Typing fmn ! a" and ?r = "FM_Regions fmn ! a" and ?v0 = "IS_Store stn ! a"
+  let ?C = "cell_reach genv enc (MS_Mem ms0) ?T ?v0 ?r"
+  from T(5) show ?thesis
+  proof
+    assume own: "a \<in> fm_own fm st"
+    have t0: "WT_Cell a \<in> wr_tags fm st" using own by simp
+    have p0: "piece fm st ms1 (WT_Cell a) = Some (cell_range fmn a, ?C)"
+      unfolding ce_piece_old[OF t0, symmetric] by (simp add: piece_def)
+    note L = loc_piece_in_cell[OF frn amn lpn pc]
+    have ins: "inside rg (cell_range fmn a) ?C"
+      unfolding inside_def cell_range_def region_ptr_def using L(2) by auto
+    show ?thesis using t0 p0 ins L(1) by blast
+  next
+    assume "\<exists>p0 q0 rest. (a, p0, q0) \<in> FM_Wr fm \<and> p = p0 @ rest"
+    then obtain p0 q0 rest where tg: "(a, p0, q0) \<in> FM_Wr fm" and pe: "p = p0 @ rest" by blast
+    have t0: "WT_Target a p0 q0 \<in> wr_tags fm st" using tg by simp
+    note TF = target_facts[OF fr si tg]
+    from TF(8) obtain rg0 X0 where pc1: "piece fm st ms1 (WT_Target a p0 q0) = Some (rg0, X0)" by blast
+    have pcn: "piece fmn stn ms0 (WT_Target a p0 q0) = Some (rg0, X0)" unfolding ce_piece_old[OF t0] by (rule pc1)
+    from pcn obtain ty0 v0 bs0 where tp0: "type_at_path genv ?T p0 = Some ty0"
+      and gv0: "get_value_at_path ?v0 p0 = Inr v0"
+      and rd0: "mem_read (MS_Mem ms0) q0 (gsz genv enc ty0) = Some bs0"
+      and rg0: "rg0 = wr_range ty0 q0 bs0" and X0: "X0 = wr_reach (MS_Mem ms0) ty0 v0 bs0"
+      by (rule piece_targetE)
+    from pc obtain ty v bs where tp: "type_at_path genv ?T p = Some ty"
+      and gv: "get_value_at_path ?v0 p = Inr v"
+      and rd: "mem_read (MS_Mem ms0) q (gsz genv enc ty) = Some bs"
+      and rge: "rg = wr_range ty q bs" and Xe: "X = wr_reach (MS_Mem ms0) ty v bs"
+      by (rule piece_targetE)
+    \<comment> \<open>the cell\<close>
+    from gnode_cell[OF frn amn] obtain bsc where n0: "gnode (MS_Mem ms0) ?T (region_ptr ?r) ?v0 bsc" by blast
+    note rdc = gnodeD(1)[OF n0] and repc = gnodeD(2)[OF n0]
+    \<comment> \<open>the callee's walk, in two parts\<close>
+    have aln: "FM_Alias fmn a = None" unfolding ce_old(4)[OF alt] by (rule al)
+    from lpn have po: "place_of (FM_Foot fmn) genv enc (MS_Mem ms0) ?T (region_ptr ?r) (p0 @ rest) q"
+      unfolding pe by (simp add: lv_place_plain[OF aln])
+    from place_of_appendD[OF po] tp0 obtain q1 where
+      po1: "place_of (FM_Foot fmn) genv enc (MS_Mem ms0) ?T (region_ptr ?r) p0 q1"
+      and po2: "place_of (FM_Foot fmn) genv enc (MS_Mem ms0) ty0 q1 rest q" by auto
+    from get_value_at_path_appendD[OF gv[unfolded pe]] gv0 have gvr: "get_value_at_path v0 rest = Inr v" by auto
+    from gnode_walk[OF n0 po1 gv0] tp0 obtain bs1 where n1: "gnode (MS_Mem ms0) ty0 q1 v0 bs1" by auto
+    from gnode_walk[OF n1 po2 gvr] obtain ty' bs' where tp': "type_at_path genv ty0 rest = Some ty'"
+      and n': "gnode (MS_Mem ms0) ty' q v bs'"
+      and w': "wr_reach (MS_Mem ms0) ty' v bs' \<subseteq> wr_reach (MS_Mem ms0) ty0 v0 bs1"
+      and i': "inside (wr_range ty' q bs') (wr_range ty0 q1 bs1) (wr_reach (MS_Mem ms0) ty0 v0 bs1)" by blast
+    have te: "ty' = ty" using tp[unfolded pe] tp0 tp' by (simp add: PlaceOf.type_at_path_append)
+    have be: "bs' = bs" using gnodeD(1)[OF n'] rd unfolding te by simp
+    \<comment> \<open>the caller's place of p0 is a twin of the callee's\<close>
+    have poc: "place_of (FM_Foot fm) genv enc (MS_Mem ms0) ?T (region_ptr ?r) p0 q0"
+      unfolding ce_old(2,3)[OF alt] by (rule place_of_agree[OF ce_agree TF(7)])
+    from place_of_sound[OF venc repc rdc poc gv0] tp0 obtain bs0' where
+      rd0': "mem_read (MS_Mem ms0) q0 (gsz genv enc ty0) = Some bs0'"
+      and rep0: "rep_val genv enc hmap (MS_Mem ms0) ty0 v0 bs0'" by auto
+    have bb: "bs0' = bs0" using rd0 rd0' by simp
+    have twn: "twin (MS_Mem ms0) ty0 q1 q0"
+      by (rule twin_walk[OF twin_refl rdc repc rdc repc po1 poc gv0 tp0])
+    note TP = twin_piece[OF twn gnodeD(1)[OF n1] gnodeD(2)[OF n1] rd0 rep0[unfolded bb] gnodeD(4)[OF n1]]
+    have ins: "inside rg rg0 X0"
+      unfolding rge rg0 X0 TP(1)[symmetric] TP(2)[symmetric] using i'[unfolded te be] .
+    have sub: "X \<subseteq> X0" unfolding Xe X0 TP(2)[symmetric] using w'[unfolded te be] .
+    show ?thesis using t0 pc1 ins sub by blast
+  qed
+qed
+
+lemma ce_tagE:
+  assumes "t \<in> wr_tags fmn stn"
+  obtains a p q where "t = WT_Target a p q" and "(a, p, q) \<in> W"
+  using assms unfolding wr_tags_def ce_own ce_fields(2) by auto
+
+lemma ce_X_sub: "frame_X fmn stn ms0 \<subseteq> frame_X fm st ms1"
+proof
+  fix b assume "b \<in> frame_X fmn stn ms0"
+  then obtain t rg X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)"
+    and bX: "b \<in> X" by (rule frame_X_E)
+  from t obtain a p q where te: "t = WT_Target a p q" and tw: "(a, p, q) \<in> W" by (rule ce_tagE)
+  from ce_wr_inside[OF tw pc[unfolded te]] obtain t0 rg0 X0 where t0: "t0 \<in> wr_tags fm st"
+    and p0: "piece fm st ms1 t0 = Some (rg0, X0)" and sub: "X \<subseteq> X0" by blast
+  from frame_X_I[OF t0 p0] sub bX show "b \<in> frame_X fm st ms1" by blast
+qed
+
+lemma ce_R_inside:
+  assumes "rg \<in> frame_R fmn stn ms0"
+  shows "\<exists>rg0 \<in> frame_R fm st ms1. inside rg rg0 (frame_X fm st ms1)"
+proof -
+  from assms obtain t X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)"
+    by (rule frame_R_E)
+  from t obtain a p q where te: "t = WT_Target a p q" and tw: "(a, p, q) \<in> W" by (rule ce_tagE)
+  from ce_wr_inside[OF tw pc[unfolded te]] obtain t0 rg0 X0 where t0: "t0 \<in> wr_tags fm st"
+    and p0: "piece fm st ms1 t0 = Some (rg0, X0)" and ins: "inside rg rg0 X0" by blast
+  have "inside rg rg0 (frame_X fm st ms1)" by (rule inside_trans[OF ins frame_X_I[OF t0 p0] inside_refl])
+  with frame_R_I[OF t0 p0] show ?thesis by blast
+qed
+
+(* So what is protected in the caller, in blocks that existed at the call,
+   is protected in the callee. *)
+lemma ce_prot:
+  assumes po: "prot_ok fm st ms1 ty v r" and va: "val_at F1 ms1 (region_ptr r) ty v"
+  shows "prot_ok fmn stn ms0 ty v r"
+proof -
+  from va obtain bs where pin: "ptr_in F1 (region_ptr r)"
+    and rd: "mem_read (MS_Mem ms1) (region_ptr r) (gsz genv enc ty) = Some bs"
+    and rep: "rep_val genv enc hmap (MS_Mem ms1) ty v bs"
+    and rb: "reach_blocks genv enc (MS_Mem ms1) ty v bs \<subseteq> F1" unfolding val_at_def by blast
+  have r: "fst r \<in> F1" using pin by (simp add: region_ptr_def)
+  have reach: "cell_reach genv enc (MS_Mem ms1) ty v r \<subseteq> F1"
+    unfolding cell_reach_def region_bytes_def rd using rb by simp
+  have cr: "cell_rep genv enc hmap (MS_Mem ms1) ty v r" unfolding cell_rep_def region_bytes_def using rd rep by blast
+  have p1: "prot_in (frame_R fm st ms1) (frame_X fm st ms1) (MS_Mem ms0) ty v r"
+    unfolding prot_in_def cell_ranges_frame[OF ce_agree1 r reach cr] cell_reach_frame[OF ce_agree1 r reach]
+    using po[unfolded prot_ok_in prot_in_def] .
+  show ?thesis
+    unfolding prot_ok_in by (rule prot_in_inside[OF p1 _ ce_X_sub]) (rule ce_R_inside)
+qed
+
+(* The sharing clause for what the caller had: its const cells and the
+   globals. *)
+lemma ce_share_old:
+  assumes c: "c < length (IS_Store st)" and nm: "c \<notin> FM_Mut fmn" and al: "FM_Alias fmn c = None"
+  shows "prot_ok fmn stn ms0 (FM_Typing fmn ! c) (IS_Store stn ! c) (FM_Regions fmn ! c)"
+proof -
+  have nm': "c \<notin> FM_Mut fm" using nm unfolding ce_fields(1) .
+  have al': "FM_Alias fm c = None" using al unfolding ce_old(4)[OF c] .
+  have po: "prot_ok fm st ms1 (FM_Typing fm ! c) (IS_Store st ! c) (FM_Regions fm ! c)"
+    using si_share[OF si] c nm' al' unfolding share_ok_def by blast
+  have va: "val_at F1 ms1 (region_ptr (FM_Regions fm ! c)) (FM_Typing fm ! c) (IS_Store st ! c)"
+    by (rule val_at_mono[OF frame_rel_cell[OF fr c al'] F1])
+  show ?thesis unfolding ce_old[OF c] by (rule ce_prot[OF po va])
+qed
+
+lemma ce_globals: "IS_Globals stn = IS_Globals st"
+  using fold_process_one_arg_preserves_globals_funs[OF fold] by simp
+
+lemma ce_share_global:
+  assumes g: "fmlookup (IS_Globals stn) g = Some v" and gt: "fmlookup (TE_GlobalVars genv) g = Some ty"
+  shows "prot_ok fmn stn ms0 ty v (FM_GRegion fmn g)"
+proof -
+  note g' = g[unfolded ce_globals]
+  have po: "prot_ok fm st ms1 ty v (FM_GRegion fm g)"
+    using si_share[OF si] g' gt unfolding share_ok_def by blast
+  have va: "val_at F1 ms1 (region_ptr (FM_GRegion fm g)) ty v"
+    by (rule val_at_mono[OF frame_rel_global[OF fr g' gt] F1])
+  show ?thesis unfolding ce_fields(9) by (rule ce_prot[OF po va])
+qed
+
+(* The cell of a by-value parameter: a new block (a scalar), or the place
+   of the argument, which is protected by arg_apart: against the caller's
+   write set (ce_prot), or as a location in a mutable cell that the aliasing
+   check keeps apart from every ref argument (the part that is not
+   proved: loc_pieces_apart gives the pieces apart, and the bytes of the
+   place and the ranges that its value reads have to be covered by its
+   piece and its descriptor). *)
+lemma ce_share_new:
+  assumes c: "length (IS_Store st) \<le> c" and c': "c < length (IS_Store stn)"
+  shows "prot_ok fmn stn ms0 (FM_Typing fmn ! c) (IS_Store stn ! c) (FM_Regions fmn ! c)"
+  sorry
 
 (* A const cell of the caller and a global are protected against the
    caller's write set, which contains the callee's (F2); the cell of a
    by-value parameter is a new block, or protected by arg_apart. *)
 lemma ce_share: "share_ok fmn stn ms0"
-  sorry
+  unfolding share_ok_def
+proof (intro conjI allI impI)
+  fix c assume c: "c < length (IS_Store stn)" and nm: "c \<notin> FM_Mut fmn" and al: "FM_Alias fmn c = None"
+  show "prot_ok fmn stn ms0 (FM_Typing fmn ! c) (IS_Store stn ! c) (FM_Regions fmn ! c)"
+  proof (cases "c < length (IS_Store st)")
+    case True
+    show ?thesis by (rule ce_share_old[OF True nm al])
+  next
+    case False
+    then have "length (IS_Store st) \<le> c" by simp
+    then show ?thesis by (rule ce_share_new[OF _ c])
+  qed
+next
+  fix g v ty assume "fmlookup (IS_Globals stn) g = Some v" and "fmlookup (TE_GlobalVars genv) g = Some ty"
+  then show "prot_ok fmn stn ms0 ty v (FM_GRegion fmn g)" by (rule ce_share_global)
+qed
 
 (* In every state that the callee's frame clause allows: the parameters'
    variables are in new blocks, a by-value aggregate is protected, and the
