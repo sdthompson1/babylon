@@ -204,7 +204,8 @@ lemma lazy_walk:
          \<Longrightarrow> \<exists>pb pv q0 tyb vb. path = pb @ pv
                \<and> walk_base fm st ms (ll_base ll) r ty0 pb q0 tyb vb
                \<and> get_value_at_path v0 pb = Inr vb
-               \<and> base_walk s' fm st ms q0 tyb vb S a pv (ity st (ll_type ll)) v"
+               \<and> base_walk s' fm st ms q0 tyb vb S a pv (ity st (ll_type ll)) v
+               \<and> tyb = ity st (ll_base_ty ll)"
 proof (induction rep and ll arbitrary: and s S a s' path v)
   case (LL_Base rep sty)
   from LL_Base.prems(4) have ra: "rep_at fm (IS_TyArgs st) ms rep (r, ty0, path)"
@@ -237,7 +238,8 @@ proof (induction rep and ll arbitrary: and s S a s' path v)
       by simp
   qed
   have pe: "path = path @ []" by simp
-  show ?case using pe wb LL_Base.prems(5) bw by blast
+  have tb: "ity st sty = ity st (ll_base_ty (LL_Base rep sty))" by simp
+  show ?case using pe wb LL_Base.prems(5) bw tb by blast
 next
   case (LL_Field ll f sty)
   note wf = LL_Field.prems(1) and low = LL_Field.prems(2) and nm = LL_Field.prems(3)
@@ -256,6 +258,7 @@ next
     p1: "path1 = pb @ pv1" and wb: "walk_base fm st ms (ll_base ll) r ty0 pb q0 tyb vb"
     and gvb: "get_value_at_path v0 pb = Inr vb"
     and W1: "base_walk s' fm st ms q0 tyb vb S p pv1 (ity st (ll_type ll)) v1"
+    and tb: "tyb = ity st (ll_base_ty ll)"
     by blast
   note b = lazy_node[OF fr vt la1 gv1, unfolded lt]
   have "type_at_path genv ty0 (path1 @ [LVPath_RecordProj f]) = Some (ity st sty)"
@@ -294,7 +297,8 @@ next
                   (ity st (ll_type (LL_Field ll f sty))) v" by simp
   have pe: "path = pb @ (pv1 @ [LVPath_RecordProj f])" unfolding path p1 by simp
   have wb': "walk_base fm st ms (ll_base (LL_Field ll f sty)) r ty0 pb q0 tyb vb" using wb by simp
-  show ?case using pe wb' gvb W by blast
+  have tb': "tyb = ity st (ll_base_ty (LL_Field ll f sty))" using tb by simp
+  show ?case using pe wb' gvb W tb' by blast
 next
   case (LL_Payload ll c sty)
   note wf = LL_Payload.prems(1) and low = LL_Payload.prems(2) and nm = LL_Payload.prems(3)
@@ -313,6 +317,7 @@ next
     p1: "path1 = pb @ pv1" and wb: "walk_base fm st ms (ll_base ll) r ty0 pb q0 tyb vb"
     and gvb: "get_value_at_path v0 pb = Inr vb"
     and W1: "base_walk s' fm st ms q0 tyb vb S p pv1 (ity st (ll_type ll)) v1"
+    and tb: "tyb = ity st (ll_base_ty ll)"
     by blast
   note b = lazy_node[OF fr vt la1 gv1, unfolded lt]
   have "type_at_path genv ty0 (path1 @ [LVPath_VariantProj c]) = Some (ity st sty)"
@@ -350,7 +355,8 @@ next
                   (ity st (ll_type (LL_Payload ll c sty))) v" by simp
   have pe: "path = pb @ (pv1 @ [LVPath_VariantProj c])" unfolding path p1 by simp
   have wb': "walk_base fm st ms (ll_base (LL_Payload ll c sty)) r ty0 pb q0 tyb vb" using wb by simp
-  show ?case using pe wb' gvb W by blast
+  have tb': "tyb = ity st (ll_base_ty (LL_Payload ll c sty))" using tb by simp
+  show ?case using pe wb' gvb W tb' by blast
 next
   case (LL_Index ll vs sty)
   note wf = LL_Index.prems(1) and low = LL_Index.prems(2) and nm = LL_Index.prems(3)
@@ -369,6 +375,7 @@ next
     p1: "path1 = pb @ pv1" and wb: "walk_base fm st ms (ll_base ll) r ty0 pb q0 tyb vb"
     and gvb: "get_value_at_path v0 pb = Inr vb"
     and W1: "base_walk s' fm st ms q0 tyb vb S p pv1 (ity st (ll_type ll)) v1"
+    and tb: "tyb = ity st (ll_base_ty ll)"
     by blast
   note b = lazy_node[OF fr vt la1 gv1, unfolded lt]
   have sze: "szok st sty" using nk unfolding node_ok_def szok_def asz_def by simp
@@ -404,7 +411,8 @@ next
                   (ity st (ll_type (LL_Index ll vs sty))) v" by simp
   have pe: "path = pb @ (pv1 @ [LVPath_ArrayProj idx])" unfolding path p1 by simp
   have wb': "walk_base fm st ms (ll_base (LL_Index ll vs sty)) r ty0 pb q0 tyb vb" using wb by simp
-  show ?case using pe wb' gvb W by blast
+  have tb': "tyb = ity st (ll_base_ty (LL_Index ll vs sty))" using tb by simp
+  show ?case using pe wb' gvb W tb' by blast
 next
   case (LL_Cast ll sty)
   note wf = LL_Cast.prems(1) and low = LL_Cast.prems(2) and nm = LL_Cast.prems(3)
@@ -423,6 +431,7 @@ next
     p1: "path1 = pb @ pv1" and wb: "walk_base fm st ms (ll_base ll) r ty0 pb q0 tyb vb"
     and gvb: "get_value_at_path v0 pb = Inr vb"
     and W1: "base_walk s1 fm st ms q0 tyb vb S1 p pv1 (ity st (ll_type ll)) v1"
+    and tb: "tyb = ity st (ll_base_ty ll)"
     by blast
   note b = lazy_node[OF fr vt la1 gv1, unfolded lt]
   have tpn: "type_at_path genv ty0 path = Some (ity st sty)" using nk unfolding node_ok_def by simp
@@ -477,7 +486,8 @@ next
                    (ity st (ll_type (LL_Cast ll sty))) v" unfolding S by simp
   have pe: "path = pb @ (pv1 @ [LVPath_ArrayCast dims])" unfolding path p1 by simp
   have wb': "walk_base fm st ms (ll_base (LL_Cast ll sty)) r ty0 pb q0 tyb vb" using wb by simp
-  show ?case using pe wb' gvb W' by blast
+  have tb': "tyb = ity st (ll_base_ty (LL_Cast ll sty))" using tb by simp
+  show ?case using pe wb' gvb W' tb' by blast
 qed simp_all
 
 
@@ -504,7 +514,8 @@ definition ref_walk :: "CGEnv \<Rightarrow> CGState \<Rightarrow> FrameMap \<Rig
      \<and> base_walk s' fm st ms q0 tyb vb S a (pv @ lr) (ity st ty) v
      \<and> (\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
             (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr))
-     \<and> ((\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)))"
+     \<and> ((\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr))
+     \<and> (\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)))"
 
 lemma ref_walkI:
   assumes "fmlookup (CG_Vars cg) y = Some rep" and "var_loc st y = Some loc"
@@ -517,6 +528,7 @@ lemma ref_walkI:
     and "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
             (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
     and "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)"
+    and "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
   shows "ref_walk cg s' fm st ms k lv y S a ty v"
   unfolding ref_walk_def
   apply (rule exI[of _ rep], rule exI[of _ loc], rule exI[of _ r], rule exI[of _ ty0], rule exI[of _ v0])
@@ -537,6 +549,7 @@ lemma ref_walkE:
     and "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
             (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
     and "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)"
+    and "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
 proof -
   from assms[unfolded ref_walk_def] obtain rep loc r ty0 v0 pb pv lr q0 tyb vb where
     a: "fmlookup (CG_Vars cg) y = Some rep" "var_loc st y = Some loc"
@@ -549,6 +562,7 @@ proof -
        "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
             (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
        "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)"
+       "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
     by (elim exE conjE)
   show thesis by (rule that[OF a])
 qed
@@ -588,6 +602,7 @@ proof -
     and lvc1: "\<forall>w adr path. interp_lvalue d k w st t = Inr (adr, path) \<longrightarrow>
                   (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
     and nl1: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg t \<longrightarrow> no_alloc_cast genv tyb lr)"
+    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
     by (rule ref_walkE)
   from W1 have tp1: "type_at_path genv tyb (pv @ lr) = Some (ity st ty1)" by (rule base_walkE)
   have nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb (lr @ [pstep]))"
@@ -613,7 +628,7 @@ proof -
     then show "\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr @ [pstep]"
       unfolding path by simp
   qed
-  show ?thesis by (rule ref_walkI[OF lk vl root va vt lval gvb wb W[unfolded append_assoc] lvc nl])
+  show ?thesis by (rule ref_walkI[OF lk vl root va vt lval gvb wb W[unfolded append_assoc] lvc nl lzt])
 qed
 
 
@@ -667,14 +682,16 @@ proof -
       path: "path = pb @ pv" and wb: "walk_base fm st ms (ll_base ll) r ty0 pb q0 tyb vb"
       and gvb: "get_value_at_path v0 pb = Inr vb"
       and W: "base_walk s' fm st ms q0 tyb vb S a pv (ity st (ll_type ll)) v"
+      and tb: "tyb = ity st (ll_base_ty ll)"
       by blast
+    have lzt: "\<forall>ll'. rep = VR_Lazy ll' \<longrightarrow> tyb = ity st (ll_base_ty ll')" using rep tb by simp
     have wb': "walk_base fm st ms (rep_base rep) r ty0 pb q0 tyb vb" unfolding rep using wb by simp
     have W': "base_walk s' fm st ms q0 tyb vb S a (pv @ []) (ity st ty) v" using W unfolding lt by simp
     have nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow>
                 pv = [] \<and> (\<not> casts_alloc cg (CoreTm_Var x) \<longrightarrow> no_alloc_cast genv tyb [])"
       using rep by simp
     show ?thesis
-      by (rule ref_walkI[OF lk vl root[unfolded path] va vt lval[unfolded path] gvb wb' W' lvc nl])
+      by (rule ref_walkI[OF lk vl root[unfolded path] va vt lval[unfolded path] gvb wb' W' lvc nl lzt])
   next
     case False
     then have nlz: "\<forall>ll. rep \<noteq> VR_Lazy ll" by blast
@@ -710,7 +727,8 @@ proof -
     have nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow>
                 ([] :: LValuePath list) = [] \<and> (\<not> casts_alloc cg (CoreTm_Var x) \<longrightarrow> no_alloc_cast genv (ity st ty) [])"
       by simp
-    show ?thesis by (rule ref_walkI[OF lk vl root0 va vt lval0 gv wb W lvc nl])
+    have lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> ity st ty = ity st (ll_base_ty ll)" using nlz by simp
+    show ?thesis by (rule ref_walkI[OF lk vl root0 va vt lval0 gv wb W lvc nl lzt])
   qed
 qed
 
@@ -1088,7 +1106,8 @@ theorem lvalue_walk:
       \<and> (\<exists>lr. rest = pv @ lr)
       \<and> (\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
             cell_loc fm adr path = (r, ty0, pb @ rest))
-      \<and> ((\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb rest))"
+      \<and> ((\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb rest))
+      \<and> (\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll))"
 proof -
   from ref_walk_res[OF fr TS0 low nm ty sz ev base] obtain rep loc r ty0 v0 pb pv lr q0 tyb vb where
     lk: "fmlookup (CG_Vars cg) y = Some rep" and vl: "var_loc st y = Some loc"
@@ -1101,6 +1120,7 @@ proof -
     and lvc: "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
                 (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
     and nl0: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)"
+    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
     by (rule ref_walkE)
   have nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb (pv @ lr))"
     using nl0 by auto
@@ -1127,7 +1147,7 @@ proof -
     apply (rule exI[of _ ms'], rule exI[of _ q], rule exI[of _ rep], rule exI[of _ loc], rule exI[of _ r])
     apply (rule exI[of _ ty0], rule exI[of _ v0], rule exI[of _ pb], rule exI[of _ pv], rule exI[of _ "pv @ lr"])
     apply (rule exI[of _ q0], rule exI[of _ tyb], rule exI[of _ vb])
-    by (intro conjI) (rule run ext nm' eva stb lk vl root va vt lval gvb wb gv tp pl lr cl nl)+
+    by (intro conjI) (rule run ext nm' eva stb lk vl root va vt lval gvb wb gv tp pl lr cl nl lzt)+
 qed
 
 end
