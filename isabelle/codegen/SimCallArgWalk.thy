@@ -407,6 +407,33 @@ next
 qed
 
 
+(* A pointer variable of the callee's environment is a parameter's own. *)
+lemma par_cg_ptr:
+  assumes len: "length (CF_Args cf) = length (FI_TmArgs info)"
+  shows "k \<le> length (FI_TmArgs info) \<Longrightarrow> fmlookup (CG_Vars (par_cg f cf info k)) x = Some (VR_Ptr n)
+         \<Longrightarrow> n = x \<and> (\<exists>i < k. x = CF_Args cf ! i)"
+proof (induction k)
+  case 0
+  then show ?case by (auto simp: global_reps_def global_rep_def split: option.splits)
+next
+  case (Suc k)
+  have k: "k < length (FI_TmArgs info)" using Suc.prems(1) by simp
+  obtain pty vor gh where kth: "FI_TmArgs info ! k = (pty, vor, gh)" by (rule prod_cases3)
+  note V = par_cg_vars_Suc[OF k len kth, of f]
+  show ?case
+  proof (cases "x = CF_Args cf ! k")
+    case True
+    with Suc.prems(2)[unfolded V] have "param_rep x pty vor = VR_Ptr n" by simp
+    then have "n = x" by (auto simp: param_rep_def split: if_splits)
+    with True show ?thesis by auto
+  next
+    case False
+    with Suc.prems(2)[unfolded V] have "fmlookup (CG_Vars (par_cg f cf info k)) x = Some (VR_Ptr n)" by simp
+    from Suc.IH[OF _ this] k show ?thesis by (auto intro: less_SucI)
+  qed
+qed
+
+
 section \<open>Where a walk ends, at an incomplete type\<close>
 
 (* view_end (SimRefApart.thy) without its hypothesis that no cast is that of

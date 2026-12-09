@@ -215,4 +215,15 @@ proof (intro allI impI)
   qed
 qed
 
+(* Every parameter's variable is in a block of the new frame. *)
+lemma bp_param_new:
+  fixes ms ms0 :: "'w MState"
+  assumes bp: "bind_params enc ms ps vs = Some ms0" and dist: "distinct (map fst ps)" and x: "x \<in> fst ` set ps"
+  shows "\<exists>cty b. fmlookup (MS_Locals ms0) x = Some (MVar_Scalar cty b)
+                 \<and> MM_Next (MS_Mem ms) \<le> b \<and> b < MM_Next (MS_Mem ms0)"
+proof -
+  from x obtain i where i: "i < length ps" and xi: "x = fst (ps ! i)" by (auto simp: in_set_conv_nth)
+  show ?thesis unfolding xi using bp_local[OF bp dist i] bp_next[OF bp] i by auto
+qed
+
 end

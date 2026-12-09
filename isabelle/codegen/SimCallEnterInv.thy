@@ -230,6 +230,10 @@ context
                  (cleared st info tys) ifargs (length (FI_TmArgs info)) fmn stn"
     and pvars: "\<forall>i < length (FI_TmArgs info). var_holds (FM_Foot fm0) ms0 (CF_Args cf ! i)
                    (param_cty (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))) (avals ! i)"
+    and pnew: "\<forall>x \<in> fst ` set (fun_params cf info). \<exists>cty b. fmlookup (MS_Locals ms0) x = Some (MVar_Scalar cty b)
+                   \<and> MM_Next (MS_Mem ms1) \<le> b \<and> b < MM_Next (MS_Mem ms0)"
+    and pret: "ret_kind (FI_ReturnType info) = RK_Buf \<longrightarrow>
+                 (\<exists>r. R = Some r \<and> var_holds (FM_Foot fm0) ms0 ret_param CTy_CharPtr (MV_Ptr (region_ptr r)))"
 begin
 
 lemma ce_fields:
@@ -1514,6 +1518,213 @@ next
   then show "prot_ok fmn stn ms0 ty v (FM_GRegion fmn g)" by (rule ce_share_global)
 qed
 
+(* Blocks that no state that the callee's frame clause allows has changed:
+   those outside the caller's footprint, other than the buffer of the call.
+   The blocks that the arguments' statements allocated (T) and the blocks of
+   the parameters' variables are such. *)
+lemma ce_agree_out:
+  fixes ms' :: "'w MState"
+  assumes ef: "ext_frame (frame_R fmn stn ms0 \<union> RR) (frame_X fmn stn ms0) ms0 ms'"
+    and RRb: "\<forall>p n b off. (p, n) \<in> RR \<longrightarrow> p = MP_Addr b off \<longrightarrow> (\<exists>r. R = Some r \<and> b = fst r)"
+    and Sb: "S \<subseteq> {..<MM_Next (MS_Mem ms0)}" and SF: "S \<inter> FM_Foot fm = {}"
+    and SR: "\<forall>r. R = Some r \<longrightarrow> fst r \<notin> S"
+  shows "keeps S ms0 ms'"
+proof -
+  have "mem_agree S (MS_Mem ms0) (MS_Mem ms')"
+  proof (rule ext_frame_blocks_agree(2)[OF ef Sb])
+    show "S \<inter> frame_X fmn stn ms0 = {}" using ce_X_old SF by blast
+    fix p n b off assume rin: "(p, n) \<in> frame_R fmn stn ms0 \<union> RR" and p: "p = MP_Addr b off"
+    show "b \<notin> S"
+    proof (cases "(p, n) \<in> RR")
+      case True
+      with RRb p obtain r where "R = Some r" and "b = fst r" by blast
+      with SR show ?thesis by blast
+    next
+      case False
+      with rin p have "(MP_Addr b off, n) \<in> frame_R fmn stn ms0" by simp
+      from ce_R_old[OF this] SF show ?thesis by blast
+    qed
+  qed
+  then show ?thesis unfolding keeps_def using ef_vars[OF ef] by simp
+qed
+
+lemma ce_new_keeps:
+  fixes ms' :: "'w MState"
+  assumes ef: "ext_frame (frame_R fmn stn ms0 \<union> RR) (frame_X fmn stn ms0) ms0 ms'"
+    and RRb: "\<forall>p n b off. (p, n) \<in> RR \<longrightarrow> p = MP_Addr b off \<longrightarrow> (\<exists>r. R = Some r \<and> b = fst r)"
+  shows "keeps (T \<union> {MM_Next (MS_Mem ms1) ..< MM_Next (MS_Mem ms0)}) ms0 ms'"
+proof (rule ce_agree_out[OF ef RRb])
+  show "T \<union> {MM_Next (MS_Mem ms1) ..< MM_Next (MS_Mem ms0)} \<subseteq> {..<MM_Next (MS_Mem ms0)}"
+    using TF1 F1b ce_next by auto
+  show "(T \<union> {MM_Next (MS_Mem ms1) ..< MM_Next (MS_Mem ms0)}) \<inter> FM_Foot fm = {}"
+    using Tnew fr_foot_below[OF fr] by auto
+  show "\<forall>r. R = Some r \<longrightarrow> fst r \<notin> T \<union> {MM_Next (MS_Mem ms1) ..< MM_Next (MS_Mem ms0)}"
+    using rbuf rnone TF1 by auto
+qed
+
+(* A parameter's variable is in a block of the frame, so it holds what it
+   held. *)
+lemma ce_var_kept:
+  fixes ms' :: "'w MState"
+  assumes ef: "ext_frame (frame_R fmn stn ms0 \<union> RR) (frame_X fmn stn ms0) ms0 ms'"
+    and RRb: "\<forall>p n b off. (p, n) \<in> RR \<longrightarrow> p = MP_Addr b off \<longrightarrow> (\<exists>r. R = Some r \<and> b = fst r)"
+    and vh: "var_holds F ms0 x cty mv" and x: "x \<in> fst ` set (fun_params cf info)"
+  shows "var_holds (FM_Foot fmn) ms' x cty mv"
+proof -
+  let ?S = "T \<union> {MM_Next (MS_Mem ms1) ..< MM_Next (MS_Mem ms0)}"
+  have "var_holds ?S ms0 x cty mv"
+    using vh pnew[rule_format, OF x] unfolding var_holds_def MiniCSemantics.lookup_var_def by auto
+  from var_holds_keeps[OF this ce_new_keeps[OF ef RRb]] show ?thesis
+    by (rule var_holds_mono) (use TF1 in \<open>auto simp: ce_fields(8)\<close>)
+qed
+
+(* A range that is apart from the callee's write set, in a block of the
+   caller's, is read as it was. *)
+lemma ce_range_kept:
+  fixes ms' :: "'w MState"
+  assumes ef: "ext_frame (frame_R fmn stn ms0 \<union> RR) (frame_X fmn stn ms0) ms0 ms'"
+    and RRb: "\<forall>p n b off. (p, n) \<in> RR \<longrightarrow> p = MP_Addr b off \<longrightarrow> (\<exists>r. R = Some r \<and> b = fst r)"
+    and dj: "\<forall>rg \<in> frame_R fmn stn ms0. ptr_regions_disjoint (MP_Addr b off, n) rg"
+    and nX: "b \<notin> frame_X fmn stn ms0" and nb: "\<forall>r. R = Some r \<longrightarrow> fst r \<noteq> b"
+    and rd: "mem_read (MS_Mem ms0) (MP_Addr b off) n = Some data"
+  shows "mem_read (MS_Mem ms') (MP_Addr b off) n = Some data"
+proof -
+  have "ranges_agree (MS_Mem ms0) (MS_Mem ms') {(MP_Addr b off, n)}"
+  proof (rule ext_frame_ranges_agree[OF ef])
+    fix p n' b' off' assume "(p, n') \<in> {(MP_Addr b off, n)}" and "p = MP_Addr b' off'"
+    then show "b' \<notin> frame_X fmn stn ms0" using nX by simp
+  next
+    fix rg rg' assume rg: "rg \<in> {(MP_Addr b off, n)}" and rg': "rg' \<in> frame_R fmn stn ms0 \<union> RR"
+    from rg' show "ptr_regions_disjoint rg rg'"
+    proof
+      assume "rg' \<in> frame_R fmn stn ms0"
+      with dj rg show ?thesis by simp
+    next
+      assume rr: "rg' \<in> RR"
+      show ?thesis
+      proof (cases "fst rg'")
+        case MP_Null
+        then show ?thesis using rg unfolding ptr_regions_disjoint_def by simp
+      next
+        case (MP_Addr b2 o2)
+        then have "(MP_Addr b2 o2, snd rg') \<in> RR" using rr by (metis prod.collapse)
+        with RRb obtain r where "R = Some r" and "b2 = fst r" by blast
+        with nb have "b \<noteq> b2" by blast
+        then show ?thesis using rg unfolding ptr_regions_disjoint_def MP_Addr by simp
+      qed
+    qed
+  qed
+  from ranges_agree_read[OF this _ rd] show ?thesis by simp
+qed
+
+lemma ce_live_kept:
+  fixes ms' :: "'w MState"
+  assumes ef: "ext_frame (frame_R fmn stn ms0 \<union> RR) (frame_X fmn stn ms0) ms0 ms'"
+    and nX: "b \<notin> frame_X fmn stn ms0" and rd: "mem_read (MS_Mem ms0) (MP_Addr b off) n = Some data"
+  shows "mem_read (MS_Mem ms') (MP_Addr b off) n \<noteq> None"
+  by (rule frame_kept_readable[OF ef_kept[OF ef] rd nX])
+
+(* The block of a mutable cell is reached by no target. *)
+lemma ce_cell_live:
+  assumes am: "a \<in> FM_Mut fm"
+  shows "fst (FM_Regions fm ! a) \<notin> frame_X fmn stn ms0"
+proof
+  assume "fst (FM_Regions fm ! a) \<in> frame_X fmn stn ms0"
+  then obtain t rg X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)"
+    and bX: "fst (FM_Regions fm ! a) \<in> X" by (rule frame_X_E)
+  from t obtain a2 p2 q2 where te: "t = WT_Target a2 p2 q2" and t2: "(a2, p2, q2) \<in> W" by (rule ce_tagE)
+  have amn: "a \<in> FM_Mut fmn" unfolding ce_fields(1) by (rule am)
+  have am2: "a2 \<in> FM_Mut fmn" unfolding ce_fields(1) by (rule ce_target(3)[OF t2])
+  note L = loc_piece_in_cell(1)[OF frn am2 ce_lv_place[OF t2] pc[unfolded te]]
+  have re: "FM_Regions fmn ! a = FM_Regions fm ! a" by (rule ce_old(3)[OF ce_mut_lt[OF am]])
+  have in2: "fst (FM_Regions fmn ! a)
+             \<in> cell_reach genv enc (MS_Mem ms0) (FM_Typing fmn ! a2) (IS_Store stn ! a2) (FM_Regions fmn ! a2)"
+    unfolding re using L bX by blast
+  show False
+  proof (cases "a2 = a")
+    case True
+    from mut_cell_bytes[OF frn amn] in2[unfolded True] show False by auto
+  next
+    case False
+    then have "a \<noteq> a2" by simp
+    with fr_owned[OF frn, unfolded mut_owned_def] amn am2 in2 show False by blast
+  qed
+qed
+
+(* The root of the location of a variable of the callee: a protected cell
+   (the cell of a by-value parameter, or a global) with the empty path, or
+   the cell of the target of a ref parameter with the target's path. *)
+lemma ce_var_root:
+  assumes vl: "var_loc stn x = Some loc" and lr: "loc_root fmn loc = (r, ty0, path)"
+  shows "(path = [] \<and> (\<exists>v0. val_at (FM_Foot fmn) ms0 (region_ptr r) ty0 v0 \<and> prot_ok fmn stn ms0 ty0 v0 r))
+         \<or> (\<exists>a q i. (a, path, q) \<in> W \<and> r = FM_Regions fmn ! a \<and> ty0 = FM_Typing fmn ! a
+               \<and> i < length (FI_TmArgs info) \<and> x = CF_Args cf ! i \<and> fst (snd (FI_TmArgs info ! i)) = Ref
+               \<and> avals ! i = MV_Ptr q)"
+proof (cases loc)
+  case (CL_Global g)
+  from vl obtain v where gv: "fmlookup (IS_Globals stn) g = Some v"
+    unfolding CL_Global var_loc_def by (auto split: option.splits prod.splits)
+  from fr_globals[OF frn] gv obtain gty where gt: "fmlookup (TE_GlobalVars genv) g = Some gty"
+    unfolding globals_rep_def by blast
+  from lr have e: "r = FM_GRegion fmn g" "ty0 = gty" "path = []" unfolding CL_Global by (simp_all add: gt)
+  have va: "val_at (FM_Foot fmn) ms0 (region_ptr r) ty0 v" unfolding e by (rule frame_rel_global[OF frn gv gt])
+  have pk: "prot_ok fmn stn ms0 ty0 v r" unfolding e by (rule ce_share_global[OF gv gt])
+  show ?thesis using e(3) va pk by blast
+next
+  case (CL_Cell c pth)
+  have cn: "c < length (IS_Store stn)"
+    by (rule var_loc_cell_bound[OF fr_matches[OF frn] vl[unfolded CL_Cell]])
+  show ?thesis
+  proof (cases "c < length (IS_Store st)")
+    case False
+    then have c0: "length (IS_Store (cleared st info tys)) \<le> c" by simp
+    note al = pcellsD(1)[OF pcs c0 cn]
+    have pth: "pth = []"
+    proof (cases "fmlookup (IS_Locals stn) x")
+      case (Some a)
+      with vl show ?thesis unfolding CL_Cell var_loc_def by simp
+    next
+      case None
+      with vl have rf: "fmlookup (IS_Refs stn) x = Some (c, pth)"
+        unfolding CL_Cell var_loc_def by (auto split: option.splits prod.splits)
+      from pg_refs[OF pinv rf] obtain i where i: "i < length (FI_TmArgs info)"
+        and r: "fst (snd (ifargs ! i)) = Ref" and rk: "rrs ! i = Inr (c, pth)" by blast
+      have r': "fst (snd (FI_TmArgs info ! i)) = Ref" using ifv i r by simp
+      from refs[rule_format, OF i r'] rk have "c < length (IS_Store st)" by auto
+      with False show ?thesis by simp
+    qed
+    from lr have e: "r = FM_Regions fmn ! c" "ty0 = FM_Typing fmn ! c" "path = []"
+      unfolding CL_Cell pth by (simp_all add: cell_loc_def al)
+    have va: "val_at (FM_Foot fmn) ms0 (region_ptr r) ty0 (IS_Store stn ! c)"
+      unfolding e by (rule frame_rel_cell[OF frn cn al])
+    have pk: "prot_ok fmn stn ms0 ty0 (IS_Store stn ! c) r"
+      unfolding e by (rule ce_share_new[OF _ cn]) (use False in simp)
+    show ?thesis using e(3) va pk by blast
+  next
+    case True
+    have rf: "fmlookup (IS_Refs stn) x = Some (c, pth)"
+    proof (cases "fmlookup (IS_Locals stn) x")
+      case (Some a)
+      with vl have "a = c" unfolding CL_Cell var_loc_def by simp
+      with pg_locals[OF pinv Some] True show ?thesis by simp
+    next
+      case None
+      with vl show ?thesis unfolding CL_Cell var_loc_def by (auto split: option.splits prod.splits)
+    qed
+    from pg_refs[OF pinv rf] obtain i where i: "i < length (FI_TmArgs info)" and xi: "fst (ifargs ! i) = x"
+      and r: "fst (snd (ifargs ! i)) = Ref" and rk: "rrs ! i = Inr (c, pth)" by blast
+    have r': "fst (snd (FI_TmArgs info ! i)) = Ref" using ifv i r by simp
+    from refs[rule_format, OF i r'] rk obtain qi where avi: "avals ! i = MV_Ptr qi" by auto
+    have tw: "(c, pth, qi) \<in> W" unfolding W using i r' rk avi by blast
+    note Tg = ce_target[OF tw]
+    have alc: "FM_Alias fmn c = None" unfolding ce_old(4)[OF True] by (rule Tg(4))
+    from lr have e: "r = FM_Regions fmn ! c" "ty0 = FM_Typing fmn ! c" "path = pth"
+      unfolding CL_Cell by (simp_all add: cell_loc_def alc)
+    have xa: "x = CF_Args cf ! i" using ifn i ifl xi by (metis nth_map)
+    show ?thesis using tw e i xa r' avi by blast
+  qed
+qed
+
 (* In every state that the callee's frame clause allows: the parameters'
    variables are in new blocks, a by-value aggregate is protected, and the
    walk to a target reads nothing inside a piece. *)
@@ -1769,9 +1980,28 @@ proof -
     and pvars: "\<forall>i < length (FI_TmArgs info). var_holds (FM_Foot fm0) ms0 (CF_Args cf ! i)
                    (param_cty (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))) (avals ! i)"
     by (elim exE conjE)
+  note cn = check_fun_names_Inr[OF chk]
+  have pnew: "\<forall>x \<in> fst ` set (fun_params cf info). \<exists>cty b. fmlookup (MS_Locals ms0) x = Some (MVar_Scalar cty b)
+                   \<and> MM_Next (MS_Mem ms1) \<le> b \<and> b < MM_Next (MS_Mem ms0)"
+    using bp_param_new[OF bp cn(4)] by simp
+  have pret: "ret_kind (FI_ReturnType info) = RK_Buf \<longrightarrow>
+                 (\<exists>r. R = Some r \<and> var_holds (FM_Foot fm0) ms0 ret_param CTy_CharPtr (MV_Ptr (region_ptr r)))"
+  proof
+    assume rk: "ret_kind (FI_ReturnType info) = RK_Buf"
+    from rbuf[rule_format, OF rk] obtain b where rv: "rvals = [MV_Ptr (MP_Addr b 0)]" and Rb: "R = Some (b, 0)" by blast
+    have l0: "0 < length (fun_params cf info)" unfolding fun_params_length[OF len] using rk by simp
+    have F: "MM_Next (MS_Mem (ms1 \<lparr> MS_Locals := fmempty, MS_Stack := [] \<rparr>)) + 0 \<in> FM_Foot fm0"
+      unfolding fm0 using bp_next[OF bp] l0 by simp
+    from bp_var_holds[OF bp cn(4) l0 F]
+    have "var_holds (FM_Foot fm0) ms0 ret_param CTy_CharPtr (MV_Ptr (MP_Addr b 0))"
+      unfolding fun_params_ret0[OF len rk] rv by simp
+    then show "\<exists>r. R = Some r \<and> var_holds (FM_Foot fm0) ms0 ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
+      unfolding Rb by (simp add: region_ptr_def)
+  qed
   have "stmt_inv (fun_cg m f cf info) fmn stn ms0"
     by (rule ce_stmt_inv[OF fr si info len dist tylen tywk tycp tyrt cok F1 F1b bp lr ls la sv subst rbuf rnone
-          rbne lvs alen args refs rrsdef evs nal apart Tnew TF1 walks ifn ifl ifv lrr fold fm0 W K frn pinv pcs pvars])
+          rbne lvs alen args refs rrsdef evs nal apart Tnew TF1 walks ifn ifl ifv lrr fold fm0 W K frn pinv pcs pvars
+          pnew pret])
   with frn nmn pinv show ?thesis by blast
 qed
 
