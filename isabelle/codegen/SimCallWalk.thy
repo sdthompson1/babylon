@@ -22,9 +22,28 @@ begin
    walk_kept says that this is all. Its hypotheses about the other memory
    are: it agrees on the blocks T of the view descriptors; the first place
    is readable; and every descriptor that the walk meets otherwise than by
-   a cast (the first place, a field, an element) is kept (desc_kept).
-   Readability of everything else follows: a component is inside the
-   bytes of its value, an element inside the data of its descriptor. *)
+   a cast (the first place, a field, an element) and reads later on is
+   kept (desc_kept). Readability of everything else follows: a component
+   is inside the bytes of its value, an element inside the data of its
+   descriptor.
+
+   A descriptor is read later on if the rest of the path has a step that
+   is no cast, or a cast to a fixed type (reads_on). A path that ends in
+   casts between descriptor types reads nothing more: the target of a ref
+   parameter of type T[*] that is the whole of an allocatable array is the
+   descriptor itself, which the callee may write. *)
+
+definition reads_on :: "LValuePath list \<Rightarrow> bool" where
+  "reads_on path \<longleftrightarrow>
+     (\<exists>x \<in> set path. \<not> is_cast x \<or> (\<exists>dims'. x = LVPath_ArrayCast dims' \<and> dims_all_fixed dims'))"
+
+lemma reads_on_Nil [simp]: "\<not> reads_on []"
+  by (simp add: reads_on_def)
+
+lemma reads_on_Cons:
+  "reads_on (s # rest) \<longleftrightarrow>
+     \<not> is_cast s \<or> (\<exists>dims'. s = LVPath_ArrayCast dims' \<and> dims_all_fixed dims') \<or> reads_on rest"
+  by (auto simp: reads_on_def)
 
 lemma path_step_Here_any:
   assumes "path_step env enc mem ty bs s = Some (ty1, bs1, PL_Here o1)" and "\<not> is_cast s"
@@ -94,20 +113,21 @@ qed
 section \<open>One step\<close>
 
 (* One step of a walk from a node, in the other memory: the step is taken
-   in the same way, the new place can be read, and if the step is a cast,
-   the new place is kept as a descriptor. (After a step that is no cast the
-   new place is a field or an element: whether a descriptor there is kept
-   is a hypothesis of walk_kept.) *)
+   in the same way, the new place can be read, and if the step is a cast
+   and the rest of the path reads on, the new place is kept as a
+   descriptor. (After a step that is no cast the new place is a field or an
+   element: whether a descriptor there is kept is a hypothesis of
+   walk_kept.) *)
 lemma walk_kept_step:
   assumes ag: "mem_agree T mem mem3"
     and nd: "gnode mem ty q0 v bs"
     and sp: "step_place G genv enc mem ty q0 s q1" and vs: "view_step ty s \<longrightarrow> ptr_in T q1"
     and t1: "type_at_path genv ty [s] = Some ty1" and sg: "step_get v s = Some v1"
     and r0: "mem_read mem3 q0 (gsz genv enc ty) \<noteq> None"
-    and d0: "desc_kept mem mem3 ty q0"
+    and d0: "reads_on (s # rest) \<longrightarrow> desc_kept mem mem3 ty q0"
   shows "step_place G genv enc mem3 ty q0 s q1"
     and "mem_read mem3 q1 (gsz genv enc ty1) \<noteq> None"
-    and "is_cast s \<Longrightarrow> desc_kept mem mem3 ty1 q1"
+    and "is_cast s \<Longrightarrow> reads_on rest \<Longrightarrow> desc_kept mem mem3 ty1 q1"
 proof -
   note rd = gnodeD(1)[OF nd] and rep = gnodeD(2)[OF nd] and own = gnodeD(3)[OF nd]
   from gnode_step[OF nd sp t1 sg] obtain bs1 where n1: "gnode mem ty1 q1 v1 bs1" by blast
@@ -115,7 +135,7 @@ proof -
   from step_place_ptr_in[OF sp] have in0: "ptr_in G q0" and in1: "ptr_in G q1" by blast+
   from r0 obtain bs3 where rd3: "mem_read mem3 q0 (gsz genv enc ty) = Some bs3" by blast
   have main: "step_place G genv enc mem3 ty q0 s q1 \<and> mem_read mem3 q1 (gsz genv enc ty1) \<noteq> None
-              \<and> (is_cast s \<longrightarrow> desc_kept mem mem3 ty1 q1)"
+              \<and> (is_cast s \<longrightarrow> reads_on rest \<longrightarrow> desc_kept mem mem3 ty1 q1)"
   proof (cases "is_cast s")
     case nc: False
     have F: "\<not> (\<exists>elemTy dims dims'. ty = CoreTy_Array elemTy dims \<and> s = LVPath_ArrayCast dims')" using nc by auto
@@ -151,7 +171,8 @@ proof -
                     (slice (elem_offset (gsz genv enc elemTy) sizes idx2) (gsz genv enc elemTy) data) = {}"
         by (elim exE conjE)
       let ?esz = "gsz genv enc elemTy"
-      note K = desc_keptD[OF d0[unfolded ty] nf rd[unfolded ty]]
+      have d0': "desc_kept mem mem3 ty q0" using d0 nc by (simp add: reads_on_Cons)
+      note K = desc_keptD[OF d0'[unfolded ty] nf rd[unfolded ty]]
       have rb3: "mem_read mem3 q0 (gsz genv enc ty) = Some bs" unfolding ty by (rule K(1))
       have "mem_read mem3 (MP_Addr blk off) (?esz * sizes_count sizes) \<noteq> None"
         by (rule K(2)[OF dp _ ds]) simp
@@ -195,17 +216,19 @@ proof -
       have sp3: "step_place G genv enc mem3 ty q0 s q1"
         unfolding ty s step_place_cast using in0 in1 same q by simp
       have r1: "mem_read mem3 q1 (gsz genv enc ty1) \<noteq> None" unfolding q ty1 gs using r0 unfolding ty .
-      have dk: "desc_kept mem mem3 ty1 q1"
-      proof (cases "dims_all_fixed dims'")
+      have dk: "reads_on rest \<longrightarrow> desc_kept mem mem3 ty1 q1"
+      proof (intro impI, cases "dims_all_fixed dims'")
         case True
-        show ?thesis unfolding ty1 by (rule desc_kept_fixed) (simp add: True)
+        show "desc_kept mem mem3 ty1 q1" unfolding ty1 by (rule desc_kept_fixed) (simp add: True)
       next
         case nf': False
-        with same have nf: "\<not> dims_all_fixed dims" by simp
-        note K = desc_keptD[OF d0[unfolded ty] nf rdT]
+        assume ro: "reads_on rest"
+        have d0': "desc_kept mem mem3 ty q0" using d0 ro by (simp add: reads_on_Cons)
+        from nf' same have nf: "\<not> dims_all_fixed dims" by simp
+        note K = desc_keptD[OF d0'[unfolded ty] nf rdT]
         have a: "mem_read mem q0 (gsz genv enc ?T') = Some bs" unfolding gs by (rule rdT)
         have b: "mem_read mem3 q0 (gsz genv enc ?T') = Some bs" unfolding gs by (rule K(1))
-        show ?thesis unfolding ty1 q
+        show "desc_kept mem mem3 ty1 q1" unfolding ty1 q
         proof (rule desc_keptI[OF a b])
           fix p sz assume "desc_ptr enc bs = Some p" and "p \<noteq> MP_Null"
             and "desc_sizes enc (length dims') bs = Some sz"
@@ -252,7 +275,8 @@ proof -
       next
         case nf: False
         with diff have fx': "dims_all_fixed dims'" by simp
-        note K = desc_keptD[OF d0[unfolded ty] nf rdT]
+        have d0': "desc_kept mem mem3 ty q0" using d0 s fx' by (simp add: reads_on_Cons)
+        note K = desc_keptD[OF d0'[unfolded ty] nf rdT]
         have gz': "gsz genv enc ?T' = ?esz * dims_count dims'" using fx' by simp
         have dk: "desc_kept mem mem3 ty1 q1" unfolding ty1 by (rule desc_kept_fixed) (simp add: fx')
         show ?thesis
@@ -288,25 +312,25 @@ proof -
   qed
   show "step_place G genv enc mem3 ty q0 s q1" using main by blast
   show "mem_read mem3 q1 (gsz genv enc ty1) \<noteq> None" using main by blast
-  show "desc_kept mem mem3 ty1 q1" if "is_cast s" using main that by blast
+  show "desc_kept mem mem3 ty1 q1" if "is_cast s" and "reads_on rest" using main that by blast
 qed
 
 
 section \<open>The walk\<close>
 
 (* A walk from a node, in a memory that agrees on the blocks of the view
-   descriptors, in which the first place can be read and is kept as a
-   descriptor, and in which every place of the walk that is reached by a
-   step that is no cast, and from which the walk goes on, is kept as a
-   descriptor: the walk can be taken there too, and its last place can be
-   read. *)
+   descriptors, in which the first place can be read and, if the path reads
+   on, is kept as a descriptor, and in which every place of the walk that
+   is reached by a step that is no cast, and from which the path reads on,
+   is kept as a descriptor: the walk can be taken there too, and its last
+   place can be read. *)
 lemma walk_kept:
   assumes ag: "mem_agree T mem mem3"
   shows "gnode mem ty q0 v bs \<Longrightarrow> place_ofT T G genv enc mem ty q0 path q
     \<Longrightarrow> get_value_at_path v path = Inr v'
     \<Longrightarrow> mem_read mem3 q0 (gsz genv enc ty) \<noteq> None
-    \<Longrightarrow> (path \<noteq> [] \<longrightarrow> desc_kept mem mem3 ty q0)
-    \<Longrightarrow> (\<forall>c s r qc tyc. path = c @ s # r \<longrightarrow> c \<noteq> [] \<longrightarrow> \<not> is_cast (last c)
+    \<Longrightarrow> (reads_on path \<longrightarrow> desc_kept mem mem3 ty q0)
+    \<Longrightarrow> (\<forall>c s r qc tyc. path = c @ s # r \<longrightarrow> reads_on (s # r) \<longrightarrow> c \<noteq> [] \<longrightarrow> \<not> is_cast (last c)
             \<longrightarrow> place_ofT T G genv enc mem ty q0 c qc \<longrightarrow> type_at_path genv ty c = Some tyc
             \<longrightarrow> desc_kept mem mem3 tyc qc)
     \<Longrightarrow> place_ofT T G genv enc mem3 ty q0 path q
@@ -317,8 +341,7 @@ proof (induction path arbitrary: ty q0 v bs)
   show ?case unfolding e using Nil.prems(4) by simp
 next
   case (Cons s rest)
-  note nd = Cons.prems(1) and r0 = Cons.prems(4) and kd = Cons.prems(6)
-  have d0: "desc_kept mem mem3 ty q0" using Cons.prems(5) by simp
+  note nd = Cons.prems(1) and r0 = Cons.prems(4) and d0 = Cons.prems(5) and kd = Cons.prems(6)
   from Cons.prems(2) obtain q1 ty1 where sp: "step_place G genv enc mem ty q0 s q1"
     and vs: "view_step ty s \<longrightarrow> ptr_in T q1"
     and t1: "type_at_path genv ty [s] = Some ty1"
@@ -329,35 +352,36 @@ next
   from gnode_step[OF nd sp t1 sg] obtain bs1 where n1: "gnode mem ty1 q1 v1 bs1" by blast
   note K = walk_kept_step[OF ag nd sp vs t1 sg r0 d0]
   have w01: "place_ofT T G genv enc mem ty q0 [s] q1" using sp vs t1 by simp
-  \<comment> \<open>the place after the step is kept as a descriptor, if the walk goes on\<close>
-  have d1: "rest \<noteq> [] \<longrightarrow> desc_kept mem mem3 ty1 q1"
+  \<comment> \<open>the place after the step is kept as a descriptor, if the path reads on\<close>
+  have d1: "reads_on rest \<longrightarrow> desc_kept mem mem3 ty1 q1"
   proof (intro impI)
-    assume ne: "rest \<noteq> []"
+    assume ro: "reads_on rest"
     show "desc_kept mem mem3 ty1 q1"
     proof (cases "is_cast s")
       case True
-      then show ?thesis by (rule K(3))
+      then show ?thesis using ro by (rule K(3))
     next
       case False
-      from ne obtain s' r' where rest: "rest = s' # r'" by (cases rest) auto
+      from ro obtain s' r' where rest: "rest = s' # r'" by (cases rest) auto
       have "s # rest = [s] @ s' # r'" unfolding rest by simp
-      from kd[rule_format, OF this _ _ w01 t1] False show ?thesis by simp
+      from kd[rule_format, OF this ro[unfolded rest] _ _ w01 t1] False show ?thesis by simp
     qed
   qed
   \<comment> \<open>the hypothesis about the places further on\<close>
-  have kd1: "\<forall>c s' r qc tyc. rest = c @ s' # r \<longrightarrow> c \<noteq> [] \<longrightarrow> \<not> is_cast (last c)
+  have kd1: "\<forall>c s' r qc tyc. rest = c @ s' # r \<longrightarrow> reads_on (s' # r) \<longrightarrow> c \<noteq> [] \<longrightarrow> \<not> is_cast (last c)
                \<longrightarrow> place_ofT T G genv enc mem ty1 q1 c qc \<longrightarrow> type_at_path genv ty1 c = Some tyc
                \<longrightarrow> desc_kept mem mem3 tyc qc"
   proof (intro allI impI)
     fix c s' r qc tyc
-    assume rest: "rest = c @ s' # r" and cne: "c \<noteq> []" and nc: "\<not> is_cast (last c)"
+    assume rest: "rest = c @ s' # r" and ro: "reads_on (s' # r)" and cne: "c \<noteq> []"
+      and nc: "\<not> is_cast (last c)"
       and wc: "place_ofT T G genv enc mem ty1 q1 c qc" and tc: "type_at_path genv ty1 c = Some tyc"
     have p: "s # rest = (s # c) @ s' # r" unfolding rest by simp
     have ne: "s # c \<noteq> []" by simp
     have nl: "\<not> is_cast (last (s # c))" using nc cne by simp
     have w: "place_ofT T G genv enc mem ty q0 (s # c) qc" using sp vs t1 wc by auto
     have t: "type_at_path genv ty (s # c) = Some tyc" unfolding type_at_path_Cons1_Some[OF t1] by (rule tc)
-    show "desc_kept mem mem3 tyc qc" by (rule kd[rule_format, OF p ne nl w t])
+    show "desc_kept mem mem3 tyc qc" by (rule kd[rule_format, OF p ro ne nl w t])
   qed
   from Cons.IH[OF n1 w1 g1 K(2) d1 kd1] obtain ty' where
     w3: "place_ofT T G genv enc mem3 ty1 q1 rest q"
