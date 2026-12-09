@@ -7,6 +7,216 @@ begin
 (* (minic/DESIGN.md, section 12)                                              *)
 (* ========================================================================== *)
 
+context codegen_sim
+begin
+
+section \<open>The pieces of a frame, from ownership\<close>
+
+(* The pieces of any frame are apart: its own mutable cells by ownership
+   (mut_owned), its targets by the geometry of locations in mutable cells,
+   and a cell of its own and a target because they are in two mutable cells.
+   (pieces_ok_targets, SimCallGeom.thy, is the case with no own cell.) *)
+lemma pieces_ok_geom:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and tg: "targets_ok fm st"
+    and lp: "\<And>a p q. (a, p, q) \<in> FM_Wr fm \<Longrightarrow> lv_place G fm ms a p q"
+  shows "pieces_ok fm st ms"
+proof -
+  note mo = fr_owned[OF fr]
+  let ?C = "\<lambda>a. cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+  let ?r = "\<lambda>a. FM_Regions fm ! a" and ?g = "\<lambda>a. gsz genv enc (FM_Typing fm ! a)"
+  have mut: "a \<in> FM_Mut fm" and tb: "a < FM_StoreBase fm" if "(a, p, q) \<in> FM_Wr fm" for a p q
+    using tg[unfolded targets_ok_def, THEN conjunct1, rule_format, OF that] by simp_all
+  \<comment> \<open>a piece lies in a mutable cell: its blocks in the cell's, its range in them or in the cell's bytes\<close>
+  define inc where "inc a rg X \<longleftrightarrow> a \<in> FM_Mut fm \<and> X \<subseteq> ?C a \<and> \<not> ptr_in X (fst rg)
+       \<and> (\<forall>b off. fst rg = MP_Addr b off \<longrightarrow>
+             b \<in> ?C a \<or> (b = fst (?r a) \<and> snd (?r a) \<le> off \<and> off + snd rg \<le> snd (?r a) + ?g a))"
+    for a :: nat and rg :: "MPtr \<times> nat" and X :: "nat set"
+  have incC: "inc a rg X" if a: "a \<in> fm_own fm st" and pc: "piece fm st ms (WT_Cell a) = Some (rg, X)" for a rg X
+  proof -
+    note am = fm_ownD(3)[OF a]
+    from pc have rg: "rg = cell_range fm a" and X: "X = ?C a" by (simp_all add: piece_def)
+    from mo am have co: "cell_owned genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (?r a)"
+      unfolding mut_owned_def by blast
+    have nr: "fst (?r a) \<notin> ?C a" using co unfolding cell_owned_def cell_reach_def by (auto split: option.splits)
+    show ?thesis unfolding inc_def rg X cell_range_def using am nr by (auto simp: region_ptr_def)
+  qed
+  have incT: "inc a rg X" if t: "(a, p, q) \<in> FM_Wr fm" and pc: "piece fm st ms (WT_Target a p q) = Some (rg, X)"
+    for a p q rg X
+    unfolding inc_def using mut[OF t] loc_piece_in_cell[OF fr mut[OF t] lp[OF t] pc] by blast
+  have tagE: "\<exists>a. inc a rg X \<and> ((t = WT_Cell a \<and> a \<in> fm_own fm st)
+                                 \<or> (\<exists>p q. t = WT_Target a p q \<and> (a, p, q) \<in> FM_Wr fm))"
+    if t: "t \<in> wr_tags fm st" and pc: "piece fm st ms t = Some (rg, X)" for t rg X
+  proof (cases t)
+    case (WT_Cell a)
+    with t have a: "a \<in> fm_own fm st" by simp
+    from incC[OF a pc[unfolded WT_Cell]] a WT_Cell show ?thesis by blast
+  next
+    case (WT_Target a p q)
+    with t have w: "(a, p, q) \<in> FM_Wr fm" by (auto simp: wr_tags_def)
+    from incT[OF w pc[unfolded WT_Target]] w WT_Target show ?thesis by blast
+  qed
+  \<comment> \<open>pieces in two mutable cells\<close>
+  have apart: "ptr_regions_disjoint rg1 rg2 \<and> X1 \<inter> X2 = {} \<and> \<not> ptr_in X2 (fst rg1)"
+    if i1: "inc a1 rg1 X1" and i2: "inc a2 rg2 X2" and ne: "a1 \<noteq> a2" for a1 a2 rg1 rg2 X1 X2
+  proof -
+    from i1 have m1: "a1 \<in> FM_Mut fm" and s1: "X1 \<subseteq> ?C a1"
+      and g1: "\<forall>b off. fst rg1 = MP_Addr b off \<longrightarrow>
+             b \<in> ?C a1 \<or> (b = fst (?r a1) \<and> snd (?r a1) \<le> off \<and> off + snd rg1 \<le> snd (?r a1) + ?g a1)"
+      unfolding inc_def by blast+
+    from i2 have m2: "a2 \<in> FM_Mut fm" and s2: "X2 \<subseteq> ?C a2"
+      and g2: "\<forall>b off. fst rg2 = MP_Addr b off \<longrightarrow>
+             b \<in> ?C a2 \<or> (b = fst (?r a2) \<and> snd (?r a2) \<le> off \<and> off + snd rg2 \<le> snd (?r a2) + ?g a2)"
+      unfolding inc_def by blast+
+    note P = mo[unfolded mut_owned_def, THEN conjunct2, rule_format]
+    from P[OF m1 m2 ne] have rd: "regions_disjoint (?r a1) (?g a1) (?r a2) (?g a2)"
+      and cc: "?C a1 \<inter> ?C a2 = {}" and r1c2: "fst (?r a1) \<notin> ?C a2" by blast+
+    from P[OF m2 m1 ne[symmetric]] have r2c1: "fst (?r a2) \<notin> ?C a1" by blast
+    have x: "X1 \<inter> X2 = {}" using s1 s2 cc by blast
+    have np: "\<not> ptr_in X2 (fst rg1)"
+    proof
+      assume "ptr_in X2 (fst rg1)"
+      then obtain b off where e: "fst rg1 = MP_Addr b off" and bX: "b \<in> X2" by (rule ptr_in_AddrE)
+      from g1[rule_format, OF e] have "b \<in> ?C a1 \<or> b = fst (?r a1)" by blast
+      with bX s2 cc r1c2 show False by blast
+    qed
+    have dj: "ptr_regions_disjoint rg1 rg2"
+    proof (cases "fst rg1")
+      case MP_Null
+      then show ?thesis by (simp add: ptr_regions_disjoint_def)
+    next
+      case (MP_Addr b1 o1)
+      note e1 = this
+      show ?thesis
+      proof (cases "fst rg2")
+        case MP_Null
+        then show ?thesis by (simp add: ptr_regions_disjoint_def e1)
+      next
+        case (MP_Addr b2 o2)
+        from g1[rule_format, OF e1] g2[rule_format, OF MP_Addr] rd cc r1c2 r2c1
+        show ?thesis unfolding ptr_regions_disjoint_def e1 MP_Addr regions_disjoint_def by auto
+      qed
+    qed
+    show ?thesis using dj x np by blast
+  qed
+  \<comment> \<open>two pieces\<close>
+  have two: "ptr_regions_disjoint rg1 rg2 \<and> X1 \<inter> X2 = {} \<and> \<not> ptr_in X2 (fst rg1)"
+    if t1: "t1 \<in> wr_tags fm st" and t2: "t2 \<in> wr_tags fm st" and ne: "t1 \<noteq> t2"
+      and pc1: "piece fm st ms t1 = Some (rg1, X1)" and pc2: "piece fm st ms t2 = Some (rg2, X2)"
+    for t1 t2 rg1 rg2 X1 X2
+  proof -
+    from tagE[OF t1 pc1] obtain a1 where i1: "inc a1 rg1 X1"
+      and k1: "(t1 = WT_Cell a1 \<and> a1 \<in> fm_own fm st) \<or> (\<exists>p q. t1 = WT_Target a1 p q \<and> (a1, p, q) \<in> FM_Wr fm)"
+      by blast
+    from tagE[OF t2 pc2] obtain a2 where i2: "inc a2 rg2 X2"
+      and k2: "(t2 = WT_Cell a2 \<and> a2 \<in> fm_own fm st) \<or> (\<exists>p q. t2 = WT_Target a2 p q \<and> (a2, p, q) \<in> FM_Wr fm)"
+      by blast
+    show ?thesis
+    proof (cases "a1 = a2")
+      case False
+      show ?thesis by (rule apart[OF i1 i2 False])
+    next
+      case True
+      from k1 show ?thesis
+      proof (elim disjE conjE exE)
+        assume c1: "t1 = WT_Cell a1" and o1: "a1 \<in> fm_own fm st"
+        from k2 show ?thesis
+        proof (elim disjE conjE exE)
+          assume "t2 = WT_Cell a2"
+          with c1 True ne show ?thesis by simp
+        next
+          fix p q assume "t2 = WT_Target a2 p q" and w: "(a2, p, q) \<in> FM_Wr fm"
+          from tb[OF w] fm_ownD(1)[OF o1] True show ?thesis by simp
+        qed
+      next
+        fix p1 q1 assume e1: "t1 = WT_Target a1 p1 q1" and w1: "(a1, p1, q1) \<in> FM_Wr fm"
+        from k2 show ?thesis
+        proof (elim disjE conjE exE)
+          assume "t2 = WT_Cell a2" and o2: "a2 \<in> fm_own fm st"
+          from tb[OF w1] fm_ownD(1)[OF o2] True show ?thesis by simp
+        next
+          fix p2 q2 assume e2: "t2 = WT_Target a2 p2 q2" and w2: "(a2, p2, q2) \<in> FM_Wr fm"
+          have ne': "(p1, q1) \<noteq> (p2, q2)" using ne e1 e2 True by auto
+          have na: "\<not> lvalues_alias (a1, p1) (a1, p2)"
+            by (rule tg[unfolded targets_ok_def, THEN conjunct2, rule_format, OF w1 w2[folded True] ne'])
+          note L = loc_pieces_apart[OF fr mut[OF w1] lp[OF w1] lp[OF w2[folded True]] na pc1[unfolded e1]
+                     pc2[unfolded e2, folded True]]
+          show ?thesis using L by blast
+        qed
+      qed
+    qed
+  qed
+  show ?thesis
+  proof (rule se_pieces_okI)
+    fix t rg X assume t: "t \<in> wr_tags fm st" and pc: "piece fm st ms t = Some (rg, X)"
+    from tagE[OF t pc] obtain a where i: "inc a rg X" by blast
+    then have am: "a \<in> FM_Mut fm" and sub: "X \<subseteq> ?C a" and self: "\<not> ptr_in X (fst rg)" unfolding inc_def by blast+
+    have h: "X \<subseteq> FM_Heap fm" using sub mut_heap[OF mo am] by blast
+    have "\<not> ptr_in (frame_X fm st ms) (fst rg)"
+    proof
+      assume "ptr_in (frame_X fm st ms) (fst rg)"
+      then obtain b off where e: "fst rg = MP_Addr b off" and bX: "b \<in> frame_X fm st ms" by (rule ptr_in_AddrE)
+      from bX obtain t' rg' X' where t': "t' \<in> wr_tags fm st" and pc': "piece fm st ms t' = Some (rg', X')"
+        and bX': "b \<in> X'" by (rule frame_X_E)
+      have pin: "ptr_in X' (fst rg)" unfolding e using bX' by simp
+      show False
+      proof (cases "t' = t")
+        case True
+        then have "X' = X" using pc pc' by simp
+        with pin self show False by simp
+      next
+        case False
+        from two[OF t t' not_sym[OF False] pc pc'] pin show False by blast
+      qed
+    qed
+    with h show "X \<subseteq> FM_Heap fm \<and> \<not> ptr_in (frame_X fm st ms) (fst rg)" by blast
+  next
+    fix t1 t2 rg1 X1 rg2 X2
+    assume t1: "t1 \<in> wr_tags fm st" and t2: "t2 \<in> wr_tags fm st" and ne: "t1 \<noteq> t2"
+      and pc1: "piece fm st ms t1 = Some (rg1, X1)" and pc2: "piece fm st ms t2 = Some (rg2, X2)"
+    from two[OF t1 t2 ne pc1 pc2] show "ptr_regions_disjoint rg1 rg2 \<and> X1 \<inter> X2 = {}" by blast
+  qed
+qed
+
+(* A frame clause with another stack list under it. *)
+lemma ext_frame_restack:
+  fixes ms ms' :: "'w MState"
+  assumes ef: "ext_frame R X ms ms'"
+  shows "\<exists>new. MS_Stack ms' = new @ MS_Stack ms
+           \<and> ext_frame R X (ms \<lparr> MS_Stack := stk \<rparr>) (ms' \<lparr> MS_Stack := new @ stk \<rparr>)"
+proof -
+  from ef_stack[OF ef] obtain new where a: "MS_Stack ms' = new @ MS_Stack ms" and dn: "distinct new"
+    and nw: "\<forall>b \<in> set new. MM_Next (MS_Mem ms) \<le> b \<and> b < MM_Next (MS_Mem ms')
+                \<and> fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None"
+    by blast
+  note E = ef[unfolded ext_frame_def]
+  have "ext_frame R X (ms \<lparr> MS_Stack := stk \<rparr>) (ms' \<lparr> MS_Stack := new @ stk \<rparr>)"
+    unfolding ext_frame_def
+  proof (intro conjI)
+    show "MS_Globals (ms' \<lparr> MS_Stack := new @ stk \<rparr>) = MS_Globals (ms \<lparr> MS_Stack := stk \<rparr>)" using E by simp
+    have lv: "MiniCSemantics.lookup_var (x \<lparr> MS_Stack := s \<rparr>) = MiniCSemantics.lookup_var x"
+      for x :: "'w MState" and s
+      by (rule ext) (simp add: MiniCSemantics.lookup_var_def)
+    show "vars_le (ms \<lparr> MS_Stack := stk \<rparr>) (ms' \<lparr> MS_Stack := new @ stk \<rparr>)"
+      using E unfolding vars_le_def lv by blast
+    show "MM_Next (MS_Mem (ms \<lparr> MS_Stack := stk \<rparr>)) \<le> MM_Next (MS_Mem (ms' \<lparr> MS_Stack := new @ stk \<rparr>))"
+      using E by simp
+    show "frame_kept R X (MS_Mem (ms \<lparr> MS_Stack := stk \<rparr>)) (MS_Mem (ms' \<lparr> MS_Stack := new @ stk \<rparr>))"
+      using E by simp
+    show "\<exists>new'. MS_Stack (ms' \<lparr> MS_Stack := new @ stk \<rparr>) = new' @ MS_Stack (ms \<lparr> MS_Stack := stk \<rparr>) \<and> distinct new'
+            \<and> (\<forall>b \<in> set new'. MM_Next (MS_Mem (ms \<lparr> MS_Stack := stk \<rparr>)) \<le> b
+                  \<and> b < MM_Next (MS_Mem (ms' \<lparr> MS_Stack := new @ stk \<rparr>))
+                  \<and> fmlookup (MM_Blocks (MS_Mem (ms' \<lparr> MS_Stack := new @ stk \<rparr>))) b \<noteq> None)"
+      by (rule exI[of _ new]) (use dn nw in simp)
+    show "mem_wf (MS_Mem (ms \<lparr> MS_Stack := stk \<rparr>)) \<longrightarrow> mem_wf (MS_Mem (ms' \<lparr> MS_Stack := new @ stk \<rparr>))"
+      using E by simp
+  qed
+  with a show ?thesis by blast
+qed
+
+end
+
+
 (* When the body of the callee has returned, its relation and invariant hold
    for the callee's frame map fm', the Core state post and the MiniC state
    msb. call_leave (SimCallLeave.thy) wants the caller's relation and
@@ -16,63 +226,27 @@ begin
    return region, targets and kept paths, and the caller's footprint with
    the blocks that the callee added. This theory derives them, with the
    frame clause from the state msE of the call and the bound on the write
-   set. *)
+   set.
 
-context codegen_sim
-begin
+   The setting is the entry of the callee (the locale call_entry,
+   SimCallEnterInv.thy) with what the statement-list claim gives for the body
+   (stmt_post in its Return branch), the state msE (the state ms1 of the call
+   with the return buffer as the callee left it) and the three definitions. *)
 
-lemma call_view:
-  fixes st stn post str :: "'w InterpState" and ms1 ms0 msb msE msv :: "'w MState"
-  assumes fr: "frame_rel cg fm st ms1" and si: "stmt_inv cg fm st ms1"
-    and frE: "frame_rel cg fm st msE" and siE: "stmt_inv cg fm st msE"
-    and RE: "frame_R fm st msE = frame_R fm st ms1" and XE: "frame_X fm st msE = frame_X fm st ms1"
-    and info: "fmlookup (TE_Functions genv) f = Some info"
-    and len: "length (CF_Args cf) = length (FI_TmArgs info)" and dist: "distinct (CF_Args cf)"
-    and tylen: "length tys = length (FI_TyArgs info)"
-    and F1: "FM_Foot fm \<subseteq> F1" and F1b: "F1 \<subseteq> {..<MM_Next (MS_Mem ms1)}"
-    and bp: "bind_params enc (ms1 \<lparr> MS_Locals := fmempty, MS_Stack := [] \<rparr>) (fun_params cf info)
-               (rvals @ svals @ avals) = Some ms0"
-    and lr: "length rvals = length (ret_params info)" and ls: "length svals = length tys"
-    and la: "length avals = length (FI_TmArgs info)"
-    and subst: "subst = fmap_of_list (zip (FI_TyArgs info) tys)"
-    and rbuf: "ret_kind (FI_ReturnType info) = RK_Buf \<longrightarrow>
-                 (\<exists>b. rvals = [MV_Ptr (MP_Addr b 0)] \<and> R = Some (b, 0) \<and> b < MM_Next (MS_Mem ms1) \<and> b \<notin> F1
-                      \<and> ptr_range_ok (MS_Mem ms1) (MP_Addr b 0)
-                           (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info)))))"
-    and rnone: "ret_kind (FI_ReturnType info) \<noteq> RK_Buf \<longrightarrow> R = None"
-    and lvs: "length vs = length (FI_TmArgs info)" and alen: "length args = length (FI_TmArgs info)"
-    and refs: "\<forall>i < length (FI_TmArgs info). fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow>
-                 (\<exists>adr path q. rrs ! i = Inr (adr, path) \<and> avals ! i = MV_Ptr q
-                    \<and> adr < length (IS_Store st)
-                    \<and> type_at_path genv (FM_Typing fm ! adr) path
-                        = Some (ity st (apply_subst subst (fst (FI_TmArgs info ! i))))
-                    \<and> lv_place F1 fm ms1 adr path q)"
-    and rrsdef: "\<forall>i < length args. rrs ! i = interp_lvalue d k True st (args ! i)"
-    and evs: "\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i)"
-    and nal: "\<forall>i j l1 l2. i < length args \<longrightarrow> j < length args \<longrightarrow> i \<noteq> j \<longrightarrow>
-                  (fst (snd (FI_TmArgs info ! i)) = Ref \<or> fst (snd (FI_TmArgs info ! j)) = Ref) \<longrightarrow>
-                  interp_lvalue d k False st (args ! i) = Inr l1 \<longrightarrow>
-                  interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2"
-    and ifn: "map fst ifargs = CF_Args cf" and ifl: "length ifargs = length (FI_TmArgs info)"
-    and ifv: "\<forall>i < length (FI_TmArgs info). fst (snd (ifargs ! i)) = fst (snd (FI_TmArgs info ! i))"
-    and lrr: "length rrs = length (FI_TmArgs info)"
-    and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
-    and fm0: "fm0 = fm \<lparr> FM_Fun := f, FM_Foot := F1 \<union> {MM_Next (MS_Mem ms1) ..< MM_Next (MS_Mem ms0)},
-                         FM_Base := MM_Next (MS_Mem ms1), FM_StoreBase := length (IS_Store st),
-                         FM_Ret := R, FM_Wr := W, FM_Keep := K \<rparr>"
-    and W: "W = {(a, p, q). \<exists>i < length (FI_TmArgs info). fst (snd (FI_TmArgs info ! i)) = Ref
-                     \<and> rrs ! i = Inr (a, p) \<and> avals ! i = MV_Ptr q}"
-    and K: "K = FM_Keep fm \<union> {(a, p). \<exists>q. (a, p, q) \<in> FM_Wr fm}"
-    and frn: "frame_rel (fun_cg m f cf info) fmn stn ms0" and sin: "stmt_inv (fun_cg m f cf info) fmn stn ms0"
-    and pinv: "parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn"
-    and efb: "ext_frame (frame_R fmn stn ms0 \<union> ret_range cg' fmn stn) (frame_X fmn stn ms0) ms0 msb"
+locale call_exit = call_entry m cnames mainName prog enc P hmap d ctx cg fm fm0 fmn st stn ms1 ms0 f cf info
+    tys args vs rvals svals avals rrs ifargs subst R W K F1 T k
+  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext"
+    and cg and fm and fm0 and fmn and st and stn and ms1 and ms0 and f and cf and info and tys and args and vs
+    and rvals and svals and avals and rrs and ifargs and subst and R and W and K and F1 and T and k +
+  fixes cg' cg'' :: CGEnv and fm' fmv :: FrameMap and post str :: "'w InterpState"
+    and msb msE msv :: "'w MState"
+  assumes efb: "ext_frame (frame_R fmn stn ms0 \<union> ret_range cg' fmn stn) (frame_X fmn stn ms0) ms0 msb"
     and fkb: "fm_kept fmn fm' (length (IS_Store stn))"
     and hpb: "FM_Heap fm' \<subseteq> FM_Heap fmn \<union> new_blocks ms0 msb"
     and lnb: "length (IS_Store stn) \<le> length (IS_Store post)"
     and frb: "frame_rel cg'' fm' post msb" and sib: "stmt_inv cg'' fm' post msb"
     and wlb: "wr_le ms0 (frame_R fm' post msb) (frame_X fm' post msb) (frame_R fmn stn ms0) (frame_X fmn stn ms0)"
     and spb: "static_parts_eq stn post"
-    and cgt: "TE_ReturnType (CG_TyEnv cg') = FI_ReturnType info"
     and gE: "MS_Globals msE = MS_Globals ms1" and lE: "MS_Locals msE = MS_Locals ms1"
     and sE: "MS_Stack msE = MS_Stack ms1" and wE: "MS_World msE = MS_World ms1"
     and nxE: "MM_Next (MS_Mem msE) = MM_Next (MS_Mem ms1)" and wfE: "mem_wf (MS_Mem msE)"
@@ -86,12 +260,971 @@ lemma call_view:
                        FM_StoreBase := FM_StoreBase fm, FM_Ret := FM_Ret fm, FM_Wr := FM_Wr fm,
                        FM_Keep := FM_Keep fm,
                        FM_Foot := FM_Foot fm \<union> (FM_Foot fm' \<inter> {MM_Next (MS_Mem ms1)..}) \<rparr>"
+begin
+
+section \<open>The fields\<close>
+
+lemma cv_fmv:
+  shows "FM_Fun fmv = FM_Fun fm" and "FM_Base fmv = FM_Base fm" and "FM_StoreBase fmv = FM_StoreBase fm"
+    and "FM_Ret fmv = FM_Ret fm" and "FM_Wr fmv = FM_Wr fm" and "FM_Keep fmv = FM_Keep fm"
+    and "FM_Foot fmv = FM_Foot fm \<union> (FM_Foot fm' \<inter> {MM_Next (MS_Mem ms1)..})"
+    and "FM_GRegion fmv = FM_GRegion fm'" and "FM_Heap fmv = FM_Heap fm'" and "FM_Alias fmv = FM_Alias fm'"
+    and "FM_Mut fmv = FM_Mut fm' \<inter> {..<length (IS_Store st)}"
+    and "FM_Typing fmv = take (length (IS_Store st)) (FM_Typing fm')"
+    and "FM_Regions fmv = take (length (IS_Store st)) (FM_Regions fm')"
+    and "FM_Bound fmv = take (length (IS_Store st)) (FM_Bound fm')"
+  unfolding fmv by simp_all
+
+(* The callee's exit frame map has the callee's fields. *)
+lemma cv_fm':
+  shows "FM_Fun fm' = f" and "FM_Base fm' = MM_Next (MS_Mem ms1)" and "FM_StoreBase fm' = length (IS_Store st)"
+    and "FM_Ret fm' = R" and "FM_GRegion fm' = FM_GRegion fm" and "FM_Wr fm' = W" and "FM_Keep fm' = K"
+    and "FM_Foot fmn \<subseteq> FM_Foot fm'"
+  using fmk_fun[OF fkb] fmk_base[OF fkb] fmk_store_base[OF fkb] fmk_ret[OF fkb] fmk_gregion[OF fkb]
+        fmk_wr[OF fkb] fmk_keep[OF fkb] fmk_foot[OF fkb]
+  by (simp_all add: ce_fields)
+
+lemma cv_n: "length (IS_Store st) \<le> length (IS_Store post)"
+  using ce_len lnb by simp
+
+(* The cells of the caller: the same type, region, bound, alias and
+   mutability in the callee's exit frame map as in the caller's. *)
+lemma cv_cell:
+  assumes a: "a < length (IS_Store st)"
+  shows "FM_Typing fm' ! a = FM_Typing fm ! a" and "FM_Regions fm' ! a = FM_Regions fm ! a"
+    and "FM_Bound fm' ! a = FM_Bound fm ! a" and "FM_Alias fm' a = FM_Alias fm a"
+    and "a \<in> FM_Mut fm' \<longleftrightarrow> a \<in> FM_Mut fm"
+proof -
+  have an: "a < length (IS_Store stn)" using a ce_len by simp
+  have a0: "a < length (IS_Store (cleared st info tys))" using a by (simp add: cleared_def)
+  note O = pg_old[OF pinv a0, unfolded fm0]
+  show "FM_Typing fm' ! a = FM_Typing fm ! a" using fmk_typing[OF fkb an] O by simp
+  show "FM_Regions fm' ! a = FM_Regions fm ! a" using fmk_regions[OF fkb an] O by simp
+  show "FM_Bound fm' ! a = FM_Bound fm ! a" using fmk_bound[OF fkb an] O by simp
+  show "FM_Alias fm' a = FM_Alias fm a" using fmk_alias[OF fkb an] O by simp
+  show "a \<in> FM_Mut fm' \<longleftrightarrow> a \<in> FM_Mut fm" using fmk_mut[OF fkb an] by (simp add: ce_fields(1))
+qed
+
+lemma cv_lens:
+  shows "length (FM_Typing fm') = length (IS_Store post)" and "length (FM_Regions fm') = length (IS_Store post)"
+    and "length (FM_Bound fm') = length (IS_Store post)"
+  using fr_cells[OF frb] unfolding cells_rep_def by blast+
+
+lemma cv_cellv:
+  assumes a: "a < length (IS_Store st)"
+  shows "FM_Typing fmv ! a = FM_Typing fm ! a" and "FM_Regions fmv ! a = FM_Regions fm ! a"
+    and "FM_Bound fmv ! a = FM_Bound fm ! a" and "FM_Alias fmv a = FM_Alias fm a"
+    and "a \<in> FM_Mut fmv \<longleftrightarrow> a \<in> FM_Mut fm"
+  using a cv_cell[OF a] by (simp_all add: cv_fmv)
+
+lemma cv_str:
+  shows "IS_Locals str = IS_Locals st" and "IS_Refs str = IS_Refs st"
+    and "IS_ConstLocals str = IS_ConstLocals st" and "IS_TyArgs str = IS_TyArgs st"
+    and "IS_Ghost str = IS_Ghost st" and "IS_Globals str = IS_Globals post" and "IS_World str = IS_World post"
+    and "IS_Functions str = IS_Functions post"
+    and "length (IS_Store str) = length (IS_Store st)"
+  unfolding str using cv_n by simp_all
+
+lemma cv_store: "a < length (IS_Store st) \<Longrightarrow> IS_Store str ! a = IS_Store post ! a"
+  unfolding str by simp
+
+lemma cv_globals: "IS_Globals post = IS_Globals st"
+  using static_parts_eqD(1)[OF spb] ce_globals by simp
+
+lemma cv_funs: "IS_Functions post = IS_Functions st"
+  using static_parts_eqD(2)[OF spb] fold_process_one_arg_preserves_globals_funs[OF fold]
+  by (simp add: cleared_def)
+
+lemma cv_var_loc: "var_loc str x = var_loc st x"
+  unfolding var_loc_def cv_str cv_globals ..
+
+lemma cv_cell_loc: "a < length (IS_Store st) \<Longrightarrow> cell_loc fmv a path = cell_loc fm a path"
+  unfolding cell_loc_def by (simp add: cv_cellv split: option.splits)
+
+lemma cv_cell_range: "a < length (IS_Store st) \<Longrightarrow> cell_range fmv a = cell_range fm a"
+  unfolding cell_range_def by (simp add: cv_cellv)
+
+lemma cv_loc_root:
+  assumes "var_loc st x = Some loc"
+  shows "loc_root fmv loc = loc_root fm loc"
+proof (cases loc)
+  case (CL_Cell a p)
+  have "a < length (IS_Store st)" by (rule var_loc_cell_bound[OF fr_matches[OF fr] assms[unfolded CL_Cell]])
+  then show ?thesis unfolding CL_Cell by (simp add: cv_cell_loc)
+next
+  case (CL_Global g)
+  show ?thesis unfolding CL_Global by (simp add: cv_fmv cv_fm')
+qed
+
+lemma cv_next: "MM_Next (MS_Mem ms1) \<le> MM_Next (MS_Mem ms0)" "MM_Next (MS_Mem ms0) \<le> MM_Next (MS_Mem msb)"
+  using ce_next ef_next[OF efb] by simp_all
+
+lemma cv_foot: "FM_Foot fm \<subseteq> FM_Foot fmv"
+  by (simp add: cv_fmv)
+
+
+section \<open>The caller's invariant in the state of the call, and its frame clause\<close>
+
+lemma cv_RRb: "\<forall>p n b off. (p, n) \<in> ret_range cg' fmn stn \<longrightarrow> p = MP_Addr b off \<longrightarrow> (\<exists>r. R = Some r \<and> b = fst r)"
+  unfolding ret_range_def ce_fields(6) by (auto simp: region_ptr_def split: option.splits)
+
+lemmas cv_ci = ce_caller_inv[OF gE lE sE wE nxE wfE sameE]
+
+lemma cv_frE: "frame_rel cg fm st msE" by (rule cv_ci(1))
+lemma cv_siE: "stmt_inv cg fm st msE" by (rule cv_ci(2))
+lemma cv_RE: "frame_R fm st msE = frame_R fm st ms1" by (rule cv_ci(3))
+lemma cv_XE: "frame_X fm st msE = frame_X fm st ms1" by (rule cv_ci(4))
+
+(* The callee's final state with the caller's variables and stack list is a
+   state that the caller's frame clause allows from msE. *)
+lemma cv_up:
+  "ext_frame (frame_R fm st msE) (frame_X fm st msE) msE
+     (msb \<lparr> MS_Locals := MS_Locals ms1, MS_Stack := MS_Stack msE \<rparr>)"
+  unfolding cv_RE cv_XE by (rule ce_ext_up[OF efb cv_RRb sameE bufE nxE gE lE])
+
+lemma cv_msv_stack: "msv \<lparr> MS_Stack := MS_Stack msE \<rparr> = msb \<lparr> MS_Locals := MS_Locals ms1, MS_Stack := MS_Stack msE \<rparr>"
+  unfolding msv by simp
+
+lemma cv_up': "ext_frame (frame_R fm st msE \<union> ret_range cg fm st) (frame_X fm st msE) msE
+                 (msv \<lparr> MS_Stack := MS_Stack msE \<rparr>)"
+  unfolding cv_msv_stack by (rule ext_frame_mono[OF cv_up]) simp_all
+
+(* So what the caller's variables say holds there. *)
+lemma cv_aux: "aux_rel cg fm st msE msv"
+  using aux_stableD(1)[OF cv_siE cv_up'] by simp
+
+(* The frame clause from the state of the call, with the stack list empty,
+   to the view: the stack list of the view is the callee's. *)
+lemma cv_ext: "ext_frame (frame_R fm st msE) (frame_X fm st msE) (msE \<lparr> MS_Stack := [] \<rparr>) msv"
+  unfolding ext_frame_def
+proof (intro conjI)
+  let ?N1 = "MM_Next (MS_Mem ms1)"
+  note U = cv_up[unfolded ext_frame_def]
+  show g: "MS_Globals msv = MS_Globals (msE \<lparr> MS_Stack := [] \<rparr>)"
+    using ef_globals[OF efb] bp_globals[OF bp] gE by (simp add: msv)
+  show "vars_le (msE \<lparr> MS_Stack := [] \<rparr>) msv"
+    unfolding vars_le_def MiniCSemantics.lookup_var_def using g lE by (auto simp: msv split: option.splits)
+  show "MM_Next (MS_Mem (msE \<lparr> MS_Stack := [] \<rparr>)) \<le> MM_Next (MS_Mem msv)"
+    using cv_next nxE by (simp add: msv)
+  show "frame_kept (frame_R fm st msE) (frame_X fm st msE) (MS_Mem (msE \<lparr> MS_Stack := [] \<rparr>)) (MS_Mem msv)"
+    using U by (simp add: msv)
+  show "mem_wf (MS_Mem (msE \<lparr> MS_Stack := [] \<rparr>)) \<longrightarrow> mem_wf (MS_Mem msv)"
+    using ef_wf[OF efb ce_wf0] by (simp add: msv)
+  \<comment> \<open>the stack list: the parameters' blocks, and what the body left on it\<close>
+  from ef_stack[OF efb] obtain new where stkb: "MS_Stack msb = new @ MS_Stack ms0" and dn: "distinct new"
+    and nw: "\<forall>b \<in> set new. MM_Next (MS_Mem ms0) \<le> b \<and> b < MM_Next (MS_Mem msb)
+                \<and> fmlookup (MM_Blocks (MS_Mem msb)) b \<noteq> None"
+    by blast
+  have stk0: "MS_Stack ms0 = rev [?N1 ..< ?N1 + length (fun_params cf info)]" using bp_stack[OF bp] by simp
+  have nx0: "MM_Next (MS_Mem ms0) = ?N1 + length (fun_params cf info)" by (rule ce_next)
+  have live0: "fmlookup (MM_Blocks (MS_Mem msb)) b \<noteq> None" if b: "b \<in> set (MS_Stack ms0)" for b
+  proof -
+    from b obtain i where i: "i < length (fun_params cf info)" and be: "b = ?N1 + i"
+      unfolding stk0 by (auto simp: nat_le_iff_add)
+    from bp_new[OF bp i] have l0: "fmlookup (MM_Blocks (MS_Mem ms0)) b = Some (encode_val enc ((rvals @ svals @ avals) ! i))"
+      unfolding be by simp
+    have "b \<notin> FM_Foot fm" using fr_foot_below[OF fr] be by auto
+    then have bX: "b \<notin> frame_X fmn stn ms0" using ce_X_old by blast
+    from frame_kept_live[OF ef_kept[OF efb] l0 bX] show ?thesis by auto
+  qed
+  have d: "distinct (MS_Stack msb)" unfolding stkb using dn nw by (auto simp: stk0 nx0)
+  have all: "\<forall>b \<in> set (MS_Stack msb). ?N1 \<le> b \<and> b < MM_Next (MS_Mem msb)
+                \<and> fmlookup (MM_Blocks (MS_Mem msb)) b \<noteq> None"
+  proof
+    fix b assume "b \<in> set (MS_Stack msb)"
+    then have "b \<in> set new \<or> b \<in> set (MS_Stack ms0)" unfolding stkb by auto
+    then show "?N1 \<le> b \<and> b < MM_Next (MS_Mem msb) \<and> fmlookup (MM_Blocks (MS_Mem msb)) b \<noteq> None"
+    proof
+      assume "b \<in> set new"
+      with nw nx0 show ?thesis by auto
+    next
+      assume b0: "b \<in> set (MS_Stack ms0)"
+      then have "?N1 \<le> b \<and> b < MM_Next (MS_Mem ms0)" unfolding stk0 nx0 by auto
+      with live0[OF b0] cv_next(2) show ?thesis by auto
+    qed
+  qed
+  show "\<exists>new. MS_Stack msv = new @ MS_Stack (msE \<lparr> MS_Stack := [] \<rparr>) \<and> distinct new
+          \<and> (\<forall>b \<in> set new. MM_Next (MS_Mem (msE \<lparr> MS_Stack := [] \<rparr>)) \<le> b \<and> b < MM_Next (MS_Mem msv)
+                \<and> fmlookup (MM_Blocks (MS_Mem msv)) b \<noteq> None)"
+    using d all by (intro exI[of _ "MS_Stack msb"]) (simp add: msv nxE)
+qed
+
+
+section \<open>The frame map\<close>
+
+lemma cv_kept: "fm_kept fm fmv (length (IS_Store st))"
+  unfolding fm_kept_def using cv_cellv by (simp add: cv_fmv cv_fm')
+
+lemma cv_heap: "FM_Heap fmv \<subseteq> FM_Heap fm \<union> new_blocks msE msv"
+proof -
+  have "new_blocks ms0 msb \<subseteq> new_blocks msE msv" using cv_next by (auto simp: new_blocks_def nxE msv)
+  with hpb show ?thesis by (auto simp: cv_fmv ce_fields(7))
+qed
+
+
+section \<open>What is protected has not changed\<close>
+
+lemma cv_mem: "MS_Mem msv = MS_Mem msb" by (simp add: msv)
+
+lemma cv_static:
+  shows "IS_Globals post = IS_Globals st" and "IS_Functions post = IS_Functions st"
+    and "IS_DataCtorsByType post = IS_DataCtorsByType st"
+  using spb[unfolded static_parts_eq_def] fold_process_one_arg_preserves_globals_funs[OF fold]
+  by (simp_all add: cleared_def)
+
+(* A value that the caller's sharing clause protects in the state of the
+   call: the view has the same bytes at its place and at every range that
+   its representation reads. *)
+lemma cv_frozen:
+  assumes po: "prot_ok fm st msE ty v r" and va: "val_at (FM_Foot fm) msE (region_ptr r) ty v"
+  shows "frozen (FM_Foot fm) (MS_Mem msE) (MS_Mem msv) ty v (region_ptr r)"
+proof -
+  have "frozen (FM_Foot fm) (MS_Mem msE) (MS_Mem (msv \<lparr> MS_Stack := MS_Stack msE \<rparr>)) ty v (region_ptr r)"
+  proof (rule prot_frozen[OF po va cv_up'])
+    fix p n b off assume "(p, n) \<in> ret_range cg fm st" and "p = MP_Addr b off"
+    then show "b \<notin> FM_Foot fm" by (rule ret_range_out[OF si_ret[OF cv_siE]])
+  qed
+  then show ?thesis by simp
+qed
+
+(* So a value that the bytes at the place represent in the view reaches what
+   the protected value reached, through the same ranges (the ranges are
+   determined by the bytes). *)
+lemma cv_same:
+  assumes po: "prot_ok fm st msE ty v r" and va: "val_at (FM_Foot fm) msE (region_ptr r) ty v"
+    and cr: "cell_rep genv enc hmap (MS_Mem msv) ty v' r"
+  shows "cell_reach genv enc (MS_Mem msv) ty v' r = cell_reach genv enc (MS_Mem msE) ty v r"
+    and "cell_ranges (MS_Mem msv) ty v' r = cell_ranges (MS_Mem msE) ty v r"
+proof -
+  from cv_frozen[OF po va] obtain bs where
+        pin: "ptr_in (FM_Foot fm) (region_ptr r)"
+    and rd0: "mem_read (MS_Mem msE) (region_ptr r) (gsz genv enc ty) = Some bs"
+    and rd1: "mem_read (MS_Mem msv) (region_ptr r) (gsz genv enc ty) = Some bs"
+    and rep0: "rep_val genv enc hmap (MS_Mem msE) ty v bs" and rep1: "rep_val genv enc hmap (MS_Mem msv) ty v bs"
+    and rb: "reach_blocks genv enc (MS_Mem msE) ty v bs \<subseteq> FM_Foot fm"
+    and ag: "ranges_agree (MS_Mem msE) (MS_Mem msv)
+               (insert (region_ptr r, gsz genv enc ty) (reach_ranges genv enc (MS_Mem msE) ty v bs))"
+    and rr: "reach_ranges genv enc (MS_Mem msv) ty v bs = reach_ranges genv enc (MS_Mem msE) ty v bs"
+    and rbe: "reach_blocks genv enc (MS_Mem msv) ty v bs = reach_blocks genv enc (MS_Mem msE) ty v bs"
+    by (rule frozenE)
+  from cr obtain bs' where rb': "region_bytes genv enc (MS_Mem msv) ty r = Some bs'"
+    and rep': "rep_val genv enc hmap (MS_Mem msv) ty v' bs'" unfolding cell_rep_def by blast
+  have bb: "bs' = bs" using rb' rd1 unfolding region_bytes_def by simp
+  have r1: "reach_ranges genv enc (MS_Mem msv) ty v' bs = reach_ranges genv enc (MS_Mem msv) ty v bs"
+    by (rule reach_ranges_bytes[OF venc genv_tags rep'[unfolded bb] rep1])
+  have rbv: "region_bytes genv enc (MS_Mem msv) ty r = Some bs" unfolding region_bytes_def by (rule rd1)
+  have rbE: "region_bytes genv enc (MS_Mem msE) ty r = Some bs" unfolding region_bytes_def by (rule rd0)
+  show "cell_ranges (MS_Mem msv) ty v' r = cell_ranges (MS_Mem msE) ty v r"
+    unfolding cell_ranges_def rbv rbE using r1 rr by simp
+  have "reach_blocks genv enc (MS_Mem msv) ty v' bs = reach_blocks genv enc (MS_Mem msv) ty v bs"
+    unfolding reach_ranges_blocks r1 ..
+  then show "cell_reach genv enc (MS_Mem msv) ty v' r = cell_reach genv enc (MS_Mem msE) ty v r"
+    unfolding cell_reach_def rbv rbE using rbe by simp
+qed
+
+(* A cell of the caller, in the callee's final memory. *)
+lemma cv_cell_rep:
+  assumes a: "a < length (IS_Store st)" and al: "FM_Alias fm a = None"
+  shows "cell_rep genv enc hmap (MS_Mem msv) (FM_Typing fm ! a) (IS_Store post ! a) (FM_Regions fm ! a)"
+proof -
+  have ap: "a < length (IS_Store post)" using a cv_n by simp
+  have al': "FM_Alias fm' a = None" using cv_cell(4)[OF a] al by simp
+  show ?thesis using cells_rep_cell[OF fr_cells[OF frb] ap al'] unfolding cv_cell[OF a] cv_mem .
+qed
+
+(* A const cell that has bytes of its own. *)
+lemma cv_const:
+  assumes c: "c < length (IS_Store st)" and nm: "c \<notin> FM_Mut fm" and al: "FM_Alias fm c = None"
+  shows "cell_reach genv enc (MS_Mem msv) (FM_Typing fm ! c) (IS_Store post ! c) (FM_Regions fm ! c)
+         = cell_reach genv enc (MS_Mem msE) (FM_Typing fm ! c) (IS_Store st ! c) (FM_Regions fm ! c)"
+    and "cell_ranges (MS_Mem msv) (FM_Typing fm ! c) (IS_Store post ! c) (FM_Regions fm ! c)
+         = cell_ranges (MS_Mem msE) (FM_Typing fm ! c) (IS_Store st ! c) (FM_Regions fm ! c)"
+proof -
+  have po: "prot_ok fm st msE (FM_Typing fm ! c) (IS_Store st ! c) (FM_Regions fm ! c)"
+    using si_share[OF cv_siE] c nm al unfolding share_ok_def by blast
+  note va = frame_rel_cell[OF cv_frE c al]
+  note cr = cv_cell_rep[OF c al]
+  show "cell_reach genv enc (MS_Mem msv) (FM_Typing fm ! c) (IS_Store post ! c) (FM_Regions fm ! c)
+         = cell_reach genv enc (MS_Mem msE) (FM_Typing fm ! c) (IS_Store st ! c) (FM_Regions fm ! c)"
+    by (rule cv_same(1)[OF po va cr])
+  show "cell_ranges (MS_Mem msv) (FM_Typing fm ! c) (IS_Store post ! c) (FM_Regions fm ! c)
+         = cell_ranges (MS_Mem msE) (FM_Typing fm ! c) (IS_Store st ! c) (FM_Regions fm ! c)"
+    by (rule cv_same(2)[OF po va cr])
+qed
+
+(* A global. *)
+lemma cv_global_rep:
+  assumes g: "fmlookup (IS_Globals st) g = Some v" and gt: "fmlookup (TE_GlobalVars genv) g = Some ty"
+  shows "cell_rep genv enc hmap (MS_Mem msv) ty v (FM_GRegion fm g)"
+  using fr_globals[OF frb] g gt unfolding globals_rep_def cv_globals cv_fm'(5) cv_mem by fastforce
+
+lemma cv_global:
+  assumes g: "fmlookup (IS_Globals st) g = Some v" and gt: "fmlookup (TE_GlobalVars genv) g = Some ty"
+  shows "cell_reach genv enc (MS_Mem msv) ty v (FM_GRegion fm g)
+         = cell_reach genv enc (MS_Mem msE) ty v (FM_GRegion fm g)"
+    and "cell_ranges (MS_Mem msv) ty v (FM_GRegion fm g) = cell_ranges (MS_Mem msE) ty v (FM_GRegion fm g)"
+proof -
+  have po: "prot_ok fm st msE ty v (FM_GRegion fm g)"
+    using si_share[OF cv_siE] g gt unfolding share_ok_def by blast
+  note va = frame_rel_global[OF cv_frE g gt]
+  note cr = cv_global_rep[OF g gt]
+  show "cell_reach genv enc (MS_Mem msv) ty v (FM_GRegion fm g)
+         = cell_reach genv enc (MS_Mem msE) ty v (FM_GRegion fm g)"
+    by (rule cv_same(1)[OF po va cr])
+  show "cell_ranges (MS_Mem msv) ty v (FM_GRegion fm g) = cell_ranges (MS_Mem msE) ty v (FM_GRegion fm g)"
+    by (rule cv_same(2)[OF po va cr])
+qed
+
+
+section \<open>The relation\<close>
+
+lemma cv_cells_rep: "cells_rep fmv str msv"
+  unfolding cells_rep_def
+proof (intro conjI allI impI)
+  show "length (FM_Regions fmv) = length (IS_Store str)" and "length (FM_Typing fmv) = length (IS_Store str)"
+    and "length (FM_Bound fmv) = length (IS_Store str)"
+    using cv_lens cv_n by (simp_all add: cv_fmv cv_str)
+next
+  fix a assume a0: "a < length (IS_Store str)" and al0: "FM_Alias fmv a = None"
+  from a0 have a: "a < length (IS_Store st)" by (simp add: cv_str)
+  from al0 have al: "FM_Alias fm a = None" by (simp add: cv_cellv[OF a])
+  show "cell_rep genv enc hmap (MS_Mem msv) (FM_Typing fmv ! a) (IS_Store str ! a) (FM_Regions fmv ! a)"
+    unfolding cv_cellv[OF a] cv_store[OF a] by (rule cv_cell_rep[OF a al])
+qed
+
+lemma cv_globals_rep: "globals_rep genv enc hmap (MS_Mem msv) (IS_Globals str) (FM_GRegion fmv)"
+  using fr_globals[OF frb] by (simp add: cv_mem cv_str cv_fmv)
+
+lemma cv_heap_foot: "FM_Heap fm' \<subseteq> FM_Foot fmv"
+proof
+  fix b assume b: "b \<in> FM_Heap fm'"
+  with hpb have "b \<in> FM_Heap fm \<or> b \<in> new_blocks ms0 msb" by (auto simp: ce_fields(7))
+  then show "b \<in> FM_Foot fmv"
+  proof
+    assume "b \<in> FM_Heap fm"
+    with fr_heap_foot[OF fr] show ?thesis by (auto simp: cv_fmv)
+  next
+    assume "b \<in> new_blocks ms0 msb"
+    then have "MM_Next (MS_Mem ms1) \<le> b" using cv_next(1) by (simp add: new_blocks_def)
+    with b fr_heap_foot[OF frb] show ?thesis by (auto simp: cv_fmv)
+  qed
+qed
+
+(* What a cell of the caller reaches in the view is in the view's footprint:
+   heap blocks for a mutable cell, what it reached at the call for a const
+   cell. *)
+lemma cv_reach_foot:
+  assumes a: "a < length (IS_Store st)" and al: "FM_Alias fm a = None"
+  shows "cell_reach genv enc (MS_Mem msv) (FM_Typing fm ! a) (IS_Store post ! a) (FM_Regions fm ! a) \<subseteq> FM_Foot fmv"
+proof (cases "a \<in> FM_Mut fm")
+  case False
+  show ?thesis unfolding cv_const(1)[OF a False al]
+    using foot_ok_cell_reach[OF fr_foot[OF cv_frE] a al] cv_foot by blast
+next
+  case True
+  have am: "a \<in> FM_Mut fm'" using True cv_cell(5)[OF a] by simp
+  from fr_owned[OF frb] am
+  have "cell_reach genv enc (MS_Mem msb) (FM_Typing fm' ! a) (IS_Store post ! a) (FM_Regions fm' ! a) \<subseteq> FM_Heap fm'"
+    unfolding mut_owned_def by blast
+  then have "cell_reach genv enc (MS_Mem msv) (FM_Typing fm ! a) (IS_Store post ! a) (FM_Regions fm ! a) \<subseteq> FM_Heap fm'"
+    unfolding cv_cell[OF a] cv_mem .
+  with cv_heap_foot show ?thesis by blast
+qed
+
+lemma cv_foot_ok: "foot_ok fmv str msv"
+  unfolding foot_ok_def
+proof (intro conjI allI impI)
+  show "FM_Foot fmv \<subseteq> {..<MM_Next (MS_Mem msv)}"
+    using fr_foot_below[OF fr] fr_foot_below[OF frb] cv_next by (auto simp: cv_fmv cv_mem)
+next
+  fix a assume a0: "a < length (IS_Store str)" and al0: "FM_Alias fmv a = None"
+  from a0 have a: "a < length (IS_Store st)" by (simp add: cv_str)
+  from al0 have al: "FM_Alias fm a = None" by (simp add: cv_cellv[OF a])
+  show "fst (FM_Regions fmv ! a) \<in> FM_Foot fmv"
+    unfolding cv_cellv(2)[OF a] using foot_ok_cell[OF fr_foot[OF fr] a al] cv_foot by blast
+  show "cell_reach genv enc (MS_Mem msv) (FM_Typing fmv ! a) (IS_Store str ! a) (FM_Regions fmv ! a) \<subseteq> FM_Foot fmv"
+    unfolding cv_cellv[OF a] cv_store[OF a] by (rule cv_reach_foot[OF a al])
+next
+  fix g v ty assume g0: "fmlookup (IS_Globals str) g = Some v" and ty: "fmlookup (TE_GlobalVars genv) g = Some ty"
+  from g0 have g: "fmlookup (IS_Globals st) g = Some v" by (simp add: cv_str cv_globals)
+  show "fst (FM_GRegion fmv g) \<in> FM_Foot fmv"
+    using foot_ok_global[OF fr_foot[OF fr] g ty] by (simp add: cv_fmv cv_fm')
+  have "cell_reach genv enc (MS_Mem msv) ty v (FM_GRegion fm g) \<subseteq> FM_Foot fmv"
+    unfolding cv_global(1)[OF g ty] using foot_ok_global_reach[OF fr_foot[OF cv_frE] g ty] cv_foot by blast
+  then show "cell_reach genv enc (MS_Mem msv) ty v (FM_GRegion fmv g) \<subseteq> FM_Foot fmv"
+    by (simp add: cv_fmv(8) cv_fm'(5))
+qed
+
+lemma cv_heap_ok: "heap_ok fmv str msv"
+  unfolding heap_ok_def
+proof (intro conjI allI impI)
+  show "FM_Heap fmv \<subseteq> {..<MM_Next (MS_Mem msv)}"
+    using heap_ok_below[OF fr_heap[OF frb]] by (simp add: cv_fmv cv_mem)
+next
+  fix a assume a0: "a < length (IS_Store str)"
+  from a0 have a: "a < length (IS_Store st)" by (simp add: cv_str)
+  have ap: "a < length (IS_Store post)" using a cv_n by simp
+  show "FM_Bound fmv ! a \<le> MM_Next (MS_Mem msv)"
+    using heap_ok_bound[OF fr_heap[OF frb] ap] a by (simp add: cv_fmv cv_mem)
+next
+  fix a assume a0: "a < length (IS_Store str)" and al0: "FM_Alias fmv a = None"
+  from a0 have a: "a < length (IS_Store st)" by (simp add: cv_str)
+  have ap: "a < length (IS_Store post)" using a cv_n by simp
+  from al0 have al': "FM_Alias fm' a = None" by (simp add: cv_fmv)
+  show "cell_reach genv enc (MS_Mem msv) (FM_Typing fmv ! a) (IS_Store str ! a) (FM_Regions fmv ! a)
+        \<subseteq> FM_Heap fmv \<union> {..<FM_Bound fmv ! a}"
+    using heap_ok_cell[OF fr_heap[OF frb] ap al'] a by (simp add: cv_fmv cv_mem cv_store[OF a])
+next
+  fix g v ty assume g0: "fmlookup (IS_Globals str) g = Some v" and ty: "fmlookup (TE_GlobalVars genv) g = Some ty"
+  from g0 have g: "fmlookup (IS_Globals st) g = Some v" by (simp add: cv_str cv_globals)
+  show "fst (FM_GRegion fmv g) < FM_Base fmv"
+    using heap_ok_global[OF fr_heap[OF fr] g ty] by (simp add: cv_fmv cv_fm')
+  have "cell_reach genv enc (MS_Mem msv) ty v (FM_GRegion fm g) \<subseteq> {..<FM_Base fm}"
+    unfolding cv_global(1)[OF g ty] by (rule heap_ok_global_reach[OF fr_heap[OF cv_frE] g ty])
+  then show "cell_reach genv enc (MS_Mem msv) ty v (FM_GRegion fmv g) \<subseteq> {..<FM_Base fmv}"
+    by (simp add: cv_fmv cv_fm'(5))
+qed
+
+lemma cv_mut_owned: "mut_owned fmv str msv"
+proof -
+  note mo = fr_owned[OF frb]
+  {
+  fix a assume "a \<in> FM_Mut fmv"
+  then have a: "a < length (IS_Store st)" and am: "a \<in> FM_Mut fm'" by (simp_all add: cv_fmv)
+  note al = mut_plain[OF mo am]
+  from mo am
+  have X: "is_complete_type (FM_Typing fm' ! a)
+           \<and> cell_owned genv enc (MS_Mem msb) (FM_Typing fm' ! a) (IS_Store post ! a) (FM_Regions fm' ! a)
+           \<and> cell_reach genv enc (MS_Mem msb) (FM_Typing fm' ! a) (IS_Store post ! a) (FM_Regions fm' ! a) \<subseteq> FM_Heap fm'
+           \<and> (\<forall>g v. fmlookup (IS_Globals post) g = Some v \<longrightarrow>
+                fst (FM_Regions fm' ! a) \<noteq> fst (FM_GRegion fm' g)
+                \<and> fst (FM_GRegion fm' g)
+                    \<notin> cell_reach genv enc (MS_Mem msb) (FM_Typing fm' ! a) (IS_Store post ! a) (FM_Regions fm' ! a))"
+    unfolding mut_owned_def by blast
+  have "a < length (IS_Store str)
+        \<and> FM_Alias fmv a = None \<and> is_complete_type (FM_Typing fmv ! a)
+        \<and> cell_owned genv enc (MS_Mem msv) (FM_Typing fmv ! a) (IS_Store str ! a) (FM_Regions fmv ! a)
+        \<and> cell_reach genv enc (MS_Mem msv) (FM_Typing fmv ! a) (IS_Store str ! a) (FM_Regions fmv ! a) \<subseteq> FM_Heap fmv
+        \<and> (\<forall>g v. fmlookup (IS_Globals str) g = Some v \<longrightarrow>
+              fst (FM_Regions fmv ! a) \<noteq> fst (FM_GRegion fmv g)
+              \<and> fst (FM_GRegion fmv g)
+                  \<notin> cell_reach genv enc (MS_Mem msv) (FM_Typing fmv ! a) (IS_Store str ! a) (FM_Regions fmv ! a))"
+    using X a al by (simp add: cv_fmv cv_str cv_store[OF a] cv_mem)
+  } note A = this
+  {
+  fix a a' assume "a \<in> FM_Mut fmv" and "a' \<in> FM_Mut fmv" and ne: "a \<noteq> a'"
+  then have a: "a < length (IS_Store st)" and am: "a \<in> FM_Mut fm'"
+    and a': "a' < length (IS_Store st)" and am': "a' \<in> FM_Mut fm'"
+    by (simp_all add: cv_fmv)
+  have "regions_disjoint (FM_Regions fmv ! a) (gsz genv enc (FM_Typing fmv ! a))
+                         (FM_Regions fmv ! a') (gsz genv enc (FM_Typing fmv ! a'))
+        \<and> cell_reach genv enc (MS_Mem msv) (FM_Typing fmv ! a) (IS_Store str ! a) (FM_Regions fmv ! a)
+          \<inter> cell_reach genv enc (MS_Mem msv) (FM_Typing fmv ! a') (IS_Store str ! a') (FM_Regions fmv ! a') = {}
+        \<and> fst (FM_Regions fmv ! a)
+            \<notin> cell_reach genv enc (MS_Mem msv) (FM_Typing fmv ! a') (IS_Store str ! a') (FM_Regions fmv ! a')"
+    using mo[unfolded mut_owned_def, THEN conjunct2, rule_format, OF am am' ne] a a'
+    by (simp add: cv_fmv cv_store[OF a] cv_store[OF a'] cv_mem)
+  } note B = this
+  show ?thesis unfolding mut_owned_def using A B by blast
+qed
+
+lemma cv_alias_ok: "alias_ok fmv str"
+  unfolding alias_ok_def
+proof (intro allI impI)
+  fix a r ty p assume a0: "a < length (IS_Store str)" and al0: "FM_Alias fmv a = Some (r, ty, p)"
+  from a0 have a: "a < length (IS_Store st)" by (simp add: cv_str)
+  have ap: "a < length (IS_Store post)" using a cv_n by simp
+  from al0 have al: "FM_Alias fm' a = Some (r, ty, p)" by (simp add: cv_fmv)
+  from fr_alias[OF frb, unfolded alias_ok_def, rule_format, OF ap al]
+  obtain v0 where T: "type_at_path genv ty p = Some (FM_Typing fm' ! a)"
+    and V: "get_value_at_path v0 p = Inr (IS_Store post ! a)"
+    and D: "(\<exists>c < a. FM_Alias fm' c = None \<and> c \<notin> FM_Mut fm'
+                    \<and> r = FM_Regions fm' ! c \<and> ty = FM_Typing fm' ! c \<and> v0 = IS_Store post ! c)
+            \<or> (\<exists>g. fmlookup (IS_Globals post) g = Some v0 \<and> fmlookup (TE_GlobalVars genv) g = Some ty
+                   \<and> r = FM_GRegion fm' g)"
+    by (elim exE conjE)
+  have D': "(\<exists>c < a. FM_Alias fmv c = None \<and> c \<notin> FM_Mut fmv
+                    \<and> r = FM_Regions fmv ! c \<and> ty = FM_Typing fmv ! c \<and> v0 = IS_Store str ! c)
+            \<or> (\<exists>g. fmlookup (IS_Globals str) g = Some v0 \<and> fmlookup (TE_GlobalVars genv) g = Some ty
+                   \<and> r = FM_GRegion fmv g)"
+    using D
+  proof
+    assume "\<exists>c < a. FM_Alias fm' c = None \<and> c \<notin> FM_Mut fm'
+                    \<and> r = FM_Regions fm' ! c \<and> ty = FM_Typing fm' ! c \<and> v0 = IS_Store post ! c"
+    then obtain c where c: "c < a" and C: "FM_Alias fm' c = None" "c \<notin> FM_Mut fm'"
+      "r = FM_Regions fm' ! c" "ty = FM_Typing fm' ! c" "v0 = IS_Store post ! c" by blast
+    from c a have cn: "c < length (IS_Store st)" by simp
+    have "FM_Alias fmv c = None \<and> c \<notin> FM_Mut fmv
+          \<and> r = FM_Regions fmv ! c \<and> ty = FM_Typing fmv ! c \<and> v0 = IS_Store str ! c"
+      using C cn by (simp add: cv_fmv cv_store[OF cn])
+    with c show ?thesis by blast
+  next
+    assume "\<exists>g. fmlookup (IS_Globals post) g = Some v0 \<and> fmlookup (TE_GlobalVars genv) g = Some ty
+                \<and> r = FM_GRegion fm' g"
+    then show ?thesis by (simp add: cv_str cv_fmv)
+  qed
+  have e: "FM_Typing fmv ! a = FM_Typing fm' ! a" using a by (simp add: cv_fmv)
+  show "type_at_path genv ty p = Some (FM_Typing fmv ! a)
+        \<and> (\<exists>v0. get_value_at_path v0 p = Inr (IS_Store str ! a)
+             \<and> ((\<exists>c < a. FM_Alias fmv c = None \<and> c \<notin> FM_Mut fmv
+                         \<and> r = FM_Regions fmv ! c \<and> ty = FM_Typing fmv ! c \<and> v0 = IS_Store str ! c)
+                \<or> (\<exists>g. fmlookup (IS_Globals str) g = Some v0 \<and> fmlookup (TE_GlobalVars genv) g = Some ty
+                       \<and> r = FM_GRegion fmv g)))"
+    using T V D' unfolding e cv_store[OF a] by blast
+qed
+
+(* The store typing of the caller comes back. *)
+lemma cv_typing: "FM_Typing fmv = FM_Typing fm"
+proof (rule nth_equalityI)
+  show "length (FM_Typing fmv) = length (FM_Typing fm)"
+    using cv_lens(1) cv_n cells_rep_typing[OF fr_cells[OF fr]] by (simp add: cv_fmv)
+next
+  fix i assume "i < length (FM_Typing fmv)"
+  then have "i < length (IS_Store st)" by (simp add: cv_fmv)
+  then show "FM_Typing fmv ! i = FM_Typing fm ! i" by (rule cv_cellv(1))
+qed
+
+lemma cv_matches: "state_matches_env str (CG_TyEnv cg) (FM_Typing fmv)"
+proof -
+  have "take (length (IS_Store st)) (FM_Typing fm') = FM_Typing fm" using cv_typing by (simp add: cv_fmv)
+  then have "FM_Typing fm' = FM_Typing fm @ drop (length (IS_Store st)) (FM_Typing fm')"
+    by (metis append_take_drop_id)
+  then have ext: "storeTyping_extends (FM_Typing fm) (FM_Typing fm')"
+    unfolding storeTyping_extends_def by blast
+  have dc: "TE_DataCtors (CG_TyEnv cg) = TE_DataCtors (CG_TyEnv cg'')"
+    using same_tablesD(2)[OF fr_tables[OF fr]] same_tablesD(2)[OF fr_tables[OF frb]] by simp
+  have dt: "TE_Datatypes (CG_TyEnv cg) = TE_Datatypes (CG_TyEnv cg'')"
+    using same_tablesD(1)[OF fr_tables[OF fr]] same_tablesD(1)[OF fr_tables[OF frb]] by simp
+  show ?thesis
+    unfolding cv_typing str
+    by (rule restore_scope_sound[OF fr_matches[OF fr] fr_matches[OF frb] ext cv_static dc dt])
+qed
+
+lemma cv_vars: "vars_rel cg fmv str msv"
+  by (rule se_vars_rel_transfer[OF ar_vars[OF cv_aux] cv_var_loc cv_str(4) cv_foot cv_loc_root])
+
+lemma cv_sizes: "sizes_rel cg fmv str msv"
+  by (rule se_sizes_rel_transfer[OF ar_sizes[OF cv_aux] cv_str(4) cv_foot cv_fmv(1)])
+
+theorem cv_frame_rel: "frame_rel cg fmv str msv"
+proof -
+  have world: "IS_World str = MS_World msv" using fr_world[OF frb] by (simp add: cv_str msv)
+  have mode: "IS_Ghost str = NotGhost" using fr_mode[OF fr] by (simp add: cv_str)
+  have tc: "typesubst_complete (IS_TyArgs str)" using fr_tyargs_complete[OF fr] by (simp add: cv_str)
+  have tm: "\<forall>ty \<in> fmran' (IS_TyArgs str). math_free ty" using fr_tyargs_math_free[OF fr] by (simp add: cv_str)
+  have funs: "funs_rel str" by (rule funs_rel_cong[OF fr_funs[OF fr]]) (simp add: cv_str cv_funs)
+  have gv: "gvars_ok fmv msv"
+    by (rule gvars_ok_cong[OF fr_gvars[OF fr]])
+       (simp_all add: msv ef_globals[OF efb] bp_globals[OF bp] cv_fmv cv_fm')
+  have hf: "FM_Heap fmv \<subseteq> FM_Foot fmv" using cv_heap_foot by (simp add: cv_fmv(9))
+  have wf: "mem_wf (MS_Mem msv)" using fr_mem_wf[OF frb] by (simp add: cv_mem)
+  show ?thesis
+    unfolding frame_rel_def
+    using fr_wf[OF fr] fr_tables[OF fr] fr_notghost_fun[OF fr] cv_matches mode tc tm world wf
+      cv_cells_rep cv_globals_rep cv_foot_ok cv_mut_owned cv_vars cv_sizes fr_ret[OF fr] cv_heap_ok
+      cv_alias_ok funs gv hf
+    by - (intro conjI; assumption)
+qed
+
+
+section \<open>The invariant: the clauses that read the frame map and the store\<close>
+
+lemma cv_mut: "FM_Mut fmv = FM_Mut fm"
+proof (rule set_eqI)
+  fix a show "a \<in> FM_Mut fmv \<longleftrightarrow> a \<in> FM_Mut fm"
+  proof (cases "a < length (IS_Store st)")
+    case True
+    then show ?thesis by (rule cv_cellv(5))
+  next
+    case False
+    then show ?thesis using ce_mut_lt[of a] by (auto simp: cv_fmv(11))
+  qed
+qed
+
+lemma cv_own: "fm_own fmv str = fm_own fm st"
+  unfolding fm_own_def cv_mut cv_fmv(3) cv_str(9) ..
+
+lemma cv_tags: "wr_tags fmv str = wr_tags fm st"
+  unfolding wr_tags_def cv_own cv_fmv(5) ..
+
+lemma cv_env_wr: "env_wr fmv str"
+  using si_env[OF si] unfolding env_wr_def cv_own cv_str cv_fmv(5) cv_mut .
+
+(* A kept path of the callee is a valid path when the callee returns: the
+   caller's targets and kept paths are among them. *)
+lemma cv_keep_post:
+  assumes "(a, p) \<in> K"
+  shows "\<exists>v. get_value_at_path (IS_Store post ! a) p = Inr v"
+  by (rule keep_okD(2)[OF si_keep[OF sib] assms[folded cv_fm'(7)]])
+
+lemma cv_targets_ok: "targets_ok fmv str"
+proof (rule se_targets_okI)
+  fix a p q assume t: "(a, p, q) \<in> FM_Wr fmv"
+  then have t0: "(a, p, q) \<in> FM_Wr fm" by (simp add: cv_fmv(5))
+  note tgs = si_targets[OF si]
+  have a: "a < length (IS_Store st)" by (rule target_facts(2)[OF fr si t0])
+  from se_tg_path[OF tgs t0] obtain ty where tp: "type_at_path genv (FM_Typing fm ! a) p = Some ty"
+    and ok: "is_complete_type ty
+             \<or> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims \<and> is_complete_type elemTy)"
+    by blast
+  have "(a, p) \<in> K" unfolding K using t0 by blast
+  from cv_keep_post[OF this] obtain v' where gv: "get_value_at_path (IS_Store post ! a) p = Inr v'" by blast
+  show "a < FM_StoreBase fmv \<and> a \<in> FM_Mut fmv \<and> ptr_in {..<FM_Base fmv} q
+        \<and> (\<exists>ty v. type_at_path genv (FM_Typing fmv ! a) p = Some ty
+              \<and> (is_complete_type ty
+                  \<or> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> \<not> dims_all_fixed dims
+                                   \<and> is_complete_type elemTy))
+              \<and> get_value_at_path (IS_Store str ! a) p = Inr v)"
+    unfolding cv_fmv(2,3) cv_mut cv_cellv(1)[OF a] cv_store[OF a]
+    using se_tg_base[OF tgs t0] se_tg_mut[OF tgs t0] se_tg_ptr[OF tgs t0] tp ok gv by blast
+next
+  fix a p q p' q' assume "(a, p, q) \<in> FM_Wr fmv" and "(a, p', q') \<in> FM_Wr fmv" and "(p, q) \<noteq> (p', q')"
+  then show "\<not> lvalues_alias (a, p) (a, p')"
+    using se_tg_alias[OF si_targets[OF si]] unfolding cv_fmv(5) by blast
+qed
+
+lemma cv_keep: "keep_ok fmv str"
+  unfolding keep_ok_def
+proof (rule ballI)
+  fix x assume xk: "x \<in> FM_Keep fmv"
+  obtain a p where x: "x = (a, p)" by (cases x)
+  from xk have k0: "(a, p) \<in> FM_Keep fm" by (simp add: cv_fmv(6) x)
+  note KD = keep_okD[OF si_keep[OF si] k0]
+  have a: "a < length (IS_Store st)" using KD(1) si_store_base[OF si] by simp
+  have "(a, p) \<in> K" unfolding K using k0 by blast
+  from cv_keep_post[OF this] have v: "\<exists>v. get_value_at_path (IS_Store str ! a) p = Inr v" unfolding cv_store[OF a] .
+  have w: "\<forall>pt q. (a, pt, q) \<in> FM_Wr fm \<longrightarrow> (\<exists>rest. pt = p @ rest) \<or> \<not> lvalues_alias (a, p) (a, pt)"
+    using KD(3) by blast
+  show "case x of (a, p) \<Rightarrow>
+          a < FM_StoreBase fmv \<and> (\<exists>v. get_value_at_path (IS_Store str ! a) p = Inr v)
+          \<and> (\<forall>pt q. (a, pt, q) \<in> FM_Wr fmv \<longrightarrow> (\<exists>rest. pt = p @ rest) \<or> \<not> lvalues_alias (a, p) (a, pt))"
+    unfolding x prod.case cv_fmv(3,5) using KD(1) v w by blast
+qed
+
+lemma cv_ret_range: "ret_range cg fmv str = ret_range cg fm st"
+  by (rule ret_range_cong) (simp_all add: cv_fmv cv_str)
+
+(* The caller's own return buffer is as it was: it is in no block that the
+   callee may change. *)
+lemma cv_ret_buf: "ret_buf_ok cg fmv str msv"
+proof (rule ret_buf_okI)
+  show "\<forall>r. FM_Ret fmv = Some r \<longrightarrow> fst r < FM_Base fmv \<and> fst r \<notin> FM_Foot fmv"
+    using ret_buf_ok_out[OF si_ret[OF si]] si_base[OF si] by (auto simp: cv_fmv)
+next
+  assume rk: "CG_Ret cg = RK_Buf"
+  let ?n = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
+  from ret_buf_okD[OF si_ret[OF si] rk] obtain r where r: "FM_Ret fm = Some r" and b: "fst r < FM_Base fm"
+    and nh: "fst r \<notin> FM_Heap fm" and nf: "fst r \<notin> FM_Foot fm"
+    and pr: "ptr_range_ok (MS_Mem ms1) (region_ptr r) ?n" by blast
+  have b1: "fst r < MM_Next (MS_Mem ms1)" using b si_base[OF si] by simp
+  have nh': "fst r \<notin> FM_Heap fm'" using hpb nh b1 cv_next(1) by (auto simp: ce_fields(7) new_blocks_def)
+  have nfv: "fst r \<notin> FM_Foot fmv" using nf b1 by (auto simp: cv_fmv)
+  from pr obtain data where l1: "fmlookup (MM_Blocks (MS_Mem ms1)) (fst r) = Some data"
+    and ln: "snd r + ?n \<le> length data"
+    by (auto simp: ptr_range_ok_def region_ptr_def split: option.splits)
+  have l0: "fmlookup (MM_Blocks (MS_Mem ms0)) (fst r) = Some data" using bp_old[OF bp, of "fst r"] b1 l1 by simp
+  have bX: "fst r \<notin> frame_X fmn stn ms0" using ce_X_old nf by blast
+  from frame_kept_live[OF ef_kept[OF efb] l0 bX] obtain data' where
+    l': "fmlookup (MM_Blocks (MS_Mem msb)) (fst r) = Some data'" and len: "length data' = length data" by blast
+  have pr': "ptr_range_ok (MS_Mem msv) (region_ptr r) ?n"
+    using l' len ln by (simp add: ptr_range_ok_def region_ptr_def cv_mem)
+  show "\<exists>r. FM_Ret fmv = Some r \<and> fst r < FM_Base fmv \<and> fst r \<notin> FM_Heap fmv \<and> fst r \<notin> FM_Foot fmv
+          \<and> ptr_range_ok (MS_Mem msv) (region_ptr r) (gsz genv enc (ity str (TE_ReturnType (CG_TyEnv cg))))"
+    using r b nh' nfv pr' by (intro exI[of _ r]) (simp add: cv_fmv cv_str)
+qed
+
+
+section \<open>The write set has not grown\<close>
+
+(* The range of a piece of the caller is what it was: a cell's is its
+   region, a target's is its place or, at a view type, the data of a
+   descriptor that the callee did not write (the caller's aux_stable). *)
+lemma cv_range:
+  assumes t: "t \<in> wr_tags fm st" and pc: "piece fmv str msv t = Some (rg, X)"
+  shows "rg \<in> frame_R fm st msE"
+proof (cases t)
+  case (WT_Cell a)
+  with t have own: "a \<in> fm_own fm st" by simp
+  have a: "a < length (IS_Store st)" by (rule fm_ownD(2)[OF own])
+  from pc have rg: "rg = cell_range fm a" unfolding WT_Cell by (simp add: piece_def cv_cell_range[OF a])
+  have "piece fm st msE (WT_Cell a)
+          = Some (cell_range fm a, cell_reach genv enc (MS_Mem msE) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a))"
+    by (simp add: piece_def)
+  from frame_R_I[OF t[unfolded WT_Cell] this] show ?thesis unfolding rg .
+next
+  case (WT_Target a p q)
+  with t have t0: "(a, p, q) \<in> FM_Wr fm" by (auto simp: wr_tags_def)
+  have a: "a < length (IS_Store st)" by (rule target_facts(2)[OF fr si t0])
+  from pc[unfolded WT_Target] obtain ty v' bs' where tp': "type_at_path genv (FM_Typing fmv ! a) p = Some ty"
+    and rd': "mem_read (MS_Mem msv) q (gsz genv enc ty) = Some bs'" and rg: "rg = wr_range ty q bs'"
+    by (rule piece_targetE)
+  note tp = tp'[unfolded cv_cellv(1)[OF a]]
+  from target_facts(8)[OF cv_frE cv_siE t0] tp obtain v bs where
+    rd: "mem_read (MS_Mem msE) q (gsz genv enc ty) = Some bs"
+    and pE: "piece fm st msE (WT_Target a p q) = Some (wr_range ty q bs, wr_reach (MS_Mem msE) ty v bs)"
+    by auto
+  have "wr_range ty q bs' = wr_range ty q bs"
+  proof (cases "is_complete_type ty")
+    case True
+    then show ?thesis by (simp add: wr_range_def)
+  next
+    case False
+    from ar_read[OF cv_aux t0 tp False] rd rd' have "bs' = bs" by simp
+    then show ?thesis by simp
+  qed
+  with frame_R_I[OF t[unfolded WT_Target] pE] show ?thesis unfolding rg by simp
+qed
+
+(* F3. What a piece of the caller reaches when the callee has returned: what
+   the caller's pieces reached at the call, and new blocks. *)
+lemma cv_reach:
+  assumes t: "t \<in> wr_tags fm st" and pc: "piece fmv str msv t = Some (rg, X)"
+  shows "X \<subseteq> frame_X fm st ms1 \<union> {MM_Next (MS_Mem ms1)..}"
+  sorry
+
+theorem cv_wr_le: "wr_le msE (frame_R fmv str msv) (frame_X fmv str msv) (frame_R fm st msE) (frame_X fm st msE)"
+  unfolding wr_le_def
+proof (intro conjI subsetI ballI)
+  fix b assume "b \<in> frame_X fmv str msv"
+  then obtain t rg X where t: "t \<in> wr_tags fmv str" and pc: "piece fmv str msv t = Some (rg, X)" and bX: "b \<in> X"
+    by (rule frame_X_E)
+  from cv_reach[OF t[unfolded cv_tags] pc] bX show "b \<in> frame_X fm st msE \<union> {MM_Next (MS_Mem msE)..}"
+    unfolding cv_XE nxE by blast
+next
+  fix rg assume "rg \<in> frame_R fmv str msv"
+  then obtain t X where t: "t \<in> wr_tags fmv str" and pc: "piece fmv str msv t = Some (rg, X)" by (rule frame_R_E)
+  from cv_range[OF t[unfolded cv_tags] pc]
+  show "rg \<in> frame_R fm st msE \<or> ptr_in {MM_Next (MS_Mem msE)..} (fst rg)" by blast
+qed
+
+
+section \<open>The invariant: the clauses that read the write set\<close>
+
+(* What was protected at the call is protected in the view: the write set has
+   grown by new blocks only, and the protected value is in old blocks. *)
+lemma cv_prot:
+  assumes po: "prot_ok fm st msE ty v r" and va: "val_at (FM_Foot fm) msE (region_ptr r) ty v"
+    and rg: "cell_ranges (MS_Mem msv) ty v' r = cell_ranges (MS_Mem msE) ty v r"
+    and rc: "cell_reach genv enc (MS_Mem msv) ty v' r = cell_reach genv enc (MS_Mem msE) ty v r"
+  shows "prot_ok fmv str msv ty v' r"
+proof -
+  let ?N1 = "MM_Next (MS_Mem ms1)"
+  from va obtain bs where pin: "ptr_in (FM_Foot fm) (region_ptr r)"
+    and rd: "mem_read (MS_Mem msE) (region_ptr r) (gsz genv enc ty) = Some bs"
+    and rb: "reach_blocks genv enc (MS_Mem msE) ty v bs \<subseteq> FM_Foot fm" unfolding val_at_def by blast
+  have fb: "FM_Foot fm \<subseteq> {..<?N1}" by (rule fr_foot_below[OF fr])
+  have rF: "fst r < ?N1" using pin fb by (auto simp: region_ptr_def)
+  have rbytes: "region_bytes genv enc (MS_Mem msE) ty r = Some bs" unfolding region_bytes_def by (rule rd)
+  have cre: "cell_reach genv enc (MS_Mem msE) ty v r = reach_blocks genv enc (MS_Mem msE) ty v bs"
+    unfolding cell_reach_def rbytes by simp
+  have cra: "cell_ranges (MS_Mem msE) ty v r = reach_ranges genv enc (MS_Mem msE) ty v bs"
+    unfolding cell_ranges_def rbytes by simp
+  have crF: "cell_reach genv enc (MS_Mem msE) ty v r \<subseteq> {..<?N1}" unfolding cre using rb fb by blast
+  have rgF: "b < ?N1" if "(MP_Addr b off, n) \<in> cell_ranges (MS_Mem msE) ty v r" for b off n
+  proof -
+    from that have "b \<in> reach_blocks genv enc (MS_Mem msE) ty v bs" unfolding cra reach_ranges_blocks by blast
+    with rb fb show ?thesis by blast
+  qed
+  note P = po[unfolded prot_ok_def]
+  note WL = cv_wr_le[unfolded wr_le_def nxE]
+  have new: "ptr_regions_disjoint rg' rgw"
+    if nw: "ptr_in {?N1..} (fst rgw)" and old: "\<And>b off. fst rg' = MP_Addr b off \<Longrightarrow> b < ?N1" for rg' rgw
+  proof (cases "fst rg'")
+    case MP_Null
+    then show ?thesis by (simp add: ptr_regions_disjoint_def)
+  next
+    case (MP_Addr b' off')
+    from nw obtain b off where e: "fst rgw = MP_Addr b off" and bn: "b \<in> {?N1..}" by (rule ptr_in_AddrE)
+    from old[OF MP_Addr] bn show ?thesis unfolding ptr_regions_disjoint_def MP_Addr e by simp
+  qed
+  show ?thesis
+    unfolding prot_ok_def rg rc
+  proof (intro conjI ballI)
+    fix rgw assume w: "rgw \<in> frame_R fmv str msv"
+    from WL w have "rgw \<in> frame_R fm st msE \<or> ptr_in {?N1..} (fst rgw)" by blast
+    then show "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rgw"
+    proof
+      assume "rgw \<in> frame_R fm st msE"
+      with P show ?thesis by blast
+    next
+      assume nw: "ptr_in {?N1..} (fst rgw)"
+      show ?thesis by (rule new[OF nw]) (use rF in \<open>simp add: region_ptr_def\<close>)
+    qed
+  next
+    fix rgw rg' assume w: "rgw \<in> frame_R fmv str msv" and r': "rg' \<in> cell_ranges (MS_Mem msE) ty v r"
+    from WL w have "rgw \<in> frame_R fm st msE \<or> ptr_in {?N1..} (fst rgw)" by blast
+    then show "ptr_regions_disjoint rg' rgw"
+    proof
+      assume "rgw \<in> frame_R fm st msE"
+      with P r' show ?thesis by blast
+    next
+      assume nw: "ptr_in {?N1..} (fst rgw)"
+      show ?thesis
+      proof (rule new[OF nw])
+        fix b off assume "fst rg' = MP_Addr b off"
+        then have "(MP_Addr b off, snd rg') \<in> cell_ranges (MS_Mem msE) ty v r" using r' by (metis prod.collapse)
+        then show "b < ?N1" by (rule rgF)
+      qed
+    qed
+  next
+    show "fst r \<notin> frame_X fmv str msv" using WL P rF by auto
+    have Xsub: "frame_X fmv str msv \<subseteq> frame_X fm st msE \<union> {?N1..}" using WL by blast
+    have "b \<notin> frame_X fmv str msv" if b: "b \<in> cell_reach genv enc (MS_Mem msE) ty v r" for b
+    proof -
+      from b crF have "b < ?N1" by blast
+      moreover from b P have "b \<notin> frame_X fm st msE" by blast
+      ultimately show ?thesis using Xsub by auto
+    qed
+    then show "cell_reach genv enc (MS_Mem msE) ty v r \<inter> frame_X fmv str msv = {}" by blast
+  qed
+qed
+
+lemma cv_share: "share_ok fmv str msv"
+  unfolding share_ok_def
+proof (intro conjI allI impI)
+  fix c assume c0: "c < length (IS_Store str)" and nm0: "c \<notin> FM_Mut fmv" and al0: "FM_Alias fmv c = None"
+  from c0 have c: "c < length (IS_Store st)" by (simp add: cv_str)
+  from nm0 have nm: "c \<notin> FM_Mut fm" by (simp add: cv_mut)
+  from al0 have al: "FM_Alias fm c = None" by (simp add: cv_cellv(4)[OF c])
+  have po: "prot_ok fm st msE (FM_Typing fm ! c) (IS_Store st ! c) (FM_Regions fm ! c)"
+    using si_share[OF cv_siE] c nm al unfolding share_ok_def by blast
+  note va = frame_rel_cell[OF cv_frE c al]
+  show "prot_ok fmv str msv (FM_Typing fmv ! c) (IS_Store str ! c) (FM_Regions fmv ! c)"
+    unfolding cv_cellv(1,2)[OF c] cv_store[OF c]
+    by (rule cv_prot[OF po va cv_const(2)[OF c nm al] cv_const(1)[OF c nm al]])
+next
+  fix g v ty assume g0: "fmlookup (IS_Globals str) g = Some v" and ty: "fmlookup (TE_GlobalVars genv) g = Some ty"
+  from g0 have g: "fmlookup (IS_Globals st) g = Some v" by (simp add: cv_str cv_globals)
+  have po: "prot_ok fm st msE ty v (FM_GRegion fm g)"
+    using si_share[OF cv_siE] g ty unfolding share_ok_def by blast
+  note va = frame_rel_global[OF cv_frE g ty]
+  have "prot_ok fmv str msv ty v (FM_GRegion fm g)"
+    by (rule cv_prot[OF po va cv_global(2)[OF g ty] cv_global(1)[OF g ty]])
+  then show "prot_ok fmv str msv ty v (FM_GRegion fmv g)" by (simp add: cv_fmv(8) cv_fm'(5))
+qed
+
+lemma cv_pieces: "pieces_ok fmv str msv"
+proof (rule pieces_ok_geom[where G = "FM_Foot fm", OF cv_frame_rel cv_targets_ok])
+  fix a p q assume "(a, p, q) \<in> FM_Wr fmv"
+  then have t: "(a, p, q) \<in> FM_Wr fm" by (simp add: cv_fmv(5))
+  have a: "a < length (IS_Store st)" by (rule target_facts(2)[OF fr si t])
+  have al: "FM_Alias fmv a = None" using target_facts(4)[OF fr si t] cv_cellv(4)[OF a] by simp
+  have "place_of (FM_Foot fm) genv enc (MS_Mem msv) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
+    by (rule ar_place[OF cv_aux t])
+  then show "lv_place (FM_Foot fm) fmv msv a p q" unfolding lv_place_plain[OF al] cv_cellv(1,2)[OF a] .
+qed
+
+(* What the caller's variables say stays true: a state that the write set of
+   the view allows from the view is one that the caller's write set at the
+   call allows from the state of the call. *)
+lemma cv_aux_stable: "aux_stable cg fmv str msv"
+  unfolding aux_stable_def cv_ret_range
+proof (intro allI impI)
+  fix ms3 assume e: "ext_frame (frame_R fmv str msv \<union> ret_range cg fm st) (frame_X fmv str msv) msv ms3"
+  let ?R = "frame_R fm st msE \<union> ret_range cg fm st" and ?X = "frame_X fm st msE"
+  let ?mv = "msv \<lparr> MS_Stack := MS_Stack msE \<rparr>"
+  from ext_frame_restack[OF e, of "MS_Stack msE"] obtain new where
+    e': "ext_frame (frame_R fmv str msv \<union> ret_range cg fm st) (frame_X fmv str msv) ?mv
+           (ms3 \<lparr> MS_Stack := new @ MS_Stack msE \<rparr>)" by blast
+  let ?m3 = "ms3 \<lparr> MS_Stack := new @ MS_Stack msE \<rparr>"
+  have wl': "wr_le msE (frame_R fmv str msv \<union> ret_range cg fm st) (frame_X fmv str msv) ?R ?X"
+    by (rule wr_le_Un[OF cv_wr_le])
+  have stk: "\<forall>b \<in> set (MS_Stack ?mv). b \<notin> frame_X fmv str msv"
+  proof
+    fix b assume "b \<in> set (MS_Stack ?mv)"
+    then have b: "b \<in> set (MS_Stack msE)" by simp
+    from si_stack[OF cv_siE] b have lt: "b < MM_Next (MS_Mem msE)" and nh: "b \<notin> FM_Heap fm" by blast+
+    from cv_wr_le[unfolded wr_le_def] frame_X_heap[OF cv_siE] lt nh show "b \<notin> frame_X fmv str msv" by auto
+  qed
+  have e3: "ext_frame ?R ?X msE ?m3" by (rule ext_frame_trans[OF cv_up' e' wl' stk wfE])
+  have ar: "aux_rel cg fm st msE ms3" using aux_stableD(1)[OF cv_siE e3] by simp
+  show "aux_rel cg fmv str msv ms3"
+  proof (rule aux_relI)
+    show "vars_rel cg fmv str ms3"
+      by (rule se_vars_rel_transfer[OF ar_vars[OF ar] cv_var_loc cv_str(4) cv_foot cv_loc_root])
+    show "sizes_rel cg fmv str ms3"
+      by (rule se_sizes_rel_transfer[OF ar_sizes[OF ar] cv_str(4) cv_foot cv_fmv(1)])
+    show "ptrs_rel cg fmv str msv ms3"
+    proof (rule ptrs_rel_transfer[OF ptrs_rel_rebase[OF ar_ptrs[OF cv_aux] ar_ptrs[OF ar]] cv_foot])
+      fix x rep a loc assume lk: "fmlookup (CG_Vars cg) x = Some rep" and vl: "var_loc str x = Some loc"
+      have vl0: "var_loc st x = Some loc" using vl unfolding cv_var_loc .
+      show "fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
+            \<and> loc_root fm loc = loc_root fmv loc"
+        using lk vl0 cv_loc_root[OF vl0] by simp
+    qed (simp_all add: cv_str)
+    show "\<exists>r. FM_Ret fmv = Some r \<and> var_holds (FM_Foot fmv) ms3 ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
+      if "CG_Ret cg = RK_Buf"
+      unfolding cv_fmv(4)
+      using ar_ret[OF ar that] var_holds_mono[OF _ cv_foot] by blast
+  next
+    fix a p q assume "(a, p, q) \<in> FM_Wr fmv"
+    then have t: "(a, p, q) \<in> FM_Wr fm" by (simp add: cv_fmv(5))
+    have a: "a < length (IS_Store st)" by (rule target_facts(2)[OF fr si t])
+    have "place_of (FM_Foot fmv) genv enc (MS_Mem ms3) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
+      by (rule place_of_mono[OF ar_place[OF ar t] cv_foot])
+    then show "place_of (FM_Foot fmv) genv enc (MS_Mem ms3) (FM_Typing fmv ! a) (region_ptr (FM_Regions fmv ! a)) p q"
+      unfolding cv_cellv(1,2)[OF a] .
+  next
+    fix a p q ty assume "(a, p, q) \<in> FM_Wr fmv" and ty0: "type_at_path genv (FM_Typing fmv ! a) p = Some ty"
+      and ic: "\<not> is_complete_type ty"
+    then have t: "(a, p, q) \<in> FM_Wr fm" by (simp add: cv_fmv(5))
+    have a: "a < length (IS_Store st)" by (rule target_facts(2)[OF fr si t])
+    note ty = ty0[unfolded cv_cellv(1)[OF a]]
+    show "mem_read (MS_Mem ms3) q (gsz genv enc ty) = mem_read (MS_Mem msv) q (gsz genv enc ty)"
+      using ar_read[OF ar t ty ic] ar_read[OF cv_aux t ty ic] by simp
+  qed
+qed
+
+lemma cv_ro:
+  assumes "var_loc st x = Some loc"
+  shows "ro_loc fmv loc = ro_loc fm loc"
+  by (cases loc) (simp_all add: cv_mut)
+
+(* The pointers of the caller's variables: they hold what they held, and the
+   write set of the view is inside that of the call up to new blocks. *)
+lemma cv_apart: "ptrs_apart cg fmv str msv"
+proof -
+  let ?mv = "msv \<lparr> MS_Stack := MS_Stack msE \<rparr>"
+  have ax: "aux_rel cg fm st msE ?mv" using cv_aux by simp
+  have wl: "wr_le msE (frame_R fmv str ?mv) (frame_X fmv str ?mv) (frame_R fm st msE) (frame_X fm st msE)"
+    using cv_wr_le by simp
+  have "ptrs_apart cg fmv str ?mv"
+  proof (rule ptrs_apart_step[where N = "{}" and RR = "ret_range cg fm st", OF si_apart[OF cv_siE] ar_ptrs[OF ax]
+            cv_up' _ fr_foot_below[OF cv_frE] wl cv_foot cv_str(4)])
+    fix p n b off assume "(p, n) \<in> ret_range cg fm st" and "p = MP_Addr b off"
+    then show "b \<notin> FM_Foot fm" by (rule ret_range_out[OF si_ret[OF cv_siE]])
+  next
+    fix x rep loc assume lk: "fmlookup (CG_Vars cg) x = Some rep" and vl: "var_loc str x = Some loc"
+    have vl0: "var_loc st x = Some loc" using vl unfolding cv_var_loc .
+    show "fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
+          \<and> loc_root fm loc = loc_root fmv loc \<and> ro_loc fm loc = ro_loc fmv loc"
+      using lk vl0 cv_loc_root[OF vl0] cv_ro[OF vl0] by simp
+  qed simp_all
+  then show ?thesis by simp
+qed
+
+theorem cv_stmt_inv: "stmt_inv cg fmv str msv"
+proof -
+  have base: "FM_Base fmv \<le> MM_Next (MS_Mem msv)" using si_base[OF si] cv_next by (simp add: cv_fmv cv_mem)
+  have sb: "FM_StoreBase fmv \<le> length (IS_Store str)" using si_store_base[OF si] by (simp add: cv_fmv cv_str)
+  have stack: "\<forall>b \<in> set (MS_Stack msv). b < MM_Next (MS_Mem msv) \<and> b \<notin> FM_Heap fmv"
+    using si_stack[OF sib] by (simp add: msv cv_fmv)
+  show ?thesis
+    unfolding stmt_inv_def
+    using cv_env_wr cv_targets_ok cv_pieces cv_share cv_aux_stable cv_ret_buf base sb stack cv_keep cv_apart
+    by (intro conjI)
+qed
+
+
+section \<open>The view\<close>
+
+theorem call_view:
   shows "frame_rel cg fmv str msv" and "stmt_inv cg fmv str msv"
     and "ext_frame (frame_R fm st msE) (frame_X fm st msE) (msE \<lparr> MS_Stack := [] \<rparr>) msv"
     and "fm_kept fm fmv (length (IS_Store st))"
     and "FM_Heap fmv \<subseteq> FM_Heap fm \<union> new_blocks msE msv"
     and "wr_le msE (frame_R fmv str msv) (frame_X fmv str msv) (frame_R fm st msE) (frame_X fm st msE)"
-  sorry
+  by (rule cv_frame_rel, rule cv_stmt_inv, rule cv_ext, rule cv_kept, rule cv_heap, rule cv_wr_le)
 
 end
 

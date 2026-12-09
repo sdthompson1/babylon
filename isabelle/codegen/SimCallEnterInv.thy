@@ -408,8 +408,12 @@ section \<open>The invariant at entry, clause by clause\<close>
 
 (* The setting: the hypotheses of call_enter, and the frame map fmn that
    call_enter_rel gives, with what it says of the cells (parg_inv for those
-   of the caller, pcells for those of the by-value parameters). *)
-context
+   of the caller, pcells for those of the by-value parameters). It is a
+   locale, so that the exit of the callee (SimCallView.thy) can extend it. *)
+end
+
+locale call_entry = codegen_sim m cnames mainName prog enc P hmap d ctx
+  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext" +
   fixes cg :: CGEnv and fm fm0 fmn :: FrameMap and st stn :: "'w InterpState" and ms1 ms0 :: "'w MState"
     and f :: string and cf :: CoreFunction and info :: FunInfo and tys :: "CoreType list"
     and args :: "CoreTerm list" and vs :: "CoreValue list" and rvals svals avals :: "MVal list"
@@ -3012,6 +3016,9 @@ lemma ce_stmt_inv: "stmt_inv (fun_cg m f cf info) fmn stn ms0"
 end
 
 
+context codegen_sim
+begin
+
 section \<open>Entering\<close>
 
 (* The relation, the statement invariant and names_ok for the states that
@@ -3019,7 +3026,9 @@ section \<open>Entering\<close>
    caller's with the callee's bases, the return region R, the targets W (one
    per ref parameter: the location that the argument resolved to and the
    pointer passed) and the kept paths K (the caller's, and the caller's
-   targets), and one const cell per by-value parameter (parg_inv). *)
+   targets), and one const cell per by-value parameter (parg_inv). The last
+   four conjuncts are the hypotheses of the locale call_entry that the
+   caller of this lemma does not have yet. *)
 lemma call_enter:
   fixes st stn :: "'w InterpState" and ms1 ms0 :: "'w MState"
   assumes fr: "frame_rel cg fm st ms1" and si: "stmt_inv cg fm st ms1"
@@ -3084,7 +3093,15 @@ lemma call_enter:
     and K: "K = FM_Keep fm \<union> {(a, p). \<exists>q. (a, p, q) \<in> FM_Wr fm}"
   shows "\<exists>fmn. frame_rel (fun_cg m f cf info) fmn stn ms0 \<and> stmt_inv (fun_cg m f cf info) fmn stn ms0
            \<and> names_ok ms0 st1
-           \<and> parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn"
+           \<and> parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn
+           \<and> pcells (param_cell st ms0 (FM_Foot fm0) (MM_Next (MS_Mem ms1)) info subst vs avals)
+                 (cleared st info tys) ifargs (length (FI_TmArgs info)) fmn stn
+           \<and> (\<forall>i < length (FI_TmArgs info). var_holds (FM_Foot fm0) ms0 (CF_Args cf ! i)
+                   (param_cty (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))) (avals ! i))
+           \<and> (\<forall>x \<in> fst ` set (fun_params cf info). \<exists>cty b. fmlookup (MS_Locals ms0) x = Some (MVar_Scalar cty b)
+                   \<and> MM_Next (MS_Mem ms1) \<le> b \<and> b < MM_Next (MS_Mem ms0))
+           \<and> (ret_kind (FI_ReturnType info) = RK_Buf \<longrightarrow>
+                 (\<exists>r. R = Some r \<and> var_holds (FM_Foot fm0) ms0 ret_param CTy_CharPtr (MV_Ptr (region_ptr r))))"
 proof -
   from call_enter_rel[OF fr info len dist chk tylen tywk tycp tyrt cok F1 F1b bp lr ls la sv subst lvs args refs
          ifn ifl ifv lrr fold fm0]
@@ -3113,11 +3130,11 @@ proof -
     then show "\<exists>r. R = Some r \<and> var_holds (FM_Foot fm0) ms0 ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
       unfolding Rb by (simp add: region_ptr_def)
   qed
-  have "stmt_inv (fun_cg m f cf info) fmn stn ms0"
-    by (rule ce_stmt_inv[OF fr si info len dist tylen tywk tycp tyrt cok F1 F1b bp lr ls la sv subst rbuf rnone
-          rbne lvs alen args refs rrsdef evs nal apart Tnew TF1 walks ifn ifl ifv lrr fold fm0 W K frn pinv pcs pvars
-          pnew pret])
-  with frn nmn pinv show ?thesis by blast
+  note ce = call_entry.intro[OF codegen_sim_axioms call_entry_axioms.intro[OF fr si info len dist tylen tywk tycp
+          tyrt cok F1 F1b bp lr ls la sv subst rbuf rnone rbne lvs alen args refs rrsdef evs nal apart Tnew TF1
+          walks ifn ifl ifv lrr fold fm0 W K frn pinv pcs pvars pnew pret]]
+  have sin: "stmt_inv (fun_cg m f cf info) fmn stn ms0" by (rule call_entry.ce_stmt_inv[OF ce])
+  show ?thesis by (rule exI[of _ fmn]) (intro conjI frn sin nmn pinv pcs pvars pnew pret)
 qed
 
 end

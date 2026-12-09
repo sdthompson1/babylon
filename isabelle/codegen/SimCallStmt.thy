@@ -192,14 +192,24 @@ proof -
     using rbuf by blast
   have rbne0: "\<forall>r' r. FM_Ret fm = Some r' \<longrightarrow> R = Some r \<longrightarrow> fst r' \<noteq> fst r"
     using rbuf rnone by auto
-  have "\<exists>fmn. frame_rel ?cgf fmn stn ms0 \<and> stmt_inv ?cgf fmn stn ms0 \<and> names_ok ms0 st1
-           \<and> parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn"
-    by (rule call_enter[OF fr si info len dist chk tylen tywk tycp tyrt cok F1 F1b bp lr ls la sv subst
-          rbuf0 rnone rbne0 lvs alen args refs rrsdef evs nal apart Tnew TF1 walks ifn ifl ifv lrr fold fm0_def W_def K_def])
-  then obtain fmn where frn: "frame_rel ?cgf fmn stn ms0" and sin: "stmt_inv ?cgf fmn stn ms0"
+  from call_enter[OF fr si info len dist chk tylen tywk tycp tyrt cok F1 F1b bp lr ls la sv subst
+          rbuf0 rnone rbne0 lvs alen args refs rrsdef evs nal apart Tnew TF1 walks ifn ifl ifv lrr fold fm0_def W_def K_def]
+  obtain fmn where frn: "frame_rel ?cgf fmn stn ms0" and sin: "stmt_inv ?cgf fmn stn ms0"
     and nmn: "names_ok ms0 st1"
     and pinv: "parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn"
+    and pcs: "pcells (param_cell st ms0 (FM_Foot fm0) ?N1 info subst vs avals)
+                 (cleared st info tys) ifargs (length (FI_TmArgs info)) fmn stn"
+    and pvars: "\<forall>i < length (FI_TmArgs info). var_holds (FM_Foot fm0) ms0 (CF_Args cf ! i)
+                   (param_cty (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))) (avals ! i)"
+    and pnew: "\<forall>x \<in> fst ` set (fun_params cf info). \<exists>cty b. fmlookup (MS_Locals ms0) x = Some (MVar_Scalar cty b)
+                   \<and> ?N1 \<le> b \<and> b < MM_Next (MS_Mem ms0)"
+    and pret: "ret_kind ?rty = RK_Buf \<longrightarrow>
+                 (\<exists>r. R = Some r \<and> var_holds (FM_Foot fm0) ms0 ret_param CTy_CharPtr (MV_Ptr (region_ptr r)))"
     by (elim exE conjE)
+  \<comment> \<open>the setting of the entry (SimCallEnterInv.thy)\<close>
+  note ce = call_entry.intro[OF codegen_sim_axioms call_entry_axioms.intro[OF fr si info len dist tylen tywk tycp
+          tyrt cok F1 F1b bp lr ls la sv subst rbuf0 rnone rbne0 lvs alen args refs rrsdef evs nal apart Tnew TF1
+          walks ifn ifl ifv lrr fold fm0_def W_def K_def frn pinv pcs pvars pnew pret]]
   note pg = parg_invD[OF pinv]
   have funn: "FM_Fun fmn = f" using pg(1) by (simp add: fm0_def)
   have retn: "FM_Ret fmn = R" using pg(7) by (simp add: fm0_def)
@@ -317,9 +327,9 @@ proof -
     unfolding static_parts_eq_def str_def
     using spb[unfolded static_parts_eq_def] fold_process_one_arg_preserves_globals_funs[OF fold]
     by (simp add: cleared_def)
-  note cv = call_view[OF fr si frE siE RE XE info len dist tylen F1 F1b bp lr ls la subst rbuf0 rnone lvs alen
-                refs rrsdef evs nal ifn ifl ifv lrr fold fm0_def W_def K_def frn sin pinv efb fkb hpb lnb frb sib
-                wlb spb cgt gE lE sE wE nxE wfE sameE bufE msv_def str_def fmv_def]
+  note cx = call_exit.intro[OF ce call_exit_axioms.intro[OF efb fkb hpb lnb frb sib wlb spb gE lE sE wE nxE wfE
+                sameE bufE msv_def str_def fmv_def]]
+  note cv = call_exit.call_view[OF cx]
   from call_leave[OF frE siE msv_def lE sE str_def lenst sps cv(3) cv(1) cv(2) cv(4) cv(5) cv(6) refl]
   obtain ms2 where se: "scope_exit ms1 msb = Some ms2"
     and fr2: "frame_rel cg (fm_cut fmv ?n) str ms2" and si2: "stmt_inv cg (fm_cut fmv ?n) str ms2"
