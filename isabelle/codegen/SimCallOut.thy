@@ -26,6 +26,35 @@ begin
 context codegen_sim
 begin
 
+(* A pointer is as apart in a memory that agrees on the footprint. *)
+lemma ptr_apart_agree:
+  fixes ms ms' :: "'w MState"
+  assumes pa: "ptr_apart F R X ms ro ty q" and ag: "mem_agree F (MS_Mem ms) (MS_Mem ms')"
+  shows "ptr_apart F R X ms' ro ty q"
+proof -
+  note A = pa[unfolded ptr_apart_def]
+  have c1: "\<exists>b off v. q = MP_Addr b off \<and> val_at F ms' q ty v \<and> prot_in R X (MS_Mem ms') ty v (b, off)" if ro
+  proof -
+    from A that obtain b off v where q: "q = MP_Addr b off" and va: "val_at F ms q ty v"
+      and pi: "prot_in R X (MS_Mem ms) ty v (b, off)" by blast
+    have va': "val_at F ms' q ty v" by (rule val_at_agree[OF va ag])
+    from va obtain bs where pin: "ptr_in F q" and rd: "mem_read (MS_Mem ms) q (gsz genv enc ty) = Some bs"
+      and rep: "rep_val genv enc hmap (MS_Mem ms) ty v bs"
+      and rb: "reach_blocks genv enc (MS_Mem ms) ty v bs \<subseteq> F" unfolding val_at_def by blast
+    have rp: "region_ptr (b, off) = q" unfolding region_ptr_def q by simp
+    have r: "fst (b, off) \<in> F" using pin unfolding q by simp
+    have reach: "cell_reach genv enc (MS_Mem ms) ty v (b, off) \<subseteq> F"
+      unfolding cell_reach_def region_bytes_def rp rd using rb by simp
+    have cr: "cell_rep genv enc hmap (MS_Mem ms) ty v (b, off)"
+      unfolding cell_rep_def region_bytes_def rp using rd rep by blast
+    have pi': "prot_in R X (MS_Mem ms') ty v (b, off)"
+      unfolding prot_in_def cell_ranges_frame[OF ag r reach cr] cell_reach_frame[OF ag r reach]
+      using pi[unfolded prot_in_def] .
+    show ?thesis using q va' pi' by blast
+  qed
+  show ?thesis unfolding ptr_apart_def using c1 A by blast
+qed
+
 lemma inv_outside:
   fixes st :: "'w InterpState" and ms ms' :: "'w MState"
   assumes fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms"
@@ -72,6 +101,31 @@ proof -
     unfolding stk nx by (rule si_stack[OF si])
   have tg: "\<And>a p q. (a, p, q) \<in> FM_Wr fm \<Longrightarrow> ptr_in (FM_Foot fm) q" by (rule target_facts(6)[OF fr si])
   have a1: "aux_rel cg fm st ms ms'" by (rule aux_rel_keeps[OF si_aux_now[OF si] k tg])
+  (* The pointers of the variables: the same pointers, and the footprint is as it was. *)
+  have apart: "ptrs_apart cg fm st ms'"
+  proof (rule ptrs_apartI)
+    fix x n loc r ty0 path ty q
+    assume lk: "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" and vl: "var_loc st x = Some loc"
+      and lr: "loc_root fm loc = (r, ty0, path)" and tp: "type_at_path genv ty0 path = Some ty"
+      and vh: "var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)"
+    from pr_ptr[OF ar_ptrs[OF a1] lk vl lr tp] obtain q0 where
+      v0: "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q0)"
+      and v1: "var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q0)" by blast
+    from var_holds_fun[OF v1 vh] have qq: "q = q0" by simp
+    show "ptr_apart (FM_Foot fm) (frame_R fm st ms') (frame_X fm st ms') ms' (ro_loc fm loc) ty q"
+      unfolding Req Xeq qq by (rule ptr_apart_agree[OF pa_ptr[OF si_apart[OF si] lk vl lr tp v0] ag])
+  next
+    fix x ll n loc q
+    assume lk: "fmlookup (CG_Vars cg) x = Some (VR_Lazy ll)" and b: "ll_base ll = VR_Ptr n"
+      and vl: "var_loc st x = Some loc" and vh: "var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)"
+    from pr_lazy[OF ar_ptrs[OF a1] lk b] obtain q0 where
+      v0: "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q0)"
+      and v1: "var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q0)" by blast
+    from var_holds_fun[OF v1 vh] have qq: "q = q0" by simp
+    show "ptr_apart (FM_Foot fm) (frame_R fm st ms') (frame_X fm st ms') ms' (ro_loc fm loc)
+            (ity st (ll_base_ty ll)) q"
+      unfolding Req Xeq qq by (rule ptr_apart_agree[OF pa_lazy[OF si_apart[OF si] lk b vl v0] ag])
+  qed
   have aux: "aux_stable cg fm st ms'"
     unfolding aux_stable_def Req Xeq
   proof (intro allI impI)
@@ -165,7 +219,7 @@ proof -
   qed
   have retb: "ret_buf_ok cg fm st ms'"
   proof (rule ret_buf_okI)
-    show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm" by (rule ret_buf_ok_base[OF si_ret[OF si]])
+    show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm \<and> fst r \<notin> FM_Foot fm" by (rule ret_buf_ok_out[OF si_ret[OF si]])
   next
     assume rk: "CG_Ret cg = RK_Buf"
     let ?n = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
@@ -185,6 +239,7 @@ proof -
   show "stmt_inv cg fm st ms'"
     unfolding stmt_inv_def
     using si_env[OF si] si_targets[OF si] pieces share aux retb base si_store_base[OF si] stack si_keep[OF si]
+      apart
     by (intro conjI)
 qed
 

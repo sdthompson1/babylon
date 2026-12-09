@@ -85,6 +85,7 @@ lemma ptrs_rel_now:
   assumes fr: "frame_rel cg fm st ms"
     and valid: "\<And>x n loc. fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<Longrightarrow> var_loc st x = Some loc
                   \<Longrightarrow> \<exists>v. loc_value st loc = Inr v"
+    and nolz: "\<And>x ll. fmlookup (CG_Vars cg) x \<noteq> Some (VR_Lazy ll)"
   shows "ptrs_rel cg fm st ms ms"
 proof (rule ptrs_relI)
   fix x n loc r ty0 path ty
@@ -111,6 +112,53 @@ next
   from loc_root_val_at[OF fr vl lr] obtain v0 where
     "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0" by blast
   then show "anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms) ty0 (region_ptr r)" by (rule val_at_anchored)
+next
+  fix x ll n assume "fmlookup (CG_Vars cg) x = Some (VR_Lazy ll)"
+  with nolz show "\<exists>q. var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+                  \<and> var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+                  \<and> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms) (ity st (ll_base_ty ll)) q"
+    by simp
+qed
+
+(* The pointers of the variables, for a frame whose write set is empty:
+   every pointer variable holds a place of its location, at which the value
+   of the location is represented; there is nothing to be apart from. *)
+lemma ptrs_apart_now:
+  fixes st :: "'w InterpState"
+  assumes fr: "frame_rel cg fm st ms"
+    and valid: "\<And>x n loc. fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<Longrightarrow> var_loc st x = Some loc
+                  \<Longrightarrow> \<exists>v. loc_value st loc = Inr v"
+    and nolz: "\<And>x ll. fmlookup (CG_Vars cg) x \<noteq> Some (VR_Lazy ll)"
+    and R: "frame_R fm st ms = {}" and X: "frame_X fm st ms = {}"
+  shows "ptrs_apart cg fm st ms"
+proof (rule ptrs_apartI)
+  fix x n loc r ty0 path ty q
+  assume lk: "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" and vl: "var_loc st x = Some loc"
+    and lr: "loc_root fm loc = (r, ty0, path)" and tp: "type_at_path genv ty0 path = Some ty"
+    and vhq: "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)"
+  from fr_vars[OF fr] lk vl have "rep_at fm (IS_TyArgs st) ms (VR_Ptr n) (loc_root fm loc)"
+    unfolding vars_rel_def by fastforce
+  then obtain q' where vh: "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q')"
+    and po: "place_of (FM_Foot fm) genv enc (MS_Mem ms) ty0 (region_ptr r) path q'"
+    unfolding lr by auto
+  from var_holds_fun[OF vh vhq] have qq: "q' = q" by simp
+  from loc_root_val_at[OF fr vl lr] obtain v0 where
+    va0: "val_at (FM_Foot fm) ms (region_ptr r) ty0 v0"
+    and lv: "loc_value st loc = get_value_at_path v0 path" by blast
+  from valid[OF lk vl] lv obtain v where gv: "get_value_at_path v0 path = Inr v" by auto
+  from place_of_val_at[OF va0 po[unfolded qq] gv] tp have va: "val_at (FM_Foot fm) ms q ty v" by auto
+  then have "ptr_in (FM_Foot fm) q" unfolding val_at_def by blast
+  then obtain b off where q: "q = MP_Addr b off" and "b \<in> FM_Foot fm" by (rule ptr_in_AddrE)
+  have pi: "prot_in {} {} (MS_Mem ms) ty v (b, off)" unfolding prot_in_def by simp
+  have "\<exists>b off v. q = MP_Addr b off \<and> val_at (FM_Foot fm) ms q ty v \<and> prot_in {} {} (MS_Mem ms) ty v (b, off)"
+    using q va pi by blast
+  then show "ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc) ty q"
+    unfolding ptr_apart_def R X using q by simp
+next
+  fix x ll n loc q assume "fmlookup (CG_Vars cg) x = Some (VR_Lazy ll)"
+  with nolz show "ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc)
+                    (ity st (ll_base_ty ll)) q"
+    by simp
 qed
 
 
@@ -147,6 +195,7 @@ lemma stmt_inv_entry0:
                \<and> ptr_range_ok (MS_Mem ms) (region_ptr r) (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))
                \<and> var_holds (FM_Foot fm) ms ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
     and keep: "FM_Keep fm = {}"
+    and nolz: "\<And>x ll. fmlookup (CG_Vars cg) x \<noteq> Some (VR_Lazy ll)"
   shows "stmt_inv cg fm st ms"
 proof -
   have tags: "wr_tags fm st = {}" by (rule wr_tags_empty[OF wr mut])
@@ -165,7 +214,7 @@ proof -
   have share: "share_ok fm st ms" unfolding share_ok_def prot_ok_def R X by simp
   have retb: "ret_buf_ok cg fm st ms"
   proof (rule ret_buf_okI)
-    show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm" using ret1 by blast
+    show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm \<and> fst r \<notin> FM_Foot fm" using ret1 by blast
     show "\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
                \<and> ptr_range_ok (MS_Mem ms) (region_ptr r) (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))"
       if "CG_Ret cg = RK_Buf"
@@ -174,23 +223,22 @@ proof -
   (* The stability clause: a state that the frame clause allows keeps the
      footprint, because the only range that may be written is the return
      buffer, which is outside it. *)
+  have valid: "\<exists>v. loc_value st loc = Inr v"
+    if lk: "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" and vl: "var_loc st x = Some loc" for x n loc
+  proof (cases loc)
+    case (CL_Cell a p)
+    from vl have p: "p = []" unfolding CL_Cell var_loc_def refs by (auto split: option.splits)
+    show ?thesis unfolding CL_Cell p by simp
+  next
+    case (CL_Global g)
+    from vl show ?thesis unfolding CL_Global var_loc_def by (auto split: option.splits prod.splits)
+  qed
+  have apart: "ptrs_apart cg fm st ms" by (rule ptrs_apart_now[OF fr valid nolz R X])
   have now: "aux_rel cg fm st ms ms"
   proof (rule aux_relI)
     show "vars_rel cg fm st ms" by (rule fr_vars[OF fr])
     show "sizes_rel cg fm st ms" by (rule fr_sizes[OF fr])
-    show "ptrs_rel cg fm st ms ms"
-    proof (rule ptrs_rel_now[OF fr])
-      fix x n loc assume lk: "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" and vl: "var_loc st x = Some loc"
-      show "\<exists>v. loc_value st loc = Inr v"
-      proof (cases loc)
-        case (CL_Cell a p)
-        from vl have p: "p = []" unfolding CL_Cell var_loc_def refs by (auto split: option.splits)
-        show ?thesis unfolding CL_Cell p by simp
-      next
-        case (CL_Global g)
-        from vl show ?thesis unfolding CL_Global var_loc_def by (auto split: option.splits prod.splits)
-      qed
-    qed
+    show "ptrs_rel cg fm st ms ms" by (rule ptrs_rel_now[OF fr valid nolz])
     show "\<exists>r. FM_Ret fm = Some r \<and> var_holds (FM_Foot fm) ms ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
       if "CG_Ret cg = RK_Buf" using ret2[OF that] by blast
   qed (simp_all add: wr)
@@ -207,7 +255,7 @@ proof -
     show "aux_rel cg fm st ms ms'" by (rule aux_rel_keeps[OF now k]) (simp add: wr)
   qed
   show ?thesis
-    unfolding stmt_inv_def using env targets pieces share aux retb base sbase stack keep_ok_empty[OF keep]
+    unfolding stmt_inv_def using env targets pieces share aux retb base sbase stack keep_ok_empty[OF keep] apart
     by (intro conjI)
 qed
 

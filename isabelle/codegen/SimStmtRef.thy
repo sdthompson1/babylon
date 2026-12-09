@@ -1,5 +1,5 @@
 theory SimStmtRef
-  imports SimStmtAssign SimStmtDecl SimStmtRefAddr SimStmtRefFreeze SimStmtBindRef
+  imports SimStmtAssign SimStmtDecl SimStmtRefAddr SimStmtRefFreeze SimStmtBindRef SimRefApart
 begin
 
 (* ========================================================================== *)
@@ -173,7 +173,11 @@ section \<open>What the statements of the declaration establish\<close>
    agrees with it on the blocks that the statements allocated, and in
    which the auxiliary part of the relation holds for the old environment
    (which is every state that the frame clause allows, bref_later); a
-   pointer variable holds the same pointer there, anchored. *)
+   pointer variable holds the same pointer there, anchored. The last two
+   conjuncts are what the clause ptrs_apart of the invariant asks of the
+   new variable: the pointer variable at the root of the tree of a lazy
+   reference is that of y, and the pointer of a reference that is not lazy
+   is apart from the write set (SimRefApart.thy). *)
 definition ref_pkg :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> nat \<Rightarrow> CoreTerm
                         \<Rightarrow> string \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> VarRep \<Rightarrow> bool" where
   "ref_pkg cg fm st ms ms' k lv y ty v rep \<longleftrightarrow>
@@ -190,7 +194,12 @@ definition ref_pkg :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState
               \<and> (\<forall>n. rep = VR_Ptr n \<longrightarrow>
                    (\<exists>q. var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
                       \<and> var_holds (FM_Foot fm') ms3 n CTy_CharPtr (MV_Ptr q)
-                      \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) (ity st ty) q))))"
+                      \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) (ity st ty) q)))
+        \<and> (\<forall>ll n. rep = VR_Lazy ll \<longrightarrow> ll_base ll = VR_Ptr n \<longrightarrow> lazy_base_of cg fm st y ll n)
+        \<and> (\<forall>n q. rep = VR_Ptr n \<longrightarrow>
+              var_holds (FM_Foot fm \<union> new_blocks ms ms') ms' n CTy_CharPtr (MV_Ptr q) \<longrightarrow>
+              ptr_apart (FM_Foot fm \<union> new_blocks ms ms') (frame_R fm st ms) (frame_X fm st ms) ms'
+                        (ro_loc fm loc) (ity st ty) q))"
 
 (* The value of a variable, from an evaluation at some fuel. *)
 lemma var_value_loc:
@@ -260,8 +269,15 @@ proof -
                       \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) (ity st ty) q))"
       by simp
   qed
+  have lzb: "\<forall>ll' n. VR_Lazy ll = VR_Lazy ll' \<longrightarrow> ll_base ll' = VR_Ptr n \<longrightarrow> lazy_base_of cg fm st y ll' n"
+    using freeze_lazy_base[OF low base fr] by simp
+  have pap: "\<forall>n q. VR_Lazy ll = VR_Ptr n \<longrightarrow>
+              var_holds (FM_Foot fm \<union> new_blocks ms ms') ms' n CTy_CharPtr (MV_Ptr q) \<longrightarrow>
+              ptr_apart (FM_Foot fm \<union> new_blocks ms ms') (frame_R fm st ms) (frame_X fm st ms) ms'
+                        (ro_loc fm loc) (ity st ty) q"
+    by simp
   have pk: "ref_pkg cg fm st ms ms' k lv y ty v (VR_Lazy ll)"
-    unfolding ref_pkg_def by (intro exI conjI) (rule vl root lv0 gv tp lvc stab)+
+    unfolding ref_pkg_def by (intro exI conjI) (rule vl root lv0 gv tp lvc stab lzb pap)+
   show ?thesis using run ext nm' lt pk by blast
 qed
 
@@ -277,6 +293,7 @@ lemma ref_pkg_ptr:
     and ev: "interp_term d k st lv = Inr v"
     and base: "lvalue_base_name lv = Some y"
     and nl: "\<not> needs_lazy cg lv" and nc: "\<not> casts_alloc cg lv"
+    and si: "stmt_inv cg fm st ms"
   shows "\<exists>ms'. runs ctx ms (Sa @ [MS_DeclScalar n CTy_CharPtr, MS_Assign n a]) ms' MO_Normal
               \<and> mext ms ms' \<and> names_ok ms' s'
               \<and> ref_pkg cg fm st ms ms' k lv y ty v (VR_Ptr n)"
@@ -383,8 +400,61 @@ proof -
                   \<and> anchored (FM_Foot fm') (MS_Mem ms2) (MS_Mem ms3) (ity st ty) q))"
       using c1 c2 by simp
   qed
+  have lzb: "\<forall>ll n'. VR_Ptr n = VR_Lazy ll \<longrightarrow> ll_base ll = VR_Ptr n' \<longrightarrow> lazy_base_of cg fm st y ll n'"
+    by simp
+  \<comment> \<open>the pointer is apart from the write set: the walk to the address\<close>
+  have pap: "\<forall>n' q'. VR_Ptr n = VR_Ptr n' \<longrightarrow>
+              var_holds ?F2 ms2 n' CTy_CharPtr (MV_Ptr q') \<longrightarrow>
+              ptr_apart ?F2 (frame_R fm st ms) (frame_X fm st ms) ms2 (ro_loc fm loc) (ity st ty) q'"
+  proof (intro allI impI)
+    fix n' q' assume e: "VR_Ptr n = VR_Ptr n'" and vh: "var_holds ?F2 ms2 n' CTy_CharPtr (MV_Ptr q')"
+    from e have nn: "n' = n" by simp
+    from var_holds_fun[OF vh2 vh[unfolded nn]] have qq: "q' = q" by simp
+    from lvalue_walk[OF TS low fr nm ty sz ev base]
+    obtain ms1' qw repw locw rw ty0w v0w pb pv restw q0w tyb vb lr where
+      runw: "runs ctx ms Sa ms1' MO_Normal" and extw: "mext ms ms1'" and nmw: "names_ok ms1' s1"
+      and evw: "eval_expr enc ms1' a = Some (MV_Ptr qw)"
+      and stbw: "stable (FM_Foot fm \<union> new_blocks ms ms1') ms1' a"
+      and lkw: "fmlookup (CG_Vars cg) y = Some repw" and vlw: "var_loc st y = Some locw"
+      and rootw: "loc_root fm locw = (rw, ty0w, pb @ pv)"
+      and vaw: "val_at (FM_Foot fm) ms (region_ptr rw) ty0w v0w" and vtw: "value_has_type genv v0w ty0w"
+      and lvalw: "loc_value st locw = get_value_at_path v0w (pb @ pv)"
+      and gvbw: "get_value_at_path v0w pb = Inr vb"
+      and wbw: "walk_base fm st ms (rep_base repw) rw ty0w pb q0w tyb vb"
+      and gvw: "get_value_at_path vb restw = Inr v" and tpw: "type_at_path genv tyb restw = Some (ity st ty)"
+      and plw: "place_ofT (new_blocks ms ms1') (FM_Foot fm \<union> new_blocks ms ms1') genv enc (MS_Mem ms1') tyb q0w
+                  restw qw"
+      and lrw: "restw = pv @ lr"
+      and clw: "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
+                  cell_loc fm adr path = (rw, ty0w, pb @ restw)"
+      and nlw: "(\<forall>ll. repw \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb restw)"
+      by (elim exE conjE)
+    have m1: "ms1' = ms1" by (rule runs_det(1)[OF runw run1])
+    from evw[unfolded m1] eva have qw: "qw = q" by simp
+    from lkw lk have rw': "repw = rep" by simp
+    from vlw vl have lw: "locw = loc" by simp
+    have nlz: "\<forall>ll. rep \<noteq> VR_Lazy ll" using ra by auto
+    from nlw[unfolded rw'] nlz nc have pv: "pv = []" and nac: "no_alloc_cast genv tyb restw" by blast+
+    note rootb = rootw[unfolded lw pv append_Nil2]
+    note wb = wbw[unfolded rw' rep_base_not_lazy[OF nlz]]
+    note plq = plw[unfolded m1 qw]
+    have "ptr_apart ?F2 (frame_R fm st ms) (frame_X fm st ms) ms2 (ro_loc fm loc) (ity st ty) q"
+    proof (cases "ro_loc fm loc")
+      case True
+      note bap = base_ptr_apart_ro[OF fr si lk nlz vl True rootb wb]
+      show ?thesis
+        by (rule ref_ptr_apart_ro[OF fr si bap walk_baseD(5)[OF wb] ext1 plq gvw tpw ext2])
+    next
+      case False
+      have "ptr_apart ?F2 (frame_R fm st ms) (frame_X fm st ms) ms2 False (ity st ty) q"
+        by (rule ref_ptr_apart_rw[OF fr si lk nlz vl False rootb wb ext1 plq gvw tpw nac])
+      then show ?thesis using False by simp
+    qed
+    then show "ptr_apart ?F2 (frame_R fm st ms) (frame_X fm st ms) ms2 (ro_loc fm loc) (ity st ty) q'"
+      unfolding qq .
+  qed
   have pk: "ref_pkg cg fm st ms ms2 k lv y ty v (VR_Ptr n)"
-    unfolding ref_pkg_def by (intro exI conjI) (rule vl root lv0 gv tp lvc stab)+
+    unfolding ref_pkg_def by (intro exI conjI) (rule vl root lv0 gv tp lvc stab lzb pap)+
   show ?thesis using run ext nm2 pk by blast
 qed
 
@@ -450,7 +520,7 @@ proof (rule stmt_simI)
       and S: "S = Sa @ [MS_DeclScalar n CTy_CharPtr, MS_Assign n a]"
       and cg': "cg' = cg_bind_var cg env' x (VR_Ptr n)"
       by (auto simp: cg_return_def cg_fail_def split: prod.splits if_splits elim!: cg_bind_InrE)
-    from ref_pkg_ptr[OF TS0 low ln fr nm tt szs(2) ev base False nc] obtain ms' where
+    from ref_pkg_ptr[OF TS0 low ln fr nm tt szs(2) ev base False nc si] obtain ms' where
       run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
       and pk: "ref_pkg cg fm st ms ms' k lv y ty v (VR_Ptr n)"
       unfolding S by blast
@@ -479,7 +549,14 @@ proof (rule stmt_simI)
                    (\<exists>q. var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
                       \<and> var_holds (FM_Foot fm') ms3 n CTy_CharPtr (MV_Ptr q)
                       \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) (ity st ty) q))"
+    and lzb0: "\<forall>ll n. rep = VR_Lazy ll \<longrightarrow> ll_base ll = VR_Ptr n \<longrightarrow> lazy_base_of cg fm st y ll n"
+    and pap0: "\<forall>n q. rep = VR_Ptr n \<longrightarrow>
+              var_holds (FM_Foot fm \<union> new_blocks ms ms') ms' n CTy_CharPtr (MV_Ptr q) \<longrightarrow>
+              ptr_apart (FM_Foot fm \<union> new_blocks ms ms') (frame_R fm st ms) (frame_X fm st ms) ms'
+                        (ro_loc fm loc) (ity st ty) q"
     by (elim exE conjE)
+  have lzb: "lazy_base_of cg fm st y ll n" if "rep = VR_Lazy ll" and "ll_base ll = VR_Ptr n" for ll n
+    using lzb0 that by blast
   \<comment> \<open>the environment after the declaration\<close>
   have cgE: "CG_TyEnv cg' = env'" unfolding cg' cg_bind_var_def by simp
   have cgV: "CG_Vars cg' = fmupd x rep (CG_Vars cg)" unfolding cg' cg_bind_var_def by simp
@@ -538,9 +615,24 @@ proof (rule stmt_simI)
       note s = stab0[rule_format, OF F' h]
       show ?thesis unfolding cl using s tp by auto
     qed
+    have adrM: "adr \<in> FM_Mut fm"
+      using lvalue_writable(1)[OF fr si lvI] fm_ownD(3)[of adr fm st] targets_okD(2)[OF si_targets[OF si]]
+      by blast
+    have nro: "ro_loc fm loc = False" unfolding loc using adrM by simp
+    have F': "FM_Foot fm' = FM_Foot fm \<union> new_blocks ms ms'" by (simp add: fm'_def)
+    have vlb: "\<exists>locb. var_loc st y = Some locb \<and> \<not> ro_loc fm locb" if "rep = VR_Lazy ll" for ll
+      using vl nro by simp
+    have newp: "ptr_apart (FM_Foot fm') (frame_R fm st ms) (frame_X fm st ms) ms' False ty' q"
+      if "rep = VR_Ptr n" and "cell_loc fm adr path = (r', ty0', p')" and "type_at_path genv ty0' p' = Some ty'"
+        and "var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)" for n q r' ty0' p' ty'
+    proof -
+      from that(2) cl have "ty0' = ty0" and "p' = p0 @ rest" by simp_all
+      with that(3) tp have t: "ty' = ity st ty" by simp
+      show ?thesis unfolding t F' using pap0[rule_format, OF that(1) that(4)[unfolded F']] nro by simp
+    qed
     note br = frame_bind_ref[OF fr si ext cgV wf' tables' notghost' ret' rty' tvs lkx lko matches'
-                                lvalue_writable(1)[OF fr si lvI] kind nb fm'_def stab]
-    have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'" using br(5) by simp
+                                lvalue_writable(1)[OF fr si lvI] kind nb fm'_def stab lzb vlb newp]
+    have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'" by (simp add: fm'_def)
     have len: "length (IS_Store st) \<le> length (IS_Store (bind_ref x (adr, path) st))" by simp
     show ?thesis
       unfolding res by (rule stmt_post_ContinueI[OF run nm' ef br(4) hp len br(1) br(2) br(3)])
@@ -600,9 +692,25 @@ proof (rule stmt_simI)
       note s = stab0[rule_format, OF F' h]
       show ?thesis using s tp by auto
     qed
+    have ror: "ro_loc fm loc = True"
+    proof (cases loc)
+      case (CL_Cell c pth)
+      with rom[OF CL_Cell] show ?thesis by simp
+    next
+      case (CL_Global g)
+      then show ?thesis by simp
+    qed
+    have F': "FM_Foot fm' = FM_Foot fm \<union> new_blocks ms ms'" by (simp add: fm'_def fm_push_def)
+    have newp: "ptr_apart (FM_Foot fm') (frame_R fm st ms) (frame_X fm st ms) ms' True ty' q"
+      if "rep = VR_Ptr n" and "type_at_path genv ty0 (p0 @ rest) = Some ty'"
+        and "var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)" for n q ty'
+    proof -
+      from that(2) tp have t: "ty' = ity st ty" by simp
+      show ?thesis unfolding t F' using pap0[rule_format, OF that(1) that(3)[unfolded F']] ror by simp
+    qed
     note ba = frame_bind_alias[OF fr si ext cgV wf' tables' notghost' ret' rty' tvs lkx lko matches'
-                                  vl root rom lv0 gv tp kind nb fm'_def stab]
-    have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'" using ba(5) by simp
+                                  vl root rom lv0 gv tp kind nb fm'_def stab lzb newp]
+    have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'" by (simp add: fm'_def fm_push_def)
     have len: "length (IS_Store st) \<le> length (IS_Store (bind_const_local x v st))"
       by (simp add: Let_def)
     show ?thesis

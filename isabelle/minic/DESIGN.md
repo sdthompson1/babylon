@@ -3314,7 +3314,15 @@ inside a term. Its clauses, with the reason for each:
    declared on it: `ref r = y.f` computes its pointer once, from the
    pointer that `y` holds at the declaration, so that pointer has to be
    the one `y` holds later, and the walk from it has to be possible later
-   (section 12.8).
+   (section 12.8). The same is said of the pointer variable at the root of
+   the tree of a lazy reference (`ll_base`, with the static type of the
+   root node, `ll_base_ty`): the tree reads that variable at every use,
+   whatever has become of the Core variable that the pointer variable was
+   made for. `ref r = p.a[0]` with `p` a `ref` parameter and `a`
+   allocatable is lazy, with the variable of `p` at its root; after `var
+   p` in a nested scope the environment maps `p` to something else, the
+   first two conjuncts say nothing of the old variable any more, and
+   `f(r)` still computes the argument from it (`gaps-6c/Shadow.b`).
 
    `anchored F mem0 mem ty q` says that `q` is in the footprint and, by
    the type, one of three things:
@@ -3392,7 +3400,10 @@ inside a term. Its clauses, with the reason for each:
    parameter, whose pointer variable holds the region of its const cell.
 6. `ret_buf_ok`: the return region `FM_Ret`, if there is one, is in a
    block older than the frame (so the range of the return buffer in the
-   frame clause is in no block that the frame allocates); and a function
+   frame clause is in no block that the frame allocates) and outside the
+   footprint (the frame clause of every statement allows a write of that
+   range, whatever the way the function returns, and a protected pointer
+   of clause 8 has to stay protected under it); and a function
    that returns through a buffer has the region: writable, of the size of
    the return type, in a block older than the frame that is no heap block
    and is outside the footprint. Nothing that the relation or the
@@ -3426,6 +3437,46 @@ inside a term. Its clauses, with the reason for each:
    anything to show; `fm_kept` keeps `FM_Keep`. The frame of a function
    that is entered without `ref` parameters (section 12.9) has no kept
    path: nothing that existed before is written while it runs.
+8. `ptrs_apart`: the pointers of the frame's variables are apart from the
+   write set. It is about every pointer variable that a representation
+   reads (a `VR_Ptr` variable; the variable at the root of a lazy tree),
+   with the pointer `q` that it holds and the type `ty` of its location
+   (for a lazy tree, of its root node), and says two things
+   (`ptr_apart`):
+
+   - if the location is read-only (`ro_loc`: a global, or a cell that is
+     not mutable), `q` is protected as a const cell is (clause 4): a
+     value is represented at `q`, and its bytes and the byte ranges that
+     the representation reads are disjoint from every range of the write
+     set, in none of its blocks (`prot_in`, which is `prot_ok` against
+     any write set);
+   - if `ty` is incomplete, the bytes at `q` are disjoint from every range
+     of the write set and in none of its blocks. In a mutable cell such a
+     type is `T[]` and these bytes are the descriptor of a view.
+
+   The frame hands these pointers on, and the cells do not say where they
+   point: a reference declared on the variable is computed from the
+   pointer, and when the variable is passed by value the pointer becomes
+   the region of a const cell of the callee, which the callee's clause 4
+   wants protected against the callee's targets. `g(ref r: i32[], ref n:
+   i32) { f(r, n); }` with `f(x: i32[], ref m: i32)` passes the descriptor
+   that `r` points to, which a caller of `g` built (`gaps-6c/PassView.b`);
+   `ref v: i32[] = c` with `c` a const parameter leaves in `v` a
+   descriptor that the declaration built, in a block of its own.
+   `ptrs_rel` says of such a pointer that it keeps its bytes in every
+   state that the frame clause allows; that is not the geometric fact
+   (a range of no bytes inside the descriptor changes nothing and is not
+   disjoint from it in the sense of `ptr_regions_disjoint`, which is what
+   clause 4 and `extern_rep` compare with). The piece of a target of type
+   `T[]` is its data and not its descriptor, so the second part is not
+   `pieces_ok` either. The clause is kept by one lemma for every
+   statement (`ptrs_apart_step`, `SimStmtRel.thy`): the variable holds
+   the pointer it held (`ptrs_rel`), a protected place is frozen under the
+   frame clause (`prot_in_frozen`), and the write set after the statement
+   is inside the one before up to new blocks (`wr_le`). A declaration of a
+   variable that is no reference adds no pointer; the declaration of a
+   reference establishes it (section 12.8); a function that is entered
+   without `ref` parameters has an empty write set (`ptrs_apart_now`).
 
 And: the frame's blocks and cells are above `FM_Base` and `FM_StoreBase`;
 every block of the stack list of the current scope is below `MM_Next` and
@@ -3747,28 +3798,25 @@ not:
     the caller's own invariant, in every state that the caller's frame
     clause allows, of which the callee's are some.
 
-  Two shapes that the front end accepts are not covered by the invariant
-  as it is (the generated code is right for both; they are gaps of the
-  invariant, and it has to be extended before the entry can be proved):
+  Two shapes that the front end accepts need more than the cells say,
+  and the invariant has a clause for each (section 12.4); what is open is
+  to use them at the entry:
   - *A lazy reference whose base pointer variable is shadowed*, passed as
-    a `ref` argument: `ref r = p.a[0]` with `p` a `ref` parameter and `a`
-    allocatable, then `var p` in a nested scope, then `f(r)`. `ptrs_rel`
-    says that a pointer variable holds the same pointer in every allowed
-    state only of the variables that the environment maps to a pointer
-    (`VR_Ptr`); the tree of `r` still reads the variable of the shadowed
-    `p`, and `vars_rel` in an allowed state says only that it holds some
-    place of the path.
-  - *A view parameter passed on by value next to a `ref` argument*:
-    `g(ref r: i32[], ref n: i32) { f(r, n); }` with `f(x: i32[], ref m:
-    i32)`. The cell of `x` in the callee has as its region the descriptor
-    that `r` points to, which a caller of `g` built, and `share_ok` of the
-    callee asks that it be apart from the target `n` as byte ranges
-    (`prot_ok`). The invariant of `g` says of that descriptor only that it
-    keeps its bytes in every state that `g`'s frame clause allows
-    (`anchored`). From that one can expect (it is not proved) that no
-    range of the write set shares a byte with it; it does not follow that
-    a range of no bytes does not lie inside it, which
-    `ptr_regions_disjoint` asks.
+    a `ref` argument (`gaps-6c/Shadow.b`). The third conjunct of
+    `ptrs_rel` says that the pointer variable at the root of the tree
+    holds the same pointer, anchored, in every state that the caller's
+    frame clause allows, of which the callee's are some.
+  - *A view parameter passed on by value next to a `ref` argument*
+    (`gaps-6c/PassView.b`). The cell of the by-value parameter in the
+    callee has as its region the descriptor that the caller's pointer
+    variable points to; clause 8 of the caller (`ptrs_apart`) says that
+    it is apart from the caller's write set, which contains the callee's.
+    The callee's own clause 8 at entry (`ce_apart`) is stated and not
+    proved: a by-value aggregate parameter holds the region of its const
+    cell, which is protected; a `ref` parameter of a view type holds the
+    descriptor of its argument, which is new, or a `T[*]` in a cell of
+    the caller (apart from the data, which is the piece), or the view of
+    a pointer variable of the caller.
 - *A location is inside the write set* (`frame_covers`), for every path:
   the range and the blocks of a `ref` argument are inside the piece of
   the caller that it extends, or in a block that the piece reaches. It is
@@ -3951,6 +3999,7 @@ are proved from the interface of section 12.3 and do not unfold
 | `SimStmtReturn.thy`, `SimStmtWhile.thy`, `SimStmtMatch.thy` | `stmt_sim_Return`, `stmt_sim_While`, `stmt_sim_Match` |
 | `SimStmtRefAddr.thy`, `SimStmtRefFreeze.thy` | `ref_addr` and `ref_freeze`: what the address, or the tree with its indices frozen, of the lvalue of a `ref` declaration denotes, now and in every later state |
 | `SimStmtBindRef.thy` | `frame_bind_ref` and `frame_bind_alias`: the relation and the invariant after `bind_ref`, and after `bind_const_local` for a `ref` to a read-only base |
+| `SimRefApart.thy` | clause 8 for a new reference: the types along a path of a mutable cell (`okty_path`), `view_end`; a part of a protected value is protected (`prot_at`, `prot_at_step`, `prot_at_walk`); the root of a read-only location (`ro_root_prot`), the pointer of a base variable (`base_ptr_apart_ro`); `ref_ptr_apart_ro`, `ref_ptr_apart_rw`; the root of a frozen tree (`freeze_base_rep`, `freeze_lazy_base`) |
 | `SimStmtRef.thy` | `stmt_sim_VarDecl_Ref` |
 | `SimStmtSwap.thy` | `frame_swap_any`, `swap_code` (the temporary and the three moves), `stmt_sim_Swap` |
 | `SimStmtCall.thy` | the claim `call_stmt_sim` (section 12.4); the result of a call as the result of a term (`call_res_expr_ok`) and its cast (`cast_result_run`, `call_res_cast`); the declaration of a local with the store of its first value (`decl_init_run`, `decl_unit_run`); `stmt_sim_VarDeclCall`, `stmt_sim_AssignCall` |
@@ -4209,6 +4258,33 @@ How the cases go:
   section 3.5), because the pointer would not be stable (a swap of two
   allocatable arrays moves their data).
 
+  The declaration also establishes clause 8 of the invariant for the new
+  variable (`SimRefApart.thy`). For a lazy reference the pointer variable
+  at the root of the new tree is that of the base variable, with the same
+  type of the root node (`freeze_base_rep`, `freeze_lazy_base`), so the
+  clause is the base variable's. For a pointer, the address is a walk
+  from the pointer `q0` of the base variable with the descriptors of its
+  views in new blocks (`lvalue_walk`, section 12.6; the run of the
+  address is the one that `ref_addr` describes, `runs_det`). If the base
+  is read-only, `q0` is protected (the base's own clause when it is a
+  pointer variable; `ro_root_prot` when it is a buffer or a scalar: the
+  root of a read-only location is a const cell with bytes of its own or
+  a global), and a part of a protected value is protected (`prot_at`,
+  `prot_at_step`, `prot_at_walk`: the bytes and the ranges of a component
+  are inside those of the whole, `step_place_ranges`, and a new block is
+  apart from a write set that is in the footprint). If the base can be
+  written, only an address at an incomplete type owes anything. The type
+  at a path of a mutable cell is complete or an array of complete
+  elements (`okty_path`), so such a walk ends in array casts, and
+  (`view_end`) either one of them is a cast of a fixed array, whose
+  descriptor is new, or they are casts between descriptor types of one
+  size and the address is `q0` itself, a view, with the base variable's
+  own clause. A cast of an array with an allocatable dimension, whose
+  descriptor lies inside the cell and so inside the write set, is the
+  declaration that the generator refuses: `lvalue_walk` concludes
+  `no_alloc_cast` (`PlaceWalk.thy`) for an lvalue without `casts_alloc`
+  and a base that is not lazy.
+
 ### 12.9 The call of a function without `ref` parameters
 
 `call_sim` (section 12.4) for a function of the module that has a body,
@@ -4223,20 +4299,20 @@ scalar result the store into the result variable.
 | `SimCallFun.thy` | the function that a call runs: `generated_body` (the `MFun` that the program has for a function with a body: its parameters `fun_params`, its return type, and its body, the lowering of the Core body in the environment `fun_cg` from the generator state that `check_fun_names` leaves), `generated_body_typed` (the body is typed in that environment in `NotGhost` mode and is ghost free), `fun_info_exec` (no function of the module is ghost, has a ghost parameter or a contract) |
 | `SimCallBind.thy` | `bind_params`: the i-th parameter is a scalar variable in block `MM_Next + i` that holds its argument; older blocks, the globals and the world are unchanged (`bind_params_Some`, `bind_params_exists`, `bind_params_wf`) |
 | `SimCallEnter.thy` | the generator environment after `k` parameters (`par_cg`; with all of them it is `fun_cg`), the Core state before any argument is bound (`cleared`, `callee_tyargs`), the relation for it (`frame_rel_enter0`), one by-value parameter (`frame_rel_param`) and the fold over all of them (`frame_rel_params`) |
-| `SimCallEntry.thy` | a represented value is frozen, so anchored, in its own memory (`val_at_frozen`, `val_at_anchored`); `ptrs_rel` in the state itself (`ptrs_rel_now`); the statement invariant of a frame with no target and no mutable cell of its own (`stmt_inv_entry0`) |
+| `SimCallEntry.thy` | a represented value is frozen, so anchored, in its own memory (`val_at_frozen`, `val_at_anchored`); `ptrs_rel` and `ptrs_apart` in the state itself (`ptrs_rel_now`, `ptrs_apart_now`); the statement invariant of a frame with no target and no mutable cell of its own (`stmt_inv_entry0`) |
 | `SimCallArgs.thy` | the arguments as `lower_call` lowers them (`call_args_sim`): `place_sim` for a parameter that is passed by pointer, `term_sim` for a scalar one; every result is valid after the last statement (`arg_ok`) |
 | `SimCallPure.thy` | entering: `call_enter_pure`, the relation, the statement invariant and `names_ok` between the two states that the body starts in |
 | `SimCallRet.thy` | leaving: `call_leave_pure`, from `stmt_post` of the body in its `Return` branch |
 | `SimCallStep.thy` | the `MS_Call`: `call_run_pure` (entering, the body by `stmts_sim`, leaving), `callee_szok` (the size hypothesis of the body), `call_core_pure` (Core's side of a successful call), `ext_frame_call` (the frame clause of the whole call) |
 | `SimCallClaim.thy` | what the typing of a call gives (`call_ret_well_kinded`, `call_ret_complete`, `call_result_typed`), the arguments and the call from the state after the declaration (`call_mid_pure`), `call_sim_body`, `call_step` |
-| `SimCallCore.thy` | for a call with any parameters (the first two steps towards `call_stmt_sim`, section 12.6): Core's side with the `ref` arguments' locations and the outcome of the aliasing check (`call_core`, `call_args_alias_NoneD`); an lvalue that resolves and evaluates has a valid path with that value (`lvalue_value_path`); a run has one result (`runs_det`); the arguments with the locations of those that are lvalues (`arg_loc`, `call_args_loc`) |
+| `SimCallCore.thy` | for a call with any parameters (the first two steps towards `call_stmt_sim`, section 12.6): Core's side with the `ref` arguments' locations and the outcome of the aliasing check (`call_core`, `call_args_alias_NoneD`); an lvalue that resolves and evaluates has a valid path with that value (`lvalue_value_path`); the arguments with the locations of those that are lvalues (`arg_loc`, `call_args_loc`) |
 | `SimCallFrame.thy` | the relation at the entry of a function with any parameters: the fields of a frame map that the relation does not read (`frame_rel_fields`), one `ref` parameter (`frame_rel_param_ref`), what the fold keeps and makes (`parg_inv`, `pcells`), the fold of `process_one_arg` (`frame_rel_pargs`) |
-| `SimCallOut.thy` | the relation, the invariant and the write set in a state that differs in blocks outside the footprint (`inv_outside`) |
+| `SimCallOut.thy` | the relation, the invariant and the write set in a state that differs in blocks outside the footprint (`inv_outside`; `ptr_apart_agree`) |
 | `SimCallLeave.thy` | leaving a callee's frame as the exit of a scope (`call_leave`, from `frame_scope_exit`) |
 | `SimCallEnterRef.thy` | the relation, `names_ok` and the cells at the entry of a callee with any parameters, from `bind_params` and the arguments (`param_cell`, `param_arg_region`, `call_enter_rel`) |
 | `SimCallGeom.thy` | the geometry of locations in a mutable cell: `inside`, `gnode`, `gnode_step`, `gnode_walk`, `children_apart`; the piece is the same at two places of one path (`twin_piece`); `loc_piece_in_cell`, `loc_pieces_apart`, `cells_pieces_apart`; `pieces_ok_targets` (a frame whose write set is its targets has `pieces_ok`) |
-| `PlaceWalk.thy` | `place_ofT T`: `place_of` with the descriptor of every cast from a fixed to a descriptor type in a block of `T` (`view_step`); it implies `place_of`, and has the same structure lemmas (`place_ofT_append`, `place_ofT_snoc`, `place_ofT_mono`, `place_ofT_agree`). Outside the locale |
-| `SimRefWalk.thy` | the address of any lvalue as a walk from its base: `rep_base`, `walk_base` (the base: a representation that is not lazy, its pointer, its location), `base_walk` (the walk, `place_ofT` over the new blocks), `base_walk_step`; the tree of a lazy reference (`lazy_walk`); `ref_walk` and its cases; `lvalue_walk` |
+| `PlaceWalk.thy` | `place_ofT T`: `place_of` with the descriptor of every cast from a fixed to a descriptor type in a block of `T` (`view_step`); it implies `place_of`, and has the same structure lemmas (`place_ofT_append`, `place_ofT_snoc`, `place_ofT_mono`, `place_ofT_agree`); `no_alloc_cast` (no cast step of a path is taken at an array type with an allocatable dimension). Outside the locale |
+| `SimRefWalk.thy` | the address of any lvalue as a walk from its base: `rep_base`, `walk_base` (the base: a representation that is not lazy, its pointer, its location), `base_walk` (the walk, `place_ofT` over the new blocks), `base_walk_step`; the tree of a lazy reference (`lazy_walk`); `ref_walk` and its cases; `lvalue_walk` (for a base that is not lazy and an lvalue without `casts_alloc` it concludes `no_alloc_cast`); a run has one result (`runs_det`) |
 | `SimCallWalk.thy` | a walk in another memory: `reads_on`, `desc_kept`, `walk_kept_step`, `walk_kept`; the piece of a location below a descriptor is in blocks that the descriptor reaches (`read_step_below`, `below_desc`) |
 
 *Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the

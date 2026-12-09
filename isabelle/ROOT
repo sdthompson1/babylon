@@ -254,6 +254,8 @@ session Babylon = "HOL-Library" +
     "codegen/SimStmtRefAddr"
     "codegen/SimStmtRefFreeze"
     "codegen/SimStmtBindRef"
+    "codegen/SimRefWalk"
+    "codegen/SimRefApart"
     "codegen/SimStmtRef"
     "codegen/SimStmtSwap"
     "codegen/SimStmtCall"
@@ -273,7 +275,6 @@ session Babylon = "HOL-Library" +
     "codegen/SimCallLeave"
     "codegen/SimCallEnterRef"
     "codegen/SimCallGeom"
-    "codegen/SimRefWalk"
     "codegen/SimCallWalk"
 
     (* front_end *)

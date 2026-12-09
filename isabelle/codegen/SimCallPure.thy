@@ -425,6 +425,8 @@ proof -
         unfolding pi(7) pi(4) pi(2) fm0R fm0H fm0F rty R using bh pr0 by (simp add: region_ptr_def)
     qed
     show "FM_Keep fmn = {}" unfolding pi(14) fm0_def by simp
+    show "\<And>x ll. fmlookup (CG_Vars ?cgf) x \<noteq> Some (VR_Lazy ll)"
+      unfolding par_cg_full[OF len, symmetric] by (rule par_cg_not_lazy)
   qed
   have foot: "FM_Foot fmn = F1 \<union> {?N1 ..< MM_Next (MS_Mem ms0)}" unfolding pi(2) fm0F F0_def ..
   have lenn: "length (IS_Store stn) = length (IS_Store st) + ?n" using pi(12) by simp

@@ -134,6 +134,31 @@ proof -
   ultimately show ?thesis unfolding par_cg_def by simp
 qed
 
+(* No variable of the environment of a function's entry is a lazy
+   reference: a global is a scalar or a buffer, a parameter a scalar or a
+   pointer. *)
+lemma param_fold_not_lazy:
+  assumes "\<And>x. fmlookup M x \<noteq> Some (VR_Lazy ll)"
+  shows "fmlookup (fold (\<lambda>(x, (ty, vor, _)). fmupd x (param_rep x ty vor)) zs M) x \<noteq> Some (VR_Lazy ll)"
+  using assms
+proof (induction zs arbitrary: M)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons z zs)
+  obtain y ty vor gh where z: "z = (y, ty, vor, gh)" by (cases z) auto
+  have "fmlookup (fmupd y (param_rep y ty vor) M) x' \<noteq> Some (VR_Lazy ll)" for x'
+    using Cons.prems[of x'] by (simp add: param_rep_def)
+  from Cons.IH[OF this] show ?case unfolding z by simp
+qed
+
+lemma par_cg_not_lazy: "fmlookup (CG_Vars (par_cg f cf info k)) x \<noteq> Some (VR_Lazy ll)"
+proof -
+  have "fmlookup (global_reps genv) x' \<noteq> Some (VR_Lazy ll)" for x'
+    by (auto simp: global_reps_def global_rep_def split: option.splits)
+  from param_fold_not_lazy[OF this] show ?thesis unfolding par_cg_def by simp
+qed
+
 (* The typing context after k parameters. *)
 lemma par_env_fields:
   shows par_env_tables: "same_tables (partial_body_env_for genv (CF_Args cf) info k)"

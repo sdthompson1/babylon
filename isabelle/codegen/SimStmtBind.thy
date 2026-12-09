@@ -612,6 +612,29 @@ proof -
   have rr: "ret_range cg' fm' st' = ret_range cg fm st" by (rule ret_range_cong[OF fRet rty' sA])
   have asz_eq: "asz st' = asz st" by (simp add: asz_def sA)
 
+  have lr_old0: "loc_root fm' loc = loc_root fm loc" and ro_old0: "ro_loc fm' loc = ro_loc fm loc"
+    if vl: "var_loc st y = Some loc" for y loc
+  proof -
+    show "loc_root fm' loc = loc_root fm loc"
+    proof (cases loc)
+      case (CL_Cell a path)
+      have "a < ?N" by (rule var_loc_cell_bound[OF fr_matches[OF fr] vl[unfolded CL_Cell]])
+      then show ?thesis unfolding CL_Cell by (simp add: cell_loc_def oA oT oR cong: option.case_cong)
+    next
+      case (CL_Global g)
+      then show ?thesis by (simp add: fG)
+    qed
+    show "ro_loc fm' loc = ro_loc fm loc"
+    proof (cases loc)
+      case (CL_Cell a path)
+      have "a < ?N" by (rule var_loc_cell_bound[OF fr_matches[OF fr] vl[unfolded CL_Cell]])
+      then show ?thesis unfolding CL_Cell by (simp add: fM)
+    next
+      case (CL_Global g)
+      then show ?thesis by simp
+    qed
+  qed
+
   have inv_aux: "aux_stable cg' fm' st' ms'"
     unfolding aux_stable_def
   proof (intro allI impI)
@@ -735,6 +758,15 @@ proof -
         show ?thesis
           by (rule anchored_mono[OF pr_buf[OF A2(6) lk0 ra np vl lr'[unfolded lr_old[OF vl]]] Fsub])
       qed
+    next
+      fix y ll k
+      assume lk: "fmlookup (CG_Vars cg') y = Some (VR_Lazy ll)" and bs: "ll_base ll = VR_Ptr k"
+      have ne: "y \<noteq> x" using lk cgV rep by auto
+      with lk cgV have lk0: "fmlookup (CG_Vars cg) y = Some (VR_Lazy ll)" by simp
+      show "\<exists>q. var_holds (FM_Foot fm') ms' k CTy_CharPtr (MV_Ptr q)
+                \<and> var_holds (FM_Foot fm') ms2 k CTy_CharPtr (MV_Ptr q)
+                \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms2) (ity st' (ll_base_ty ll)) q"
+        by (rule pr_lazy_mono[OF A2(6) lk0 bs Fsub sA])
     qed
 
     show "aux_rel cg' fm' st' ms' ms2"
@@ -766,8 +798,8 @@ proof -
   have inv_ret: "ret_buf_ok cg' fm' st' ms'"
   proof (cases "CG_Ret cg = RK_Buf")
     case False
-    then show ?thesis using ret_buf_ok_base[OF si_ret[OF si1]] unfolding ret_buf_ok_def
-      by (simp add: ret' fRet fBase)
+    then show ?thesis using ret_buf_ok_out[OF si_ret[OF si1]] base_le unfolding ret_buf_ok_def
+      by (auto simp: ret' fRet fBase fF)
   next
     case True
     let ?rr = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
@@ -781,8 +813,8 @@ proof -
     have r3f': "fst r \<notin> insert b (FM_Foot fm)" using r3f rb_ne by simp
     show ?thesis
     proof (rule ret_buf_okI)
-      show "\<forall>r. FM_Ret fm' = Some r \<longrightarrow> fst r < FM_Base fm'"
-        using ret_buf_ok_base[OF si_ret[OF si1]] by (simp add: fRet fBase)
+      show "\<forall>r. FM_Ret fm' = Some r \<longrightarrow> fst r < FM_Base fm' \<and> fst r \<notin> FM_Foot fm'"
+        using ret_buf_ok_out[OF si_ret[OF si1]] base_le by (auto simp: fRet fBase fF)
       show "\<exists>r. FM_Ret fm' = Some r \<and> fst r < FM_Base fm' \<and> fst r \<notin> FM_Heap fm' \<and> fst r \<notin> FM_Foot fm'
                \<and> ptr_range_ok (MS_Mem ms') (region_ptr r) (gsz genv enc (ity st' (TE_ReturnType (CG_TyEnv cg'))))"
         unfolding fRet fBase fH fF rt_eq
@@ -796,12 +828,25 @@ proof -
     using si_stack[OF si1] by (simp add: fH)
   have inv_keep: "keep_ok fm' st'"
     by (rule keep_ok_cong[OF si_keep[OF si] fK fWr fSB]) (use si_store_base[OF si] in \<open>simp add: sS nth_append\<close>)
-  have SI: "stmt_inv cg' fm' st' ms'"
-    unfolding stmt_inv_def by (intro conjI inv_env inv_tg inv_pc inv_sh inv_aux inv_ret B1 B2 B3 inv_keep)
-
   (* 4. The write set grew by a range in a new block. *)
   have WL: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
     unfolding wr_le_def R' X' wr1 using b_ge by auto
+
+  (* The pointers of the variables: the new variable has none. *)
+  have inv_apart: "ptrs_apart cg' fm' st' ms'"
+  proof (rule ptrs_apart_mext_step[where N = "{x}", OF fr si mx WL Fsub sA])
+    fix y rep0 loc
+    assume ne: "y \<notin> {x}" and lk: "fmlookup (CG_Vars cg') y = Some rep0" and vl': "var_loc st' y = Some loc"
+    from ne lk cgV have lk0: "fmlookup (CG_Vars cg) y = Some rep0" by simp
+    have vl: "var_loc st y = Some loc" using vl' vloc ne by simp
+    show "fmlookup (CG_Vars cg) y = Some rep0 \<and> var_loc st y = Some loc
+          \<and> loc_root fm loc = loc_root fm' loc \<and> ro_loc fm loc = ro_loc fm' loc"
+      using lk0 vl lr_old0[OF vl] ro_old0[OF vl] by simp
+  qed (use cgV rep in auto)
+
+  have SI: "stmt_inv cg' fm' st' ms'"
+    unfolding stmt_inv_def
+    by (intro conjI inv_env inv_tg inv_pc inv_sh inv_aux inv_ret B1 B2 B3 inv_keep inv_apart)
 
   (* 5. The frame map is kept for the old cells. *)
   have FK: "fm_kept fm fm' ?N"

@@ -61,6 +61,31 @@ lemma empty_array_Array [simp]:
 lemma empty_array_gsz: "empty_array ty \<Longrightarrow> gsz env enc ty = 0"
   unfolding empty_array_def by auto
 
+(* The representation at the root of the tree of a lazy reference, and the
+   static type of that root node. *)
+fun ll_base :: "LazyLv \<Rightarrow> VarRep" where
+  "ll_base (LL_Base rep _) = rep"
+| "ll_base (LL_Field ll _ _) = ll_base ll"
+| "ll_base (LL_Payload ll _ _) = ll_base ll"
+| "ll_base (LL_Index ll _ _) = ll_base ll"
+| "ll_base (LL_Cast ll _) = ll_base ll"
+
+fun ll_base_ty :: "LazyLv \<Rightarrow> CoreType" where
+  "ll_base_ty (LL_Base _ sty) = sty"
+| "ll_base_ty (LL_Field ll _ _) = ll_base_ty ll"
+| "ll_base_ty (LL_Payload ll _ _) = ll_base_ty ll"
+| "ll_base_ty (LL_Index ll _ _) = ll_base_ty ll"
+| "ll_base_ty (LL_Cast ll _) = ll_base_ty ll"
+
+definition rep_base :: "VarRep \<Rightarrow> VarRep" where
+  "rep_base rep = (case rep of VR_Lazy ll \<Rightarrow> ll_base ll | _ \<Rightarrow> rep)"
+
+lemma rep_base_Lazy [simp]: "rep_base (VR_Lazy ll) = ll_base ll"
+  by (simp add: rep_base_def)
+
+lemma rep_base_not_lazy: "\<forall>ll. rep \<noteq> VR_Lazy ll \<Longrightarrow> rep_base rep = rep"
+  by (cases rep) (simp_all add: rep_base_def)
+
 context codegen_sim
 begin
 
@@ -521,6 +546,18 @@ definition prot_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MS
      \<and> fst r \<notin> frame_X fm st ms
      \<and> cell_reach genv enc (MS_Mem ms) ty v r \<inter> frame_X fm st ms = {}"
 
+(* The same against any write set. *)
+definition prot_in :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> bool" where
+  "prot_in R X mem ty v r \<longleftrightarrow>
+     (\<forall>rg \<in> R.
+         ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg
+         \<and> (\<forall>rg' \<in> cell_ranges mem ty v r. ptr_regions_disjoint rg' rg))
+     \<and> fst r \<notin> X
+     \<and> cell_reach genv enc mem ty v r \<inter> X = {}"
+
+lemma prot_ok_in: "prot_ok fm st ms ty v r = prot_in (frame_R fm st ms) (frame_X fm st ms) (MS_Mem ms) ty v r"
+  unfolding prot_ok_def prot_in_def ..
+
 definition share_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "share_ok fm st ms \<longleftrightarrow>
      (\<forall>c < length (IS_Store st). c \<notin> FM_Mut fm \<longrightarrow> FM_Alias fm c = None \<longrightarrow>
@@ -646,7 +683,13 @@ lemma array_of_complete_Array [simp]: "array_of_complete (CoreTy_Array elemTy di
 
    A variable that is held in a buffer or in a scalar has its cell as its
    place, and the cell is anchored in the same sense (its block is not
-   freed and its bytes can be read). *)
+   freed and its bytes can be read).
+
+   The tree of a lazy reference reads the pointer variable of its base
+   (ll_base) at every use, whatever has become of the Core variable that
+   the pointer variable was made for (it may be shadowed). So the same is
+   said of that pointer variable, at the type of the base node of the
+   tree: the third conjunct of ptrs_rel. *)
 definition anchored :: "nat set \<Rightarrow> MMem \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> MPtr \<Rightarrow> bool" where
   "anchored F mem0 mem ty q \<longleftrightarrow>
      ptr_in F q
@@ -733,7 +776,12 @@ definition ptrs_rel :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpStat
      \<and> (\<forall>x rep loc r ty0 path.
         fmlookup (CG_Vars cg) x = Some rep \<longrightarrow> (\<exists>a. rep_addr rep = Some a) \<longrightarrow> (\<forall>n. rep \<noteq> VR_Ptr n) \<longrightarrow>
         var_loc st x = Some loc \<longrightarrow> loc_root fm loc = (r, ty0, path) \<longrightarrow>
-        anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty0 (region_ptr r))"
+        anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty0 (region_ptr r))
+     \<and> (\<forall>x ll n.
+        fmlookup (CG_Vars cg) x = Some (VR_Lazy ll) \<longrightarrow> ll_base ll = VR_Ptr n \<longrightarrow>
+        (\<exists>q. var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+            \<and> var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)
+            \<and> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') (ity st (ll_base_ty ll)) q))"
 
 (* 5. What the frame's variables say stays true under every write that the
       frame may make. aux_rel is the part of the relation that is about the
@@ -769,7 +817,10 @@ definition aux_stable :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSt
 
 (* 6. The return region of the frame map, if there is one, is in a block
       older than the frame (so that the range of the return buffer in the
-      frame clause, ret_range, is in no block that the frame allocates).
+      frame clause, ret_range, is in no block that the frame allocates) and
+      outside the footprint (the frame clause of every statement allows a
+      write of ret_range, and nothing that the relation or the invariant
+      reads may be there).
       A function that returns through a buffer has the region of the
       buffer: writable, of the size of the return type, in a block older
       than the frame that is no heap block and is outside the footprint.
@@ -780,14 +831,14 @@ definition aux_stable :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpSt
       it is part of aux_rel.) *)
 definition ret_buf_ok :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "ret_buf_ok cg fm st ms \<longleftrightarrow>
-     (\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm)
+     (\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm \<and> fst r \<notin> FM_Foot fm)
      \<and> (CG_Ret cg = RK_Buf \<longrightarrow>
         (\<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
             \<and> ptr_range_ok (MS_Mem ms) (region_ptr r)
                  (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))))"
 
 lemma ret_buf_okI:
-  assumes "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm"
+  assumes "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm \<and> fst r \<notin> FM_Foot fm"
     and "CG_Ret cg = RK_Buf \<Longrightarrow>
            \<exists>r. FM_Ret fm = Some r \<and> fst r < FM_Base fm \<and> fst r \<notin> FM_Heap fm \<and> fst r \<notin> FM_Foot fm
                \<and> ptr_range_ok (MS_Mem ms) (region_ptr r) (gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg))))"
@@ -802,6 +853,20 @@ lemma ret_buf_okD:
 
 lemma ret_buf_ok_base: "ret_buf_ok cg fm st ms \<Longrightarrow> \<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm"
   unfolding ret_buf_ok_def by blast
+
+lemma ret_buf_ok_out: "ret_buf_ok cg fm st ms \<Longrightarrow> \<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm \<and> fst r \<notin> FM_Foot fm"
+  unfolding ret_buf_ok_def by blast
+
+(* The range of the return buffer is in no block of the footprint. *)
+lemma ret_range_out:
+  assumes "ret_buf_ok cg fm st ms" and "(p, n) \<in> ret_range cg' fm st'" and "p = MP_Addr b off"
+  shows "b \<notin> FM_Foot fm"
+proof -
+  from assms(2) obtain r where r: "FM_Ret fm = Some r" and p: "p = region_ptr r"
+    unfolding ret_range_def by (auto split: option.splits)
+  from ret_buf_ok_out[OF assms(1)] r have "fst r \<notin> FM_Foot fm" by blast
+  with p assms(3) show ?thesis by (simp add: region_ptr_def)
+qed
 
 (* 7. The kept paths. A target of a caller has to be a valid path again
       when this frame returns (targets_ok of the caller), and the frame's
@@ -846,7 +911,59 @@ proof (intro ballI, clarify)
     using K(1) K(2) K(3) assms(5)[OF K(1)] by simp
 qed
 
-(* The statement invariant: the seven clauses; the frame's blocks and cells
+(* 8. The pointers of the frame's variables are apart from the write set.
+      A pointer variable (a VR_Ptr variable, or the pointer variable at the
+      root of the tree of a lazy reference) holds a place of its location,
+      and the frame hands that pointer on: a reference that is declared on
+      the variable is computed from it, and when the variable is passed by
+      value the pointer becomes the region of a const cell of the callee.
+      Two things have to be known of it that the cells do not give:
+
+       - a pointer to a read-only location (a global, or a cell that is
+         not mutable: a const cell, or an alias cell) is protected as a
+         const cell is (the sharing clause): it holds a value whose bytes,
+         and the byte ranges that its representation reads, are disjoint
+         from every range of the write set, and it neither lies in nor
+         reaches a block of the write set. For the pointer of a by-value
+         aggregate parameter this is the sharing clause of its cell; for a
+         reference to a part of a read-only location it says that the part
+         is protected as the whole is, also when the pointer is the
+         descriptor of a view that a cast made (which is in a block of its
+         own, of which the cells say nothing);
+       - at an incomplete type, the bytes at the pointer are disjoint from
+         every range of the write set and in none of its blocks. For a
+         location in a mutable cell the type is T[] and these bytes are the
+         descriptor of a view: the piece of a target of type T[] is the
+         data and not the descriptor, and the descriptor may be one that a
+         cast made in a caller.
+
+      The notion is stated against any write set (ptr_apart), so that a
+      declaration can establish it before the new frame map is there. *)
+fun ro_loc :: "FrameMap \<Rightarrow> CLoc \<Rightarrow> bool" where
+  "ro_loc fm (CL_Cell a p) = (a \<notin> FM_Mut fm)"
+| "ro_loc fm (CL_Global g) = True"
+
+definition ptr_apart :: "nat set \<Rightarrow> (MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> 'w MState \<Rightarrow> bool \<Rightarrow> CoreType \<Rightarrow> MPtr \<Rightarrow> bool" where
+  "ptr_apart F R X ms ro ty q \<longleftrightarrow>
+     (ro \<longrightarrow> (\<exists>b off v. q = MP_Addr b off \<and> val_at F ms q ty v \<and> prot_in R X (MS_Mem ms) ty v (b, off)))
+     \<and> (\<not> is_complete_type ty \<longrightarrow>
+          (\<forall>rg \<in> R. ptr_regions_disjoint (q, gsz genv enc ty) rg) \<and> \<not> ptr_in X q)"
+
+definition ptrs_apart :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "ptrs_apart cg fm st ms \<longleftrightarrow>
+     (\<forall>x n loc r ty0 path ty q.
+        fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<longrightarrow> var_loc st x = Some loc \<longrightarrow>
+        loc_root fm loc = (r, ty0, path) \<longrightarrow> type_at_path genv ty0 path = Some ty \<longrightarrow>
+        var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q) \<longrightarrow>
+        ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc) ty q)
+     \<and> (\<forall>x ll n loc q.
+        fmlookup (CG_Vars cg) x = Some (VR_Lazy ll) \<longrightarrow> ll_base ll = VR_Ptr n \<longrightarrow>
+        var_loc st x = Some loc \<longrightarrow>
+        var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q) \<longrightarrow>
+        ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc)
+                  (ity st (ll_base_ty ll)) q)"
+
+(* The statement invariant: the eight clauses; the frame's blocks and cells
    are above its bases; and no block of the stack list of the current scope
    is a heap block (so that the scope exit frees no block that a cell may
    still reach: heap_ok, SimRel.thy). *)
@@ -856,7 +973,8 @@ definition stmt_inv :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpStat
      \<and> aux_stable cg fm st ms \<and> ret_buf_ok cg fm st ms
      \<and> FM_Base fm \<le> MM_Next (MS_Mem ms) \<and> FM_StoreBase fm \<le> length (IS_Store st)
      \<and> (\<forall>b \<in> set (MS_Stack ms). b < MM_Next (MS_Mem ms) \<and> b \<notin> FM_Heap fm)
-     \<and> keep_ok fm st"
+     \<and> keep_ok fm st
+     \<and> ptrs_apart cg fm st ms"
 
 lemma stmt_invD:
   assumes "stmt_inv cg fm st ms"
@@ -866,6 +984,7 @@ lemma stmt_invD:
     and si_base: "FM_Base fm \<le> MM_Next (MS_Mem ms)" and si_store_base: "FM_StoreBase fm \<le> length (IS_Store st)"
     and si_stack: "\<forall>b \<in> set (MS_Stack ms). b < MM_Next (MS_Mem ms) \<and> b \<notin> FM_Heap fm"
     and si_keep: "keep_ok fm st"
+    and si_apart: "ptrs_apart cg fm st ms"
   using assms unfolding stmt_inv_def by blast+
 
 (* How a function hands back the value v (the three RetKinds): as the MiniC

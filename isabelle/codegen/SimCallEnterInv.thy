@@ -277,7 +277,7 @@ qed
 
 lemma ce_ret_buf: "ret_buf_ok (fun_cg m f cf info) fmn stn ms0"
 proof (rule ret_buf_okI)
-  show "\<forall>r. FM_Ret fmn = Some r \<longrightarrow> fst r < FM_Base fmn"
+  show "\<forall>r. FM_Ret fmn = Some r \<longrightarrow> fst r < FM_Base fmn \<and> fst r \<notin> FM_Foot fmn"
     unfolding ce_fields using rbuf rnone by auto
   assume "CG_Ret (fun_cg m f cf info) = RK_Buf"
   then have rk: "ret_kind (FI_ReturnType info) = RK_Buf" unfolding par_cg_full[OF len, symmetric] by simp
@@ -384,9 +384,18 @@ lemma ce_share: "share_ok fmn stn ms0"
 lemma ce_aux: "aux_stable (fun_cg m f cf info) fmn stn ms0"
   sorry
 
+(* The pointers of the parameters' variables (clause 8): a by-value
+   aggregate parameter holds the region of its const cell, which is
+   protected (ce_share); a ref parameter of a view type holds the descriptor
+   of its argument, which is apart from the pieces of the targets (new, or
+   a T[*] in a cell of the caller, or the view of a pointer variable of
+   the caller: the caller's own clause). *)
+lemma ce_apart: "ptrs_apart (fun_cg m f cf info) fmn stn ms0"
+  sorry
+
 lemma ce_stmt_inv: "stmt_inv (fun_cg m f cf info) fmn stn ms0"
   unfolding stmt_inv_def
-  using ce_env_wr ce_targets_ok ce_pieces ce_share ce_aux ce_ret_buf ce_stack ce_keep ce_len ce_next
+  using ce_env_wr ce_targets_ok ce_pieces ce_share ce_aux ce_ret_buf ce_stack ce_keep ce_len ce_next ce_apart
   by (simp add: ce_fields)
 
 end

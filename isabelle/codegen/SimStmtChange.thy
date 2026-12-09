@@ -597,7 +597,7 @@ qed
 
 lemma fch_ret: "ret_buf_ok cg fm st2 ms2"
 proof (rule ret_buf_okI)
-  show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm" by (rule ret_buf_ok_base[OF si_ret[OF si]])
+  show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm \<and> fst r \<notin> FM_Foot fm" by (rule ret_buf_ok_out[OF si_ret[OF si]])
 next
   assume rk: "CG_Ret cg = RK_Buf"
   let ?n = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
@@ -623,6 +623,18 @@ proof (intro ballI, clarify)
     using K(1) K(3) keep2[OF k] by (simp add: fch2_store)
 qed
 
+lemma fch_apart: "ptrs_apart cg fm st2 ms2"
+proof (rule ptrs_apart_step[where N = "{}" and RR = "{}", OF si_apart[OF si] ar_ptrs[OF fch_aux0] _ _
+          fr_foot[OF fr, unfolded foot_ok_def, THEN conjunct1] fch_wr_le subset_refl fch2_tyargs])
+  show "ext_frame (frame_R fm st ms \<union> {}) (frame_X fm st ms) ms ms2" using ef by simp
+next
+  fix x rep loc
+  assume "fmlookup (CG_Vars cg) x = Some rep" and "var_loc st2 x = Some loc"
+  then show "fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
+             \<and> loc_root fm loc = loc_root fm loc \<and> ro_loc fm loc = ro_loc fm loc"
+    by (simp add: st2)
+qed simp_all
+
 lemma fch_stmt_inv: "stmt_inv cg fm st2 ms2"
 proof -
   have base: "FM_Base fm \<le> MM_Next (MS_Mem ms2)" using si_base[OF si] by (simp add: fch2_mem fch_next)
@@ -631,7 +643,8 @@ proof -
     using si_stack[OF si] by (simp add: fch2_mem fch2_stack fch_next)
   show ?thesis
     unfolding stmt_inv_def
-    using fch_env fch_targets fch_pieces fch_share fch_aux fch_ret base sbase stack fch_keep by (intro conjI)
+    using fch_env fch_targets fch_pieces fch_share fch_aux fch_ret base sbase stack fch_keep fch_apart
+    by (intro conjI)
 qed
 
 end

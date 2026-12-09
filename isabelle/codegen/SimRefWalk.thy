@@ -34,26 +34,20 @@ begin
    about the memory (which descriptors it has kept), asked where the
    answer is known: at the entry of a callee. *)
 
-(* The representation at the root of the tree of a lazy reference. *)
-fun ll_base :: "LazyLv \<Rightarrow> VarRep" where
-  "ll_base (LL_Base rep _) = rep"
-| "ll_base (LL_Field ll _ _) = ll_base ll"
-| "ll_base (LL_Payload ll _ _) = ll_base ll"
-| "ll_base (LL_Index ll _ _) = ll_base ll"
-| "ll_base (LL_Cast ll _) = ll_base ll"
-
-definition rep_base :: "VarRep \<Rightarrow> VarRep" where
-  "rep_base rep = (case rep of VR_Lazy ll \<Rightarrow> ll_base ll | _ \<Rightarrow> rep)"
-
-lemma rep_base_Lazy [simp]: "rep_base (VR_Lazy ll) = ll_base ll"
-  by (simp add: rep_base_def)
-
-lemma rep_base_not_lazy: "\<forall>ll. rep \<noteq> VR_Lazy ll \<Longrightarrow> rep_base rep = rep"
-  by (cases rep) (simp_all add: rep_base_def)
-
 lemma cell_loc_append:
   "cell_loc fm a p = (r, ty, pp) \<Longrightarrow> cell_loc fm a (p @ p') = (r, ty, pp @ p')"
   by (auto simp: cell_loc_def split: option.splits)
+
+(* A run from a state has one result. *)
+lemma runs_det:
+  assumes "runs ctx ms S ms1 out1" and "runs ctx ms S ms2 out2"
+  shows "ms1 = ms2" and "out1 = out2"
+proof -
+  from assms obtain f1 f2 where e1: "exec_stmts f1 ctx ms S = Inr (ms1, out1)"
+    and e2: "exec_stmts f2 ctx ms S = Inr (ms2, out2)" unfolding runs_def by blast
+  from exec_stmts_Inr_mono[OF e1, of "max f1 f2"] exec_stmts_Inr_mono[OF e2, of "max f1 f2"]
+  show "ms1 = ms2" and "out1 = out2" by simp_all
+qed
 
 context codegen_sim
 begin
@@ -509,7 +503,8 @@ definition ref_walk :: "CGEnv \<Rightarrow> CGState \<Rightarrow> FrameMap \<Rig
      \<and> walk_base fm st ms (rep_base rep) r ty0 pb q0 tyb vb
      \<and> base_walk s' fm st ms q0 tyb vb S a (pv @ lr) (ity st ty) v
      \<and> (\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
-            (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)))"
+            (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr))
+     \<and> ((\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)))"
 
 lemma ref_walkI:
   assumes "fmlookup (CG_Vars cg) y = Some rep" and "var_loc st y = Some loc"
@@ -521,8 +516,13 @@ lemma ref_walkI:
     and "base_walk s' fm st ms q0 tyb vb S a (pv @ lr) (ity st ty) v"
     and "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
             (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
+    and "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)"
   shows "ref_walk cg s' fm st ms k lv y S a ty v"
-  unfolding ref_walk_def using assms by blast
+  unfolding ref_walk_def
+  apply (rule exI[of _ rep], rule exI[of _ loc], rule exI[of _ r], rule exI[of _ ty0], rule exI[of _ v0])
+  apply (rule exI[of _ pb], rule exI[of _ pv], rule exI[of _ lr], rule exI[of _ q0], rule exI[of _ tyb])
+  apply (rule exI[of _ vb])
+  by (intro conjI) (rule assms)+
 
 lemma ref_walkE:
   assumes "ref_walk cg s' fm st ms k lv y S a ty v"
@@ -536,6 +536,7 @@ lemma ref_walkE:
     and "base_walk s' fm st ms q0 tyb vb S a (pv @ lr) (ity st ty) v"
     and "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
             (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
+    and "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)"
 proof -
   from assms[unfolded ref_walk_def] obtain rep loc r ty0 v0 pb pv lr q0 tyb vb where
     a: "fmlookup (CG_Vars cg) y = Some rep" "var_loc st y = Some loc"
@@ -547,6 +548,7 @@ proof -
        "base_walk s' fm st ms q0 tyb vb S a (pv @ lr) (ity st ty) v"
        "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
             (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
+       "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)"
     by (elim exE conjE)
   show thesis by (rule that[OF a])
 qed
@@ -569,6 +571,10 @@ lemma ref_walk_step:
                       \<and> step_place (FM_Foot fm \<union> new_blocks ms ms2) genv enc (MS_Mem ms2) (ity st ty1) q1 pstep q
                       \<and> type_at_path genv (ity st ty1) [pstep] = Some (ity st ty)
                       \<and> (view_step (ity st ty1) pstep \<longrightarrow> ptr_in (new_blocks ms1 ms2) q)"
+    and nac: "\<not> casts_alloc cg lv \<Longrightarrow>
+                \<not> casts_alloc cg t
+                \<and> (\<forall>dims' ety dims. pstep = LVPath_ArrayCast dims' \<longrightarrow> ity st ty1 = CoreTy_Array ety dims
+                       \<longrightarrow> \<not> allocatable_dims dims)"
   shows "ref_walk cg s' fm st ms (Suc k) lv y (S1 @ S2) a ty v"
 proof -
   from R1 obtain rep loc r ty0 v0 pb pv lr q0 tyb vb where
@@ -581,7 +587,19 @@ proof -
     and W1: "base_walk s1 fm st ms q0 tyb vb S1 p (pv @ lr) (ity st ty1) v1"
     and lvc1: "\<forall>w adr path. interp_lvalue d k w st t = Inr (adr, path) \<longrightarrow>
                   (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
+    and nl1: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg t \<longrightarrow> no_alloc_cast genv tyb lr)"
     by (rule ref_walkE)
+  from W1 have tp1: "type_at_path genv tyb (pv @ lr) = Some (ity st ty1)" by (rule base_walkE)
+  have nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb (lr @ [pstep]))"
+  proof (intro impI conjI)
+    assume nz: "\<forall>ll. rep \<noteq> VR_Lazy ll"
+    with nl1 show pv: "pv = []" by blast
+    assume nc: "\<not> casts_alloc cg lv"
+    note N = nac[OF nc]
+    from nl1 nz N have n1: "no_alloc_cast genv tyb lr" by blast
+    show "no_alloc_cast genv tyb (lr @ [pstep])"
+      unfolding no_alloc_cast_snoc using n1 N tp1[unfolded pv] by auto
+  qed
   have W: "base_walk s' fm st ms q0 tyb vb (S1 @ S2) a ((pv @ lr) @ [pstep]) (ity st ty) v"
     by (rule base_walk_step[OF fr walk_baseD(5)[OF wb] W1 sg]) (rule step; assumption)
   have lvc: "\<forall>w adr path. interp_lvalue d (Suc k) w st lv = Inr (adr, path) \<longrightarrow>
@@ -595,7 +613,7 @@ proof -
     then show "\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr @ [pstep]"
       unfolding path by simp
   qed
-  show ?thesis by (rule ref_walkI[OF lk vl root va vt lval gvb wb W[unfolded append_assoc] lvc])
+  show ?thesis by (rule ref_walkI[OF lk vl root va vt lval gvb wb W[unfolded append_assoc] lvc nl])
 qed
 
 
@@ -652,8 +670,11 @@ proof -
       by blast
     have wb': "walk_base fm st ms (rep_base rep) r ty0 pb q0 tyb vb" unfolding rep using wb by simp
     have W': "base_walk s' fm st ms q0 tyb vb S a (pv @ []) (ity st ty) v" using W unfolding lt by simp
+    have nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow>
+                pv = [] \<and> (\<not> casts_alloc cg (CoreTm_Var x) \<longrightarrow> no_alloc_cast genv tyb [])"
+      using rep by simp
     show ?thesis
-      by (rule ref_walkI[OF lk vl root[unfolded path] va vt lval[unfolded path] gvb wb' W' lvc])
+      by (rule ref_walkI[OF lk vl root[unfolded path] va vt lval[unfolded path] gvb wb' W' lvc nl])
   next
     case False
     then have nlz: "\<forall>ll. rep \<noteq> VR_Lazy ll" by blast
@@ -686,7 +707,10 @@ proof -
     qed
     have root0: "loc_root fm loc = (r, ty0, path @ [])" using root by simp
     have lval0: "loc_value st loc = get_value_at_path v0 (path @ [])" using lval by simp
-    show ?thesis by (rule ref_walkI[OF lk vl root0 va vt lval0 gv wb W lvc])
+    have nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow>
+                ([] :: LValuePath list) = [] \<and> (\<not> casts_alloc cg (CoreTm_Var x) \<longrightarrow> no_alloc_cast genv (ity st ty) [])"
+      by simp
+    show ?thesis by (rule ref_walkI[OF lk vl root0 va vt lval0 gv wb W lvc nl])
   qed
 qed
 
@@ -741,7 +765,7 @@ proof -
             \<and> type_at_path genv ?T1 [LVPath_RecordProj f] = Some (ity st ty)
             \<and> (view_step ?T1 (LVPath_RecordProj f) \<longrightarrow> ptr_in (new_blocks ms1 ms2) q)"
       by (intro exI conjI) (rule run0 ext0 nm1 eva stb' stp tp nv)+
-  qed
+  qed simp
   then show ?thesis by simp
 qed
 
@@ -799,7 +823,7 @@ proof -
             \<and> type_at_path genv ?T1 [LVPath_VariantProj c] = Some (ity st ty)
             \<and> (view_step ?T1 (LVPath_VariantProj c) \<longrightarrow> ptr_in (new_blocks ms1 ms2) q)"
       by (intro exI conjI) (rule run0 ext0 nm1 eva stb' stp tp nv)+
-  qed
+  qed simp
   then show ?thesis by simp
 qed
 
@@ -874,7 +898,7 @@ proof -
             \<and> type_at_path genv (ity st ?A) [LVPath_ArrayProj idx] = Some (ity st ty)
             \<and> (view_step (ity st ?A) (LVPath_ArrayProj idx) \<longrightarrow> ptr_in (new_blocks ms1 ms2) q)"
       by (intro exI conjI) (rule run2 ext2 nm2 eva stb' stp tp nv)+
-  qed
+  qed simp
 qed
 
 lemma ref_walk_Cast:
@@ -949,6 +973,14 @@ proof -
             \<and> type_at_path genv (ity st ?T1) [?stp] = Some (ity st ?T2)
             \<and> (view_step (ity st ?T1) ?stp \<longrightarrow> ptr_in (new_blocks ms1 ms2) q)"
       by (intro exI conjI) (rule run2 ext2 nm2 eva stb' stp tp vw)+
+  next
+    assume nc: "\<not> casts_alloc cg (CoreTm_Cast (CoreTy_Array ety dims') t)"
+    have nha: "\<not> has_alloc_dim ?T1" using nc ty1' by simp
+    have na: "\<not> allocatable_dims dims" by (rule no_alloc_dim[OF nha])
+    show "\<not> casts_alloc cg t
+          \<and> (\<forall>dims'a ety' dims0. ?stp = LVPath_ArrayCast dims'a \<longrightarrow> ity st ?T1 = CoreTy_Array ety' dims0
+                 \<longrightarrow> \<not> allocatable_dims dims0)"
+      using nc na by simp
   qed
 qed
 
@@ -1055,7 +1087,8 @@ theorem lvalue_walk:
       \<and> place_ofT (new_blocks ms ms') (FM_Foot fm \<union> new_blocks ms ms') genv enc (MS_Mem ms') tyb q0 rest q
       \<and> (\<exists>lr. rest = pv @ lr)
       \<and> (\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
-            cell_loc fm adr path = (r, ty0, pb @ rest))"
+            cell_loc fm adr path = (r, ty0, pb @ rest))
+      \<and> ((\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb rest))"
 proof -
   from ref_walk_res[OF fr TS0 low nm ty sz ev base] obtain rep loc r ty0 v0 pb pv lr q0 tyb vb where
     lk: "fmlookup (CG_Vars cg) y = Some rep" and vl: "var_loc st y = Some loc"
@@ -1067,7 +1100,10 @@ proof -
     and W: "base_walk s' fm st ms q0 tyb vb S a (pv @ lr) (ity st ty) v"
     and lvc: "\<forall>w adr path. interp_lvalue d k w st lv = Inr (adr, path) \<longrightarrow>
                 (\<exists>p0. var_loc st y = Some (CL_Cell adr p0) \<and> path = p0 @ lr)"
+    and nl0: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb lr)"
     by (rule ref_walkE)
+  have nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = [] \<and> (\<not> casts_alloc cg lv \<longrightarrow> no_alloc_cast genv tyb (pv @ lr))"
+    using nl0 by auto
   from W obtain ms' q where
     run: "runs ctx ms S ms' MO_Normal" and ext: "mext ms ms'" and nm': "names_ok ms' s'"
     and eva: "eval_expr enc ms' a = Some (MV_Ptr q)" and stb: "stable (FM_Foot fm \<union> new_blocks ms ms') ms' a"
@@ -1091,7 +1127,7 @@ proof -
     apply (rule exI[of _ ms'], rule exI[of _ q], rule exI[of _ rep], rule exI[of _ loc], rule exI[of _ r])
     apply (rule exI[of _ ty0], rule exI[of _ v0], rule exI[of _ pb], rule exI[of _ pv], rule exI[of _ "pv @ lr"])
     apply (rule exI[of _ q0], rule exI[of _ tyb], rule exI[of _ vb])
-    by (intro conjI) (rule run ext nm' eva stb lk vl root va vt lval gvb wb gv tp pl lr cl)+
+    by (intro conjI) (rule run ext nm' eva stb lk vl root va vt lval gvb wb gv tp pl lr cl nl)+
 qed
 
 end

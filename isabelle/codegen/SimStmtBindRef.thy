@@ -118,6 +118,7 @@ lemma bref_aux_stable:
                       (\<exists>q. var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
                          \<and> var_holds (FM_Foot fm') ms3 n CTy_CharPtr (MV_Ptr q)
                          \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) ty q))"
+    and lzb: "\<And>ll n. rep = VR_Lazy ll \<Longrightarrow> ll_base ll = VR_Ptr n \<Longrightarrow> lazy_base_of cg fm st yb ll n"
   shows "aux_stable cg' fm' st' ms'" and "vars_rel cg' fm' st' ms'" and "sizes_rel cg' fm' st' ms'"
 proof -
   have Fsub: "FM_Foot fm \<subseteq> FM_Foot fm'" unfolding fF by blast
@@ -205,6 +206,21 @@ proof -
         have vl: "var_loc st y = Some loc" using vl' vlo[OF ne] by simp
         show "anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) ty0 (region_ptr r)"
           by (rule anchored_mono[OF pr_buf[OF ar_ptrs[OF a1] lk0 ra np vl lr[unfolded lro[OF vl]]] Fsub])
+      next
+        fix y ll n
+        assume lk: "fmlookup (CG_Vars cg') y = Some (VR_Lazy ll)" and bs: "ll_base ll = VR_Ptr n"
+        show "\<exists>q. var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
+                \<and> var_holds (FM_Foot fm') ms3 n CTy_CharPtr (MV_Ptr q)
+                \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) (ity st' (ll_base_ty ll)) q"
+        proof (cases "y = x")
+          case True
+          with lk cgV have r0: "rep = VR_Lazy ll" by simp
+          show ?thesis unfolding sA by (rule lazy_base_ptrs[OF ar_ptrs[OF a1] lzb[OF r0 bs] Fsub])
+        next
+          case False
+          with lk cgV have lk0: "fmlookup (CG_Vars cg) y = Some (VR_Lazy ll)" by simp
+          show ?thesis by (rule pr_lazy_mono[OF ar_ptrs[OF a1] lk0 bs Fsub sA])
+        qed
       qed
     next
       assume "CG_Ret cg' = RK_Buf"
@@ -269,6 +285,12 @@ lemma frame_bind_ref:
                       (\<exists>q. var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
                          \<and> var_holds (FM_Foot fm') ms3 n CTy_CharPtr (MV_Ptr q)
                          \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) ty q))"
+    and lzb: "\<And>ll n. rep = VR_Lazy ll \<Longrightarrow> ll_base ll = VR_Ptr n \<Longrightarrow> lazy_base_of cg fm st yb ll n"
+    and vlb: "\<And>ll. rep = VR_Lazy ll \<Longrightarrow> \<exists>locb. var_loc st yb = Some locb \<and> \<not> ro_loc fm locb"
+    and newp: "\<And>n q r ty0 p ty. rep = VR_Ptr n \<Longrightarrow> cell_loc fm adr path = (r, ty0, p)
+                 \<Longrightarrow> type_at_path genv ty0 p = Some ty
+                 \<Longrightarrow> var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
+                 \<Longrightarrow> ptr_apart (FM_Foot fm') (frame_R fm st ms) (frame_X fm st ms) ms' False ty q"
   shows "frame_rel cg' fm' (bind_ref x (adr, path) st) ms'"
     and "stmt_inv cg' fm' (bind_ref x (adr, path) st) ms'"
     and "wr_le ms (frame_R fm' (bind_ref x (adr, path) st) ms') (frame_X fm' (bind_ref x (adr, path) st) ms')
@@ -315,7 +337,7 @@ proof -
     by (simp add: fT fRg)
   have lrx: "loc_root fm' (CL_Cell adr path) = cell_loc fm adr path" by (simp add: cl)
   note AX = bref_aux_stable[OF fr si mx cgV ret' rty' tvs lkx lko kind nb sA vlx vlo lr fF fRet fWr fFun fTg R' X'
-              stab[folded lrx]]
+              stab[folded lrx] lzb]
   note AX1 = AX(1) and AX2 = AX(2) and AX3 = AX(3)
 
   (* 1. The relation. *)
@@ -397,8 +419,8 @@ proof -
     using si_share[OF si1] by (simp add: share_ok_def prot_ok_def R' X' fM fA fT fRg fG sS sG)
   have inv_ret: "ret_buf_ok cg' fm' st' ms'"
   proof (rule ret_buf_okI)
-    show "\<forall>r. FM_Ret fm' = Some r \<longrightarrow> fst r < FM_Base fm'"
-      using ret_buf_ok_base[OF si_ret[OF si1]] by (simp add: fRet fBase)
+    show "\<forall>r. FM_Ret fm' = Some r \<longrightarrow> fst r < FM_Base fm' \<and> fst r \<notin> FM_Foot fm'"
+      using ret_buf_ok_out[OF si_ret[OF si1]] si_base[OF si] by (auto simp: fRet fBase fF new_blocks_def)
   next
     assume "CG_Ret cg' = RK_Buf"
     then have rk: "CG_Ret cg = RK_Buf" by (simp add: ret')
@@ -420,8 +442,48 @@ proof -
     using si_stack[OF si1] by (simp add: fH)
   have inv_keep: "keep_ok fm' st'"
     by (rule keep_ok_cong[OF si_keep[OF si] fK fWr fSB]) (use si_store_base[OF si] in \<open>simp add: sS nth_append\<close>)
+  (* The pointers of the variables. *)
+  have adrM: "adr \<in> FM_Mut fm"
+    using wl fm_ownD(3)[of adr fm st] targets_okD(2)[OF si_targets[OF si]] by blast
+  have WL: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+    using R' X' wr1 by simp
+  have inv_apart: "ptrs_apart cg' fm' st' ms'"
+  proof (rule ptrs_apart_mext_step[where N = "{x}", OF fr si mx WL _ sA])
+    show "FM_Foot fm \<subseteq> FM_Foot fm'" unfolding fF by blast
+  next
+    fix y rep0 loc
+    assume ne: "y \<notin> {x}" and lk: "fmlookup (CG_Vars cg') y = Some rep0" and vl': "var_loc st' y = Some loc"
+    from ne lk cgV have lk0: "fmlookup (CG_Vars cg) y = Some rep0" by simp
+    have vl: "var_loc st y = Some loc" using vl' vlo ne by simp
+    have "ro_loc fm loc = ro_loc fm' loc" by (cases loc) (simp_all add: fM)
+    then show "fmlookup (CG_Vars cg) y = Some rep0 \<and> var_loc st y = Some loc
+               \<and> loc_root fm loc = loc_root fm' loc \<and> ro_loc fm loc = ro_loc fm' loc"
+      using lk0 vl lr by simp
+  next
+    fix y n loc r ty0 p ty q
+    assume yx: "y \<in> {x}" and lk: "fmlookup (CG_Vars cg') y = Some (VR_Ptr n)" and vl': "var_loc st' y = Some loc"
+      and lr': "loc_root fm' loc = (r, ty0, p)" and tp: "type_at_path genv ty0 p = Some ty"
+      and vh: "var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)"
+    from yx lk cgV have r0: "rep = VR_Ptr n" by simp
+    from yx vl' vlx have l0: "loc = CL_Cell adr path" by simp
+    have ro: "ro_loc fm' loc = False" unfolding l0 using adrM by (simp add: fM)
+    show "ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' loc) ty q"
+      unfolding ro R' X' wr1 by (rule newp[OF r0 lr'[unfolded l0 lrx] tp vh])
+  next
+    fix y ll n loc q
+    assume yx: "y \<in> {x}" and lk: "fmlookup (CG_Vars cg') y = Some (VR_Lazy ll)" and bs: "ll_base ll = VR_Ptr n"
+      and vl': "var_loc st' y = Some loc" and vh: "var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)"
+    from yx lk cgV have r0: "rep = VR_Lazy ll" by simp
+    from yx vl' vlx have l0: "loc = CL_Cell adr path" by simp
+    have ro: "ro_loc fm' loc = False" unfolding l0 using adrM by (simp add: fM)
+    from vlb[OF r0] obtain locb where vb: "var_loc st yb = Some locb" and rb: "\<not> ro_loc fm locb" by blast
+    have Fs: "FM_Foot fm \<subseteq> FM_Foot fm'" unfolding fF by blast
+    show "ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' loc)
+            (ity st' (ll_base_ty ll)) q"
+      unfolding ro R' X' sA using lazy_base_apart[OF si1 lzb[OF r0 bs] vb Fs vh] rb by simp
+  qed
   have SI: "stmt_inv cg' fm' st' ms'"
-    unfolding stmt_inv_def by (intro conjI inv_env inv_tg inv_pc inv_sh AX1 inv_ret B1 B2 B3 inv_keep)
+    unfolding stmt_inv_def by (intro conjI inv_env inv_tg inv_pc inv_sh AX1 inv_ret B1 B2 B3 inv_keep inv_apart)
 
   show "frame_rel cg' fm' (bind_ref x (adr, path) st) ms'" using F1 unfolding st'_def .
   show "stmt_inv cg' fm' (bind_ref x (adr, path) st) ms'" using SI unfolding st'_def .
@@ -472,6 +534,10 @@ lemma frame_bind_alias:
                       (\<exists>q. var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
                          \<and> var_holds (FM_Foot fm') ms3 n CTy_CharPtr (MV_Ptr q)
                          \<and> anchored (FM_Foot fm') (MS_Mem ms') (MS_Mem ms3) ty q))"
+    and lzb: "\<And>ll n. rep = VR_Lazy ll \<Longrightarrow> ll_base ll = VR_Ptr n \<Longrightarrow> lazy_base_of cg fm st y ll n"
+    and newp: "\<And>n q ty. rep = VR_Ptr n \<Longrightarrow> type_at_path genv ty0 (p0 @ rest) = Some ty
+                 \<Longrightarrow> var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
+                 \<Longrightarrow> ptr_apart (FM_Foot fm') (frame_R fm st ms) (frame_X fm st ms) ms' True ty q"
   shows "frame_rel cg' fm' (bind_const_local x v st) ms'"
     and "stmt_inv cg' fm' (bind_const_local x v st) ms'"
     and "wr_le ms (frame_R fm' (bind_const_local x v st) ms') (frame_X fm' (bind_const_local x v st) ms')
@@ -570,7 +636,7 @@ proof -
     if "vars_le ms' ms3" and "mem_agree (new_blocks ms ms') (MS_Mem ms') (MS_Mem ms3)"
       and "aux_rel cg fm st ms ms3" for ms3 :: "'w MState"
     unfolding lrx using stab[OF that] by blast
-  note AX = bref_aux_stable[OF fr si mx cgV ret' rty' tvs lkx lko kind nb sA vlx vlo lr fF fRet fWr fFun fTg R' X' stab']
+  note AX = bref_aux_stable[OF fr si mx cgV ret' rty' tvs lkx lko kind nb sA vlx vlo lr fF fRet fWr fFun fTg R' X' stab' lzb]
   note AX1 = AX(1) and AX2 = AX(2) and AX3 = AX(3)
 
   (* The location that the new cell is a name for: its root is in an older
@@ -870,8 +936,8 @@ proof -
   qed
   have inv_ret: "ret_buf_ok cg' fm' st' ms'"
   proof (rule ret_buf_okI)
-    show "\<forall>r. FM_Ret fm' = Some r \<longrightarrow> fst r < FM_Base fm'"
-      using ret_buf_ok_base[OF si_ret[OF si1]] by (simp add: fRet fBase)
+    show "\<forall>r. FM_Ret fm' = Some r \<longrightarrow> fst r < FM_Base fm' \<and> fst r \<notin> FM_Foot fm'"
+      using ret_buf_ok_out[OF si_ret[OF si1]] si_base[OF si] by (auto simp: fRet fBase fF new_blocks_def)
   next
     assume "CG_Ret cg' = RK_Buf"
     then have rk: "CG_Ret cg = RK_Buf" by (simp add: ret')
@@ -893,8 +959,43 @@ proof -
     using si_stack[OF si1] by (simp add: fH)
   have inv_keep: "keep_ok fm' st'"
     by (rule keep_ok_cong[OF si_keep[OF si] fK fWr fSB]) (use si_store_base[OF si] in \<open>simp add: sS nth_append\<close>)
+  (* The pointers of the variables. *)
+  have WL: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+    using R' X' wr1 by simp
+  have roN: "ro_loc fm' (CL_Cell ?N []) = True" using mut_lt by (auto simp: fM)
+  have roy: "ro_loc fm loc = True" using ro by (cases loc) simp_all
+  have inv_apart: "ptrs_apart cg' fm' st' ms'"
+  proof (rule ptrs_apart_mext_step[where N = "{x}", OF fr si mx WL Fsub sA])
+    fix z rep0 l
+    assume ne: "z \<notin> {x}" and lk: "fmlookup (CG_Vars cg') z = Some rep0" and vl': "var_loc st' z = Some l"
+    from ne lk cgV have lk0: "fmlookup (CG_Vars cg) z = Some rep0" by simp
+    have vl: "var_loc st z = Some l" using vl' vlo ne by simp
+    have "ro_loc fm l = ro_loc fm' l" by (cases l) (simp_all add: fM)
+    then show "fmlookup (CG_Vars cg) z = Some rep0 \<and> var_loc st z = Some l
+               \<and> loc_root fm l = loc_root fm' l \<and> ro_loc fm l = ro_loc fm' l"
+      using lk0 vl lr[OF vl] by simp
+  next
+    fix z n l r1 ty2 p ty q
+    assume zx: "z \<in> {x}" and lk: "fmlookup (CG_Vars cg') z = Some (VR_Ptr n)" and vl': "var_loc st' z = Some l"
+      and lr': "loc_root fm' l = (r1, ty2, p)" and tp: "type_at_path genv ty2 p = Some ty"
+      and vh: "var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)"
+    from zx lk cgV have r0: "rep = VR_Ptr n" by simp
+    from zx vl' vlx have l0: "l = CL_Cell ?N []" by simp
+    from lr'[unfolded l0 lrx] have e: "ty2 = ty0" "p = p0 @ rest" by simp_all
+    show "ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' l) ty q"
+      unfolding l0 roN R' X' wr1 by (rule newp[OF r0 tp[unfolded e] vh])
+  next
+    fix z ll n l q
+    assume zx: "z \<in> {x}" and lk: "fmlookup (CG_Vars cg') z = Some (VR_Lazy ll)" and bs: "ll_base ll = VR_Ptr n"
+      and vl': "var_loc st' z = Some l" and vh: "var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)"
+    from zx lk cgV have r0: "rep = VR_Lazy ll" by simp
+    from zx vl' vlx have l0: "l = CL_Cell ?N []" by simp
+    show "ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' l)
+            (ity st' (ll_base_ty ll)) q"
+      unfolding l0 roN R' X' sA using lazy_base_apart[OF si1 lzb[OF r0 bs] vly Fsub vh] roy by simp
+  qed
   have SI: "stmt_inv cg' fm' st' ms'"
-    unfolding stmt_inv_def by (intro conjI inv_env inv_tg inv_pc inv_sh AX1 inv_ret B1 B2 B3 inv_keep)
+    unfolding stmt_inv_def by (intro conjI inv_env inv_tg inv_pc inv_sh AX1 inv_ret B1 B2 B3 inv_keep inv_apart)
 
   show "frame_rel cg' fm' (bind_const_local x v st) ms'" using F1 unfolding st'_def .
   show "stmt_inv cg' fm' (bind_const_local x v st) ms'" using SI unfolding st'_def .

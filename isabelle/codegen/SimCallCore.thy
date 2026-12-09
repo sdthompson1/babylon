@@ -83,17 +83,6 @@ next
   qed (use Suc.prems in simp_all)
 qed
 
-(* A run from a state has one result. *)
-lemma runs_det:
-  assumes "runs ctx ms S ms1 out1" and "runs ctx ms S ms2 out2"
-  shows "ms1 = ms2" and "out1 = out2"
-proof -
-  from assms obtain f1 f2 where e1: "exec_stmts f1 ctx ms S = Inr (ms1, out1)"
-    and e2: "exec_stmts f2 ctx ms S = Inr (ms2, out2)" unfolding runs_def by blast
-  from exec_stmts_Inr_mono[OF e1, of "max f1 f2"] exec_stmts_Inr_mono[OF e2, of "max f1 f2"]
-  show "ms1 = ms2" and "out1 = out2" by simp_all
-qed
-
 
 context codegen_sim
 begin

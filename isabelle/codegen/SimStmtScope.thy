@@ -950,7 +950,7 @@ proof (intro allI impI)
       show "fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
             \<and> loc_root fm loc = loc_root fmc loc"
         using lk vl0 sx_loc_root[OF vl0] by simp
-    qed
+    qed (simp_all add: sx_str)
     show "\<exists>r. FM_Ret fmc = Some r \<and> var_holds (FM_Foot fmc) ms3 ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
       if "CG_Ret cg = RK_Buf"
       unfolding sx_fmc fmk_ret[OF fk]
@@ -980,8 +980,8 @@ lemma sx_ret_ty: "ity st' (TE_ReturnType (CG_TyEnv cg')) = ity str (TE_ReturnTyp
 
 lemma sx_ret_buf: "ret_buf_ok cg fmc str ms2"
 proof (rule ret_buf_okI)
-  show "\<forall>r. FM_Ret fmc = Some r \<longrightarrow> fst r < FM_Base fmc"
-    using ret_buf_ok_base[OF si_ret[OF si']] by (simp add: sx_fmc)
+  show "\<forall>r. FM_Ret fmc = Some r \<longrightarrow> fst r < FM_Base fmc \<and> fst r \<notin> FM_Foot fmc"
+    using ret_buf_ok_out[OF si_ret[OF si']] by (simp add: sx_fmc)
 next
   assume "CG_Ret cg = RK_Buf"
   then have rkb: "CG_Ret cg' = RK_Buf" using rk by simp
@@ -1013,6 +1013,34 @@ proof (rule keep_ok_cong[OF si_keep[OF si']])
   then show "IS_Store str ! a = IS_Store st' ! a" by (rule sx_store)
 qed
 
+(* The pointers of the variables of the entry: they held the same pointers
+   all along, and the write set after the exit is inside that of the entry
+   up to new blocks. *)
+lemma sx_ro:
+  assumes "var_loc st x = Some loc"
+  shows "ro_loc fmc loc = ro_loc fm loc"
+proof (cases loc)
+  case (CL_Cell a path)
+  have a: "a < n" unfolding ndef by (rule var_loc_cell_bound[OF fr_matches[OF fr] assms[unfolded CL_Cell]])
+  show ?thesis unfolding CL_Cell using a fk[unfolded fm_kept_def] by (simp add: sx_fmc)
+next
+  case (CL_Global g)
+  show ?thesis unfolding CL_Global by simp
+qed
+
+lemma sx_apart: "ptrs_apart cg fmc str ms2"
+proof (rule ptrs_apart_step[where N = "{}" and RR = "ret_range cg fm st", OF si_apart[OF si] ar_ptrs[OF sx_aux2] ef2 _
+          fr_foot[OF fr, unfolded foot_ok_def, THEN conjunct1] wr_le_mono[OF wl sx_R_sub sx_X_sub] sx_foot sx_str(4)])
+  fix p k b off assume "(p, k) \<in> ret_range cg fm st" and "p = MP_Addr b off"
+  then show "b \<notin> FM_Foot fm" by (rule ret_range_out[OF si_ret[OF si]])
+next
+  fix x rep loc assume lk: "fmlookup (CG_Vars cg) x = Some rep" and vl: "var_loc str x = Some loc"
+  have vl0: "var_loc st x = Some loc" using vl unfolding sx_var_loc .
+  show "fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
+        \<and> loc_root fm loc = loc_root fmc loc \<and> ro_loc fm loc = ro_loc fmc loc"
+    using lk vl0 sx_loc_root[OF vl0] sx_ro[OF vl0] by simp
+qed simp_all
+
 lemma sx_stmt_inv: "stmt_inv cg fmc str ms2"
 proof -
   have base: "FM_Base fmc \<le> MM_Next (MS_Mem ms2)" using sx_base sx_next by (simp add: sx_fmc nx2)
@@ -1023,6 +1051,7 @@ proof -
   show ?thesis
     unfolding stmt_inv_def
     using sx_env_wr sx_targets_ok sx_pieces_ok sx_share_ok sx_aux_stable sx_ret_buf base sb stack sx_keep
+      sx_apart
     by (intro conjI)
 qed
 
