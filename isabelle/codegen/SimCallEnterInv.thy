@@ -1,5 +1,5 @@
 theory SimCallEnterInv
-  imports SimCallEnterRef
+  imports SimCallGeom
 begin
 
 (* ========================================================================== *)
@@ -357,7 +357,20 @@ qed
 (* The pieces are the targets: valid paths of mutable cells, no two of which
    alias. (F1: two paths of one owned cell.) *)
 lemma ce_pieces: "pieces_ok fmn stn ms0"
-  sorry
+proof (rule pieces_ok_targets[OF frn ce_own ce_targets_ok])
+  fix a p q assume t: "(a, p, q) \<in> FM_Wr fmn"
+  then have tw: "(a, p, q) \<in> W" unfolding ce_fields(2) .
+  note T = ce_target[OF tw]
+  from T(1) have lp: "lv_place F1 fm ms1 a p q" by blast
+  have ag: "mem_agree F1 (MS_Mem ms1) (MS_Mem ms0)"
+    unfolding mem_agree_def using bp_old[OF bp] F1b by auto
+  have "lv_place (FM_Foot fmn) fm ms0 a p q"
+    using lp unfolding lv_place_def ce_fields(8) by (intro place_of_mono[OF place_of_agree[OF ag]]) auto
+  then have "lv_place (FM_Foot fmn) fm0 ms0 a p q"
+    by (subst lv_place_fm_cong[of fm0 fm]) (simp_all add: fm0)
+  then show "lv_place (FM_Foot fmn) fmn ms0 a p q"
+    by (subst parg_lv_place[OF pinv]) (simp_all add: T(2))
+qed
 
 (* A const cell of the caller and a global are protected against the
    caller's write set, which contains the callee's (F2); the cell of a
