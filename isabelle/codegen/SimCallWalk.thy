@@ -393,6 +393,188 @@ next
   ultimately show ?case using r' by blast
 qed
 
+
+section \<open>Below a descriptor\<close>
+
+(* A step that reads a descriptor (to an element, or a cast to a fixed
+   type): the range of the place it leads to, if it has one, is in a block
+   that the descriptor reaches, the block of its data. *)
+lemma read_step_below:
+  assumes nd: "gnode mem (CoreTy_Array elemTy dims) q0 v bs" and nf: "\<not> dims_all_fixed dims"
+    and sp: "step_place G genv enc mem (CoreTy_Array elemTy dims) q0 s q1"
+    and t1: "type_at_path genv (CoreTy_Array elemTy dims) [s] = Some ty1"
+    and sg: "step_get v s = Some v1"
+    and rs: "\<not> is_cast s \<or> (\<exists>dims'. s = LVPath_ArrayCast dims' \<and> dims_all_fixed dims')"
+    and n1: "gnode mem ty1 q1 v1 bs1"
+    and wa: "fst (wr_range ty1 q1 bs1) = MP_Addr b off"
+  shows "b \<in> reach_blocks genv enc mem (CoreTy_Array elemTy dims) v bs"
+proof -
+  let ?T = "CoreTy_Array elemTy dims"
+  note rd = gnodeD(1)[OF nd] and rep = gnodeD(2)[OF nd] and own = gnodeD(3)[OF nd]
+  note rd1 = gnodeD(1)[OF n1]
+  have ce: "is_complete_type elemTy" using gnodeD(4)[OF nd] by auto
+  show ?thesis
+  proof (cases "is_cast s")
+    case nc: False
+    from step_pathD[OF nd sp t1 sg nc rd1] obtain l where
+      st: "path_step genv enc mem ?T bs s = Some (ty1, bs1, l)" and q1: "q1 = loc_ptr q0 l" by blast
+    show ?thesis
+    proof (cases l)
+      case (PL_Here o1)
+      from here_step(5)[OF nd st[unfolded PL_Here] sg nc] nf show ?thesis by blast
+    next
+      case (PL_Mem p')
+      from desc_elem_step[OF rep own st[unfolded PL_Mem] sg]
+      obtain elemTy' dims0 idx al sizes elems blk off0 data where
+        ty: "?T = CoreTy_Array elemTy' dims0" and s: "s = LVPath_ArrayProj idx" and nf0: "\<not> dims_all_fixed dims0"
+        and v: "v = CV_Array al sizes elems" and lk: "fmlookup elems idx = Some v1"
+        and inb: "index_in_bounds sizes idx" and ty1: "ty1 = elemTy'"
+        and dp: "desc_ptr enc bs = Some (MP_Addr blk off0)" and ds: "desc_sizes enc (length dims0) bs = Some sizes"
+        and p': "p' = MP_Addr blk (off0 + elem_offset (gsz genv enc elemTy') sizes idx)"
+        and rdd: "mem_read mem (MP_Addr blk off0) (gsz genv enc elemTy' * sizes_count sizes) = Some data"
+        and bse: "bs1 = slice (elem_offset (gsz genv enc elemTy') sizes idx) (gsz genv enc elemTy') data"
+        and c4: "blk \<notin> reach_blocks genv enc mem elemTy' v1 bs1"
+        and c5: "\<forall>idx2 v2. fmlookup elems idx2 = Some v2 \<longrightarrow> idx2 \<noteq> idx \<longrightarrow>
+                reach_blocks genv enc mem elemTy' v1 bs1
+                \<inter> reach_blocks genv enc mem elemTy' v2
+                    (slice (elem_offset (gsz genv enc elemTy') sizes idx2) (gsz genv enc elemTy') data) = {}"
+        by (elim exE conjE)
+      from ty have ee: "elemTy' = elemTy" by simp
+      have q1e: "q1 = p'" unfolding q1 PL_Mem by simp
+      have "q1 = MP_Addr b off"
+      proof (cases "empty_array elemTy")
+        case True
+        from wa show ?thesis unfolding ty1 ee wr_range_empty[OF ce True] by simp
+      next
+        case False
+        from wa show ?thesis unfolding ty1 ee wr_range_complete[OF ce False] by simp
+      qed
+      with q1e p' have "b = blk" by simp
+      moreover have "blk \<in> reach_blocks genv enc mem ?T v bs" by (rule desc_ptr_reach[OF rep nf dp])
+      ultimately show ?thesis by simp
+    qed
+  next
+    case True
+    with rs obtain dims' where s: "s = LVPath_ArrayCast dims'" and fx': "dims_all_fixed dims'" by blast
+    from t1[unfolded s] have ty1: "ty1 = CoreTy_Array elemTy dims'" by (auto split: if_splits)
+    let ?T' = "CoreTy_Array elemTy dims'"
+    have cty': "is_complete_type ?T'" using ce dims_fixed_no_unknown[OF fx'] by simp
+    note spc = sp[unfolded s step_place_cast]
+    have diff: "dims_all_fixed dims' \<noteq> dims_all_fixed dims" using fx' nf by simp
+    show ?thesis
+    proof (cases "dims_count dims' = 0")
+      case z: True
+      have em: "empty_array ?T'" using fx' z by simp
+      from wa show ?thesis unfolding ty1 wr_range_empty[OF cty' em] by simp
+    next
+      case nz: False
+      from spc diff nf nz obtain bsd where
+        rdd: "mem_read mem q0 (desc_size (enc_ptr_size enc) (length dims)) = Some bsd"
+        and tk: "take (enc_ptr_size enc) bsd = encode_ptr enc q1" by auto
+      have gs: "gsz genv enc ?T = desc_size (enc_ptr_size enc) (length dims)" using nf by simp
+      have be: "bsd = bs" using rdd rd[unfolded gs] by simp
+      have nem: "\<not> empty_array ?T'" using nz by simp
+      from wa have q1e: "q1 = MP_Addr b off" unfolding ty1 wr_range_complete[OF cty' nem] by simp
+      have dp: "desc_ptr enc bs = Some (MP_Addr b off)" using desc_ptr_of_take[OF venc tk] be q1e by simp
+      show ?thesis by (rule desc_ptr_reach[OF rep nf dp])
+    qed
+  qed
+qed
+
+(* A walk from a descriptor that reads it: the piece at its end is in
+   blocks that the descriptor reaches. (gnode_walk says "inside the range
+   of the descriptor or in a block that it reaches"; once the descriptor
+   has been read, the walk is in its data.) So the piece of a location
+   below an allocatable array in a mutable cell is in other blocks than
+   the array's descriptor, which is in no block that it reaches
+   (gnodeD(5)). *)
+lemma below_desc:
+  "gnode mem (CoreTy_Array elemTy dims) q0 v bs \<Longrightarrow> \<not> dims_all_fixed dims
+   \<Longrightarrow> place_of G genv enc mem (CoreTy_Array elemTy dims) q0 path q \<Longrightarrow> get_value_at_path v path = Inr v'
+   \<Longrightarrow> reads_on path
+   \<Longrightarrow> \<exists>ty' bs'. type_at_path genv (CoreTy_Array elemTy dims) path = Some ty' \<and> gnode mem ty' q v' bs'
+          \<and> wr_reach mem ty' v' bs' \<subseteq> reach_blocks genv enc mem (CoreTy_Array elemTy dims) v bs
+          \<and> (\<forall>b off. fst (wr_range ty' q bs') = MP_Addr b off
+                \<longrightarrow> b \<in> reach_blocks genv enc mem (CoreTy_Array elemTy dims) v bs)"
+proof (induction path arbitrary: dims q0 v bs)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons s rest)
+  let ?T = "CoreTy_Array elemTy dims"
+  note nd = Cons.prems(1) and nf = Cons.prems(2)
+  from Cons.prems(3) obtain q1 ty1 where sp: "step_place G genv enc mem ?T q0 s q1"
+    and t1: "type_at_path genv ?T [s] = Some ty1"
+    and po: "place_of G genv enc mem ty1 q1 rest q" by auto
+  from Cons.prems(4) obtain v1 where sg: "step_get v s = Some v1"
+    and g1: "get_value_at_path v1 rest = Inr v'"
+    by (auto simp: get_value_at_path_Cons)
+  from gnode_step[OF nd sp t1 sg] obtain bs1 where n1: "gnode mem ty1 q1 v1 bs1"
+    and w1: "wr_reach mem ty1 v1 bs1 \<subseteq> wr_reach mem ?T v bs" by blast
+  have wsub: "wr_reach mem ?T v bs \<subseteq> reach_blocks genv enc mem ?T v bs" by (rule wr_reach_sub)
+  show ?case
+  proof (cases "\<not> is_cast s \<or> (\<exists>dims'. s = LVPath_ArrayCast dims' \<and> dims_all_fixed dims')")
+    case rs: True
+    from gnode_walk[OF n1 po g1] obtain ty' bs' where tp: "type_at_path genv ty1 rest = Some ty'"
+      and n': "gnode mem ty' q v' bs'" and w': "wr_reach mem ty' v' bs' \<subseteq> wr_reach mem ty1 v1 bs1"
+      and i': "inside (wr_range ty' q bs') (wr_range ty1 q1 bs1) (wr_reach mem ty1 v1 bs1)" by blast
+    have t: "type_at_path genv ?T (s # rest) = Some ty'"
+      unfolding type_at_path_Cons1_Some[OF t1] by (rule tp)
+    have W: "wr_reach mem ty' v' bs' \<subseteq> reach_blocks genv enc mem ?T v bs" using w' w1 wsub by blast
+    have R: "\<forall>b off. fst (wr_range ty' q bs') = MP_Addr b off \<longrightarrow> b \<in> reach_blocks genv enc mem ?T v bs"
+    proof (intro allI impI)
+      fix b off assume a: "fst (wr_range ty' q bs') = MP_Addr b off"
+      from i'[unfolded inside_def, rule_format, OF a]
+      have "b \<in> wr_reach mem ty1 v1 bs1
+            \<or> (\<exists>off1. fst (wr_range ty1 q1 bs1) = MP_Addr b off1 \<and> off1 \<le> off
+                  \<and> off + snd (wr_range ty' q bs') \<le> off1 + snd (wr_range ty1 q1 bs1))" .
+      then show "b \<in> reach_blocks genv enc mem ?T v bs"
+      proof
+        assume "b \<in> wr_reach mem ty1 v1 bs1"
+        then show ?thesis using w1 wsub by blast
+      next
+        assume "\<exists>off1. fst (wr_range ty1 q1 bs1) = MP_Addr b off1 \<and> off1 \<le> off
+                  \<and> off + snd (wr_range ty' q bs') \<le> off1 + snd (wr_range ty1 q1 bs1)"
+        then obtain off1 where "fst (wr_range ty1 q1 bs1) = MP_Addr b off1" by blast
+        then show ?thesis by (rule read_step_below[OF nd nf sp t1 sg rs n1])
+      qed
+    qed
+    show ?thesis using t n' W R by blast
+  next
+    case False
+    then obtain dims' where s: "s = LVPath_ArrayCast dims'" and nf': "\<not> dims_all_fixed dims'"
+      unfolding is_cast_iff by blast
+    have ro: "reads_on rest" using Cons.prems(5) False unfolding reads_on_Cons by blast
+    from sg[unfolded s] obtain al sizes elems where v: "v = CV_Array al sizes elems" by (cases v) auto
+    from sg[unfolded s v] have match: "sizes_match_dims sizes dims'"
+      and v1: "v1 = CV_Array (allocatable_dims dims') sizes elems"
+      by (auto split: if_splits)
+    from t1[unfolded s] have alloc: "allocatable_dims dims' \<longrightarrow> allocatable_dims dims"
+      and ty1: "ty1 = CoreTy_Array elemTy dims'"
+      by (auto split: if_splits)
+    let ?T' = "CoreTy_Array elemTy dims'"
+    have same: "dims_all_fixed dims' = dims_all_fixed dims" using nf nf' by simp
+    from sp[unfolded s step_place_cast] same have q: "q1 = q0" by simp
+    note rep1 = gnodeD(2)[OF nd, unfolded v]
+    note S = step_place_sound_cast_same[OF venc rep1 match same alloc, of "allocatable_dims dims'"]
+    have gs: "gsz genv enc ?T' = gsz genv enc ?T" by (rule conjunct1[OF conjunct2[OF S]])
+    have rr: "reach_blocks genv enc mem ?T' (CV_Array (allocatable_dims dims') sizes elems) bs
+              = reach_blocks genv enc mem ?T (CV_Array al sizes elems) bs"
+      by (rule conjunct2[OF conjunct2[OF S]])
+    have be: "bs1 = bs" using gnodeD(1)[OF n1, unfolded ty1 q gs] gnodeD(1)[OF nd] by simp
+    from Cons.IH[OF n1[unfolded ty1] nf' po[unfolded ty1] g1 ro] obtain ty' bs' where
+      tp: "type_at_path genv ?T' rest = Some ty'" and n': "gnode mem ty' q v' bs'"
+      and W: "wr_reach mem ty' v' bs' \<subseteq> reach_blocks genv enc mem ?T' v1 bs1"
+      and R: "\<forall>b off. fst (wr_range ty' q bs') = MP_Addr b off
+                \<longrightarrow> b \<in> reach_blocks genv enc mem ?T' v1 bs1" by blast
+    have req: "reach_blocks genv enc mem ?T' v1 bs1 = reach_blocks genv enc mem ?T v bs"
+      unfolding v1 be v by (rule rr)
+    have t: "type_at_path genv ?T (s # rest) = Some ty'"
+      unfolding type_at_path_Cons1_Some[OF t1] ty1 by (rule tp)
+    show ?thesis using t n' W R unfolding req by blast
+  qed
+qed
+
 end
 
 end
