@@ -3667,23 +3667,18 @@ entry. The lemmas are about `piece` of a tag `WT_Target a p q` for any
 location, not only for a target of the frame map, and for any `frame_rel`.
 
 The step theorem for `call_stmt_sim` (`call_stmt_step`) is proved from
-two lemmas that are stated and not proved, in three theories that are not
+one lemma that is stated and not proved, in three theories that are not
 in the session yet: `SimCallEnterInv.thy` (the locale `call_entry`: the
 hypotheses of the entry, and the callee's invariant on entry clause by
 clause), `SimCallView.thy` (the locale `call_exit`, which extends it with
 what the body's `stmt_post` gives: the caller's relation and invariant in
 the callee's final memory) and `SimCallStmt.thy` (the arguments, the
-`MS_Call`, the claim). The two lemmas:
-
-- `ce_arg_empty_apart`, at the entry: the sharing clause for a by-value
-  argument of an empty fixed array type that is an lvalue in a mutable
-  cell of the caller. The invariant as it stands does not give it (the
-  known gap at the end of this section). Every other clause of the
-  callee's invariant on entry is proved.
-- `cv_reach`, at the exit: what a piece of the caller reaches when the
-  callee has returned is what the caller's pieces reached at the call, or
-  new ("What a piece reaches after the call", below). Everything else of
-  the exit is proved.
+`MS_Call`, the claim). The lemma is `ce_arg_empty_apart`, at the entry:
+the sharing clause for a by-value argument of an empty fixed array type
+that is an lvalue in a mutable cell of the caller. The invariant as it
+stands does not give it (the known gap at the end of this section). Every
+other clause of the callee's invariant on entry is proved, and so is the
+exit.
 
 The rest of this section says how the entry and the exit go.
 The callee's
@@ -3784,7 +3779,7 @@ bases, return region, targets and kept paths and the footprint `FM_Foot
 fm` with the blocks of `FM_Foot fm'` that are newer than the call. For
 these: `frame_rel` (`cv_frame_rel`), `stmt_inv` (`cv_stmt_inv`), the frame
 clause from the state `msE` of the call (`cv_ext`), `fm_kept`, the heap
-blocks, and `wr_le` (`cv_wr_le`, from `cv_reach`). How the clauses go:
+blocks, and `wr_le` (`cv_wr_le`, from `cv_range` and `cv_reach`). How the clauses go:
 
 - The cells: their representation, ownership (`mut_owned`), the heap
   clause and the alias clause are those of the callee's exit relation,
@@ -3933,28 +3928,52 @@ lemma of the exit:
   (`prot_in_blocks`). (`frame_covers`, the same notion for the frame's
   own statements, is proved for a path without array casts and is used
   by no case.)
-- *What a piece reaches after the call* (`cv_reach`, stated and not
-  proved). `wr_le` for the caller says that
-  its pieces reach, after the call, only blocks that its write set
-  reached before, or new ones. The callee's `stmt_post` says this of the
-  targets. A piece of the caller with a target of the callee below it
+- *What a piece reaches after the call* (`cv_reach`, `SimCallView.thy`,
+  proved). `wr_le` for the caller says that its pieces reach, after the
+  call, only blocks that its write set reached before, or new ones. The
+  callee's `stmt_post` says this of the targets (`cv_callee_X`, with
+  `ce_X_sub`). A piece of the caller with a target of the callee below it
   reaches what the target's value reaches and what the bytes outside the
-  target lead to, which the call did not change. The ranges are proved to
-  be what they were (`cv_range`). For the blocks the expected argument is:
-  a block that a value reaches is the data block of a descriptor at a
-  path without casts below it (a decomposition of `reach_blocks` along a
-  path, not stated; `path_step_ranges` and `reach_ranges_bytes`,
-  `PlaceRanges.thy`, are the two halves of it for one step). If a target
-  of the callee is at or above that path up to casts, the block is
-  reached by the target's value when the callee returns, which the
-  callee's `wr_le` bounds, or it is the data block of an array that the
-  target views, whose descriptor the callee cannot write. If no target is,
-  the walk along the path reads only descriptors and variant tags that
-  the callee did not write (a target below such a node is in blocks that
-  the node reaches or inside a component, `below_desc`, `gnode_step`; a
-  target that does not alias it is apart, `loc_pieces_apart`), so the
-  path is valid at the call with the same places, and the block was
-  reached by the caller's piece then.
+  target lead to, which the call did not change. The ranges are what
+  they were (`cv_range`). For the blocks:
+  - A block that a value reaches is the data block of a descriptor at a
+    path without casts below it (`desc_at`, `reach_desc_path`: the
+    definition of `reach_blocks` read along `path_loc`).
+  - `cnode a kp q ty v bs v' bs'` says that the location `(a, kp)` of a
+    mutable cell of the caller, `kp` without casts, has the same place
+    `q` in the memory of the entry (value `v`, bytes `bs`) and in the
+    memory of the exit (`v'`, `bs'`). A path without casts has one place
+    (`cf_place_unique`), which is what lets a node that is reached in
+    two ways be identified.
+  - With no target of the callee at or above a node, the bytes that say
+    where its components are (the tag of a variant, a descriptor) are
+    unchanged (`cv_tag_kept`, `cv_desc_kept`, from `cv_node_kept`): a
+    target that does not alias the node is apart from all of it
+    (`loc_pieces_apart`, `cells_pieces_apart`), and one strictly below
+    it is inside one component, after the tag or in a block that the
+    node reaches (`cv_below_apart`). So a step that the exit takes is a
+    step of the entry, to the same place (`step_sync`, `cv_step`), and
+    so is a walk (`cv_sync`).
+  - A target of the callee that is the node up to casts (`cv_at_target`):
+    what a component of the node reaches at the exit is reached by the
+    target (`cv_under_target`; `loc_child` gives the component of a
+    location at the place of the path without casts, whatever casts the
+    location's own path has), and so is the data block of the node if
+    the target is the node itself or an allocatable array at the same
+    place (`alloc_casts_same`). If the target is a view or a fixed array
+    of the node's data, the callee cannot write the node's descriptor
+    (`cv_at_apart`), and the block is the one of the entry.
+  - `cv_desc` puts these together by induction along the path to the
+    descriptor: the block is reached by a target of the callee at the
+    exit, or by the node at the entry.
+  - For an own cell of the caller this is the claim, from the cell. A
+    target `(a, p, q)` of the caller has a path with casts; the node at
+    `strip_casts p` is reached from the cell by a walk that the entry
+    takes too (a target of the callee extends a target of the caller as
+    a list, so none is strictly above it), and the piece is that node
+    (an allocatable array at the same place, when the block is the data
+    block of the piece itself) or its components are components of the
+    node.
 - *The caller's targets are valid paths after the call* (`targets_ok` of
   the caller). This is what clause 7 of the invariant, the kept paths
   (section 12.4), is for, and the statements keep it. At the entry, the
@@ -3987,11 +4006,24 @@ address be apart from the callee's targets, and nothing gives it
 (`ce_arg_empty_apart`, stated and not proved; the program, which the
 front end accepts and whose code is right, is `gaps-6c/EmptyRef.b` in the
 development notes). Clause 8 cannot simply be extended to empty array
-types: a `ref` to an empty array that is a field of an own cell has its
-address inside the cell's range. What is true is a disjunction (apart
-from the write set, or the place of a component, which the aliasing
-check and the geometry keep apart from the targets), and it has not been
-put into the invariant.
+types as it is: a `ref` to an empty array that is a field of an own cell
+has its address inside the cell's range, so "apart from every range of
+the write set" is false of it. The sharing clause asks two things of the
+address, and they are of different kinds. That its block is in no block
+that the frame may change in any way is true of every pointer at an
+empty array type, and is what the generated code needs (the block has to
+stay live). That it does not lie strictly inside a range of the write set
+is asked only because the clause compares the cell's own bytes with
+`ptr_regions_disjoint`, which is strict for a range of no bytes; a cell
+with no bytes has nothing that a write can change. The expected repair
+(not made): the sharing clause and clause 8 ask of an empty fixed array
+type only that the block is not in `frame_X`, and clause 8 asks it of
+every pointer variable at such a type; then the entry needs, for an
+argument of an empty array type, the block of the address only, which
+the caller's clause 8 gives when the address is the caller's pointer and
+the geometry gives when it is the place of a component. Stage 6d meets
+the same question in `extern_rep`, which uses `ptr_regions_disjoint` for
+the regions of a call.
 
 *An extern call* (stage 6d). `calls_extern` runs the model; `extern_rep`
 (section 6.2) relates the arguments at their regions, gives the frame
