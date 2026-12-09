@@ -3561,7 +3561,31 @@ two facts about one argument are the place claim and the lvalue claim
 about the same statements (`runs_det`); the premise of the lvalue claim,
 that the path is valid, holds because the argument was evaluated as a term
 too (`lvalue_value_path`). This covers a `ref` argument and a by-value
-argument that is an lvalue alike. What follows is not proved. The callee's
+argument that is an lvalue alike.
+
+The relation at the entry is proved for any parameters (`call_enter_rel`,
+`SimCallEnterRef.thy`, from `frame_rel_pargs`, `SimCallFrame.thy`): the
+callee's frame map is the caller's with the callee's bases and return
+region, the targets and the kept paths described below, and one const cell
+per by-value parameter (`pcells` with `param_cell` says which value, type
+and region each of these cells has); a `ref` parameter adds no cell
+(`frame_rel_param_ref`). Two lemmas for the exit are proved as well. The
+relation and the invariant do not read blocks outside the footprint
+(`inv_outside`, `SimCallOut.thy`): this is for the return buffer, which the
+callee fills, and for the store of a scalar result into the call's result
+variable. And leaving the callee's frame is the exit of a scope
+(`call_leave`, `SimCallLeave.thy`, by `frame_scope_exit` of section 12.8),
+once the caller's relation and invariant are known for the callee's final
+memory with the caller's variables.
+
+The callee's invariant on entry, and the caller's relation and invariant
+in the callee's final memory, are not proved; the rest of this section says
+how they are expected to go. (Four theories that are not in the session
+yet, `SimCallGeom.thy`, `SimCallEnterInv.thy`, `SimCallView.thy` and
+`SimCallStmt.thy`, prove the step theorem for `call_stmt_sim` from six
+lemmas that are stated there and not proved; of the callee's invariant on
+entry they prove every clause but the sharing clause and the stability
+clause, relative to the first of the four facts below.) The callee's
 frame map has
 `FM_Wr` the targets: for each `ref` parameter the cell and the path that
 `interp_lvalue` gave and the pointer that `call_args_loc` gave, which the
@@ -4104,6 +4128,10 @@ scalar result the store into the result variable.
 | `SimCallStep.thy` | the `MS_Call`: `call_run_pure` (entering, the body by `stmts_sim`, leaving), `callee_szok` (the size hypothesis of the body), `call_core_pure` (Core's side of a successful call), `ext_frame_call` (the frame clause of the whole call) |
 | `SimCallClaim.thy` | what the typing of a call gives (`call_ret_well_kinded`, `call_ret_complete`, `call_result_typed`), the arguments and the call from the state after the declaration (`call_mid_pure`), `call_sim_body`, `call_step` |
 | `SimCallCore.thy` | for a call with any parameters (the first two steps towards `call_stmt_sim`, section 12.6): Core's side with the `ref` arguments' locations and the outcome of the aliasing check (`call_core`, `call_args_alias_NoneD`); an lvalue that resolves and evaluates has a valid path with that value (`lvalue_value_path`); a run has one result (`runs_det`); the arguments with the locations of those that are lvalues (`arg_loc`, `call_args_loc`) |
+| `SimCallFrame.thy` | the relation at the entry of a function with any parameters: the fields of a frame map that the relation does not read (`frame_rel_fields`), one `ref` parameter (`frame_rel_param_ref`), what the fold keeps and makes (`parg_inv`, `pcells`), the fold of `process_one_arg` (`frame_rel_pargs`) |
+| `SimCallOut.thy` | the relation, the invariant and the write set in a state that differs in blocks outside the footprint (`inv_outside`) |
+| `SimCallLeave.thy` | leaving a callee's frame as the exit of a scope (`call_leave`, from `frame_scope_exit`) |
+| `SimCallEnterRef.thy` | the relation, `names_ok` and the cells at the entry of a callee with any parameters, from `bind_params` and the arguments (`param_cell`, `param_arg_region`, `call_enter_rel`) |
 
 *Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the
 interpreter's function the body and the parameter names of the module's.
