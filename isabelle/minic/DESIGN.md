@@ -3670,13 +3670,14 @@ The rest of the callee's invariant on entry, and the caller's relation and
 invariant in the callee's final memory, are not proved; the rest of this
 section says how they are expected to go. (Three theories that are not in
 the session yet, `SimCallEnterInv.thy`, `SimCallView.thy` and
-`SimCallStmt.thy`, prove the step theorem for `call_stmt_sim` from five
-lemmas that are stated there and not proved: `ce_share_loc`,
-`ce_apart_ref` and `ce_aux` at the entry, `call_args_apart` for the
-arguments, `call_view` for the exit. Of the callee's invariant on entry
-they prove every clause but the stability clause, the sharing clause up
-to a by-value argument that is an lvalue in a mutable cell of the caller,
-and clause 8 up to the descriptor of a `ref` parameter of a view type.)
+`SimCallStmt.thy`, prove the step theorem for `call_stmt_sim` from three
+lemmas that are stated there and not proved: `ce_arg_empty_apart` at the
+entry, `call_args_apart` for the arguments, `call_view` for the exit. Of
+the callee's invariant on entry they prove every clause, the sharing
+clause up to a by-value argument of an empty fixed array type that is an
+lvalue in a mutable cell of the caller (`ce_arg_empty_apart`, which the
+invariant as it stands does not give: the known gap at the end of this
+section).)
 The callee's
 frame map has
 `FM_Wr` the targets: for each `ref` parameter the cell and the path that
@@ -3786,20 +3787,40 @@ not:
     (`reads_on`: a path that ends in casts between descriptor types reads
     nothing more). A step into a record, a variant or a fixed array reads
     nothing, and that its place is readable follows.
-  - Not proved: that a memory which the callee's frame clause allows has
-    kept those descriptors. Each is the range of the piece of a prefix of
-    the path, at a complete type `T[*]`: apart from a target that does not
-    alias the prefix by `loc_pieces_apart`, and in another block than a
-    target below it: `below_desc` (`SimCallWalk.thy`, proved) says that a
-    walk which reads a descriptor ends at a piece in blocks that the
-    descriptor reaches, and the block of a complete `T[*]` is not among
-    them (the fifth fact of `gnode`). What is missing is the case
-    distinction itself, for a target that is at or below the prefix up to
-    casts. And the part of the path that
-    belongs to the base variable (the pointer that a `ref` of the caller
-    holds, with the view descriptor that it may point to) is stable by
-    the caller's own invariant, in every state that the caller's frame
-    clause allows, of which the callee's are some.
+  - *That a memory which the callee's frame clause allows has kept those
+    descriptors* (`ce_tgt_kept`, `SimCallEnterInv.thy`, proved from one
+    stated lemma). The part of the path that belongs to the base variable
+    (the pointer that a `ref` of the caller holds, with the view
+    descriptor that it may point to) is stable by the caller's own
+    invariant (`ce_base_kept`): a state that the callee's frame clause
+    allows is, with the caller's variables, one that the caller's frame
+    clause allows, relative to the state of the call with the return
+    buffer of the call as it is later (`ce_kept_up`, `ce_ext_up`,
+    `ce_caller_aux`: the callee's write set is inside the caller's, and
+    the buffer, which is not, is a block that nothing of the caller's
+    reads, `inv_outside`). So the caller's `vars_rel` and `ptrs_rel` hold
+    there: the base pointer is the same, it is a place of the base's
+    path, and it is anchored at the base's type (for a lazy base: the
+    third conjunct of `ptrs_rel`, and the path of the root of the tree is
+    the same in every state, `ll_at_base`, because the lazy part of the
+    path has one step per node of the tree, `ll_steps`). The rest of the
+    path is `walk_kept`. Each descriptor that it reads and no cast made
+    is the range of the piece of a prefix of the path, at a complete type
+    `T[*]`, and is kept if it is apart from the callee's write set
+    (`ce_desc_kept`), and it is (`ce_desc_apart`), with its block and the
+    block of its data. It is apart from a target that does not alias the
+    prefix by `loc_pieces_apart`. A target that aliases the prefix is at or
+    below it up to casts (above it, it would alias the target of the walk,
+    which the call's check excludes). The two paths in normal form share
+    the prefix without its casts, whose place is one (`place_path_loc`),
+    and the casts from there to the array keep the place: a cast to an
+    allocatable array is from one (`alloc_casts_same`). The walk from
+    there to the target reads the descriptor, so the target's piece is in
+    blocks that the array reaches (`below_desc`, `SimCallWalk.thy`), which
+    the block of a complete `T[*]` is not (the fifth fact of `gnode`), and
+    does not reach the data block (`below_desc_data`: an element does not,
+    by ownership, and a cast to a fixed type is the array of the
+    elements).
 
   Two shapes that the front end accepts need more than the cells say,
   and the invariant has a clause for each (section 12.4); what is open is
@@ -3814,13 +3835,14 @@ not:
     callee has as its region the descriptor that the caller's pointer
     variable points to; clause 8 of the caller (`ptrs_apart`) says that
     it is apart from the caller's write set, which contains the callee's.
-    The callee's own clause 8 at entry (`ce_apart`): a by-value
+    The callee's own clause 8 at entry (`ce_apart`, proved): a by-value
     aggregate parameter holds the region of its const cell, which is
-    protected (proved, from the sharing clause); a `ref` parameter of a
-    view type holds the descriptor of its argument, which is new, or a
-    `T[*]` in a cell of the caller (apart from the data, which is the
-    piece), or the view of a pointer variable of the caller (stated,
-    `ce_apart_ref`, not proved).
+    protected (from the sharing clause); a `ref` parameter of a view type
+    holds the descriptor of its argument, which is new, or a `T[*]` in a
+    cell of the caller (apart from the data, which is the piece), or the
+    view of a pointer variable of the caller (`ce_arg_view_apart`, from
+    `view_end2`, `SimCallArgWalk.thy`: where a walk ends at an incomplete
+    type).
 - *A location is inside the write set*, for every path: the range and
   the blocks of a `ref` argument are inside the piece of the caller that
   it extends, or in a block that the piece reaches (`ce_wr_inside`,
@@ -3867,6 +3889,26 @@ And `call_res_ok` says that the returned aggregate reaches only new
 blocks, which holds for a Core callee (the result is not allocated, at a
 complete type) and needs another argument for an extern function whose
 return type is incomplete.
+
+**A known gap of the invariant (open): a pointer at an empty fixed array
+type.** `step_place` takes a cast of a descriptor to a fixed type with no
+elements by the place of the descriptor itself (section 3.4), so a `ref`
+parameter of type `T[0]` whose argument is a view holds the address of a
+descriptor that an outer frame built, at a complete type, in a mutable
+cell. The invariant says where a pointer variable points only through
+the cell (the geometry of `SimCallGeom.thy`, which gives an empty array
+no range), or by clause 8, which speaks of read-only locations and of
+incomplete types. When the function passes that parameter on by value
+next to a `ref` argument, the callee's sharing clause asks that the
+address be apart from the callee's targets, and nothing gives it
+(`ce_arg_empty_apart`, stated and not proved; the program, which the
+front end accepts and whose code is right, is `gaps-6c/EmptyRef.b` in the
+development notes). Clause 8 cannot simply be extended to empty array
+types: a `ref` to an empty array that is a field of an own cell has its
+address inside the cell's range. What is true is a disjunction (apart
+from the write set, or the place of a component, which the aliasing
+check and the geometry keep apart from the targets), and it has not been
+put into the invariant.
 
 *An extern call* (stage 6d). `calls_extern` runs the model; `extern_rep`
 (section 6.2) relates the arguments at their regions, gives the frame
@@ -4325,8 +4367,9 @@ scalar result the store into the result variable.
 | `SimCallEnterRef.thy` | the relation, `names_ok` and the cells at the entry of a callee with any parameters, from `bind_params` and the arguments (`param_cell`, `param_arg_region`, `call_enter_rel`) |
 | `SimCallGeom.thy` | the geometry of locations in a mutable cell: `inside`, `gnode`, `gnode_step`, `gnode_walk`, `children_apart`; the piece is the same at two places of one path (`twin_piece`); `loc_piece_in_cell`, `loc_pieces_apart`, `cells_pieces_apart`; `pieces_ok_targets` (a frame whose write set is its targets has `pieces_ok`) |
 | `PlaceWalk.thy` | `place_ofT T`: `place_of` with the descriptor of every cast from a fixed to a descriptor type in a block of `T` (`view_step`); it implies `place_of`, and has the same structure lemmas (`place_ofT_append`, `place_ofT_snoc`, `place_ofT_mono`, `place_ofT_agree`); `no_alloc_cast` (no cast step of a path is taken at an array type with an allocatable dimension). Outside the locale |
-| `SimRefWalk.thy` | the address of any lvalue as a walk from its base: `rep_base`, `walk_base` (the base: a representation that is not lazy, its pointer, its location), `base_walk` (the walk, `place_ofT` over the new blocks), `base_walk_step`; the tree of a lazy reference (`lazy_walk`); `ref_walk` and its cases; `lvalue_walk` (for a base that is not lazy and an lvalue without `casts_alloc` it concludes `no_alloc_cast`); a run has one result (`runs_det`) |
+| `SimRefWalk.thy` | the address of any lvalue as a walk from its base: `rep_base`, `walk_base` (the base: a representation that is not lazy, its pointer, its location), `base_walk` (the walk, `place_ofT` over the new blocks), `base_walk_step`; the tree of a lazy reference (`lazy_walk`; `ll_steps`, the number of steps from the root of the tree); `ref_walk` and its cases; `lvalue_walk` (for a base that is not lazy and an lvalue without `casts_alloc` it concludes `no_alloc_cast`; for a lazy base, that the type at the base is the instance of the root's type and that the lazy part of the path has `ll_steps` steps); a run has one result (`runs_det`) |
 | `SimCallWalk.thy` | a walk in another memory: `reads_on`, `desc_kept`, `walk_kept_step`, `walk_kept`; the piece of a location below a descriptor is in blocks that the descriptor reaches (`read_step_below`, `below_desc`) |
+| `SimCallArgWalk.thy` | the walks to the arguments of a call, in the state after all of them: `arg_walk` (the facts of `lvalue_walk`, later; `T` the blocks that the arguments' statements allocated), `arg_walk_later`, `call_args_walk` (the list of arguments once more, with the walks); the root of a lazy reference's tree has the same path in every state (`ll_at_base`); a pointer variable of a callee's environment is a parameter's own (`par_cg_lookup`, `par_cg_ptr`); where a walk ends at an incomplete type, casts of allocatable arrays allowed (`view_end2`); a location of a mutable cell is a node with a piece (`loc_piece`), a descriptor is apart from its own data (`desc_self_apart`), the ranges that a node reads are its range or in blocks that it reaches (`node_ranges`), the data of a descriptor node is readable (`gnode_desc_data`), the type after a step that is no cast is complete (`okty_path_last`) |
 
 *Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the
 interpreter's function the body and the parameter names of the module's.
