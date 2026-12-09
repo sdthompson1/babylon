@@ -57,6 +57,23 @@ next
 qed
 
 
+(* Casts at the end of a path do not change what it aliases. *)
+lemma strip_casts_append_casts:
+  "\<forall>s \<in> set cs. is_cast s \<Longrightarrow> strip_casts (p @ cs) = strip_casts p"
+  by (simp add: strip_casts_filter filter_empty_conv)
+
+lemma lvalues_alias_casts:
+  "\<forall>s \<in> set cs. is_cast s \<Longrightarrow> lvalues_alias (a, p @ cs) l2 = lvalues_alias (a, p) l2"
+  unfolding lvalues_alias_def by (simp add: strip_casts_append_casts)
+
+(* The data block of a descriptor is among the blocks that its value
+   reaches. *)
+lemma desc_data_reached:
+  assumes "\<not> dims_all_fixed dims" and "desc_ptr enc bs = Some (MP_Addr blk off)"
+  shows "blk \<in> reach_blocks env enc mem (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs"
+  using assms by (simp add: desc_ptr_def)
+
+
 context codegen_sim
 begin
 
@@ -358,6 +375,254 @@ next
     qed
   qed
   show ?case using run ext aw by (intro exI[of _ ms2]) simp
+qed
+
+
+section \<open>The variable of a parameter\<close>
+
+lemma par_cg_lookup:
+  assumes len: "length (CF_Args cf) = length (FI_TmArgs info)" and dist: "distinct (CF_Args cf)"
+  shows "i < k \<Longrightarrow> k \<le> length (FI_TmArgs info)
+         \<Longrightarrow> fmlookup (CG_Vars (par_cg f cf info k)) (CF_Args cf ! i)
+             = Some (param_rep (CF_Args cf ! i) (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i))))"
+proof (induction k)
+  case 0
+  then show ?case by simp
+next
+  case (Suc k)
+  have k: "k < length (FI_TmArgs info)" using Suc.prems(2) by simp
+  obtain pty vor gh where kth: "FI_TmArgs info ! k = (pty, vor, gh)" by (rule prod_cases3)
+  note V = par_cg_vars_Suc[OF k len kth, of f]
+  show ?case
+  proof (cases "i = k")
+    case True
+    show ?thesis unfolding V True by (simp add: kth)
+  next
+    case False
+    with Suc.prems(1) have ik: "i < k" by simp
+    have "CF_Args cf ! i \<noteq> CF_Args cf ! k"
+      using dist ik k len by (simp add: nth_eq_iff_index_eq)
+    then show ?thesis unfolding V using Suc.IH[OF ik] k by simp
+  qed
+qed
+
+
+section \<open>Where a walk ends, at an incomplete type\<close>
+
+(* view_end (SimRefApart.thy) without its hypothesis that no cast is that of
+   an allocatable array. A walk that ends at an incomplete type ends with
+   casts. Either one of them is a cast of a fixed array, and the last place
+   is the descriptor of a view that the walk made (in a block of T); or the
+   last place is the place of the path c before the casts cs, which are
+   casts between descriptor types: the place of a descriptor of the same
+   size, at a complete type (an allocatable array), or at the start of the
+   walk. *)
+lemma view_end2:
+  assumes ok: "okty tyb"
+    and rd0: "mem_read mem q0 (gsz genv enc tyb) = Some bs0" and rep0: "rep_val genv enc hmap mem tyb vb bs0"
+  shows "place_ofT T G genv enc mem tyb q0 rest q \<Longrightarrow> type_at_path genv tyb rest = Some ty
+         \<Longrightarrow> get_value_at_path vb rest = Inr v \<Longrightarrow> \<not> is_complete_type ty
+         \<Longrightarrow> ptr_in T q
+            \<or> (\<exists>c cs tyc. rest = c @ cs \<and> (\<forall>s \<in> set cs. is_cast s)
+                 \<and> place_ofT T G genv enc mem tyb q0 c q \<and> type_at_path genv tyb c = Some tyc
+                 \<and> place_ofT T G genv enc mem tyc q cs q
+                 \<and> gsz genv enc ty = gsz genv enc tyc
+                 \<and> (\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims)
+                 \<and> (is_complete_type tyc \<or> c = []))"
+proof (induction rest arbitrary: q ty v rule: rev_induct)
+  case Nil
+  from Nil.prems(1) have q: "q = q0" by simp
+  from Nil.prems(2) have ty: "ty = tyb" by simp
+  from ok Nil.prems(4)[unfolded ty] obtain ety dims where tb: "tyb = CoreTy_Array ety dims" and ce: "is_complete_type ety"
+    unfolding okty_def array_of_complete_def by blast
+  from Nil.prems(4)[unfolded ty tb] ce have "\<not> list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims" by simp
+  then have nf: "\<not> dims_all_fixed dims" using dims_fixed_no_unknown by blast
+  have "[] = ([] :: LValuePath list) @ [] \<and> (\<forall>s \<in> set ([] :: LValuePath list). is_cast s)
+        \<and> place_ofT T G genv enc mem tyb q0 [] q \<and> type_at_path genv tyb [] = Some tyb
+        \<and> place_ofT T G genv enc mem tyb q [] q
+        \<and> gsz genv enc ty = gsz genv enc tyb
+        \<and> (\<exists>ety dims. tyb = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims)
+        \<and> (is_complete_type tyb \<or> ([] :: LValuePath list) = [])"
+    using q ty tb nf by simp
+  then show ?case by blast
+next
+  case (snoc s xs)
+  note pl = snoc.prems(1) and tp = snoc.prems(2) and gv = snoc.prems(3) and nc = snoc.prems(4)
+  from pl[unfolded place_ofT_snoc] obtain q1 ty1 ty2 where pl1: "place_ofT T G genv enc mem tyb q0 xs q1"
+    and tp1: "type_at_path genv tyb xs = Some ty1"
+    and stp: "step_place G genv enc mem ty1 q1 s q" and vw: "view_step ty1 s \<longrightarrow> ptr_in T q"
+    and tps: "type_at_path genv ty1 [s] = Some ty2" by blast
+  have t2: "ty2 = ty" using tp tp1 tps by (simp add: PlaceOf.type_at_path_append)
+  from gv[unfolded get_value_at_path_snoc] obtain v1 where gv1: "get_value_at_path vb xs = Inr v1"
+    and sg: "step_get v1 s = Some v" by blast
+  have ok1: "okty ty1" by (rule okty_path[OF ok tp1])
+  show ?case
+  proof (cases "\<exists>dims'. s = LVPath_ArrayCast dims'")
+    case False
+    then have ns: "\<forall>dims. s \<noteq> LVPath_ArrayCast dims" by blast
+    have "is_complete_type ty"
+    proof (cases "is_complete_type ty1")
+      case True
+      show ?thesis using type_at_step_complete[OF True tps ns] t2 by simp
+    next
+      case False
+      with ok1 obtain ety dims where ty1: "ty1 = CoreTy_Array ety dims" and ce: "is_complete_type ety"
+        unfolding okty_def array_of_complete_def by blast
+      from tps[unfolded ty1] ns have "ty2 = ety" by (cases s) (auto split: if_splits)
+      with ce t2 show ?thesis by simp
+    qed
+    with nc show ?thesis by simp
+  next
+    case True
+    then obtain dims' where s: "s = LVPath_ArrayCast dims'" by blast
+    from tps[unfolded s] obtain ety dims where ty1: "ty1 = CoreTy_Array ety dims"
+      and ty2: "ty2 = CoreTy_Array ety dims'"
+      by (cases ty1) (auto split: if_splits)
+    from ok1 have ce: "is_complete_type ety" unfolding okty_def ty1 by auto
+    from nc[folded t2] ce have un': "\<not> list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dims'" unfolding ty2 by simp
+    then have nf': "\<not> dims_all_fixed dims'" using dims_fixed_no_unknown by blast
+    show ?thesis
+    proof (cases "dims_all_fixed dims")
+      case True
+      then have "view_step ty1 s" unfolding ty1 s using nf' by simp
+      with vw show ?thesis by simp
+    next
+      case nf: False
+      from stp[unfolded ty1 s step_place_cast] nf nf' have qq: "q = q1" by simp
+      from place_of_sound[OF venc rep0 rd0 place_ofT_place_of[OF pl1] gv1] tp1 obtain bs1 where
+        rep1: "rep_val genv enc hmap mem ty1 v1 bs1" by auto
+      from sg[unfolded s] obtain al sizes elems where v1: "v1 = CV_Array al sizes elems" by (cases v1) auto
+      from sg[unfolded s v1] have m': "sizes_match_dims sizes dims'" by (auto split: if_splits)
+      have m: "sizes_match_dims sizes dims" by (rule rep_val_Desc_E[OF rep1[unfolded ty1 v1] nf])
+      have len: "length dims' = length dims"
+        using RepVal.sizes_match_dims_length[OF m] RepVal.sizes_match_dims_length[OF m'] by simp
+      have g: "gsz genv enc ty = gsz genv enc ty1" unfolding t2[symmetric] ty2 ty1 using nf nf' len by simp
+      have last: "place_ofT T G genv enc mem ty1 q [s] q"
+        unfolding place_ofT_single using stp vw tps qq by blast
+      show ?thesis
+      proof (cases "is_complete_type ty1")
+        case True
+        have "xs @ [s] = xs @ [s] \<and> (\<forall>x \<in> set [s]. is_cast x)
+              \<and> place_ofT T G genv enc mem tyb q0 xs q \<and> type_at_path genv tyb xs = Some ty1
+              \<and> place_ofT T G genv enc mem ty1 q [s] q
+              \<and> gsz genv enc ty = gsz genv enc ty1
+              \<and> (\<exists>ety dims. ty1 = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims)
+              \<and> (is_complete_type ty1 \<or> xs = [])"
+          using pl1 qq tp1 last g ty1 nf True s by simp
+        then show ?thesis by blast
+      next
+        case nc1: False
+        from snoc.IH[OF pl1 tp1 gv1 nc1] show ?thesis
+        proof
+          assume "ptr_in T q1"
+          then show ?thesis unfolding qq by simp
+        next
+          assume "\<exists>c cs tyc. xs = c @ cs \<and> (\<forall>s \<in> set cs. is_cast s)
+                 \<and> place_ofT T G genv enc mem tyb q0 c q1 \<and> type_at_path genv tyb c = Some tyc
+                 \<and> place_ofT T G genv enc mem tyc q1 cs q1
+                 \<and> gsz genv enc ty1 = gsz genv enc tyc
+                 \<and> (\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims)
+                 \<and> (is_complete_type tyc \<or> c = [])"
+          then obtain c cs tyc where xs: "xs = c @ cs" and cs: "\<forall>s \<in> set cs. is_cast s"
+            and plc: "place_ofT T G genv enc mem tyb q0 c q1" and tpc: "type_at_path genv tyb c = Some tyc"
+            and plcs: "place_ofT T G genv enc mem tyc q1 cs q1"
+            and gc: "gsz genv enc ty1 = gsz genv enc tyc"
+            and kd: "\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims"
+            and cc: "is_complete_type tyc \<or> c = []" by blast
+          have tcs: "type_at_path genv tyc cs = Some ty1"
+            using tp1 tpc unfolding xs by (simp add: PlaceOf.type_at_path_append)
+          have plcs': "place_ofT T G genv enc mem tyc q (cs @ [s]) q"
+            unfolding place_ofT_snoc using plcs tcs stp vw tps qq by blast
+          have "xs @ [s] = c @ (cs @ [s]) \<and> (\<forall>x \<in> set (cs @ [s]). is_cast x)
+                \<and> place_ofT T G genv enc mem tyb q0 c q \<and> type_at_path genv tyb c = Some tyc
+                \<and> place_ofT T G genv enc mem tyc q (cs @ [s]) q
+                \<and> gsz genv enc ty = gsz genv enc tyc
+                \<and> (\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims)
+                \<and> (is_complete_type tyc \<or> c = [])"
+            using xs cs s plc qq tpc plcs' g gc kd cc by simp
+          then show ?thesis by blast
+        qed
+      qed
+    qed
+  qed
+qed
+
+
+section \<open>The piece of a location in a mutable cell\<close>
+
+(* A location of a mutable cell, with a place, a type and a value, is a node
+   and has a piece. *)
+lemma loc_piece:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and mut: "a \<in> FM_Mut fm"
+    and lp: "lv_place G fm ms a p q"
+    and tp: "type_at_path genv (FM_Typing fm ! a) p = Some ty"
+    and gv: "get_value_at_path (IS_Store st ! a) p = Inr v"
+  shows "\<exists>bs. gnode (MS_Mem ms) ty q v bs
+            \<and> piece fm st ms (WT_Target a p q) = Some (wr_range ty q bs, wr_reach (MS_Mem ms) ty v bs)"
+proof -
+  have al: "FM_Alias fm a = None" by (rule mut_plain[OF fr_owned[OF fr] mut])
+  from gnode_cell[OF fr mut] obtain bsc where
+    n0: "gnode (MS_Mem ms) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) (IS_Store st ! a) bsc" by blast
+  from lp have po: "place_of G genv enc (MS_Mem ms) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
+    by (simp add: lv_place_plain[OF al])
+  from gnode_walk[OF n0 po gv] tp obtain bs where nd: "gnode (MS_Mem ms) ty q v bs" by auto
+  have "piece fm st ms (WT_Target a p q) = Some (wr_range ty q bs, wr_reach (MS_Mem ms) ty v bs)"
+    unfolding piece_def by (simp add: tp gv gnodeD(1)[OF nd])
+  with nd show ?thesis by blast
+qed
+
+
+section \<open>A descriptor and its own data\<close>
+
+(* The descriptor of an allocatable array (a node of a complete type), seen
+   as a view through casts that keep its place: its bytes are apart from
+   the data that the view writes, and its block is not reached. *)
+lemma desc_self_apart:
+  assumes nd: "gnode mem tyc q vc bsc" and cT: "is_complete_type tyc"
+    and kd: "tyc = CoreTy_Array ety dims" and nf: "\<not> dims_all_fixed dims"
+    and pl: "place_of G genv enc mem tyc q cs q" and gv: "get_value_at_path vc cs = Inr v"
+    and tp: "type_at_path genv tyc cs = Some ty" and nc: "\<not> is_complete_type ty"
+    and g: "gsz genv enc ty = gsz genv enc tyc"
+    and rd: "mem_read mem q (gsz genv enc ty) = Some bs"
+  shows "ptr_regions_disjoint (q, n) (wr_range ty q bs)" and "\<not> ptr_in (wr_reach mem ty v bs) q"
+proof -
+  have be: "bs = bsc" using rd gnodeD(1)[OF nd] unfolding g by simp
+  note nr = gnodeD(5)[OF nd cT]
+  from gnodeD(2)[OF nd, unfolded kd] obtain al sizes elems where vc: "vc = CV_Array al sizes elems"
+    by (cases vc) simp_all
+  show "ptr_regions_disjoint (q, n) (wr_range ty q bs)"
+  proof (cases "fst (wr_range ty q bs)")
+    case MP_Null
+    then show ?thesis unfolding ptr_regions_disjoint_def by (simp split: MPtr.splits)
+  next
+    case A: (MP_Addr blk off')
+    then have dp: "desc_ptr enc bs = Some (MP_Addr blk off')"
+      using nc by (auto simp: wr_range_def split: CoreType.splits option.splits)
+    have blk: "blk \<in> reach_blocks genv enc mem tyc vc bsc"
+      unfolding kd vc by (rule desc_data_reached[OF nf dp[unfolded be]])
+    show ?thesis
+    proof (cases q)
+      case MP_Null
+      then show ?thesis unfolding ptr_regions_disjoint_def by simp
+    next
+      case Q: (MP_Addr b off)
+      from nr[OF Q] blk have "b \<noteq> blk" by blast
+      then show ?thesis unfolding ptr_regions_disjoint_def Q A[unfolded Q] by simp
+    qed
+  qed
+  from gnode_walk[OF nd pl gv] tp obtain bs' where n': "gnode mem ty q v bs'"
+    and w': "wr_reach mem ty v bs' \<subseteq> wr_reach mem tyc vc bsc" by auto
+  have be': "bs' = bs" using gnodeD(1)[OF n'] rd by simp
+  have wc: "wr_reach mem tyc vc bsc = reach_blocks genv enc mem tyc vc bsc" using cT by (simp add: wr_reach_def)
+  show "\<not> ptr_in (wr_reach mem ty v bs) q"
+  proof (cases q)
+    case MP_Null
+    then show ?thesis by simp
+  next
+    case (MP_Addr b off)
+    from nr[OF MP_Addr] w'[unfolded be' wc] show ?thesis unfolding MP_Addr by auto
+  qed
 qed
 
 end

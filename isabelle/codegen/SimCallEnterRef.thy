@@ -137,7 +137,9 @@ lemma call_enter_rel:
   shows "\<exists>fmn. frame_rel (fun_cg m f cf info) fmn stn ms0 \<and> names_ok ms0 st1
            \<and> parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn
            \<and> pcells (param_cell st ms0 (FM_Foot fm0) (MM_Next (MS_Mem ms1)) info subst vs avals)
-                 (cleared st info tys) ifargs (length (FI_TmArgs info)) fmn stn"
+                 (cleared st info tys) ifargs (length (FI_TmArgs info)) fmn stn
+           \<and> (\<forall>i < length (FI_TmArgs info). var_holds (FM_Foot fm0) ms0 (CF_Args cf ! i)
+                   (param_cty (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))) (avals ! i))"
 proof -
   let ?N1 = "MM_Next (MS_Mem ms1)"
   let ?msc = "ms1 \<lparr> MS_Locals := fmempty, MS_Stack := [] \<rparr>"
@@ -326,7 +328,10 @@ proof -
     and inv: "parg_inv fm0 ?st0 ifargs rrs ?n fmn stn"
     and pcs: "pcells ?NC ?st0 ifargs ?n fmn stn" by blast
   have frn: "frame_rel ?cgf fmn stn ms0" using frn0 unfolding par_cg_full[OF len] .
-  show ?thesis using frn names inv pcs by blast
+  have pv: "\<forall>i < ?n. var_holds (FM_Foot fm0) ms0 (CF_Args cf ! i)
+              (param_cty (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))) (avals ! i)"
+    unfolding fm0F using vhi by blast
+  show ?thesis using frn names inv pcs pv by blast
 qed
 
 end

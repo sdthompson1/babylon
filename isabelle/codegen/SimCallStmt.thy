@@ -127,6 +127,12 @@ lemma call_run:
     and apart: "\<forall>i < length (FI_TmArgs info). arg_apart k F1 fm st ms1 (fst (FI_TmArgs info ! i))
                   (fst (snd (FI_TmArgs info ! i))) (args ! i) (avals ! i)
                   (ity st (apply_subst subst (fst (FI_TmArgs info ! i)))) (vs ! i)"
+    and Tnew: "T \<inter> FM_Foot fm = {}" and TF1: "T \<subseteq> F1"
+    and walks: "\<forall>i < length (FI_TmArgs info).
+                  param_by_ptr (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i))) \<longrightarrow>
+                  (\<exists>e. eval_expr enc ms1 e = Some (avals ! i)
+                     \<and> arg_walk cg k T fm st ms1 (args ! i) e
+                           (ity st (apply_subst subst (fst (FI_TmArgs info ! i)))) (vs ! i))"
     and ifn: "map fst ifargs = CF_Args cf" and ifl: "length ifargs = length (FI_TmArgs info)"
     and ifv: "\<forall>i < length (FI_TmArgs info). fst (snd (ifargs ! i)) = fst (snd (FI_TmArgs info ! i))"
     and lrr: "length rrs = length (FI_TmArgs info)"
@@ -187,7 +193,7 @@ proof -
   have "\<exists>fmn. frame_rel ?cgf fmn stn ms0 \<and> stmt_inv ?cgf fmn stn ms0 \<and> names_ok ms0 st1
            \<and> parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn"
     by (rule call_enter[OF fr si info len dist chk tylen tywk tycp tyrt cok F1 F1b bp lr ls la sv subst
-          rbuf0 rnone lvs alen args refs rrsdef evs nal apart ifn ifl ifv lrr fold fm0_def W_def K_def])
+          rbuf0 rnone lvs alen args refs rrsdef evs nal apart Tnew TF1 walks ifn ifl ifv lrr fold fm0_def W_def K_def])
   then obtain fmn where frn: "frame_rel ?cgf fmn stn ms0" and sin: "stmt_inv ?cgf fmn stn ms0"
     and nmn: "names_ok ms0 st1"
     and pinv: "parg_inv fm0 (cleared st info tys) ifargs rrs (length (FI_TmArgs info)) fmn stn"
@@ -678,9 +684,35 @@ proof -
                   (fst (snd (?ps ! i))) (args ! i) (avals ! i) (ity st (apply_subst subst (fst (?ps ! i)))) (vs ! i)"
       unfolding tyli[OF i] .
   qed
+  \<comment> \<open>the walks to the arguments that are lvalues\<close>
+  have Tnew: "new_blocks msd ms1 \<inter> FM_Foot fm = {}"
+    using fr_foot_below[OF fr] by (auto simp: new_blocks_def)
+  have TF1: "new_blocks msd ms1 \<subseteq> ?F1" by blast
+  from call_args_walk[OF T PL TS lm fr nm alen[symmetric] l2 l3 pre] obtain ms1w where
+    runw: "runs ctx msd (concat (map fst argsL)) ms1w MO_Normal"
+    and aww: "\<forall>i < length args. param_by_ptr (fst (?ps ! i)) (fst (snd (?ps ! i))) \<longrightarrow>
+                arg_walk cg k (new_blocks msd ms1w) fm st ms1w (args ! i) (snd (argsL ! i))
+                  (ity st (tyl ! i)) (vs ! i)"
+    by blast
+  have mw: "ms1w = ms1" by (rule runs_det(1)[OF runw run1])
+  have walks: "\<forall>i < ?n. param_by_ptr (fst (?ps ! i)) (fst (snd (?ps ! i))) \<longrightarrow>
+                 (\<exists>e. eval_expr enc ms1 e = Some (avals ! i)
+                    \<and> arg_walk cg k (new_blocks msd ms1) fm st ms1 (args ! i) e
+                          (ity st (apply_subst subst (fst (?ps ! i)))) (vs ! i))"
+  proof (intro allI impI)
+    fix i assume i: "i < ?n" and bp: "param_by_ptr (fst (?ps ! i)) (fst (snd (?ps ! i)))"
+    have ia: "i < length args" using i alen by simp
+    from aww[unfolded mw, rule_format, OF ia bp]
+    have "arg_walk cg k (new_blocks msd ms1) fm st ms1 (args ! i) (snd (argsL ! i))
+            (ity st (apply_subst subst (fst (?ps ! i)))) (vs ! i)" unfolding tyli[OF i] .
+    with conjunct1[OF av[OF i]]
+    show "\<exists>e. eval_expr enc ms1 e = Some (avals ! i)
+             \<and> arg_walk cg k (new_blocks msd ms1) fm st ms1 (args ! i) e
+                   (ity st (apply_subst subst (fst (?ps ! i)))) (vs ! i)" by blast
+  qed
   have ifv': "\<forall>i < ?n. fst (snd (ifargs ! i)) = fst (snd (?ps ! i))" using ifv ifl by simp
   from call_run[OF SS cf body fr1 si1 ginfo tylen tywk tcp trt cok F1 F1b rt ls la svt avt sv subst
-         rbuf1 rnone lvs alen args' refs rrsdef evs nal apart ifn ifl ifv' lrr fold xb]
+         rbuf1 rnone lvs alen args' refs rrsdef evs nal apart Tnew TF1 walks ifn ifl ifv' lrr fold xb]
   obtain ms2 retv fm2 msE where call: "calls ctx ms1 f (rvals @ svals @ avals) ms2 retv"
     and co: "call_out cg fm st post R (ret_kind (FI_ReturnType info))
                (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
