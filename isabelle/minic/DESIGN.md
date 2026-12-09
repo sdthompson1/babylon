@@ -3710,19 +3710,60 @@ not:
   relation, which is about every mutable cell). Not proved: that the walk
   to the one reads no byte that a write inside the other's piece can
   change, which is the part of `aux_stable` that is about the places of
-  the targets. The walk reads the descriptors of the allocatable arrays
-  that it indexes or casts, each of which is the range of the piece of a
-  prefix of the path (so `loc_pieces_apart` and `gnode_step` say that it
-  is apart from every target), and the descriptors of the views that its
-  casts made, which are temporaries: for these the proof needs to know
-  that they are in blocks that the argument's statements allocated, or
-  are the place that a `ref` parameter of the caller holds. `ref_addr`
-  (section 12.8) says this, in the form "in every memory that agrees on
-  the new blocks and in which the base variable is anchored, the pointer
-  is a place of the path", of an lvalue that indexes or casts no
-  allocatable array; the same for every lvalue, with the descriptors that
-  the walk reads inside the base variable's value as a second premise, is
-  not stated.
+  the targets. Two of its three parts are proved:
+  - *Where the walk goes* (`lvalue_walk`, `SimRefWalk.thy`), for every
+    lvalue. The address that `lower_addr` gives is reached from the
+    pointer of the *base* (the base variable's representation, or for a
+    lazy reference the representation at the root of its tree,
+    `rep_base`; that pointer is a place of the base's own path in the
+    region of its root) by the rest of the path, and the descriptor of
+    every cast from a fixed to a descriptor type on the way is in a block
+    that the lvalue's statements allocated (`place_ofT`, `PlaceWalk.thy`:
+    `place_of` with that one fact added). `ref_addr` (section 12.8) says
+    more, of fewer lvalues: for one that indexes or casts no allocatable
+    array and has no lazy base, the address stays a place in every memory
+    in which the base variable is anchored.
+  - *What the walk reads* (`walk_kept`, `SimCallWalk.thy`). A walk from a
+    node of an owned value can be taken again in another memory that
+    agrees on the blocks of those view descriptors, in which the first
+    place is readable, and in which every descriptor that the walk reads
+    and no cast made (the first place, a field, an element) has the bytes
+    it had and readable data (`desc_kept`). A step into a record, a
+    variant or a fixed array reads nothing, and that its place is
+    readable follows.
+  - Not proved: that a memory which the callee's frame clause allows has
+    kept those descriptors. Each is the range of the piece of a prefix of
+    the path, at a complete type `T[*]`: apart from a target that does not
+    alias the prefix by `loc_pieces_apart`, and in another block than a
+    target below it (the data of a descriptor is not in the block of the
+    descriptor: the fifth fact of `gnode`). And the part of the path that
+    belongs to the base variable (the pointer that a `ref` of the caller
+    holds, with the view descriptor that it may point to) is stable by
+    the caller's own invariant, in every state that the caller's frame
+    clause allows, of which the callee's are some.
+
+  Two shapes that the front end accepts are not covered by the invariant
+  as it is (the generated code is right for both; they are gaps of the
+  invariant, and it has to be extended before the entry can be proved):
+  - *A lazy reference whose base pointer variable is shadowed*, passed as
+    a `ref` argument: `ref r = p.a[0]` with `p` a `ref` parameter and `a`
+    allocatable, then `var p` in a nested scope, then `f(r)`. `ptrs_rel`
+    says that a pointer variable holds the same pointer in every allowed
+    state only of the variables that the environment maps to a pointer
+    (`VR_Ptr`); the tree of `r` still reads the variable of the shadowed
+    `p`, and `vars_rel` in an allowed state says only that it holds some
+    place of the path.
+  - *A view parameter passed on by value next to a `ref` argument*:
+    `g(ref r: i32[], ref n: i32) { f(r, n); }` with `f(x: i32[], ref m:
+    i32)`. The cell of `x` in the callee has as its region the descriptor
+    that `r` points to, which a caller of `g` built, and `share_ok` of the
+    callee asks that it be apart from the target `n` as byte ranges
+    (`prot_ok`). The invariant of `g` says of that descriptor only that it
+    keeps its bytes in every state that `g`'s frame clause allows
+    (`anchored`). From that one can expect (it is not proved) that no
+    range of the write set shares a byte with it; it does not follow that
+    a range of no bytes does not lie inside it, which
+    `ptr_regions_disjoint` asks.
 - *A location is inside the write set* (`frame_covers`), for every path:
   the range and the blocks of a `ref` argument are inside the piece of
   the caller that it extends, or in a block that the piece reaches. It is
@@ -4188,7 +4229,10 @@ scalar result the store into the result variable.
 | `SimCallOut.thy` | the relation, the invariant and the write set in a state that differs in blocks outside the footprint (`inv_outside`) |
 | `SimCallLeave.thy` | leaving a callee's frame as the exit of a scope (`call_leave`, from `frame_scope_exit`) |
 | `SimCallEnterRef.thy` | the relation, `names_ok` and the cells at the entry of a callee with any parameters, from `bind_params` and the arguments (`param_cell`, `param_arg_region`, `call_enter_rel`) |
-| `SimCallGeom.thy` | the geometry of locations in a mutable cell: `inside`, `gnode`, `gnode_step`, `gnode_walk`, `children_apart`; `loc_piece_in_cell`, `loc_pieces_apart`, `cells_pieces_apart`; `pieces_ok_targets` (a frame whose write set is its targets has `pieces_ok`) |
+| `SimCallGeom.thy` | the geometry of locations in a mutable cell: `inside`, `gnode`, `gnode_step`, `gnode_walk`, `children_apart`; the piece is the same at two places of one path (`twin_piece`); `loc_piece_in_cell`, `loc_pieces_apart`, `cells_pieces_apart`; `pieces_ok_targets` (a frame whose write set is its targets has `pieces_ok`) |
+| `PlaceWalk.thy` | `place_ofT T`: `place_of` with the descriptor of every cast from a fixed to a descriptor type in a block of `T` (`view_step`); it implies `place_of`, and has the same structure lemmas (`place_ofT_append`, `place_ofT_snoc`, `place_ofT_mono`, `place_ofT_agree`). Outside the locale |
+| `SimRefWalk.thy` | the address of any lvalue as a walk from its base: `rep_base`, `walk_base` (the base: a representation that is not lazy, its pointer, its location), `base_walk` (the walk, `place_ofT` over the new blocks), `base_walk_step`; the tree of a lazy reference (`lazy_walk`); `ref_walk` and its cases; `lvalue_walk` |
+| `SimCallWalk.thy` | a walk in another memory: `desc_kept`, `walk_kept_step`, `walk_kept` |
 
 *Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the
 interpreter's function the body and the parameter names of the module's.
