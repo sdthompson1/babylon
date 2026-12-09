@@ -198,6 +198,7 @@ session Babylon = "HOL-Library" +
     "codegen/CodeGenTyping"
     "codegen/SimOps"
     "codegen/PlaceOf"
+    "codegen/PlaceWalk"
     "codegen/RepValUnalloc"
     "codegen/SimCoreFacts"
     "codegen/SimLower"
@@ -272,6 +273,7 @@ session Babylon = "HOL-Library" +
     "codegen/SimCallLeave"
     "codegen/SimCallEnterRef"
     "codegen/SimCallGeom"
+    "codegen/SimRefWalk"
 
     (* front_end *)
     "front_end/BabRenamer"
