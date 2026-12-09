@@ -18,6 +18,8 @@ begin
                          wr_range and wr_reach) is inside the piece of the
                          value it is a component of;
      children_apart      two components by different steps are apart;
+     twin_piece          the piece is the same at the two places at which
+                         two walks of one path end;
      loc_piece_in_cell   so the piece of a location is inside the piece of
                          its cell: its range in the cell's bytes or in a
                          block that the cell reaches, its blocks among
@@ -915,6 +917,66 @@ proof -
       show ?thesis using c1 c2 c3 c4 by blast
     qed
   qed
+qed
+
+
+section \<open>The piece does not depend on the walk\<close>
+
+(* place_of is a relation: two walks of one path can end at two places
+   (twin, SimPlaceUpdate.thy). The piece is the same at both: two views
+   have the same data pointer and sizes, and a fixed array with no
+   elements has no range and reaches nothing. *)
+lemma twin_piece:
+  assumes tw: "twin mem ty q q'"
+    and rd: "mem_read mem q (gsz genv enc ty) = Some bs" and rep: "rep_val genv enc hmap mem ty v bs"
+    and rd': "mem_read mem q' (gsz genv enc ty) = Some bs'" and rep': "rep_val genv enc hmap mem ty v bs'"
+    and kind: "is_complete_type ty
+               \<or> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> is_complete_type elemTy
+                     \<and> array_dims_well_kinded dims)"
+  shows "wr_range ty q bs = wr_range ty q' bs'" and "wr_reach mem ty v bs = wr_reach mem ty v bs'"
+proof -
+  have "wr_range ty q bs = wr_range ty q' bs' \<and> wr_reach mem ty v bs = wr_reach mem ty v bs'"
+  proof (cases "q = q'")
+    case True
+    with rd rd' have "bs = bs'" by simp
+    with True show ?thesis by simp
+  next
+    case False
+    from twin_arrayD[OF tw False] obtain elemTy dims where a: "ty = CoreTy_Array elemTy dims" by blast
+    from rep[unfolded a] obtain al sizes elems where ve: "v = CV_Array al sizes elems" by (cases v) simp_all
+    have ce: "is_complete_type elemTy" using kind unfolding a by auto
+    from tw[unfolded a] show ?thesis
+    proof (cases rule: twin_arrayE)
+      case same
+      with False show ?thesis by simp
+    next
+      case zero
+      have em: "empty_array ty" unfolding a using zero(2,3) by simp
+      have c: "is_complete_type ty" unfolding a using ce dims_fixed_no_unknown[OF zero(2)] by simp
+      have "wr_reach mem ty v bs = {}" unfolding wr_reach_def if_P[OF c] by (rule empty_array_rep(2)[OF rep em])
+      moreover have "wr_reach mem ty v bs' = {}"
+        unfolding wr_reach_def if_P[OF c] by (rule empty_array_rep(2)[OF rep' em])
+      ultimately show ?thesis unfolding wr_range_empty[OF c em] by simp
+    next
+      case (view bsa bsb p)
+      have ea: "bsa = bs" using view(3) rd unfolding a by simp
+      have eb: "bsb = bs'" using view(4) rd' unfolding a by simp
+      note dpa = view(5)[unfolded ea] and dpb = view(6)[unfolded eb]
+      have inc: "\<not> is_complete_type (CoreTy_Array elemTy dims)"
+        using complete_fixed[OF _ view(1)] view(2) by blast
+      have dsa: "desc_sizes enc (length dims) bs = Some sizes" by (rule desc_sizes_rep[OF rep[unfolded a ve] view(2)])
+      have dsb: "desc_sizes enc (length dims) bs' = Some sizes" by (rule desc_sizes_rep[OF rep'[unfolded a ve] view(2)])
+      have rg: "wr_range ty q bs = wr_range ty q' bs'"
+        unfolding a wr_range_desc[OF inc dpa dsa] wr_range_desc[OF inc dpb dsb] ..
+      have rr: "reach_blocks genv enc mem (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs
+                = reach_blocks genv enc mem (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs'"
+        using view(2) dpa dpb by (simp add: desc_ptr_def)
+      have "wr_reach mem ty v bs = wr_reach mem ty v bs'"
+        unfolding a ve wr_reach_def if_not_P[OF inc] rr dpa dpb ..
+      with rg show ?thesis by blast
+    qed
+  qed
+  then show "wr_range ty q bs = wr_range ty q' bs'" and "wr_reach mem ty v bs = wr_reach mem ty v bs'" by blast+
 qed
 
 

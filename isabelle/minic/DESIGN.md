@@ -3196,7 +3196,8 @@ that cover the locations of the `ref` arguments. `loc_covered fm st ms a
 path R X` says that wherever the location `(a, path)` is found to be (in
 `ms` or in a state that the statements of a term lead to, since its place
 may be a descriptor that those statements build), what can be written
-through it is inside `R` or in a block of `X` or in a new block. So a
+through it is inside `R` or in a block of `X` or in a new block (a fixed
+array with no elements has no range, so nothing is asked of it). So a
 caller in a statement takes its own write set, which covers every
 location it can write (`frame_covers`), and a call inside a term, which
 has no `ref` parameter, takes the empty one and gets `mext`. A whole-cell
@@ -3219,7 +3220,20 @@ blocks:
   type `T[]`, not the descriptor at `q` (it is a view and cannot be
   assigned) but the data it points to, and the blocks that the elements
   reach (`wr_range`, `wr_reach`). A target whose path is not valid at the
-  moment is no piece.
+  moment is no piece. A target whose type is a fixed array with no
+  elements (`empty_array`: `i32[0]`) has no range (`wr_range` is
+  `(MP_Null, 0)`): nothing is written through it, and it is the one
+  location in a mutable cell whose place the cell does not determine. The
+  cast of a view with no elements to such a type stays at the descriptor
+  of the view (`cast_place`, `step_place`: the data pointer of that
+  descriptor is null), and the descriptor of a view is a temporary about
+  whose whereabouts no claim says anything (the `zero` case of `twin`,
+  section 12.8). The ranges of the pieces are compared with
+  `ptr_regions_disjoint`, under which a range of no bytes is not disjoint
+  from a range that it lies strictly inside, so a range `(q, 0)` at such
+  a place could not be shown apart from the other pieces. Every other
+  location in a mutable cell has its range inside the cell's bytes or in
+  a block that the cell reaches (`loc_piece_in_cell`, section 12.6).
 
 `frame_R fm st ms` is the set of the ranges and `frame_X fm st ms` the
 union of the block sets. The blocks of a piece are heap blocks that the
@@ -3578,14 +3592,37 @@ variable. And leaving the callee's frame is the exit of a scope
 once the caller's relation and invariant are known for the callee's final
 memory with the caller's variables.
 
-The callee's invariant on entry, and the caller's relation and invariant
-in the callee's final memory, are not proved; the rest of this section says
-how they are expected to go. (Four theories that are not in the session
-yet, `SimCallGeom.thy`, `SimCallEnterInv.thy`, `SimCallView.thy` and
-`SimCallStmt.thy`, prove the step theorem for `call_stmt_sim` from six
+The geometry of the locations in a mutable cell is proved
+(`SimCallGeom.thy`). A walk from the bytes of an owned value of complete
+type is followed node by node (`gnode`: the bytes at the place represent
+the value there, which owns what it reaches; the type is complete or a
+view of complete elements; at a complete type the block of the place is
+not reached by the value). One step, of any kind, array casts included,
+leads to a node whose piece is *inside* the piece of the node it came
+from: what it reaches is reached by that node, and its range is inside
+that node's range or in a block that the node reaches (`gnode_step`,
+`gnode_walk`; `inside`). Two components of one node by two different
+steps that are no casts are apart (`children_apart`, from
+`two_parts_apart` and `elem_offset_disjoint`). So the piece of a location
+`(a, p, q)` of a mutable cell is inside the piece of the cell, and its
+range is in no block that it reaches (`loc_piece_in_cell`); the pieces of
+two locations of one cell that do not alias are apart
+(`loc_pieces_apart`: the two paths, without the casts that are followed by
+another step, part at a node, `norm_paths_apart`), and so are those of
+locations in two cells (`cells_pieces_apart`, by `mut_owned`). A frame
+whose write set is its targets therefore has `pieces_ok`
+(`pieces_ok_targets`): this is clause 3 of the callee's invariant on
+entry. The lemmas are about `piece` of a tag `WT_Target a p q` for any
+location, not only for a target of the frame map, and for any `frame_rel`.
+
+The rest of the callee's invariant on entry, and the caller's relation and
+invariant in the callee's final memory, are not proved; the rest of this
+section says how they are expected to go. (Three theories that are not in
+the session yet, `SimCallEnterInv.thy`, `SimCallView.thy` and
+`SimCallStmt.thy`, prove the step theorem for `call_stmt_sim` from four
 lemmas that are stated there and not proved; of the callee's invariant on
 entry they prove every clause but the sharing clause and the stability
-clause, relative to the first of the four facts below.) The callee's
+clause.) The callee's
 frame map has
 `FM_Wr` the targets: for each `ref` parameter the cell and the path that
 `interp_lvalue` gave and the pointer that `call_args_loc` gave, which the
@@ -3660,25 +3697,44 @@ the call claim is not stated with whole cells. `ret_ok` gives
 `call_res_ok`.
 
 What is open in this form. Four facts about one owned cell and paths
-into it carry the argument, and none of them is proved in the form that a
-call needs:
+into it carry the argument. The first is proved as far as the pieces go,
+the second for a location relative to its cell, and the other two are
+not:
 
 - *Two paths.* Two valid paths of one owned cell, neither a prefix of the
-  other up to casts, have disjoint places; the byte ranges and the blocks
-  that the two values reach are disjoint, for any two types (a by-value
-  argument may be a view); and the walk to the one reads no byte that a
-  write inside the other's piece can change. This gives `pieces_ok` for
-  the callee's targets at entry and for the caller's at exit (from
-  `mut_owned` of the callee's relation, which is about every mutable
-  cell), `share_ok` for a by-value argument that is an lvalue, and the
-  part of `aux_stable` that is about the places of the targets. Stage 6b
-  has it for two leaves of one complete type (`exchange_node`).
+  other up to casts, have pieces that are apart: disjoint ranges, disjoint
+  reached blocks, and the range of the one in no block of the other, for
+  any two types (`loc_pieces_apart`, `SimCallGeom.thy`, above). This gives
+  `pieces_ok` for the callee's targets at entry (`pieces_ok_targets`) and
+  is what the caller's at exit needs (from `mut_owned` of the callee's
+  relation, which is about every mutable cell). Not proved: that the walk
+  to the one reads no byte that a write inside the other's piece can
+  change, which is the part of `aux_stable` that is about the places of
+  the targets. The walk reads the descriptors of the allocatable arrays
+  that it indexes or casts, each of which is the range of the piece of a
+  prefix of the path (so `loc_pieces_apart` and `gnode_step` say that it
+  is apart from every target), and the descriptors of the views that its
+  casts made, which are temporaries: for these the proof needs to know
+  that they are in blocks that the argument's statements allocated, or
+  are the place that a `ref` parameter of the caller holds. `ref_addr`
+  (section 12.8) says this, in the form "in every memory that agrees on
+  the new blocks and in which the base variable is anchored, the pointer
+  is a place of the path", of an lvalue that indexes or casts no
+  allocatable array; the same for every lvalue, with the descriptors that
+  the walk reads inside the base variable's value as a second premise, is
+  not stated.
 - *A location is inside the write set* (`frame_covers`), for every path:
   the range and the blocks of a `ref` argument are inside the piece of
   the caller that it extends, or in a block that the piece reaches. It is
-  proved for a path without array casts. It turns the callee's frame
-  clause into the caller's and the old cells' protection in the caller
-  into protection in the callee.
+  proved relative to the cell (`loc_piece_in_cell`: for a location in an
+  own mutable cell of the caller this is the claim), and `gnode_walk`
+  is the same relative to any node; relative to a *target* of the caller
+  that the path extends, it needs in addition that the piece does not
+  depend on the place at which a walk passes the target's path (two walks
+  of one path differ in the descriptors of views only: `twin_walk`).
+  `frame_covers` itself is proved for a path without array casts. It
+  turns the callee's frame clause into the caller's and the old cells'
+  protection in the caller into protection in the callee.
 - *What a piece reaches after the call.* `wr_le` for the caller says that
   its pieces reach, after the call, only blocks that its write set
   reached before, or new ones. The callee's `stmt_post` says this of the
@@ -4132,6 +4188,7 @@ scalar result the store into the result variable.
 | `SimCallOut.thy` | the relation, the invariant and the write set in a state that differs in blocks outside the footprint (`inv_outside`) |
 | `SimCallLeave.thy` | leaving a callee's frame as the exit of a scope (`call_leave`, from `frame_scope_exit`) |
 | `SimCallEnterRef.thy` | the relation, `names_ok` and the cells at the entry of a callee with any parameters, from `bind_params` and the arguments (`param_cell`, `param_arg_region`, `call_enter_rel`) |
+| `SimCallGeom.thy` | the geometry of locations in a mutable cell: `inside`, `gnode`, `gnode_step`, `gnode_walk`, `children_apart`; `loc_piece_in_cell`, `loc_pieces_apart`, `cells_pieces_apart`; `pieces_ok_targets` (a frame whose write set is its targets has `pieces_ok`) |
 
 *Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the
 interpreter's function the body and the parameter names of the module's.
