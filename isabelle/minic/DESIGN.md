@@ -3728,15 +3728,20 @@ not:
     agrees on the blocks of those view descriptors, in which the first
     place is readable, and in which every descriptor that the walk reads
     and no cast made (the first place, a field, an element) has the bytes
-    it had and readable data (`desc_kept`). A step into a record, a
-    variant or a fixed array reads nothing, and that its place is
-    readable follows.
+    it had and readable data (`desc_kept`), where the path reads on
+    (`reads_on`: a path that ends in casts between descriptor types reads
+    nothing more). A step into a record, a variant or a fixed array reads
+    nothing, and that its place is readable follows.
   - Not proved: that a memory which the callee's frame clause allows has
     kept those descriptors. Each is the range of the piece of a prefix of
     the path, at a complete type `T[*]`: apart from a target that does not
     alias the prefix by `loc_pieces_apart`, and in another block than a
-    target below it (the data of a descriptor is not in the block of the
-    descriptor: the fifth fact of `gnode`). And the part of the path that
+    target below it: `below_desc` (`SimCallWalk.thy`, proved) says that a
+    walk which reads a descriptor ends at a piece in blocks that the
+    descriptor reaches, and the block of a complete `T[*]` is not among
+    them (the fifth fact of `gnode`). What is missing is the case
+    distinction itself, for a target that is at or below the prefix up to
+    casts. And the part of the path that
     belongs to the base variable (the pointer that a `ref` of the caller
     holds, with the view descriptor that it may point to) is stable by
     the caller's own invariant, in every state that the caller's frame
@@ -4232,7 +4237,7 @@ scalar result the store into the result variable.
 | `SimCallGeom.thy` | the geometry of locations in a mutable cell: `inside`, `gnode`, `gnode_step`, `gnode_walk`, `children_apart`; the piece is the same at two places of one path (`twin_piece`); `loc_piece_in_cell`, `loc_pieces_apart`, `cells_pieces_apart`; `pieces_ok_targets` (a frame whose write set is its targets has `pieces_ok`) |
 | `PlaceWalk.thy` | `place_ofT T`: `place_of` with the descriptor of every cast from a fixed to a descriptor type in a block of `T` (`view_step`); it implies `place_of`, and has the same structure lemmas (`place_ofT_append`, `place_ofT_snoc`, `place_ofT_mono`, `place_ofT_agree`). Outside the locale |
 | `SimRefWalk.thy` | the address of any lvalue as a walk from its base: `rep_base`, `walk_base` (the base: a representation that is not lazy, its pointer, its location), `base_walk` (the walk, `place_ofT` over the new blocks), `base_walk_step`; the tree of a lazy reference (`lazy_walk`); `ref_walk` and its cases; `lvalue_walk` |
-| `SimCallWalk.thy` | a walk in another memory: `desc_kept`, `walk_kept_step`, `walk_kept` |
+| `SimCallWalk.thy` | a walk in another memory: `reads_on`, `desc_kept`, `walk_kept_step`, `walk_kept`; the piece of a location below a descriptor is in blocks that the descriptor reaches (`read_step_below`, `below_desc`) |
 
 *Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the
 interpreter's function the body and the parameter names of the module's.
