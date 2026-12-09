@@ -764,6 +764,86 @@ next
   ultimately show ?case using rb by (metis ll_base.simps(5))
 qed simp_all
 
+section \<open>The data of a descriptor node\<close>
+
+lemma gnode_desc_sizes:
+  assumes nd: "gnode mem (CoreTy_Array ety dims) q v bs" and nf: "\<not> dims_all_fixed dims"
+  shows "\<exists>sizes. desc_sizes enc (length dims) bs = Some sizes"
+proof -
+  note rep = gnodeD(2)[OF nd]
+  from rep obtain al sizes0 elems where v: "v = CV_Array al sizes0 elems" by (cases v) simp_all
+  note rep' = rep[unfolded v]
+  have m: "sizes_match_dims sizes0 dims" by (rule rep_val_Desc_E[OF rep' nf])
+  have sv: "sizes_valid sizes0" by (rule rep_val_Desc_E[OF rep' nf])
+  have dok: "desc_dims_ok enc sizes0 bs" by (rule rep_val_Desc_E[OF rep' nf])
+  have "desc_sizes enc (length dims) bs = Some sizes0"
+    using desc_sizes_of_dims_ok[OF venc sv dok] RepVal.sizes_match_dims_length[OF m] by simp
+  then show ?thesis by blast
+qed
+
+(* The data of a descriptor whose pointer is not null can be read. *)
+lemma gnode_desc_data:
+  assumes nd: "gnode mem (CoreTy_Array ety dims) q v bs" and nf: "\<not> dims_all_fixed dims"
+    and dp: "desc_ptr enc bs = Some p" and pn: "p \<noteq> MP_Null"
+    and ds: "desc_sizes enc (length dims) bs = Some sizes"
+  shows "\<exists>data. mem_read mem p (gsz genv enc ety * sizes_count sizes) = Some data"
+proof -
+  note rep = gnodeD(2)[OF nd]
+  from rep obtain al sizes0 elems where v: "v = CV_Array al sizes0 elems" by (cases v) simp_all
+  let ?esz = "gsz genv enc ety"
+  from rep_val_Desc_E[OF rep[unfolded v] nf] obtain p0 where
+    D: "sizes_match_dims sizes0 dims" "fmdom elems = fset_of_list (all_indices sizes0)"
+       "sizes_valid sizes0" "sizes_count sizes0 < u64_max" "?esz * sizes_count sizes0 < u64_max"
+       "length bs = desc_size (enc_ptr_size enc) (length dims)" "desc_dims_ok enc sizes0 bs"
+       "take (enc_ptr_size enc) bs = encode_ptr enc p0"
+    and empty: "sizes_count sizes0 = 0 \<Longrightarrow> p0 = MP_Null"
+    and nonempty: "sizes_count sizes0 \<noteq> 0 \<Longrightarrow> \<exists>data. data_region_ok mem (allocatable_dims dims) p0
+                       (?esz * sizes_count sizes0) data
+                       \<and> (\<forall>idx v. fmlookup elems idx = Some v \<longrightarrow>
+                            rep_val genv enc hmap mem ety v (slice (elem_offset ?esz sizes0 idx) ?esz data))"
+    by blast
+  have ptr: "desc_ptr enc bs = Some p0" by (rule desc_ptr_of_take[OF venc D(8)])
+  have szs: "desc_sizes enc (length dims) bs = Some sizes0"
+    using desc_sizes_of_dims_ok[OF venc D(3) D(7)] RepVal.sizes_match_dims_length[OF D(1)] by simp
+  from ptr dp have pe: "p0 = p" by simp
+  from szs ds have se: "sizes0 = sizes" by simp
+  have cnt: "sizes_count sizes0 \<noteq> 0" using empty pe pn by blast
+  from nonempty[OF cnt] show ?thesis unfolding pe se by (auto simp: data_region_ok_def)
+qed
+
+
+section \<open>The type after a step that is no cast\<close>
+
+lemma okty_step_complete:
+  assumes ok: "okty ty1" and tps: "type_at_path genv ty1 [s] = Some ty2" and nc: "\<not> is_cast s"
+  shows "is_complete_type ty2"
+proof -
+  from nc have ns: "\<forall>dims. s \<noteq> LVPath_ArrayCast dims" by (auto simp: is_cast_iff)
+  show ?thesis
+  proof (cases "is_complete_type ty1")
+    case True
+    show ?thesis by (rule type_at_step_complete[OF True tps ns])
+  next
+    case False
+    with ok obtain ety dims where ty1: "ty1 = CoreTy_Array ety dims" and ce: "is_complete_type ety"
+      unfolding okty_def array_of_complete_def by blast
+    from tps[unfolded ty1] ns have "ty2 = ety" by (cases s) (auto split: if_splits)
+    with ce show ?thesis by simp
+  qed
+qed
+
+lemma okty_path_last:
+  assumes ok: "okty ty" and tp: "type_at_path genv ty c = Some tyc" and cne: "c \<noteq> []"
+    and ncl: "\<not> is_cast (last c)"
+  shows "is_complete_type tyc"
+proof -
+  from tp cne have "type_at_path genv ty (butlast c @ [last c]) = Some tyc" by simp
+  then obtain ty1 where t1: "type_at_path genv ty (butlast c) = Some ty1"
+    and ts: "type_at_path genv ty1 [last c] = Some tyc"
+    unfolding PlaceOf.type_at_path_append by (auto split: option.splits)
+  show ?thesis by (rule okty_step_complete[OF okty_path[OF ok t1] ts ncl])
+qed
+
 end
 
 end
