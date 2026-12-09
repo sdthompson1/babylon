@@ -21,11 +21,66 @@ begin
 
 section \<open>The MS_Call\<close>
 
-(* From the state ms1 in which the arguments have been evaluated. The state
-   msE is ms1 with the bytes that the callee left in the return buffer: the
-   buffer is outside the caller's footprint and its write set, so the
-   caller's relation and invariant hold in msE as in ms1 (inv_outside), and
-   the frame clause of the call is stated from msE. *)
+(* What the MS_Call gives, from the state ms1 in which the arguments have been
+   evaluated to the state ms2 after it. The state msE is ms1 with the bytes
+   that the callee left in the return buffer: the buffer is outside the
+   caller's footprint and its write set, so the caller's relation and
+   invariant hold in msE as in ms1 (inv_outside), and the frame clause of
+   the call is stated from msE. *)
+definition call_out :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> Region option \<Rightarrow> RetKind
+                        \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> FrameMap
+                        \<Rightarrow> MVal option \<Rightarrow> bool" where
+  "call_out cg fm st post R rk gty v ms1 msE ms2 fm2 retv \<longleftrightarrow>
+       MS_Globals ms2 = MS_Globals ms1 \<and> MS_Locals ms2 = MS_Locals ms1 \<and> MS_Stack ms2 = MS_Stack ms1
+       \<and> MM_Next (MS_Mem ms1) \<le> MM_Next (MS_Mem ms2) \<and> mem_wf (MS_Mem ms2) \<and> IS_World post = MS_World ms2
+       \<and> MS_Globals msE = MS_Globals ms1 \<and> MS_Locals msE = MS_Locals ms1 \<and> MS_Stack msE = MS_Stack ms1
+       \<and> MM_Next (MS_Mem msE) = MM_Next (MS_Mem ms1) \<and> mem_wf (MS_Mem msE)
+       \<and> (\<forall>b. (\<forall>r. R = Some r \<longrightarrow> b \<noteq> fst r) \<longrightarrow>
+             fmlookup (MM_Blocks (MS_Mem msE)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b)
+       \<and> (\<forall>b. fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<longrightarrow> fmlookup (MM_Blocks (MS_Mem msE)) b \<noteq> None)
+       \<and> frame_rel cg fm2 (restore_scope st post) ms2 \<and> stmt_inv cg fm2 (restore_scope st post) ms2
+       \<and> ext_frame (frame_R fm st ms1) (frame_X fm st ms1) msE ms2
+       \<and> fm_kept fm fm2 (length (IS_Store st))
+       \<and> FM_Heap fm2 \<subseteq> FM_Heap fm \<union> new_blocks ms1 ms2
+       \<and> wr_le ms1 (frame_R fm2 (restore_scope st post) ms2) (frame_X fm2 (restore_scope st post) ms2)
+                   (frame_R fm st ms1) (frame_X fm st ms1)
+       \<and> FM_Foot fm2 \<subseteq> FM_Foot fm \<union> {MM_Next (MS_Mem ms1)..}
+       \<and> (case rk of
+            RK_Scalar cty \<Rightarrow> (\<exists>mv. retv = Some mv \<and> scalar_val hmap v = Some mv \<and> val_has_ty mv cty)
+          | RK_Unit \<Rightarrow> retv = None
+          | RK_Buf \<Rightarrow> retv = None
+              \<and> (\<exists>r bs mem0. R = Some r
+                    \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc gty) = Some bs
+                    \<and> rep_val genv enc hmap mem0 gty v bs))"
+
+lemma call_outD:
+  assumes "call_out cg fm st post R rk gty v ms1 msE ms2 fm2 retv"
+  shows co_globals: "MS_Globals ms2 = MS_Globals ms1" and co_locals: "MS_Locals ms2 = MS_Locals ms1"
+    and co_stack: "MS_Stack ms2 = MS_Stack ms1"
+    and co_next: "MM_Next (MS_Mem ms1) \<le> MM_Next (MS_Mem ms2)" and co_wf: "mem_wf (MS_Mem ms2)"
+    and co_world: "IS_World post = MS_World ms2"
+    and co_globalsE: "MS_Globals msE = MS_Globals ms1" and co_localsE: "MS_Locals msE = MS_Locals ms1"
+    and co_stackE: "MS_Stack msE = MS_Stack ms1"
+    and co_nextE: "MM_Next (MS_Mem msE) = MM_Next (MS_Mem ms1)" and co_wfE: "mem_wf (MS_Mem msE)"
+    and co_sameE: "\<forall>b. (\<forall>r. R = Some r \<longrightarrow> b \<noteq> fst r) \<longrightarrow>
+                     fmlookup (MM_Blocks (MS_Mem msE)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b"
+    and co_liveE: "\<forall>b. fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<longrightarrow> fmlookup (MM_Blocks (MS_Mem msE)) b \<noteq> None"
+    and co_rel: "frame_rel cg fm2 (restore_scope st post) ms2" and co_inv: "stmt_inv cg fm2 (restore_scope st post) ms2"
+    and co_frame: "ext_frame (frame_R fm st ms1) (frame_X fm st ms1) msE ms2"
+    and co_kept: "fm_kept fm fm2 (length (IS_Store st))"
+    and co_heap: "FM_Heap fm2 \<subseteq> FM_Heap fm \<union> new_blocks ms1 ms2"
+    and co_wr: "wr_le ms1 (frame_R fm2 (restore_scope st post) ms2) (frame_X fm2 (restore_scope st post) ms2)
+                   (frame_R fm st ms1) (frame_X fm st ms1)"
+    and co_foot: "FM_Foot fm2 \<subseteq> FM_Foot fm \<union> {MM_Next (MS_Mem ms1)..}"
+    and co_ret: "case rk of
+            RK_Scalar cty \<Rightarrow> (\<exists>mv. retv = Some mv \<and> scalar_val hmap v = Some mv \<and> val_has_ty mv cty)
+          | RK_Unit \<Rightarrow> retv = None
+          | RK_Buf \<Rightarrow> retv = None
+              \<and> (\<exists>r bs mem0. R = Some r
+                    \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc gty) = Some bs
+                    \<and> rep_val genv enc hmap mem0 gty v bs)"
+  using assms unfolding call_out_def by blast+
+
 lemma call_run:
   fixes st stn post :: "'w InterpState" and ms1 :: "'w MState"
   assumes SS: "\<And>stmts. stmts_sim k stmts"
@@ -78,28 +133,8 @@ lemma call_run:
     and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
     and xb: "interp_statement_list d k stn body = Inr (Return post v)"
   shows "\<exists>ms2 retv fm2 msE. calls ctx ms1 f (rvals @ svals @ avals) ms2 retv
-       \<and> MS_Globals ms2 = MS_Globals ms1 \<and> MS_Locals ms2 = MS_Locals ms1 \<and> MS_Stack ms2 = MS_Stack ms1
-       \<and> MM_Next (MS_Mem ms1) \<le> MM_Next (MS_Mem ms2) \<and> mem_wf (MS_Mem ms2) \<and> IS_World post = MS_World ms2
-       \<and> MS_Globals msE = MS_Globals ms1 \<and> MS_Locals msE = MS_Locals ms1 \<and> MS_Stack msE = MS_Stack ms1
-       \<and> MM_Next (MS_Mem msE) = MM_Next (MS_Mem ms1) \<and> mem_wf (MS_Mem msE)
-       \<and> (\<forall>b. (\<forall>r. R = Some r \<longrightarrow> b \<noteq> fst r) \<longrightarrow>
-             fmlookup (MM_Blocks (MS_Mem msE)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b)
-       \<and> (\<forall>b. fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<longrightarrow> fmlookup (MM_Blocks (MS_Mem msE)) b \<noteq> None)
-       \<and> frame_rel cg fm2 (restore_scope st post) ms2 \<and> stmt_inv cg fm2 (restore_scope st post) ms2
-       \<and> ext_frame (frame_R fm st ms1) (frame_X fm st ms1) msE ms2
-       \<and> fm_kept fm fm2 (length (IS_Store st))
-       \<and> FM_Heap fm2 \<subseteq> FM_Heap fm \<union> new_blocks ms1 ms2
-       \<and> wr_le ms1 (frame_R fm2 (restore_scope st post) ms2) (frame_X fm2 (restore_scope st post) ms2)
-                   (frame_R fm st ms1) (frame_X fm st ms1)
-       \<and> FM_Foot fm2 \<subseteq> FM_Foot fm \<union> {MM_Next (MS_Mem ms1)..}
-       \<and> (case ret_kind (FI_ReturnType info) of
-            RK_Scalar cty \<Rightarrow> (\<exists>mv. retv = Some mv \<and> scalar_val hmap v = Some mv \<and> val_has_ty mv cty)
-          | RK_Unit \<Rightarrow> retv = None
-          | RK_Buf \<Rightarrow> retv = None
-              \<and> (\<exists>r bs mem0. R = Some r
-                    \<and> mem_read (MS_Mem ms2) (region_ptr r)
-                         (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info)))) = Some bs
-                    \<and> rep_val genv enc hmap mem0 (ity st (apply_subst subst (FI_ReturnType info))) v bs))"
+       \<and> call_out cg fm st post R (ret_kind (FI_ReturnType info))
+             (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
 proof -
   let ?cgf = "fun_cg m f cf info"
   let ?rty = "FI_ReturnType info"
@@ -339,12 +374,658 @@ proof -
   have wl2': "wr_le ms1 (frame_R ?fm2 str ms2) (frame_X ?fm2 str ms2) (frame_R fm st ms1) (frame_X fm st ms1)"
     using wl2 unfolding RE XE wr_le_def nxE .
   have foot2: "FM_Foot ?fm2 \<subseteq> FM_Foot fm \<union> {?N1..}" by (auto simp: fmv_def)
-  show ?thesis
-    apply (rule exI[of _ ms2], rule exI[of _ mv], rule exI[of _ ?fm2], rule exI[of _ msE])
+  have "call_out cg fm st post R (ret_kind ?rty) (ity st (apply_subst subst ?rty)) v ms1 msE ms2 ?fm2 mv"
+    unfolding call_out_def
     apply (intro conjI)
-    using call gl2 lc2 stk2 nxle wf2 wd gE lE sE nxE wfE sameE liveE
+    using gl2 lc2 stk2 nxle wf2 wd gE lE sE nxE wfE sameE liveE
           fr2[unfolded str_def] si2[unfolded str_def] ef2' fk2 hp2' wl2'[unfolded str_def] foot2 retv
     by blast+
+  with call show ?thesis by blast
+qed
+
+
+section \<open>From the state before the call's statements\<close>
+
+(* The frame clause, the heap blocks and the bound on the write set, relative
+   to the state ms before the statements of the call: the return buffer is a
+   block that those statements declared. *)
+lemma call_finish:
+  fixes st post :: "'w InterpState" and ms ms1 ms2 msE :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms" and x: "mext ms ms1"
+    and co: "call_out cg fm st post R rk gty v ms1 msE ms2 fm2 retv"
+    and Rnew: "\<forall>r. R = Some r \<longrightarrow> MM_Next (MS_Mem ms) \<le> fst r"
+  shows "ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms2"
+    and "FM_Heap fm2 \<subseteq> FM_Heap fm \<union> new_blocks ms ms2"
+    and "wr_le ms (frame_R fm2 (restore_scope st post) ms2) (frame_X fm2 (restore_scope st post) ms2)
+               (frame_R fm st ms) (frame_X fm st ms)"
+proof -
+  note c = call_outD[OF co]
+  note wrs = frame_wr_mext[OF fr si x]
+  note wf = fr_mem_wf[OF fr]
+  have si1: "stmt_inv cg fm st ms1" by (rule stmt_inv_mext[OF fr si x])
+  have nx: "MM_Next (MS_Mem ms) \<le> MM_Next (MS_Mem ms1)" by (rule mext_next[OF x])
+  have same: "\<forall>b < MM_Next (MS_Mem ms). fmlookup (MM_Blocks (MS_Mem msE)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b"
+  proof (intro allI impI)
+    fix b assume b: "b < MM_Next (MS_Mem ms)"
+    have "\<forall>r. R = Some r \<longrightarrow> b \<noteq> fst r"
+    proof (intro allI impI)
+      fix r assume "R = Some r"
+      with Rnew have "MM_Next (MS_Mem ms) \<le> fst r" by blast
+      with b show "b \<noteq> fst r" by simp
+    qed
+    with c(12) show "fmlookup (MM_Blocks (MS_Mem msE)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b" by blast
+  qed
+  have stays: "\<forall>b < MM_Next (MS_Mem ms1). fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None
+                 \<longrightarrow> fmlookup (MM_Blocks (MS_Mem msE)) b \<noteq> None"
+    using c(13) by blast
+  have nxE: "MM_Next (MS_Mem ms1) \<le> MM_Next (MS_Mem msE)" using c(10) by simp
+  have ef0: "ext_frame {} {} ms msE" by (rule ext_frame_call[OF x wf c(7) c(8) c(9) nxE c(11) same stays])
+  have ef1: "ext_frame (frame_R fm st ms) (frame_X fm st ms) ms msE" by (rule ext_frame_mono[OF ef0]) simp_all
+  have ef2: "ext_frame (frame_R fm st ms) (frame_X fm st ms) msE ms2" using c(16) unfolding wrs .
+  have stk: "\<forall>b \<in> set (MS_Stack msE). b \<notin> frame_X fm st ms"
+    using si_stack[OF si1] frame_X_heap[OF si] unfolding c(9) by blast
+  show "ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms2"
+    by (rule ext_frame_trans[OF ef1 ef2 wr_le_refl stk wf])
+  show "FM_Heap fm2 \<subseteq> FM_Heap fm \<union> new_blocks ms ms2" using c(18) nx by (auto simp: new_blocks_def)
+  have wl: "wr_le ms1 (frame_R fm2 (restore_scope st post) ms2) (frame_X fm2 (restore_scope st post) ms2)
+               (frame_R fm st ms) (frame_X fm st ms)"
+    using c(19) unfolding wrs .
+  show "wr_le ms (frame_R fm2 (restore_scope st post) ms2) (frame_X fm2 (restore_scope st post) ms2)
+               (frame_R fm st ms) (frame_X fm st ms)"
+    by (rule wr_le_trans[OF wr_le_refl wl nx])
+qed
+
+
+section \<open>The arguments\<close>
+
+(* The expression of an argument has a value of the parameter's C type. *)
+lemma arg_ok_eval_any:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes ok: "arg_ok F st ms pty vor e ty v" and sc: "is_scalar pty \<Longrightarrow> ty = pty"
+  shows "\<exists>av. eval_expr enc ms e = Some av \<and> val_has_ty av (param_cty pty vor)"
+proof (cases "param_by_ptr pty vor")
+  case True
+  from ok True have "place_ok F st ms e ty v" by (simp add: arg_ok_def)
+  then obtain q where "eval_expr enc ms e = Some (MV_Ptr q)" by (rule place_okE)
+  then show ?thesis using True by (simp add: param_cty_def)
+next
+  case False
+  then have v: "vor = Var" and s: "is_scalar pty" by (cases vor; simp add: param_by_ptr_def)+
+  from arg_ok_eval[OF ok[unfolded v] sc] show ?thesis unfolding v by simp
+qed
+
+(* The list of arguments: call_args_loc, and for every argument what keeps a
+   by-value argument that is passed by pointer apart from the targets
+   (arg_apart, SimCallEnterInv.thy). *)
+lemma call_args_apart:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes T: "\<And>tm. term_sim k tm" and PL: "\<And>tm. place_sim k tm" and LV: "\<And>tm. lvalue_sim k tm"
+    and TS: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms"
+  shows "cg_mapM (lower_arg cg) (zip args ps) s = Inr (argsL, s')
+    \<Longrightarrow> frame_rel cg fm st ms \<Longrightarrow> stmt_inv cg fm st ms \<Longrightarrow> names_ok ms s
+    \<Longrightarrow> length ps = length args \<Longrightarrow> length tys = length args \<Longrightarrow> length vs = length args
+    \<Longrightarrow> \<forall>i < length args. core_term_type (CG_TyEnv cg) NotGhost (args ! i) = Some (tys ! i)
+                           \<and> term_szok cg st (args ! i) \<and> interp_term d k st (args ! i) = Inr (vs ! i)
+    \<Longrightarrow> \<exists>ms'. runs ctx ms (concat (map fst argsL)) ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
+            \<and> length argsL = length args
+            \<and> (\<forall>i < length args. arg_ok (FM_Foot fm \<union> new_blocks ms ms') st ms'
+                                    (fst (ps ! i)) (fst (snd (ps ! i))) (snd (argsL ! i)) (tys ! i) (vs ! i))
+            \<and> (\<forall>i < length args. param_by_ptr (fst (ps ! i)) (fst (snd (ps ! i))) \<longrightarrow>
+                    arg_loc k (FM_Foot fm \<union> new_blocks ms ms') fm st ms' (args ! i) (snd (argsL ! i)))
+            \<and> (\<forall>i < length args. \<forall>av. eval_expr enc ms' (snd (argsL ! i)) = Some av \<longrightarrow>
+                    arg_apart k (FM_Foot fm \<union> new_blocks ms ms') fm st ms' (fst (ps ! i)) (fst (snd (ps ! i)))
+                      (args ! i) av (ity st (tys ! i)) (vs ! i))"
+  sorry
+
+
+section \<open>The arguments and the MS_Call\<close>
+
+(* From the state msd after the declaration of the return buffer or of the
+   result variable, as call_mid_pure (SimCallClaim.thy). *)
+lemma call_mid:
+  fixes st stn post :: "'w InterpState" and msd :: "'w MState"
+  assumes T: "\<And>tm. term_sim k tm" and PL: "\<And>tm. place_sim k tm" and LV: "\<And>tm. lvalue_sim k tm"
+    and TS: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms" and SS: "\<And>stmts. stmts_sim k stmts"
+    and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = Some body"
+    and fr: "frame_rel cg fm st msd" and si: "stmt_inv cg fm st msd" and nm: "names_ok msd s1"
+    and info: "fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info"
+    and cat: "call_args_typed (CG_TyEnv cg) info tys args"
+    and tcp: "list_all is_complete_type tys" and trt: "list_all (is_runtime_type (CG_TyEnv cg)) tys"
+    and sza: "\<forall>t \<in> set args. term_szok cg st t" and szt: "\<forall>ty \<in> set tys. szok st ty"
+    and cok: "callok st (f, tys)"
+    and lm: "cg_mapM (lower_arg cg) (zip args (FI_TmArgs info)) s1 = Inr (argsL, s')"
+    and subst: "subst = fmap_of_list (zip (FI_TyArgs info) tys)"
+    and rv: "\<forall>ms'. mext msd ms' \<longrightarrow> eval_exprs enc ms' retArgs = Some rvals"
+    and rt: "list_all2 val_has_ty rvals (map snd (ret_params info))"
+    and rbuf: "ret_kind (FI_ReturnType info) = RK_Buf \<longrightarrow>
+                 (\<exists>b. rvals = [MV_Ptr (MP_Addr b 0)] \<and> R = Some (b, 0) \<and> b < MM_Next (MS_Mem msd)
+                      \<and> b \<notin> FM_Foot fm \<and> (\<forall>r'. FM_Ret fm = Some r' \<longrightarrow> fst r' \<noteq> b)
+                      \<and> ptr_range_ok (MS_Mem msd) (MP_Addr b 0)
+                           (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info)))))"
+    and rnone: "ret_kind (FI_ReturnType info) \<noteq> RK_Buf \<longrightarrow> R = None"
+    and lvs: "length vs = length (FI_TmArgs info)"
+    and evs: "\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i)"
+    and ifn: "map fst ifargs = CF_Args cf" and ifl: "length ifargs = length (FI_TmArgs info)"
+    and ifv: "\<forall>i < length ifargs. fst (snd (ifargs ! i)) = fst (snd (FI_TmArgs info ! i))"
+    and lrr: "length rrs = length (FI_TmArgs info)"
+    and rrsdef: "\<forall>i < length args. rrs ! i = interp_lvalue d k True st (args ! i)"
+    and refok: "\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> (\<exists>a p. rrs ! i = Inr (a, p))"
+    and nal: "\<forall>i j l1 l2. i < length args \<longrightarrow> j < length args \<longrightarrow> i \<noteq> j \<longrightarrow>
+                  (fst (snd (FI_TmArgs info ! i)) = Ref \<or> fst (snd (FI_TmArgs info ! j)) = Ref) \<longrightarrow>
+                  interp_lvalue d k False st (args ! i) = Inr l1 \<longrightarrow>
+                  interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2"
+    and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
+    and xb: "interp_statement_list d k stn body = Inr (Return post v)"
+  shows "\<exists>ms1 vals ms2 retv fm2 msE. runs ctx msd (concat (map fst argsL)) ms1 MO_Normal \<and> mext msd ms1
+       \<and> names_ok ms1 s'
+       \<and> eval_exprs enc ms1 (retArgs @ map (cg_size cg) tys @ map snd argsL) = Some vals
+       \<and> calls ctx ms1 f vals ms2 retv
+       \<and> call_out cg fm st post R (ret_kind (FI_ReturnType info))
+             (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
+proof -
+  let ?env = "CG_TyEnv cg"
+  let ?ps = "FI_TmArgs info"
+  let ?n = "length ?ps"
+  have ginfo: "fmlookup (TE_Functions genv) f = Some info" using info same_tablesD(4)[OF fr_tables[OF fr]] by simp
+  from cat have tylen: "length tys = length (FI_TyArgs info)" and alen: "length args = ?n"
+    and tywk: "list_all (is_well_kinded ?env) tys"
+    and aty: "\<forall>i < length args. core_term_type ?env NotGhost (args ! i) = Some (apply_subst subst (fst (?ps ! i)))"
+    unfolding call_args_typed_def subst by blast+
+  \<comment> \<open>the arguments\<close>
+  define tyl where "tyl = map (\<lambda>p. apply_subst subst (fst p)) ?ps"
+  have pre: "\<forall>i < length args. core_term_type ?env NotGhost (args ! i) = Some (tyl ! i)
+               \<and> term_szok cg st (args ! i) \<and> interp_term d k st (args ! i) = Inr (vs ! i)"
+    using aty sza evs alen by (simp add: tyl_def)
+  have l2: "length tyl = length args" using alen by (simp add: tyl_def)
+  have l3: "length vs = length args" using lvs alen by simp
+  from call_args_apart[OF T PL LV TS lm fr si nm alen[symmetric] l2 l3 pre] obtain ms1 where
+    run1: "runs ctx msd (concat (map fst argsL)) ms1 MO_Normal" and x1: "mext msd ms1"
+    and nm1: "names_ok ms1 s'" and lenL: "length argsL = length args"
+    and ok: "\<forall>i < length args. arg_ok (FM_Foot fm \<union> new_blocks msd ms1) st ms1
+                (fst (?ps ! i)) (fst (snd (?ps ! i))) (snd (argsL ! i)) (tyl ! i) (vs ! i)"
+    and loc: "\<forall>i < length args. param_by_ptr (fst (?ps ! i)) (fst (snd (?ps ! i))) \<longrightarrow>
+                arg_loc k (FM_Foot fm \<union> new_blocks msd ms1) fm st ms1 (args ! i) (snd (argsL ! i))"
+    and apt: "\<forall>i < length args. \<forall>av. eval_expr enc ms1 (snd (argsL ! i)) = Some av \<longrightarrow>
+                arg_apart k (FM_Foot fm \<union> new_blocks msd ms1) fm st ms1 (fst (?ps ! i)) (fst (snd (?ps ! i)))
+                  (args ! i) av (ity st (tyl ! i)) (vs ! i)"
+    by (elim exE conjE)
+  let ?F1 = "FM_Foot fm \<union> new_blocks msd ms1"
+  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr x1])
+  have si1: "stmt_inv cg fm st ms1" by (rule stmt_inv_mext[OF fr si x1])
+  have F1: "FM_Foot fm \<subseteq> ?F1" by blast
+  have F1b: "?F1 \<subseteq> {..<MM_Next (MS_Mem ms1)}" by (rule foot_new_below[OF fr x1])
+  have tyli: "tyl ! i = apply_subst subst (fst (?ps ! i))" if "i < ?n" for i using that by (simp add: tyl_def)
+  have oki: "arg_ok ?F1 st ms1 (fst (?ps ! i)) (fst (snd (?ps ! i))) (snd (argsL ! i))
+               (apply_subst subst (fst (?ps ! i))) (vs ! i)"
+    if i: "i < ?n" for i
+    using ok[rule_format, of i] i alen by (simp add: tyl_def)
+  have sc: "apply_subst subst pty = pty" if "is_scalar pty" for pty
+  proof -
+    from that obtain c where "scalar_ty pty = Some c" by auto
+    then show ?thesis by (rule scalar_ty_ity)
+  qed
+  define avals where "avals = map (\<lambda>e. the (eval_expr enc ms1 e)) (map snd argsL)"
+  have la: "length avals = ?n" using lenL alen by (simp add: avals_def)
+  have av: "eval_expr enc ms1 (snd (argsL ! i)) = Some (avals ! i)
+            \<and> val_has_ty (avals ! i) (param_cty (fst (?ps ! i)) (fst (snd (?ps ! i))))" if i: "i < ?n" for i
+  proof -
+    from arg_ok_eval_any[OF oki[OF i] sc] obtain a where a: "eval_expr enc ms1 (snd (argsL ! i)) = Some a"
+      and at: "val_has_ty a (param_cty (fst (?ps ! i)) (fst (snd (?ps ! i))))" by blast
+    have "avals ! i = a" using i lenL alen a by (simp add: avals_def)
+    with a at show ?thesis by simp
+  qed
+  have avt: "\<forall>i < length avals. val_has_ty (avals ! i) (param_cty (fst (?ps ! i)) (fst (snd (?ps ! i))))"
+    using av la by simp
+  \<comment> \<open>the sizes of the type arguments\<close>
+  define svals where "svals = map (\<lambda>t. MV_U64 (int (gsz genv enc (ity st t)))) tys"
+  have ls: "length svals = length tys" by (simp add: svals_def)
+  have se: "eval_expr enc ms1 (cg_size cg (tys ! i)) = Some (svals ! i)" if i: "i < length tys" for i
+  proof -
+    have mem: "tys ! i \<in> set tys" using i by simp
+    have wk: "is_well_kinded ?env (tys ! i)" using tywk mem by (simp add: list_all_iff)
+    have sz: "szok st (tys ! i)" using szt mem by blast
+    show ?thesis using eval_cg_size(1)[OF fr1 wk sz] i by (simp add: svals_def)
+  qed
+  have svt: "\<forall>i < length svals. val_has_ty (svals ! i) CTy_U64"
+  proof (intro allI impI)
+    fix i assume "i < length svals"
+    then have i: "i < length tys" using ls by simp
+    let ?x = "int (gsz genv enc (ity st (tys ! i)))"
+    have e: "eval_expr enc ms1 (cg_size cg (tys ! i)) = Some (MV_U64 ?x)" using se[OF i] i by (simp add: svals_def)
+    from eval_expr_has_ty[OF venc e] obtain cty where "val_has_ty (MV_U64 ?x) cty" by blast
+    then have "val_has_ty (MV_U64 ?x) CTy_U64" by (cases cty) simp_all
+    then show "val_has_ty (svals ! i) CTy_U64" using i by (simp add: svals_def)
+  qed
+  have sv: "\<forall>i < length tys. svals ! i = MV_U64 (int (gsz genv enc (ity st (tys ! i))))" by (simp add: svals_def)
+  \<comment> \<open>the arguments of the MS_Call\<close>
+  have e2: "eval_exprs enc ms1 (map (cg_size cg) tys) = Some svals"
+    by (rule eval_exprs_nth) (use ls se in simp_all)
+  have e3: "eval_exprs enc ms1 (map snd argsL) = Some avals"
+    by (rule eval_exprs_nth) (use la lenL alen av in simp_all)
+  have ev: "eval_exprs enc ms1 (retArgs @ map (cg_size cg) tys @ map snd argsL) = Some (rvals @ svals @ avals)"
+    by (intro eval_exprs_append rv[rule_format, OF x1] e2 e3)
+  \<comment> \<open>the return buffer, seen from the call\<close>
+  have rbuf1: "ret_kind (FI_ReturnType info) = RK_Buf \<longrightarrow>
+                 (\<exists>b. rvals = [MV_Ptr (MP_Addr b 0)] \<and> R = Some (b, 0) \<and> b < MM_Next (MS_Mem ms1) \<and> b \<notin> ?F1
+                      \<and> (\<forall>r'. FM_Ret fm = Some r' \<longrightarrow> fst r' \<noteq> b)
+                      \<and> ptr_range_ok (MS_Mem ms1) (MP_Addr b 0)
+                           (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info)))))"
+  proof
+    assume "ret_kind (FI_ReturnType info) = RK_Buf"
+    with rbuf obtain b where rvb: "rvals = [MV_Ptr (MP_Addr b 0)]" and Rb: "R = Some (b, 0)"
+      and bd: "b < MM_Next (MS_Mem msd)" and bf: "b \<notin> FM_Foot fm"
+      and br: "\<forall>r'. FM_Ret fm = Some r' \<longrightarrow> fst r' \<noteq> b"
+      and pr: "ptr_range_ok (MS_Mem msd) (MP_Addr b 0)
+                 (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info))))"
+      by blast
+    have b1: "b < MM_Next (MS_Mem ms1)" using bd mext_next[OF x1] by simp
+    have bn: "b \<notin> ?F1" using bf bd by (simp add: new_blocks_def)
+    have "fmlookup (MM_Blocks (MS_Mem ms1)) b = fmlookup (MM_Blocks (MS_Mem msd)) b" by (rule mextw_below[OF x1 bd])
+    then have pr1: "ptr_range_ok (MS_Mem ms1) (MP_Addr b 0)
+                 (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info))))"
+      using pr by (simp add: ptr_range_ok_def)
+    show "\<exists>b. rvals = [MV_Ptr (MP_Addr b 0)] \<and> R = Some (b, 0) \<and> b < MM_Next (MS_Mem ms1) \<and> b \<notin> ?F1
+                      \<and> (\<forall>r'. FM_Ret fm = Some r' \<longrightarrow> fst r' \<noteq> b)
+                      \<and> ptr_range_ok (MS_Mem ms1) (MP_Addr b 0)
+                           (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info))))"
+      using rvb Rb b1 bn br pr1 by blast
+  qed
+  have args': "\<forall>i < ?n. \<exists>e.
+                 value_has_type genv (vs ! i) (ity st (apply_subst subst (fst (?ps ! i))))
+                 \<and> arg_ok ?F1 st ms1 (fst (?ps ! i)) (fst (snd (?ps ! i))) e (apply_subst subst (fst (?ps ! i))) (vs ! i)
+                 \<and> eval_expr enc ms1 e = Some (avals ! i)"
+  proof (intro allI impI)
+    fix i assume i: "i < ?n"
+    then have ia: "i < length args" using alen by simp
+    have vt: "value_has_type genv (vs ! i) (ity st (apply_subst subst (fst (?ps ! i))))"
+      by (rule fr_term_typed(1)[OF fr aty[rule_format, OF ia] evs[rule_format, OF ia]])
+    show "\<exists>e. value_has_type genv (vs ! i) (ity st (apply_subst subst (fst (?ps ! i))))
+                 \<and> arg_ok ?F1 st ms1 (fst (?ps ! i)) (fst (snd (?ps ! i))) e (apply_subst subst (fst (?ps ! i))) (vs ! i)
+                 \<and> eval_expr enc ms1 e = Some (avals ! i)"
+      using vt oki[OF i] av[OF i] by blast
+  qed
+  \<comment> \<open>the ref arguments: the location and the pointer passed\<close>
+  have refs: "\<forall>i < ?n. fst (snd (?ps ! i)) = Ref \<longrightarrow>
+                 (\<exists>adr path q. rrs ! i = Inr (adr, path) \<and> avals ! i = MV_Ptr q
+                    \<and> adr < length (IS_Store st)
+                    \<and> type_at_path genv (FM_Typing fm ! adr) path = Some (ity st (apply_subst subst (fst (?ps ! i))))
+                    \<and> lv_place ?F1 fm ms1 adr path q)"
+  proof (intro allI impI)
+    fix i assume i: "i < ?n" and r: "fst (snd (?ps ! i)) = Ref"
+    have ia: "i < length args" using i alen by simp
+    from refok[rule_format, OF ia r] obtain adr path where rk: "rrs ! i = Inr (adr, path)" by blast
+    have lv: "interp_lvalue d k True st (args ! i) = Inr (adr, path)" using rrsdef[rule_format, OF ia] rk by simp
+    have bp: "param_by_ptr (fst (?ps ! i)) (fst (snd (?ps ! i)))" unfolding r by (simp add: param_by_ptr_def)
+    from loc[rule_format, OF ia bp, unfolded arg_loc_def, rule_format, OF lv] obtain q where
+      a: "adr < length (IS_Store st)" and eq: "eval_expr enc ms1 (snd (argsL ! i)) = Some (MV_Ptr q)"
+      and lp: "lv_place ?F1 fm ms1 adr path q"
+      by blast
+    have avq: "avals ! i = MV_Ptr q" using av[OF i] eq by simp
+    have tp: "type_at_path genv (FM_Typing fm ! adr) path = Some (ity st (apply_subst subst (fst (?ps ! i))))"
+      by (rule fr_lvalue_typed(2)[OF fr aty[rule_format, OF ia] lv])
+    show "\<exists>adr path q. rrs ! i = Inr (adr, path) \<and> avals ! i = MV_Ptr q
+                    \<and> adr < length (IS_Store st)
+                    \<and> type_at_path genv (FM_Typing fm ! adr) path = Some (ity st (apply_subst subst (fst (?ps ! i))))
+                    \<and> lv_place ?F1 fm ms1 adr path q"
+      using rk avq a tp lp by blast
+  qed
+  have apart: "\<forall>i < ?n. arg_apart k ?F1 fm st ms1 (fst (?ps ! i)) (fst (snd (?ps ! i))) (args ! i) (avals ! i)
+                  (ity st (apply_subst subst (fst (?ps ! i)))) (vs ! i)"
+  proof (intro allI impI)
+    fix i assume i: "i < ?n"
+    have ia: "i < length args" using i alen by simp
+    from apt[rule_format, OF ia conjunct1[OF av[OF i]]] show "arg_apart k ?F1 fm st ms1 (fst (?ps ! i))
+                  (fst (snd (?ps ! i))) (args ! i) (avals ! i) (ity st (apply_subst subst (fst (?ps ! i)))) (vs ! i)"
+      unfolding tyli[OF i] .
+  qed
+  have ifv': "\<forall>i < ?n. fst (snd (ifargs ! i)) = fst (snd (?ps ! i))" using ifv ifl by simp
+  from call_run[OF SS cf body fr1 si1 ginfo tylen tywk tcp trt cok F1 F1b rt ls la svt avt sv subst
+         rbuf1 rnone lvs alen args' refs rrsdef evs nal apart ifn ifl ifv' lrr fold xb]
+  obtain ms2 retv fm2 msE where call: "calls ctx ms1 f (rvals @ svals @ avals) ms2 retv"
+    and co: "call_out cg fm st post R (ret_kind (FI_ReturnType info))
+               (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
+    by blast
+  show ?thesis
+    apply (rule exI[of _ ms1], rule exI[of _ "rvals @ svals @ avals"], rule exI[of _ ms2], rule exI[of _ retv],
+           rule exI[of _ fm2], rule exI[of _ msE])
+    by (rule conjI[OF run1] conjI[OF x1] conjI[OF nm1] conjI[OF ev] conjI[OF call] co)+
+qed
+
+
+section \<open>The claim\<close>
+
+(* call_stmt_sim for a function of the module that has a body, from the
+   term, term-list, place, lvalue and statement-list claims at the fuel
+   below. *)
+lemma call_stmt_sim_body:
+  assumes T: "\<And>tm. term_sim k tm" and PL: "\<And>tm. place_sim k tm" and LV: "\<And>tm. lvalue_sim k tm"
+    and TS: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms" and SS: "\<And>stmts. stmts_sim k stmts"
+    and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = Some body"
+  shows "call_stmt_sim (Suc k) f tys args"
+proof (rule call_stmt_simI)
+  fix cg s S res s' fm and st :: "'w InterpState" and ms :: "'w MState" and info st' v
+  assume low: "lower_call cg f tys args s = Inr ((S, res), s')"
+    and fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms" and nm: "names_ok ms s"
+    and info: "fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info"
+    and cat: "call_args_typed (CG_TyEnv cg) info tys args"
+    and tcp: "list_all is_complete_type tys" and trt: "list_all (is_runtime_type (CG_TyEnv cg)) tys"
+    and wrl: "\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> is_writable_lvalue (CG_TyEnv cg) (args ! i)"
+    and sza: "\<forall>t \<in> set args. term_szok cg st t" and szt: "\<forall>ty \<in> set tys. szok st ty"
+    and szr: "szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info))"
+    and cok: "callok st (f, tys)"
+    and call: "interp_function_call d (Suc k) st f tys args = Inr (st', v)"
+  let ?env = "CG_TyEnv cg"
+  let ?subst = "fmap_of_list (zip (FI_TyArgs info) tys)"
+  let ?rty = "FI_ReturnType info"
+  let ?irty = "apply_subst ?subst ?rty"
+  let ?b = "MM_Next (MS_Mem ms)"
+  let ?R = "frame_R fm st ms" and ?X = "frame_X fm st ms"
+  have lens: "length args = length (FI_TmArgs info)" "length tys = length (FI_TyArgs info)"
+    and tywk: "list_all (is_well_kinded ?env) tys"
+    using cat unfolding call_args_typed_def by simp_all
+  note wf = fr_mem_wf[OF fr]
+  \<comment> \<open>Core\<close>
+  from call_core[OF fr info cf body call] obtain ifargs rrs vs stn post where
+    ifn: "map fst ifargs = CF_Args cf" and ifl: "length ifargs = length (FI_TmArgs info)"
+    and ifv: "\<forall>i < length ifargs. fst (snd (ifargs ! i)) = fst (snd (FI_TmArgs info ! i))"
+    and lrr: "length rrs = length (FI_TmArgs info)" and lvs: "length vs = length (FI_TmArgs info)"
+    and alen: "length args = length (FI_TmArgs info)"
+    and rrsdef: "\<forall>i < length args. rrs ! i = interp_lvalue d k True st (args ! i)"
+    and evs: "\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i)"
+    and refok: "\<forall>i < length args. fst (snd (FI_TmArgs info ! i)) = Ref \<longrightarrow> (\<exists>a p. rrs ! i = Inr (a, p))"
+    and nal: "\<forall>i j l1 l2. i < length args \<longrightarrow> j < length args \<longrightarrow> i \<noteq> j \<longrightarrow>
+                  (fst (snd (FI_TmArgs info ! i)) = Ref \<or> fst (snd (FI_TmArgs info ! j)) = Ref) \<longrightarrow>
+                  interp_lvalue d k False st (args ! i) = Inr l1 \<longrightarrow>
+                  interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2"
+    and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
+    and xb: "interp_statement_list d k stn body = Inr (Return post v)"
+    and vp: "value_position st (Inr v) = Inr v" and st'eq: "st' = restore_scope st post"
+    by (elim exE conjE)
+  have vt: "value_has_type genv v (ity st ?irty)"
+    using call_value_typed[OF fr info cat wrl call] unfolding fr_value_has_type_genv[OF fr] .
+  have wkr: "is_well_kinded ?env ?irty" by (rule call_ret_well_kinded[OF fr info tywk lens(2)])
+  have cpr: "is_complete_type (ity st ?irty)" by (rule call_ret_complete[OF fr info tcp])
+  have na: "\<not> is_allocated (IS_ExternAlloc st) v"
+    using vp fr_mode[OF fr] by (simp add: value_position_Inr_iff)
+  \<comment> \<open>the lowering\<close>
+  have cl: "cg_lift (CG_Fun cg) (''unknown function '' @ f) (fmlookup (TE_Functions ?env) f) s = Inr (info, s)"
+    using info by (simp add: cg_lift_Inr)
+  let ?retK = "(case ret_kind ?rty of
+           RK_Scalar cty \<Rightarrow> cg_bind (fresh_name (CG_Fun cg) ''call'') (\<lambda>x. cg_return ([MS_DeclScalar x cty], [], Some x, CR_Scalar (ME_Var x)))
+         | RK_Unit \<Rightarrow> cg_return ([], [], None, CR_Unit)
+         | RK_Buf \<Rightarrow> cg_bind (fresh_name (CG_Fun cg) ''ret'')
+               (\<lambda>r. cg_return ([MS_DeclBuf r (buf_size (cg_size cg ?irty))], [ME_AddrOf r], None, CR_Place (ME_AddrOf r))))"
+  have unf: "lower_call cg f tys args s =
+      cg_bind ?retK (\<lambda>(Sret, retArgs, xopt, res).
+      cg_bind (cg_mapM (lower_arg cg) (zip args (FI_TmArgs info))) (\<lambda>argsL.
+      cg_return (Sret @ concat (map fst argsL) @ [MS_Call xopt f (retArgs @ map (cg_size cg) tys @ map snd argsL)], res))) s"
+    unfolding lower_call.simps cg_bind_def cl by (simp add: lens cg_return_def Let_def)
+  from low[unfolded unf] obtain r1 s1 where rk': "?retK s = Inr (r1, s1)"
+    and k1: "(\<lambda>(Sret, retArgs, xopt, res). cg_bind (cg_mapM (lower_arg cg) (zip args (FI_TmArgs info))) (\<lambda>argsL.
+      cg_return (Sret @ concat (map fst argsL) @ [MS_Call xopt f (retArgs @ map (cg_size cg) tys @ map snd argsL)], res))) r1 s1 = Inr ((S, res), s')"
+    by (rule cg_bind_InrE)
+  obtain Sret retArgs xopt res1 where r1: "r1 = (Sret, retArgs, xopt, res1)" by (rule prod_cases4)
+  have rk: "?retK s = Inr ((Sret, retArgs, xopt, res1), s1)" using rk' r1 by simp
+  from k1[unfolded r1 case_prod_conv] obtain argsL s2 where
+    lm0: "cg_mapM (lower_arg cg) (zip args (FI_TmArgs info)) s1 = Inr (argsL, s2)"
+    and k2: "cg_return (Sret @ concat (map fst argsL) @ [MS_Call xopt f (retArgs @ map (cg_size cg) tys @ map snd argsL)], res1) s2 = Inr ((S, res), s')"
+    by (rule cg_bind_InrE)
+  from k2 have S: "S = Sret @ concat (map fst argsL) @ [MS_Call xopt f (retArgs @ map (cg_size cg) tys @ map snd argsL)]"
+    and res: "res = res1" and s2: "s' = s2" by (auto simp: cg_return_def)
+  note lm = lm0[folded s2]
+  \<comment> \<open>what the arguments and the call give, from the state after the declaration\<close>
+  note mid = call_mid[OF T PL LV TS SS cf body _ _ _ info cat tcp trt sza szt cok lm refl _ _ _ _ lvs evs
+               ifn ifl ifv lrr rrsdef refok nal fold xb]
+  \<comment> \<open>the return region of the caller is older than the call's statements\<close>
+  have retold: "\<forall>r'. FM_Ret fm = Some r' \<longrightarrow> fst r' \<noteq> ?b"
+    using ret_buf_ok_base[OF si_ret[OF si]] si_base[OF si] by fastforce
+  show "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame ?R ?X ms ms'
+              \<and> fm_kept fm fm' (length (IS_Store st))
+              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
+              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') ?R ?X
+              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v"
+  proof (cases "ret_kind ?rty")
+    case RK_Unit
+    \<comment> \<open>nothing is declared and nothing comes back\<close>
+    have eq: "Sret = []" "retArgs = []" "xopt = None" "res1 = CR_Unit" "s1 = s"
+      using rk unfolding RK_Unit RetKind.case by (auto simp: cg_return_def)
+    have rt: "list_all2 val_has_ty [] (map snd (ret_params info))" using RK_Unit by (simp add: ret_params_other)
+    have rv0: "\<forall>ms' :: 'w MState. mext ms ms' \<longrightarrow> eval_exprs enc ms' retArgs = Some []" unfolding eq(2) by simp
+    have rb0: "ret_kind ?rty = RK_Buf \<longrightarrow>
+                 (\<exists>b. [] = [MV_Ptr (MP_Addr b 0)] \<and> (None :: Region option) = Some (b, 0) \<and> b < MM_Next (MS_Mem ms)
+                      \<and> b \<notin> FM_Foot fm \<and> (\<forall>r'. FM_Ret fm = Some r' \<longrightarrow> fst r' \<noteq> b)
+                      \<and> ptr_range_ok (MS_Mem ms) (MP_Addr b 0) (gsz genv enc (ity st ?irty)))"
+      using RK_Unit by simp
+    from mid[OF fr si nm[folded eq(5)] rv0 rt rb0]
+    obtain ms1 vals ms2 retv fm2 msE where run1: "runs ctx ms (concat (map fst argsL)) ms1 MO_Normal"
+      and x1: "mext ms ms1" and nm1: "names_ok ms1 s'"
+      and ev: "eval_exprs enc ms1 (retArgs @ map (cg_size cg) tys @ map snd argsL) = Some vals"
+      and cl2: "calls ctx ms1 f vals ms2 retv"
+      and co: "call_out cg fm st post None (ret_kind ?rty) (ity st ?irty) v ms1 msE ms2 fm2 retv"
+      by blast
+    note c = call_outD[OF co]
+    have rn: "retv = None" using c(21) unfolding RK_Unit by simp
+    have Rnew: "\<forall>r. (None :: Region option) = Some r \<longrightarrow> MM_Next (MS_Mem ms) \<le> fst r" by simp
+    note fin = call_finish[OF fr si x1 co Rnew]
+    have lv2: "MiniCSemantics.lookup_var ms2 = MiniCSemantics.lookup_var ms1" by (rule lookup_var_cong[OF c(2) c(1)])
+    have r1c: "runs1 ctx ms1 (MS_Call None f (retArgs @ map (cg_size cg) tys @ map snd argsL)) ms2 MO_Normal"
+      by (rule runs1_Call_None[OF _ cl2[unfolded rn]]) (simp add: ctx_enc ev)
+    have run: "runs ctx ms S ms2 MO_Normal"
+      unfolding S eq(1,3) using runs_append[OF run1 runs_single[OF r1c[unfolded eq(3)]]] by simp
+    have nm2: "names_ok ms2 s'" by (rule names_ok_cong[OF nm1 lv2])
+    have irty: "?irty = CoreTy_Record []" unfolding ret_kind_UnitD[OF RK_Unit] by simp
+    have vu: "v = CV_Record []" using vt unfolding irty by (cases v) (auto split: CoreType.splits)
+    have cr: "call_res_ok (FM_Foot fm2 \<union> new_blocks ms ms2) st ms ms2 ?rty ?irty res v"
+      unfolding call_res_ok_def RK_Unit res eq(4) using vu by simp
+    show ?thesis
+      apply (rule exI[of _ ms2], rule exI[of _ fm2])
+      using run nm2 fin(1) c(17) fin(2) c(14)[folded st'eq] c(15)[folded st'eq] fin(3)[folded st'eq] cr
+      by simp
+  next
+    case RK_Buf
+    \<comment> \<open>the return buffer is declared; the callee writes the value into it\<close>
+    from rk[unfolded RK_Buf RetKind.case] obtain r where fn: "fresh_name (CG_Fun cg) ''ret'' s = Inr (r, s1)"
+      and eq: "Sret = [MS_DeclBuf r (buf_size (cg_size cg ?irty))]" "retArgs = [ME_AddrOf r]" "xopt = None"
+              "res1 = CR_Place (ME_AddrOf r)"
+      by (auto simp: cg_return_def elim!: cg_bind_InrE)
+    note fnf = fresh_name_Inr[OF fn]
+    have fresh: "MiniCSemantics.lookup_var ms r = None" by (rule names_ok_fresh[OF nm fnf(1)])
+    have esz: "eval_expr enc ms (cg_size cg ?irty) = Some (MV_U64 (int (gsz genv enc (ity st ?irty))))"
+      by (rule eval_cg_size(1)[OF fr wkr szr])
+    from eval_buf_size[OF esz gsz_fits[OF szr]] obtain n where
+      bs: "eval_size enc ms (buf_size (cg_size cg ?irty)) = Some n" and nz: "n \<noteq> 0"
+      and le: "gsz genv enc (ity st ?irty) \<le> n" by blast
+    let ?msd = "declare_var ms r MVar_Buf n"
+    have rund: "runs ctx ms Sret ?msd MO_Normal"
+      unfolding eq(1) by (rule runs_decl_buf(1)[OF fresh _ nz]) (simp add: ctx_enc bs)
+    have xd: "mext ms ?msd" by (rule mext_declare[OF fresh])
+    have nmd: "names_ok ?msd s1" by (rule names_ok_declare[OF nm fnf(2)])
+    have frd: "frame_rel cg fm st ?msd" by (rule frame_rel_mext[OF fr xd])
+    have sid: "stmt_inv cg fm st ?msd" by (rule stmt_inv_mext[OF fr si xd])
+    have lkd: "MiniCSemantics.lookup_var ?msd r = Some (MVar_Buf ?b)" by (simp add: lookup_var_declare)
+    have blkd: "fmlookup (MM_Blocks (MS_Mem ?msd)) ?b = Some (replicate n MB_Undef)" by (rule declare_var_block)
+    have nxd: "MM_Next (MS_Mem ?msd) = Suc ?b" by simp
+    have bfoot: "?b \<notin> FM_Foot fm" using fr_foot_below[OF fr] by auto
+    have rv: "\<forall>ms' :: 'w MState. mext ?msd ms' \<longrightarrow> eval_exprs enc ms' retArgs = Some [MV_Ptr (MP_Addr ?b 0)]"
+    proof (intro allI impI)
+      fix ms' :: "'w MState" assume "mext ?msd ms'"
+      from mextw_var[OF this lkd] show "eval_exprs enc ms' retArgs = Some [MV_Ptr (MP_Addr ?b 0)]"
+        unfolding eq(2) by simp
+    qed
+    have rt: "list_all2 val_has_ty [MV_Ptr (MP_Addr ?b 0)] (map snd (ret_params info))" using RK_Buf by simp
+    have rbuf: "ret_kind ?rty = RK_Buf \<longrightarrow>
+                 (\<exists>b. [MV_Ptr (MP_Addr ?b 0)] = [MV_Ptr (MP_Addr b 0)] \<and> Some (?b, 0 :: nat) = Some (b, 0)
+                      \<and> b < MM_Next (MS_Mem ?msd) \<and> b \<notin> FM_Foot fm
+                      \<and> (\<forall>r'. FM_Ret fm = Some r' \<longrightarrow> fst r' \<noteq> b)
+                      \<and> ptr_range_ok (MS_Mem ?msd) (MP_Addr b 0) (gsz genv enc (ity st ?irty)))"
+      using bfoot le blkd retold by (intro impI exI[of _ ?b]) (simp add: ptr_range_ok_def)
+    have rnone: "ret_kind ?rty \<noteq> RK_Buf \<longrightarrow> Some (?b, 0 :: nat) = None" using RK_Buf by simp
+    from mid[OF frd sid nmd rv rt rbuf rnone]
+    obtain ms1 vals ms2 retv fm2 msE where run1: "runs ctx ?msd (concat (map fst argsL)) ms1 MO_Normal"
+      and x1: "mext ?msd ms1" and nm1: "names_ok ms1 s'"
+      and ev: "eval_exprs enc ms1 (retArgs @ map (cg_size cg) tys @ map snd argsL) = Some vals"
+      and cl2: "calls ctx ms1 f vals ms2 retv"
+      and co: "call_out cg fm st post (Some (?b, 0)) (ret_kind ?rty) (ity st ?irty) v ms1 msE ms2 fm2 retv"
+      by blast
+    note c = call_outD[OF co]
+    have x: "mext ms ms1" by (rule mext_trans[OF xd x1])
+    have rn: "retv = None" using c(21) unfolding RK_Buf by simp
+    have Rnew: "\<forall>r. Some (?b, 0 :: nat) = Some r \<longrightarrow> MM_Next (MS_Mem ms) \<le> fst r" by auto
+    note fin = call_finish[OF fr si x co Rnew]
+    have lv2: "MiniCSemantics.lookup_var ms2 = MiniCSemantics.lookup_var ms1" by (rule lookup_var_cong[OF c(2) c(1)])
+    have r1c: "runs1 ctx ms1 (MS_Call None f (retArgs @ map (cg_size cg) tys @ map snd argsL)) ms2 MO_Normal"
+      by (rule runs1_Call_None[OF _ cl2[unfolded rn]]) (simp add: ctx_enc ev)
+    have run: "runs ctx ms S ms2 MO_Normal"
+      unfolding S eq(3) by (rule runs_append[OF rund runs_append[OF run1 runs_single[OF r1c]]])
+    have nm2: "names_ok ms2 s'" by (rule names_ok_cong[OF nm1 lv2])
+    \<comment> \<open>the value in the buffer\<close>
+    from c(21) RK_Buf obtain bs mem0 where
+      rd: "mem_read (MS_Mem ms2) (MP_Addr ?b 0) (gsz genv enc (ity st ?irty)) = Some bs"
+      and rep0: "rep_val genv enc hmap mem0 (ity st ?irty) v bs"
+      by (auto simp: region_ptr_def)
+    have reach0: "reach_blocks genv enc mem0 (ity st ?irty) v bs = {}"
+      by (rule unallocated_reach_empty[OF venc genv_wf rep0 vt cpr na])
+    have rep2: "rep_val genv enc hmap (MS_Mem ms2) (ity st ?irty) v bs"
+      by (rule rep_val_frame[OF venc rep0]) (simp add: blocks_agree_def reach0)
+    have reach2: "reach_blocks genv enc (MS_Mem ms2) (ity st ?irty) v bs = {}"
+      by (rule unallocated_reach_empty[OF venc genv_wf rep2 vt cpr na])
+    have bnew: "?b \<in> new_blocks ms ms2" using mext_next[OF x1] c(4) by (simp add: new_blocks_def)
+    have va: "val_at (new_blocks ms ms2) ms2 (MP_Addr ?b 0) (ity st ?irty) v"
+      by (rule val_atI[OF _ rd rep2]) (simp_all add: bnew reach2)
+    have lk2: "MiniCSemantics.lookup_var ms2 r = Some (MVar_Buf ?b)" unfolding lv2 by (rule mextw_var[OF x1 lkd])
+    have e2: "eval_expr enc ms2 (ME_AddrOf r) = Some (MV_Ptr (MP_Addr ?b 0))" using lk2 by simp
+    have cr: "call_res_ok (FM_Foot fm2 \<union> new_blocks ms ms2) st ms ms2 ?rty ?irty res v"
+      unfolding call_res_ok_def RK_Buf res eq(4) using stable_AddrOf[OF lk2] e2 va by auto
+    show ?thesis
+      apply (rule exI[of _ ms2], rule exI[of _ fm2])
+      using run nm2 fin(1) c(17) fin(2) c(14)[folded st'eq] c(15)[folded st'eq] fin(3)[folded st'eq] cr
+      by simp
+  next
+    case (RK_Scalar cty)
+    \<comment> \<open>the result variable is declared; the MS_Call stores the returned value in it\<close>
+    from rk[unfolded RK_Scalar RetKind.case] obtain x where fn: "fresh_name (CG_Fun cg) ''call'' s = Inr (x, s1)"
+      and eq: "Sret = [MS_DeclScalar x cty]" "retArgs = []" "xopt = Some x" "res1 = CR_Scalar (ME_Var x)"
+      by (auto simp: cg_return_def elim!: cg_bind_InrE)
+    note fnf = fresh_name_Inr[OF fn]
+    have fresh: "MiniCSemantics.lookup_var ms x = None" by (rule names_ok_fresh[OF nm fnf(1)])
+    let ?msd = "declare_var ms x (MVar_Scalar cty) (ty_width enc cty)"
+    have rund: "runs ctx ms Sret ?msd MO_Normal"
+      unfolding eq(1) using runs_single[OF runs1_DeclScalar[of ctx ms x cty]] by (simp add: ctx_enc)
+    have xd: "mext ms ?msd" by (rule mext_declare[OF fresh])
+    have nmd: "names_ok ?msd s1" by (rule names_ok_declare[OF nm fnf(2)])
+    have frd: "frame_rel cg fm st ?msd" by (rule frame_rel_mext[OF fr xd])
+    have sid: "stmt_inv cg fm st ?msd" by (rule stmt_inv_mext[OF fr si xd])
+    have lkd: "MiniCSemantics.lookup_var ?msd x = Some (MVar_Scalar cty ?b)" by (simp add: lookup_var_declare)
+    have blkd: "fmlookup (MM_Blocks (MS_Mem ?msd)) ?b = Some (replicate (ty_width enc cty) MB_Undef)"
+      by (rule declare_var_block)
+    have bfoot: "?b \<notin> FM_Foot fm" using fr_foot_below[OF fr] by auto
+    have rt: "list_all2 val_has_ty [] (map snd (ret_params info))" using RK_Scalar by (simp add: ret_params_other)
+    have rv0: "\<forall>ms' :: 'w MState. mext ?msd ms' \<longrightarrow> eval_exprs enc ms' retArgs = Some []" unfolding eq(2) by simp
+    have rb0: "ret_kind ?rty = RK_Buf \<longrightarrow>
+                 (\<exists>b. [] = [MV_Ptr (MP_Addr b 0)] \<and> (None :: Region option) = Some (b, 0)
+                      \<and> b < MM_Next (MS_Mem ?msd)
+                      \<and> b \<notin> FM_Foot fm \<and> (\<forall>r'. FM_Ret fm = Some r' \<longrightarrow> fst r' \<noteq> b)
+                      \<and> ptr_range_ok (MS_Mem ?msd) (MP_Addr b 0) (gsz genv enc (ity st ?irty)))"
+      using RK_Scalar by simp
+    from mid[OF frd sid nmd rv0 rt rb0]
+    obtain ms1 vals ms2 retv fm2 msE where run1: "runs ctx ?msd (concat (map fst argsL)) ms1 MO_Normal"
+      and x1: "mext ?msd ms1" and nm1: "names_ok ms1 s'"
+      and ev: "eval_exprs enc ms1 (retArgs @ map (cg_size cg) tys @ map snd argsL) = Some vals"
+      and cl2: "calls ctx ms1 f vals ms2 retv"
+      and co: "call_out cg fm st post None (ret_kind ?rty) (ity st ?irty) v ms1 msE ms2 fm2 retv"
+      by blast
+    note c = call_outD[OF co]
+    from c(21) obtain mv where rn: "retv = Some mv" and sv: "scalar_val hmap v = Some mv" and ht: "val_has_ty mv cty"
+      unfolding RK_Scalar by auto
+    have x: "mext ms ms1" by (rule mext_trans[OF xd x1])
+    have Rnew: "\<forall>r. (None :: Region option) = Some r \<longrightarrow> MM_Next (MS_Mem ms) \<le> fst r" by simp
+    note fin = call_finish[OF fr si x co Rnew]
+    have si1: "stmt_inv cg fm st ms1" by (rule stmt_inv_mext[OF fr si x])
+    have b1: "?b < MM_Next (MS_Mem ms1)" using mext_next[OF x1] by simp
+    have lv2: "MiniCSemantics.lookup_var ms2 = MiniCSemantics.lookup_var ms1" by (rule lookup_var_cong[OF c(2) c(1)])
+    have lk2: "MiniCSemantics.lookup_var ms2 x = Some (MVar_Scalar cty ?b)" unfolding lv2 by (rule mextw_var[OF x1 lkd])
+    \<comment> \<open>the block of the result variable is not in the write set: it is live, with its length\<close>
+    have blk1: "fmlookup (MM_Blocks (MS_Mem ms1)) ?b = Some (replicate (ty_width enc cty) MB_Undef)"
+      using mextw_below[OF x1, of ?b] blkd by simp
+    have blkE: "fmlookup (MM_Blocks (MS_Mem msE)) ?b = Some (replicate (ty_width enc cty) MB_Undef)"
+      using c(12) blk1 by simp
+    have bX: "?b \<notin> frame_X fm st ms1" using frame_X_heap[OF si1] fr_heap_foot[OF fr] bfoot by blast
+    from frame_kept_live[OF ef_kept[OF c(16)] blkE bX] obtain data' where
+      blk2: "fmlookup (MM_Blocks (MS_Mem ms2)) ?b = Some data'" and len2: "length data' = ty_width enc cty"
+      by auto
+    have rd: "mem_read (MS_Mem ms2) (MP_Addr ?b 0) (ty_width enc cty) = Some data'"
+      using blk2 len2 by (simp add: mem_read_def)
+    from mem_store_of_read[OF venc rd ht] obtain m' where
+      sto: "mem_store enc (MS_Mem ms2) cty (MP_Addr ?b 0) mv = Some m'"
+      and wr: "mem_write (MS_Mem ms2) (MP_Addr ?b 0) (encode_val enc mv) = Some m'" by blast
+    let ?ms3 = "ms2 \<lparr> MS_Mem := m' \<rparr>"
+    have av: "assign_var enc ms2 x mv = Some ?ms3" by (rule assign_var_I[OF lk2 sto])
+    have r1c: "runs1 ctx ms1 (MS_Call (Some x) f (retArgs @ map (cg_size cg) tys @ map snd argsL)) ?ms3 MO_Normal"
+      by (rule runs1_Call_Some[OF _ cl2[unfolded rn]]) (simp_all add: ctx_enc ev av)
+    have run: "runs ctx ms S ?ms3 MO_Normal"
+      unfolding S eq(3) by (rule runs_append[OF rund runs_append[OF run1 runs_single[OF r1c]]])
+    have lv3: "MiniCSemantics.lookup_var ?ms3 = MiniCSemantics.lookup_var ms1"
+      by (rule lookup_var_cong) (simp_all add: c(1) c(2))
+    have nm3: "names_ok ?ms3 s'" by (rule names_ok_cong[OF nm1 lv3])
+    have nx3: "MM_Next (MS_Mem ?ms3) = MM_Next (MS_Mem ms2)" using mem_write_next[OF wr] by simp
+    have wf3: "mem_wf (MS_Mem ?ms3)" using mem_wf_write[OF c(5) wr] by simp
+    \<comment> \<open>the store is outside the footprint: the relation and the invariant do not read it\<close>
+    have Bf: "{?b} \<inter> FM_Foot fm2 = {}" using c(20) bfoot b1 by auto
+    have Bb: "{?b} \<subseteq> {..<MM_Next (MS_Mem ms2)}" using b1 c(4) by simp
+    have Br: "\<forall>r'. FM_Ret fm2 = Some r' \<longrightarrow> fst r' \<notin> {?b}"
+      using retold c(17) unfolding fm_kept_def by simp
+    have same3: "\<forall>b. b \<notin> {?b} \<longrightarrow> fmlookup (MM_Blocks (MS_Mem ?ms3)) b = fmlookup (MM_Blocks (MS_Mem ms2)) b"
+      using mem_write_lookup_other[OF wr] by simp
+    note io = inv_outside[OF c(14) c(15) Bf Bb Br same3 nx3 wf3]
+    have fr3: "frame_rel cg fm2 (restore_scope st post) ?ms3" by (rule io(1)) simp_all
+    have si3: "stmt_inv cg fm2 (restore_scope st post) ?ms3" by (rule io(2)) simp_all
+    have R3: "frame_R fm2 (restore_scope st post) ?ms3 = frame_R fm2 (restore_scope st post) ms2"
+      by (rule io(3)) simp_all
+    have X3: "frame_X fm2 (restore_scope st post) ?ms3 = frame_X fm2 (restore_scope st post) ms2"
+      by (rule io(4)) simp_all
+    have ef3: "ext_frame ?R ?X ms ?ms3" by (rule ext_frame_write[OF fin(1) wf wr]) (rule disjI2, simp)
+    have hp3: "FM_Heap fm2 \<subseteq> FM_Heap fm \<union> new_blocks ms ?ms3" using fin(2) by (simp add: new_blocks_def mem_write_next[OF wr])
+    have wl3: "wr_le ms (frame_R fm2 (restore_scope st post) ?ms3) (frame_X fm2 (restore_scope st post) ?ms3) ?R ?X"
+      unfolding R3 X3 by (rule fin(3))
+    have bnew: "?b \<in> FM_Foot fm2 \<union> new_blocks ms ?ms3" using b1 c(4) by (simp add: new_blocks_def mem_write_next[OF wr])
+    have ld: "mem_load enc (MS_Mem ?ms3) cty (MP_Addr ?b 0) = Some mv" using mem_load_mem_store[OF venc sto] by simp
+    have vh: "var_holds (FM_Foot fm2 \<union> new_blocks ms ?ms3) ?ms3 x cty mv"
+      unfolding var_holds_def using lk2 bnew ld lv3 lv2 by auto
+    have cr: "call_res_ok (FM_Foot fm2 \<union> new_blocks ms ?ms3) st ms ?ms3 ?rty ?irty res v"
+      unfolding call_res_ok_def RK_Scalar res eq(4) using var_holds_eval[OF vh] sv ht by auto
+    show ?thesis
+      apply (rule exI[of _ ?ms3], rule exI[of _ fm2])
+      using run nm3 ef3 c(17) hp3 fr3[folded st'eq] si3[folded st'eq] wl3[folded st'eq] cr
+      by simp
+  qed
+qed
+
+
+section \<open>The step\<close>
+
+(* The statement form of the call claim at fuel n, for a function of the
+   module that has a body, from the claims at every fuel below n.
+
+   A function without a body is an extern function; its case is stage 6d,
+   and stage 6e combines the two by cases on CF_Body. *)
+theorem call_stmt_step:
+  assumes T: "\<And>j tm. j < n \<Longrightarrow> term_sim j tm"
+    and TS: "\<And>j tms. j < n \<Longrightarrow> terms_sim j tms"
+    and PL: "\<And>j tm. j < n \<Longrightarrow> place_sim j tm"
+    and LV: "\<And>j tm. j < n \<Longrightarrow> lvalue_sim j tm"
+    and SS: "\<And>j stmts. j < n \<Longrightarrow> stmts_sim j stmts"
+    and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = Some body"
+  shows "call_stmt_sim n f tys args"
+proof (cases n)
+  case 0
+  show ?thesis unfolding 0 call_stmt_sim_def by simp
+next
+  case (Suc k)
+  have k: "k < n" unfolding Suc by simp
+  have TS': "\<forall>j \<le> k. \<forall>tms. terms_sim j tms" using TS unfolding Suc by simp
+  show ?thesis unfolding Suc by (rule call_stmt_sim_body[OF T[OF k] PL[OF k] LV[OF k] TS' SS[OF k] cf body])
 qed
 
 end
