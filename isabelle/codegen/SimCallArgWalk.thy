@@ -625,6 +625,67 @@ proof -
   qed
 qed
 
+
+section \<open>The ranges that a node reads\<close>
+
+(* A byte range that the representation of a node reads is the range that
+   can be written through the node (the data of a view), or lies in a block
+   that the node reaches. *)
+lemma node_ranges:
+  assumes nd: "gnode mem ty q v bs" and rho: "rho \<in> reach_ranges genv enc mem ty v bs"
+    and A: "fst rho = MP_Addr b' o'"
+  shows "rho = wr_range ty q bs \<or> b' \<in> wr_reach mem ty v bs"
+proof (cases "is_complete_type ty")
+  case True
+  have "(MP_Addr b' o', snd rho) \<in> reach_ranges genv enc mem ty v bs" using rho A by (metis prod.collapse)
+  then have "b' \<in> reach_blocks genv enc mem ty v bs" unfolding reach_ranges_blocks by blast
+  then show ?thesis using True by (simp add: wr_reach_def)
+next
+  case False
+  from gnode_view[OF nd False] obtain ety dims where ty: "ty = CoreTy_Array ety dims"
+    and ce: "is_complete_type ety" and nf: "\<not> dims_all_fixed dims" by blast
+  note rep = gnodeD(2)[OF nd] and own = gnodeD(3)[OF nd]
+  from rep[unfolded ty] obtain al sizes elems where v: "v = CV_Array al sizes elems" by (cases v) simp_all
+  note rep' = rep[unfolded ty v]
+  have m: "sizes_match_dims sizes dims" by (rule rep_val_Desc_E[OF rep' nf])
+  have dom: "fmdom elems = fset_of_list (all_indices sizes)" by (rule rep_val_Desc_E[OF rep' nf])
+  have sv: "sizes_valid sizes" by (rule rep_val_Desc_E[OF rep' nf])
+  have dok: "desc_dims_ok enc sizes bs" by (rule rep_val_Desc_E[OF rep' nf])
+  have ds: "desc_sizes enc (length dims) bs = Some sizes"
+    using desc_sizes_of_dims_ok[OF venc sv dok] RepVal.sizes_match_dims_length[OF m] by simp
+  let ?esz = "gsz genv enc ety"
+  from rho[unfolded ty v] nf obtain blk off where
+    dp: "decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk off)"
+    and alt: "rho = (MP_Addr blk off, ?esz * sizes_count sizes)
+              \<or> (\<exists>data idx ve. mem_read mem (MP_Addr blk off) (?esz * sizes_count sizes) = Some data
+                    \<and> fmlookup elems idx = Some ve
+                    \<and> rho \<in> reach_ranges genv enc mem ety ve (slice (elem_offset ?esz sizes idx) ?esz data))"
+    by (auto split: option.splits MPtr.splits)
+  have dpp: "desc_ptr enc bs = Some (MP_Addr blk off)" unfolding desc_ptr_def by (rule dp)
+  have wr: "wr_range ty q bs = (MP_Addr blk off, ?esz * sizes_count sizes)"
+    unfolding ty by (rule wr_range_desc[OF False[unfolded ty] dpp ds])
+  from alt show ?thesis
+  proof (elim disjE exE conjE)
+    assume "rho = (MP_Addr blk off, ?esz * sizes_count sizes)"
+    then show ?thesis using wr by simp
+  next
+    fix data idx ve
+    assume rdd: "mem_read mem (MP_Addr blk off) (?esz * sizes_count sizes) = Some data"
+      and lk: "fmlookup elems idx = Some ve"
+      and rin: "rho \<in> reach_ranges genv enc mem ety ve (slice (elem_offset ?esz sizes idx) ?esz data)"
+    have cnt: "sizes_count sizes \<noteq> 0" using no_elems_of_count_0[OF dom, of idx] lk by auto
+    have "(MP_Addr b' o', snd rho) \<in> reach_ranges genv enc mem ety ve (slice (elem_offset ?esz sizes idx) ?esz data)"
+      using rin A by (metis prod.collapse)
+    then have be: "b' \<in> reach_blocks genv enc mem ety ve (slice (elem_offset ?esz sizes idx) ?esz data)"
+      unfolding reach_ranges_blocks by blast
+    from own[unfolded ty v] nf dp cnt rdd lk
+    have "blk \<notin> reach_blocks genv enc mem ety ve (slice (elem_offset ?esz sizes idx) ?esz data)" by simp
+    with be have ne: "b' \<noteq> blk" by blast
+    have "b' \<in> reach_blocks genv enc mem ty v bs" unfolding ty v using nf dp rdd lk be by auto
+    then show ?thesis unfolding wr_reach_def using False dpp ne by simp
+  qed
+qed
+
 end
 
 end

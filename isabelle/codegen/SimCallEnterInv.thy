@@ -851,23 +851,366 @@ proof -
     and "\<not> ptr_in X1 (fst rg2)" by blast+
 qed
 
+(* The pointer passed for an argument that resolves to a location of view
+   type in a mutable cell of the caller: the descriptor of the argument. It
+   is apart from the pieces of the targets because it is new (a cast of a
+   fixed array made it, in a block that the arguments' statements
+   allocated); or it is the descriptor of an allocatable array in the cell,
+   seen through casts between descriptor types (apart from its own data,
+   desc_self_apart, and from the other targets by the aliasing check: the
+   location without its last casts aliases what the argument aliases); or it
+   is the view that a pointer variable of the caller holds (clause 8 of the
+   caller's invariant). Which of the three is view_end2 for the walk to the
+   argument. *)
+lemma ce_arg_view_apart:
+  assumes i: "i < length (FI_TmArgs info)"
+    and bpi: "param_by_ptr (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))"
+    and lv: "interp_lvalue d k w st (args ! i) = Inr (a, p)" and am: "a \<in> FM_Mut fm"
+    and avi: "avals ! i = MV_Ptr qi"
+    and nci: "\<not> is_complete_type (ity st (apply_subst subst (fst (FI_TmArgs info ! i))))"
+    and na: "\<And>a2 p2 q2. (a2, p2, q2) \<in> W \<Longrightarrow> (a2, p2, q2) \<noteq> (a, p, qi) \<Longrightarrow> \<not> lvalues_alias (a, p) (a2, p2)"
+  shows "(\<forall>rg \<in> frame_R fmn stn ms0. ptr_regions_disjoint (qi, gsz genv enc (ity st (apply_subst subst (fst (FI_TmArgs info ! i))))) rg)
+         \<and> \<not> ptr_in (frame_X fmn stn ms0) qi"
+proof -
+  let ?n = "length (FI_TmArgs info)"
+  let ?tyi = "ity st (apply_subst subst (fst (FI_TmArgs info ! i)))"
+  have alt: "a < length (IS_Store st)" by (rule ce_mut_lt[OF am])
+  have al: "FM_Alias fm a = None" by (rule mut_plain[OF fr_owned[OF fr] am])
+  have ia: "i < length args" using i alen by simp
+  have gvi: "get_value_at_path (IS_Store st ! a) p = Inr (vs ! i)"
+    by (rule lvalue_value_path[OF lv evs[rule_format, OF ia]])
+  \<comment> \<open>the walk to the argument\<close>
+  from interp_lvalue_base[OF lv] obtain y where base: "lvalue_base_name (args ! i) = Some y" by blast
+  from walks[rule_format, OF i bpi] obtain e where eve: "eval_expr enc ms1 e = Some (avals ! i)"
+    and aw: "arg_walk cg k T fm st ms1 (args ! i) e ?tyi (vs ! i)" by blast
+  from aw base obtain q' rep loc rr ty0 v0 pb pv rest q0 tyb vb where
+    ev: "eval_expr enc ms1 e = Some (MV_Ptr q')" and stb: "stable (FM_Foot fm \<union> T) ms1 e"
+    and lky: "fmlookup (CG_Vars cg) y = Some rep" and vl: "var_loc st y = Some loc"
+    and root: "loc_root fm loc = (rr, ty0, pb @ pv)"
+    and va: "val_at (FM_Foot fm) ms1 (region_ptr rr) ty0 v0" and vt: "value_has_type genv v0 ty0"
+    and lval: "loc_value st loc = get_value_at_path v0 (pb @ pv)"
+    and gvb: "get_value_at_path v0 pb = Inr vb"
+    and wb: "walk_base fm st ms1 (rep_base rep) rr ty0 pb q0 tyb vb"
+    and gv: "get_value_at_path vb rest = Inr (vs ! i)" and tpr: "type_at_path genv tyb rest = Some ?tyi"
+    and pl: "place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyb q0 rest q'"
+    and cl: "\<forall>w adr path. interp_lvalue d k w st (args ! i) = Inr (adr, path) \<longrightarrow>
+                cell_loc fm adr path = (rr, ty0, pb @ rest)"
+    and nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = []"
+    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
+    by (rule arg_walkE)
+  have q': "q' = qi" using eve ev avi by simp
+  from cl[rule_format, OF lv] have rr: "rr = FM_Regions fm ! a" and ty0: "ty0 = FM_Typing fm ! a"
+    and pe: "p = pb @ rest" by (simp_all add: cell_loc_def al)
+  note tpb = walk_baseD(4)[OF wb] and vab = walk_baseD(5)[OF wb] and plb = walk_baseD(3)[OF wb]
+  have tpi: "type_at_path genv (FM_Typing fm ! a) p = Some ?tyi"
+    unfolding ty0[symmetric] pe PlaceOf.type_at_path_append tpb using tpr by simp
+  have cT: "is_complete_type ty0" unfolding ty0 by (rule mut_complete[OF fr_owned[OF fr] am])
+  have okb: "okty tyb" by (rule okty_path[OF _ tpb]) (simp add: okty_def cT)
+  from vab obtain bs0 where rd0: "mem_read (MS_Mem ms1) q0 (gsz genv enc tyb) = Some bs0"
+    and rep0: "rep_val genv enc hmap (MS_Mem ms1) tyb vb bs0" unfolding val_at_def by blast
+  from view_end2[OF okb rd0 rep0 pl[unfolded q'] tpr gv nci]
+  have "ptr_in T qi
+        \<or> (\<exists>c cs tyc. rest = c @ cs \<and> (\<forall>s \<in> set cs. is_cast s)
+             \<and> place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyb q0 c qi \<and> type_at_path genv tyb c = Some tyc
+             \<and> place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyc qi cs qi
+             \<and> gsz genv enc ?tyi = gsz genv enc tyc
+             \<and> (\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims)
+             \<and> (is_complete_type tyc \<or> c = []))" .
+  then show ?thesis
+  proof
+    assume "ptr_in T qi"
+    then show "(\<forall>rg \<in> frame_R fmn stn ms0. ptr_regions_disjoint (qi, gsz genv enc ?tyi) rg)
+               \<and> \<not> ptr_in (frame_X fmn stn ms0) qi" by (rule ce_new_apart)
+  next
+    assume "\<exists>c cs tyc. rest = c @ cs \<and> (\<forall>s \<in> set cs. is_cast s)
+             \<and> place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyb q0 c qi \<and> type_at_path genv tyb c = Some tyc
+             \<and> place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyc qi cs qi
+             \<and> gsz genv enc ?tyi = gsz genv enc tyc
+             \<and> (\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims)
+             \<and> (is_complete_type tyc \<or> c = [])"
+    then obtain c cs tyc where rest: "rest = c @ cs" and cs: "\<forall>s \<in> set cs. is_cast s"
+      and plc: "place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyb q0 c qi"
+      and tpc: "type_at_path genv tyb c = Some tyc"
+      and plcs: "place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyc qi cs qi"
+      and g: "gsz genv enc ?tyi = gsz genv enc tyc"
+      and kd0: "\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims"
+      and cc: "is_complete_type tyc \<or> c = []" by blast
+    from kd0 obtain ety dims where kd: "tyc = CoreTy_Array ety dims" and nf: "\<not> dims_all_fixed dims" by blast
+    show "(\<forall>rg \<in> frame_R fmn stn ms0. ptr_regions_disjoint (qi, gsz genv enc ?tyi) rg)
+          \<and> \<not> ptr_in (frame_X fmn stn ms0) qi"
+    proof (cases "is_complete_type tyc")
+      case False
+      \<comment> \<open>the pointer of the base variable, a view\<close>
+      with cc have c0: "c = []" by simp
+      from plc[unfolded c0] have qe: "qi = q0" by simp
+      from tpc[unfolded c0] have tb: "tyc = tyb" by simp
+      note B = ce_base_view_apart[OF lky vl root wb nl lzt False[unfolded tb] cT]
+      show ?thesis unfolding qe g tb by (rule ce_caller_apart[OF B[THEN conjunct1] B[THEN conjunct2]])
+    next
+      case True
+      \<comment> \<open>the descriptor of an allocatable array in the caller's cell\<close>
+      let ?p1 = "pb @ c"
+      have pe1: "p = ?p1 @ cs" unfolding pe rest by simp
+      have FT: "FM_Foot fm \<union> T \<subseteq> F1" using F1 TF1 by blast
+      have po1: "place_of (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) ty0 (region_ptr rr) ?p1 qi"
+        by (rule place_of_append[OF place_of_mono[OF plb] tpb place_ofT_place_of[OF plc]]) simp
+      have lp1: "lv_place F1 fm ms1 a ?p1 qi"
+        unfolding lv_place_plain[OF al] using place_of_mono[OF po1 FT] unfolding rr ty0 .
+      note lpn = ce_lv_place_old[OF lp1 alt]
+      have tpn: "type_at_path genv (FM_Typing fmn ! a) ?p1 = Some tyc"
+        unfolding ce_old(2)[OF alt] ty0[symmetric] PlaceOf.type_at_path_append tpb using tpc by simp
+      from get_value_at_path_appendD[OF gvi[unfolded pe1]] obtain vc where
+        gvc: "get_value_at_path (IS_Store st ! a) ?p1 = Inr vc"
+        and gvcs: "get_value_at_path vc cs = Inr (vs ! i)" by blast
+      have amn: "a \<in> FM_Mut fmn" unfolding ce_fields(1) by (rule am)
+      from loc_piece[OF frn amn lpn tpn gvc[folded ce_old(1)[OF alt]]] obtain bsc where
+        nd: "gnode (MS_Mem ms0) tyc qi vc bsc"
+        and pc1: "piece fmn stn ms0 (WT_Target a ?p1 qi)
+                  = Some (wr_range tyc qi bsc, wr_reach (MS_Mem ms0) tyc vc bsc)" by blast
+      have wr1: "wr_range tyc qi bsc = (qi, gsz genv enc tyc)"
+        by (rule wr_range_complete[OF True]) (simp add: kd nf)
+      have tcs: "type_at_path genv tyc cs = Some ?tyi"
+        using tpr tpc unfolding rest by (simp add: PlaceOf.type_at_path_append)
+      have plcs0: "place_of (FM_Foot fm \<union> T) genv enc (MS_Mem ms0) tyc qi cs qi"
+        by (rule place_of_agree[OF mem_agree_mono[OF ce_agree1 FT] place_ofT_place_of[OF plcs]])
+      have each: "ptr_regions_disjoint (qi, gsz genv enc tyc) rg2 \<and> \<not> ptr_in X2 qi"
+        if t2: "(a2, p2, q2) \<in> W" and pc2: "piece fmn stn ms0 (WT_Target a2 p2 q2) = Some (rg2, X2)"
+        for a2 p2 q2 rg2 X2
+      proof (cases "(a2, p2, q2) = (a, p, qi)")
+        case same: True
+        from pc2 same have pcs2: "piece fmn stn ms0 (WT_Target a p qi) = Some (rg2, X2)" by simp
+        from pcs2 obtain ty2 v2 bs2 where t2': "type_at_path genv (FM_Typing fmn ! a) p = Some ty2"
+          and g2: "get_value_at_path (IS_Store stn ! a) p = Inr v2"
+          and rd2: "mem_read (MS_Mem ms0) qi (gsz genv enc ty2) = Some bs2"
+          and rge: "rg2 = wr_range ty2 qi bs2" and Xe: "X2 = wr_reach (MS_Mem ms0) ty2 v2 bs2"
+          by (rule piece_targetE)
+        have te: "ty2 = ?tyi" using t2'[unfolded ce_old(2)[OF alt]] tpi by simp
+        have ve: "v2 = vs ! i" using g2[unfolded ce_old(1)[OF alt]] gvi by simp
+        note D = desc_self_apart[OF nd True kd nf plcs0 gvcs tcs nci g rd2[unfolded te]]
+        show ?thesis unfolding rge Xe te ve using D by blast
+      next
+        case other: False
+        note na0 = na[OF t2 other]
+        have na1: "\<not> lvalues_alias (a, ?p1) (a, p2)" if "a2 = a"
+          using na0 unfolding that pe1 lvalues_alias_casts[OF cs] .
+        note A = ce_loc_target_apart[OF am lpn pc1 t2 pc2 na1]
+        show ?thesis using A(1) A(3) unfolding wr1 by simp
+      qed
+      show ?thesis
+        unfolding g
+      proof (intro conjI ballI)
+        fix rg assume "rg \<in> frame_R fmn stn ms0"
+        then obtain t X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)"
+          by (rule frame_R_E)
+        from t obtain a2 p2 q2 where te: "t = WT_Target a2 p2 q2" and t2: "(a2, p2, q2) \<in> W" by (rule ce_tagE)
+        from each[OF t2 pc[unfolded te]] show "ptr_regions_disjoint (qi, gsz genv enc tyc) rg" by blast
+      next
+        show "\<not> ptr_in (frame_X fmn stn ms0) qi"
+        proof
+          assume "ptr_in (frame_X fmn stn ms0) qi"
+          then obtain b off where qe: "qi = MP_Addr b off" and bX: "b \<in> frame_X fmn stn ms0" by (rule ptr_in_AddrE)
+          from bX obtain t rg X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)"
+            and bin: "b \<in> X" by (rule frame_X_E)
+          from t obtain a2 p2 q2 where te: "t = WT_Target a2 p2 q2" and t2: "(a2, p2, q2) \<in> W" by (rule ce_tagE)
+          from each[OF t2 pc[unfolded te]] bin show False unfolding qe by simp
+        qed
+      qed
+    qed
+  qed
+qed
+
+(* The same for a by-value argument of an empty fixed array type, which has
+   no bytes: the address passed does not lie strictly inside a range that
+   the callee can write, and is in none of its blocks. NOT PROVED. The piece
+   of such a location has no range (wr_range, gap G5), so the geometry of
+   SimCallGeom.thy says nothing of where the address is. It is: a new
+   descriptor, or the place of an allocatable array of the cell, or the
+   pointer of a view variable of the caller (the three cases above, when the
+   path ends with a cast of a descriptor to the empty type); or the place of
+   a component of the cell that has the empty type, which is inside the
+   bytes of its parent node and apart from its siblings (children_apart, for
+   the bytes of a component in place of its wr_range). *)
+lemma ce_empty_own:
+  assumes i: "i < length (FI_TmArgs info)" and vr: "fst (snd (FI_TmArgs info ! i)) = Var"
+    and ns: "\<not> is_scalar (fst (FI_TmArgs info ! i))"
+    and lv: "interp_lvalue d k False st (args ! i) = Inr (adr, path)" and am: "adr \<in> FM_Mut fm"
+    and lp: "lv_place F1 fm ms1 adr path (MP_Addr b off)" and av: "avals ! i = MV_Ptr (MP_Addr b off)"
+    and E: "empty_array (ity st (apply_subst subst (fst (FI_TmArgs info ! i))))"
+  shows "(\<forall>rg \<in> frame_R fmn stn ms0. ptr_regions_disjoint (MP_Addr b off, 0) rg) \<and> b \<notin> frame_X fmn stn ms0"
+  sorry
+
 (* A by-value argument that is an lvalue in a mutable cell of the caller
-   (the first alternative of arg_apart): the aliasing check keeps its
+   (the first alternative of arg_apart). The aliasing check keeps its
    location apart from the location of every ref argument, so its piece is
-   apart from the pieces of the targets (loc_pieces_apart,
-   cells_pieces_apart). NOT PROVED: prot_ok asks this of the bytes of the
-   place and of the ranges that its value reads; they are covered by the
-   piece (range and reached blocks) except for the descriptor of a view,
-   which is new, or a T[*] of the cell (the piece of the location without
-   its last casts), or the view of a pointer variable of the caller
-   (ptrs_apart of the caller, with ce_R_inside). *)
+   apart from the pieces of the targets (ce_loc_target_apart). The sharing
+   clause asks this of the bytes of the place and of the ranges that its
+   representation reads. The ranges are the range of the piece or lie in
+   blocks of the piece (node_ranges). The bytes of the place are the range
+   of the piece at a complete type; at a view type they are a descriptor
+   (ce_arg_view_apart); an empty fixed array has none (ce_empty_own). *)
 lemma ce_share_loc:
   assumes i: "i < length (FI_TmArgs info)" and vr: "fst (snd (FI_TmArgs info ! i)) = Var"
     and ns: "\<not> is_scalar (fst (FI_TmArgs info ! i))"
     and lv: "interp_lvalue d k False st (args ! i) = Inr (adr, path)" and am: "adr \<in> FM_Mut fm"
     and lp: "lv_place F1 fm ms1 adr path (MP_Addr b off)" and av: "avals ! i = MV_Ptr (MP_Addr b off)"
   shows "prot_ok fmn stn ms0 (ity st (apply_subst subst (fst (FI_TmArgs info ! i)))) (vs ! i) (b, off)"
-  sorry
+proof -
+  let ?n = "length (FI_TmArgs info)"
+  let ?tyi = "ity st (apply_subst subst (fst (FI_TmArgs info ! i)))"
+  let ?q = "MP_Addr b off"
+  let ?R = "frame_R fmn stn ms0" and ?X = "frame_X fmn stn ms0"
+  have ia: "i < length args" using i alen by simp
+  have bpi: "param_by_ptr (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))"
+    unfolding vr using ns by (simp add: param_by_ptr_def)
+  have alt: "adr < length (IS_Store st)" by (rule ce_mut_lt[OF am])
+  have al: "FM_Alias fm adr = None" by (rule mut_plain[OF fr_owned[OF fr] am])
+  have gvi: "get_value_at_path (IS_Store st ! adr) path = Inr (vs ! i)"
+    by (rule lvalue_value_path[OF lv evs[rule_format, OF ia]])
+  \<comment> \<open>the type of the location, from the walk\<close>
+  from interp_lvalue_base[OF lv] obtain y where base: "lvalue_base_name (args ! i) = Some y" by blast
+  from walks[rule_format, OF i bpi] obtain e where eve: "eval_expr enc ms1 e = Some (avals ! i)"
+    and aw: "arg_walk cg k T fm st ms1 (args ! i) e ?tyi (vs ! i)" by blast
+  from aw base obtain q' rep loc rr ty0 v0 pb pv rest q0 tyb vb where
+    ev: "eval_expr enc ms1 e = Some (MV_Ptr q')" and stb: "stable (FM_Foot fm \<union> T) ms1 e"
+    and lky: "fmlookup (CG_Vars cg) y = Some rep" and vl: "var_loc st y = Some loc"
+    and root: "loc_root fm loc = (rr, ty0, pb @ pv)"
+    and va: "val_at (FM_Foot fm) ms1 (region_ptr rr) ty0 v0" and vt: "value_has_type genv v0 ty0"
+    and lval: "loc_value st loc = get_value_at_path v0 (pb @ pv)"
+    and gvb: "get_value_at_path v0 pb = Inr vb"
+    and wb: "walk_base fm st ms1 (rep_base rep) rr ty0 pb q0 tyb vb"
+    and gv: "get_value_at_path vb rest = Inr (vs ! i)" and tpr: "type_at_path genv tyb rest = Some ?tyi"
+    and pl: "place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyb q0 rest q'"
+    and cl: "\<forall>w adr path. interp_lvalue d k w st (args ! i) = Inr (adr, path) \<longrightarrow>
+                cell_loc fm adr path = (rr, ty0, pb @ rest)"
+    and nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = []"
+    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
+    by (rule arg_walkE)
+  from cl[rule_format, OF lv] have ty0: "ty0 = FM_Typing fm ! adr" and pe: "path = pb @ rest"
+    by (simp_all add: cell_loc_def al)
+  have tpi: "type_at_path genv (FM_Typing fm ! adr) path = Some ?tyi"
+    unfolding ty0[symmetric] pe PlaceOf.type_at_path_append walk_baseD(4)[OF wb] using tpr by simp
+  \<comment> \<open>the node and the piece\<close>
+  have amn: "adr \<in> FM_Mut fmn" unfolding ce_fields(1) by (rule am)
+  note lpn = ce_lv_place_old[OF lp alt]
+  from loc_piece[OF frn amn lpn tpi[folded ce_old(2)[OF alt]] gvi[folded ce_old(1)[OF alt]]] obtain bs where
+    nd: "gnode (MS_Mem ms0) ?tyi ?q (vs ! i) bs"
+    and pc1: "piece fmn stn ms0 (WT_Target adr path ?q)
+              = Some (wr_range ?tyi ?q bs, wr_reach (MS_Mem ms0) ?tyi (vs ! i) bs)" by blast
+  let ?rg1 = "wr_range ?tyi ?q bs" and ?X1 = "wr_reach (MS_Mem ms0) ?tyi (vs ! i) bs"
+  \<comment> \<open>no target aliases the argument\<close>
+  have nav: "\<not> lvalues_alias (adr, path) (a2, p2)" if t2: "(a2, p2, q2) \<in> W" for a2 p2 q2
+  proof -
+    from t2[unfolded W] obtain j where j: "j < ?n" and rj: "fst (snd (FI_TmArgs info ! j)) = Ref"
+      and rkj: "rrs ! j = Inr (a2, p2)" by blast
+    have ij: "i \<noteq> j" using vr rj by auto
+    have ja: "j < length args" using j alen by simp
+    have lvj: "interp_lvalue d k True st (args ! j) = Inr (a2, p2)" using rrsdef[rule_format, OF ja] rkj by simp
+    show ?thesis
+      by (rule nal[rule_format, OF ia ja ij disjI2[OF rj] lv interp_lvalue_writable_Inr[OF lvj]])
+  qed
+  have tg: "ptr_regions_disjoint ?rg1 rg2 \<and> ?X1 \<inter> X2 = {} \<and> \<not> ptr_in X2 (fst ?rg1) \<and> \<not> ptr_in ?X1 (fst rg2)"
+    if t2: "(a2, p2, q2) \<in> W" and pc2: "piece fmn stn ms0 (WT_Target a2 p2 q2) = Some (rg2, X2)"
+    for a2 p2 q2 rg2 X2
+  proof -
+    have na1: "\<not> lvalues_alias (adr, path) (adr, p2)" if "a2 = adr" using nav[OF t2] that by simp
+    note A = ce_loc_target_apart[OF am lpn pc1 t2 pc2 na1]
+    show ?thesis using A by blast
+  qed
+  have tagE: thesis
+    if "t \<in> wr_tags fmn stn" and "piece fmn stn ms0 t = Some (rg, X)"
+      and "ptr_regions_disjoint ?rg1 rg \<Longrightarrow> ?X1 \<inter> X = {} \<Longrightarrow> \<not> ptr_in X (fst ?rg1) \<Longrightarrow> \<not> ptr_in ?X1 (fst rg) \<Longrightarrow> thesis"
+    for t rg X thesis
+  proof -
+    from that(1) obtain a2 p2 q2 where te: "t = WT_Target a2 p2 q2" and t2: "(a2, p2, q2) \<in> W" by (rule ce_tagE)
+    from tg[OF t2 that(2)[unfolded te]] that(3) show thesis by blast
+  qed
+  \<comment> \<open>the range of the piece, and a range in a block of the piece, are apart from the write set\<close>
+  have rgp: "rg_apart ?R ?X ?rg1"
+    unfolding rg_apart_def
+  proof (intro conjI ballI allI impI)
+    fix rg assume "rg \<in> ?R"
+    then obtain t X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)" by (rule frame_R_E)
+    show "ptr_regions_disjoint ?rg1 rg" by (rule tagE[OF t pc])
+  next
+    fix b' off' assume f: "fst ?rg1 = MP_Addr b' off'"
+    show "b' \<notin> ?X"
+    proof
+      assume "b' \<in> ?X"
+      then obtain t rg X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)"
+        and bin: "b' \<in> X" by (rule frame_X_E)
+      show False by (rule tagE[OF t pc]) (use f bin in simp)
+    qed
+  qed
+  have blkp: "rg_apart ?R ?X rho" if f: "fst rho = MP_Addr b' o'" and br: "b' \<in> ?X1" for rho b' o'
+    unfolding rg_apart_def
+  proof (intro conjI ballI allI impI)
+    fix rg assume "rg \<in> ?R"
+    then obtain t X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)" by (rule frame_R_E)
+    have n4: "\<not> ptr_in ?X1 (fst rg)" by (rule tagE[OF t pc])
+    show "ptr_regions_disjoint rho rg"
+    proof (cases "fst rg")
+      case MP_Null
+      then show ?thesis unfolding ptr_regions_disjoint_def f by simp
+    next
+      case (MP_Addr b2 o2)
+      with n4 br have "b' \<noteq> b2" by auto
+      then show ?thesis unfolding ptr_regions_disjoint_def f MP_Addr by simp
+    qed
+  next
+    fix b2 off2 assume "fst rho = MP_Addr b2 off2"
+    with f have be: "b2 = b'" by simp
+    show "b2 \<notin> ?X"
+    proof
+      assume "b2 \<in> ?X"
+      then obtain t rg X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)"
+        and bin: "b2 \<in> X" by (rule frame_X_E)
+      have "?X1 \<inter> X = {}" by (rule tagE[OF t pc])
+      with br bin be show False by blast
+    qed
+  qed
+  \<comment> \<open>the ranges that the representation reads\<close>
+  have rng: "\<forall>rho \<in> reach_ranges genv enc (MS_Mem ms0) ?tyi (vs ! i) bs. rg_apart ?R ?X rho"
+  proof
+    fix rho assume rin: "rho \<in> reach_ranges genv enc (MS_Mem ms0) ?tyi (vs ! i) bs"
+    show "rg_apart ?R ?X rho"
+    proof (cases "fst rho")
+      case MP_Null
+      then show ?thesis unfolding rg_apart_def ptr_regions_disjoint_def by simp
+    next
+      case (MP_Addr b' o')
+      from node_ranges[OF nd rin MP_Addr] show ?thesis
+      proof
+        assume "rho = ?rg1"
+        then show ?thesis using rgp by simp
+      next
+        assume "b' \<in> ?X1"
+        then show ?thesis by (rule blkp[OF MP_Addr])
+      qed
+    qed
+  qed
+  \<comment> \<open>the bytes of the place\<close>
+  have own: "rg_apart ?R ?X (?q, gsz genv enc ?tyi)"
+  proof (cases "is_complete_type ?tyi")
+    case True
+    show ?thesis
+    proof (cases "empty_array ?tyi")
+      case False
+      show ?thesis using rgp unfolding wr_range_complete[OF True False] .
+    next
+      case E: True
+      have g0: "gsz genv enc ?tyi = 0" by (rule empty_array_gsz[OF E])
+      from ce_empty_own[OF i vr ns lv am lp av E] show ?thesis unfolding rg_apart_def g0 by simp
+    qed
+  next
+    case False
+    have na: "\<not> lvalues_alias (adr, path) (a2, p2)" if "(a2, p2, q2) \<in> W" and "(a2, p2, q2) \<noteq> (adr, path, ?q)"
+      for a2 p2 q2 by (rule nav[OF that(1)])
+    from ce_arg_view_apart[OF i bpi lv am av False na] show ?thesis unfolding rg_apart_def by simp
+  qed
+  have pa: "prot_at ?R ?X (MS_Mem ms0) ?tyi (vs ! i) ?q"
+    unfolding prot_at_def using gnodeD(1)[OF nd] gnodeD(2)[OF nd] own rng by blast
+  show ?thesis unfolding prot_ok_in by (rule prot_at_in[OF pa])
+qed
 
 (* The cell of a by-value parameter: a new block (a scalar), or the place
    of the argument, which is protected by arg_apart: against the caller's
@@ -968,15 +1311,8 @@ lemma ce_aux: "aux_stable (fun_cg m f cf info) fmn stn ms0"
   sorry
 
 (* The pointer of a ref parameter of a view type: the descriptor of its
-   argument. NOT PROVED. It is apart from the pieces of the targets because
-   it is new (a cast of a fixed array made it, in a block that the
-   argument's statements allocated), or the descriptor of a T[*] in a cell
-   of the caller, seen through casts between descriptor types (apart from
-   its own data, which is the piece: gnodeD(5), below_desc; from the other
-   targets by the aliasing check: loc_pieces_apart for the location without
-   its last casts), or the view that a pointer variable of the caller holds
-   (ptrs_apart of the caller, ce_R_inside, ce_X_sub). Which of the three is
-   lvalue_walk for the argument, carried to the state after all arguments. *)
+   argument (ce_arg_view_apart; the aliasing check keeps the argument apart
+   from every other target). *)
 lemma ce_apart_ref:
   assumes lk: "fmlookup (CG_Vars (fun_cg m f cf info)) x = Some (VR_Ptr n)"
     and rf: "fmlookup (IS_Refs stn) x = Some (a, p)"
@@ -992,15 +1328,11 @@ proof -
   have r': "fst (snd (FI_TmArgs info ! i)) = Ref" using ifv i r by simp
   from refs[rule_format, OF i r'] rk obtain qi where avi: "avals ! i = MV_Ptr qi"
     and alt: "a < length (IS_Store st)"
-    and tpi: "type_at_path genv (FM_Typing fm ! a) p = Some ?tyi"
-    and lpi: "lv_place F1 fm ms1 a p qi" by auto
+    and tpi: "type_at_path genv (FM_Typing fm ! a) p = Some ?tyi" by auto
   have tw: "(a, p, qi) \<in> W" unfolding W using i r' rk avi by blast
-  note Tg = ce_target[OF tw]
-  note am = Tg(3) and al = Tg(4)
+  note am = ce_target(3)[OF tw]
   have ia: "i < length args" using i alen by simp
   have lv: "interp_lvalue d k True st (args ! i) = Inr (a, p)" using rrsdef[rule_format, OF ia] rk by simp
-  have gvi: "get_value_at_path (IS_Store st ! a) p = Inr (vs ! i)"
-    by (rule lvalue_value_path[OF lv evs[rule_format, OF ia]])
   \<comment> \<open>the parameter's variable holds the pointer passed\<close>
   have xa: "x = CF_Args cf ! i" using ifn i ifl xi by (metis nth_map)
   have bpi: "param_by_ptr (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))"
@@ -1013,151 +1345,20 @@ proof -
     using pvars[rule_format, OF i] unfolding xa avi r' by (simp add: param_cty_def param_by_ptr_def)
   from var_holds_fun[OF vhi vh[unfolded nx]] have qq: "q = qi" by simp
   have tyeq: "ty = ?tyi" using tp[unfolded ce_old(2)[OF alt]] tpi by simp
-  note nci = nc[unfolded tyeq]
-  \<comment> \<open>the walk to the argument\<close>
-  from interp_lvalue_base[OF lv] obtain y where base: "lvalue_base_name (args ! i) = Some y" by blast
-  from walks[rule_format, OF i bpi] obtain e where eve: "eval_expr enc ms1 e = Some (avals ! i)"
-    and aw: "arg_walk cg k T fm st ms1 (args ! i) e ?tyi (vs ! i)" by blast
-  from aw base obtain q' rep loc rr ty0 v0 pb pv rest q0 tyb vb where
-    ev: "eval_expr enc ms1 e = Some (MV_Ptr q')" and stb: "stable (FM_Foot fm \<union> T) ms1 e"
-    and lky: "fmlookup (CG_Vars cg) y = Some rep" and vl: "var_loc st y = Some loc"
-    and root: "loc_root fm loc = (rr, ty0, pb @ pv)"
-    and va: "val_at (FM_Foot fm) ms1 (region_ptr rr) ty0 v0" and vt: "value_has_type genv v0 ty0"
-    and lval: "loc_value st loc = get_value_at_path v0 (pb @ pv)"
-    and gvb: "get_value_at_path v0 pb = Inr vb"
-    and wb: "walk_base fm st ms1 (rep_base rep) rr ty0 pb q0 tyb vb"
-    and gv: "get_value_at_path vb rest = Inr (vs ! i)" and tpr: "type_at_path genv tyb rest = Some ?tyi"
-    and pl: "place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyb q0 rest q'"
-    and cl: "\<forall>w adr path. interp_lvalue d k w st (args ! i) = Inr (adr, path) \<longrightarrow>
-                cell_loc fm adr path = (rr, ty0, pb @ rest)"
-    and nl: "(\<forall>ll. rep \<noteq> VR_Lazy ll) \<longrightarrow> pv = []"
-    and lzt: "\<forall>ll. rep = VR_Lazy ll \<longrightarrow> tyb = ity st (ll_base_ty ll)"
-    by (rule arg_walkE)
-  have q': "q' = qi" using eve ev avi by simp
-  from cl[rule_format, OF lv] have rr: "rr = FM_Regions fm ! a" and ty0: "ty0 = FM_Typing fm ! a"
-    and pe: "p = pb @ rest" by (simp_all add: cell_loc_def al)
-  note tpb = walk_baseD(4)[OF wb] and vab = walk_baseD(5)[OF wb] and plb = walk_baseD(3)[OF wb]
-  have cT: "is_complete_type ty0" unfolding ty0 by (rule mut_complete[OF fr_owned[OF fr] am])
-  have okb: "okty tyb" by (rule okty_path[OF _ tpb]) (simp add: okty_def cT)
-  from vab obtain bs0 where rd0: "mem_read (MS_Mem ms1) q0 (gsz genv enc tyb) = Some bs0"
-    and rep0: "rep_val genv enc hmap (MS_Mem ms1) tyb vb bs0" unfolding val_at_def by blast
-  from view_end2[OF okb rd0 rep0 pl[unfolded q'] tpr gv nci]
-  have "ptr_in T qi
-        \<or> (\<exists>c cs tyc. rest = c @ cs \<and> (\<forall>s \<in> set cs. is_cast s)
-             \<and> place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyb q0 c qi \<and> type_at_path genv tyb c = Some tyc
-             \<and> place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyc qi cs qi
-             \<and> gsz genv enc ?tyi = gsz genv enc tyc
-             \<and> (\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims)
-             \<and> (is_complete_type tyc \<or> c = []))" .
-  then show ?thesis
-    unfolding qq tyeq
-  proof
-    assume "ptr_in T qi"
-    then show "(\<forall>rg \<in> frame_R fmn stn ms0. ptr_regions_disjoint (qi, gsz genv enc ?tyi) rg)
-               \<and> \<not> ptr_in (frame_X fmn stn ms0) qi" by (rule ce_new_apart)
-  next
-    assume "\<exists>c cs tyc. rest = c @ cs \<and> (\<forall>s \<in> set cs. is_cast s)
-             \<and> place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyb q0 c qi \<and> type_at_path genv tyb c = Some tyc
-             \<and> place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyc qi cs qi
-             \<and> gsz genv enc ?tyi = gsz genv enc tyc
-             \<and> (\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims)
-             \<and> (is_complete_type tyc \<or> c = [])"
-    then obtain c cs tyc where rest: "rest = c @ cs" and cs: "\<forall>s \<in> set cs. is_cast s"
-      and plc: "place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyb q0 c qi"
-      and tpc: "type_at_path genv tyb c = Some tyc"
-      and plcs: "place_ofT T (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) tyc qi cs qi"
-      and g: "gsz genv enc ?tyi = gsz genv enc tyc"
-      and kd0: "\<exists>ety dims. tyc = CoreTy_Array ety dims \<and> \<not> dims_all_fixed dims"
-      and cc: "is_complete_type tyc \<or> c = []" by blast
-    from kd0 obtain ety dims where kd: "tyc = CoreTy_Array ety dims" and nf: "\<not> dims_all_fixed dims" by blast
-    show "(\<forall>rg \<in> frame_R fmn stn ms0. ptr_regions_disjoint (qi, gsz genv enc ?tyi) rg)
-          \<and> \<not> ptr_in (frame_X fmn stn ms0) qi"
-    proof (cases "is_complete_type tyc")
-      case False
-      \<comment> \<open>the pointer of the base variable, a view\<close>
-      with cc have c0: "c = []" by simp
-      from plc[unfolded c0] have qe: "qi = q0" by simp
-      from tpc[unfolded c0] have tb: "tyc = tyb" by simp
-      note B = ce_base_view_apart[OF lky vl root wb nl lzt False[unfolded tb] cT]
-      show ?thesis unfolding qe g tb by (rule ce_caller_apart[OF B[THEN conjunct1] B[THEN conjunct2]])
-    next
-      case True
-      \<comment> \<open>the descriptor of an allocatable array in the caller's cell\<close>
-      let ?p1 = "pb @ c"
-      have pe1: "p = ?p1 @ cs" unfolding pe rest by simp
-      have FT: "FM_Foot fm \<union> T \<subseteq> F1" using F1 TF1 by blast
-      have po1: "place_of (FM_Foot fm \<union> T) genv enc (MS_Mem ms1) ty0 (region_ptr rr) ?p1 qi"
-        by (rule place_of_append[OF place_of_mono[OF plb] tpb place_ofT_place_of[OF plc]]) simp
-      have lp1: "lv_place F1 fm ms1 a ?p1 qi"
-        unfolding lv_place_plain[OF al] using place_of_mono[OF po1 FT] unfolding rr ty0 .
-      note lpn = ce_lv_place_old[OF lp1 alt]
-      have tpn: "type_at_path genv (FM_Typing fmn ! a) ?p1 = Some tyc"
-        unfolding ce_old(2)[OF alt] ty0[symmetric] PlaceOf.type_at_path_append tpb using tpc by simp
-      from get_value_at_path_appendD[OF gvi[unfolded pe1]] obtain vc where
-        gvc: "get_value_at_path (IS_Store st ! a) ?p1 = Inr vc"
-        and gvcs: "get_value_at_path vc cs = Inr (vs ! i)" by blast
-      have amn: "a \<in> FM_Mut fmn" unfolding ce_fields(1) by (rule am)
-      from loc_piece[OF frn amn lpn tpn gvc[folded ce_old(1)[OF alt]]] obtain bsc where
-        nd: "gnode (MS_Mem ms0) tyc qi vc bsc"
-        and pc1: "piece fmn stn ms0 (WT_Target a ?p1 qi)
-                  = Some (wr_range tyc qi bsc, wr_reach (MS_Mem ms0) tyc vc bsc)" by blast
-      have wr1: "wr_range tyc qi bsc = (qi, gsz genv enc tyc)"
-        by (rule wr_range_complete[OF True]) (simp add: kd nf)
-      have tcs: "type_at_path genv tyc cs = Some ?tyi"
-        using tpr tpc unfolding rest by (simp add: PlaceOf.type_at_path_append)
-      have plcs0: "place_of (FM_Foot fm \<union> T) genv enc (MS_Mem ms0) tyc qi cs qi"
-        by (rule place_of_agree[OF mem_agree_mono[OF ce_agree1 FT] place_ofT_place_of[OF plcs]])
-      have each: "ptr_regions_disjoint (qi, gsz genv enc tyc) rg2 \<and> \<not> ptr_in X2 qi"
-        if t2: "(a2, p2, q2) \<in> W" and pc2: "piece fmn stn ms0 (WT_Target a2 p2 q2) = Some (rg2, X2)"
-        for a2 p2 q2 rg2 X2
-      proof (cases "(a2, p2, q2) = (a, p, qi)")
-        case same: True
-        from pc2 same have pcs2: "piece fmn stn ms0 (WT_Target a p qi) = Some (rg2, X2)" by simp
-        from pcs2 obtain ty2 v2 bs2 where t2': "type_at_path genv (FM_Typing fmn ! a) p = Some ty2"
-          and g2: "get_value_at_path (IS_Store stn ! a) p = Inr v2"
-          and rd2: "mem_read (MS_Mem ms0) qi (gsz genv enc ty2) = Some bs2"
-          and rge: "rg2 = wr_range ty2 qi bs2" and Xe: "X2 = wr_reach (MS_Mem ms0) ty2 v2 bs2"
-          by (rule piece_targetE)
-        have te: "ty2 = ?tyi" using t2'[unfolded ce_old(2)[OF alt]] tpi by simp
-        have ve: "v2 = vs ! i" using g2[unfolded ce_old(1)[OF alt]] gvi by simp
-        note D = desc_self_apart[OF nd True kd nf plcs0 gvcs tcs nci g rd2[unfolded te]]
-        show ?thesis unfolding rge Xe te ve using D by blast
-      next
-        case other: False
-        from t2[unfolded W] obtain j where j: "j < ?n" and rj: "fst (snd (FI_TmArgs info ! j)) = Ref"
-          and rkj: "rrs ! j = Inr (a2, p2)" and avj: "avals ! j = MV_Ptr q2" by blast
-        have ij: "i \<noteq> j" using other rk rkj avi avj by auto
-        have ja: "j < length args" using j alen by simp
-        have lvj: "interp_lvalue d k True st (args ! j) = Inr (a2, p2)" using rrsdef[rule_format, OF ja] rkj by simp
-        have na: "\<not> lvalues_alias (a, p) (a2, p2)"
-          by (rule nal[rule_format, OF ia ja ij disjI1[OF r'] interp_lvalue_writable_Inr[OF lv]
-                         interp_lvalue_writable_Inr[OF lvj]])
-        have na1: "\<not> lvalues_alias (a, ?p1) (a, p2)" if "a2 = a"
-          using na unfolding that pe1 lvalues_alias_casts[OF cs] .
-        note A = ce_loc_target_apart[OF am lpn pc1 t2 pc2 na1]
-        show ?thesis using A(1) A(3) unfolding wr1 by simp
-      qed
-      show ?thesis
-        unfolding g
-      proof (intro conjI ballI)
-        fix rg assume "rg \<in> frame_R fmn stn ms0"
-        then obtain t X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)"
-          by (rule frame_R_E)
-        from t obtain a2 p2 q2 where te: "t = WT_Target a2 p2 q2" and t2: "(a2, p2, q2) \<in> W" by (rule ce_tagE)
-        from each[OF t2 pc[unfolded te]] show "ptr_regions_disjoint (qi, gsz genv enc tyc) rg" by blast
-      next
-        show "\<not> ptr_in (frame_X fmn stn ms0) qi"
-        proof
-          assume "ptr_in (frame_X fmn stn ms0) qi"
-          then obtain b off where qe: "qi = MP_Addr b off" and bX: "b \<in> frame_X fmn stn ms0" by (rule ptr_in_AddrE)
-          from bX obtain t rg X where t: "t \<in> wr_tags fmn stn" and pc: "piece fmn stn ms0 t = Some (rg, X)"
-            and bin: "b \<in> X" by (rule frame_X_E)
-          from t obtain a2 p2 q2 where te: "t = WT_Target a2 p2 q2" and t2: "(a2, p2, q2) \<in> W" by (rule ce_tagE)
-          from each[OF t2 pc[unfolded te]] bin show False unfolding qe by simp
-        qed
-      qed
-    qed
+  \<comment> \<open>no other target aliases it\<close>
+  have na: "\<not> lvalues_alias (a, p) (a2, p2)" if t2: "(a2, p2, q2) \<in> W" and other: "(a2, p2, q2) \<noteq> (a, p, qi)"
+    for a2 p2 q2
+  proof -
+    from t2[unfolded W] obtain j where j: "j < ?n" and rj: "fst (snd (FI_TmArgs info ! j)) = Ref"
+      and rkj: "rrs ! j = Inr (a2, p2)" and avj: "avals ! j = MV_Ptr q2" by blast
+    have ij: "i \<noteq> j" using other rk rkj avi avj by auto
+    have ja: "j < length args" using j alen by simp
+    have lvj: "interp_lvalue d k True st (args ! j) = Inr (a2, p2)" using rrsdef[rule_format, OF ja] rkj by simp
+    show ?thesis
+      by (rule nal[rule_format, OF ia ja ij disjI1[OF r'] interp_lvalue_writable_Inr[OF lv]
+                     interp_lvalue_writable_Inr[OF lvj]])
   qed
+  show ?thesis unfolding qq tyeq by (rule ce_arg_view_apart[OF i bpi lv am avi nc[unfolded tyeq] na])
 qed
 
 (* The pointers of the parameters' variables (clause 8). A by-value
