@@ -3666,18 +3666,26 @@ whose write set is its targets therefore has `pieces_ok`
 entry. The lemmas are about `piece` of a tag `WT_Target a p q` for any
 location, not only for a target of the frame map, and for any `frame_rel`.
 
-The rest of the callee's invariant on entry, and the caller's relation and
-invariant in the callee's final memory, are not proved; the rest of this
-section says how they are expected to go. (Three theories that are not in
-the session yet, `SimCallEnterInv.thy`, `SimCallView.thy` and
-`SimCallStmt.thy`, prove the step theorem for `call_stmt_sim` from three
-lemmas that are stated there and not proved: `ce_arg_empty_apart` at the
-entry, `call_args_apart` for the arguments, `call_view` for the exit. Of
-the callee's invariant on entry they prove every clause, the sharing
-clause up to a by-value argument of an empty fixed array type that is an
-lvalue in a mutable cell of the caller (`ce_arg_empty_apart`, which the
-invariant as it stands does not give: the known gap at the end of this
-section).)
+The step theorem for `call_stmt_sim` (`call_stmt_step`) is proved from
+two lemmas that are stated and not proved, in three theories that are not
+in the session yet: `SimCallEnterInv.thy` (the locale `call_entry`: the
+hypotheses of the entry, and the callee's invariant on entry clause by
+clause), `SimCallView.thy` (the locale `call_exit`, which extends it with
+what the body's `stmt_post` gives: the caller's relation and invariant in
+the callee's final memory) and `SimCallStmt.thy` (the arguments, the
+`MS_Call`, the claim). The two lemmas:
+
+- `ce_arg_empty_apart`, at the entry: the sharing clause for a by-value
+  argument of an empty fixed array type that is an lvalue in a mutable
+  cell of the caller. The invariant as it stands does not give it (the
+  known gap at the end of this section). Every other clause of the
+  callee's invariant on entry is proved.
+- `cv_reach`, at the exit: what a piece of the caller reaches when the
+  callee has returned is what the caller's pieces reached at the call, or
+  new ("What a piece reaches after the call", below). Everything else of
+  the exit is proved.
+
+The rest of this section says how the entry and the exit go.
 The callee's
 frame map has
 `FM_Wr` the targets: for each `ref` parameter the cell and the path that
@@ -3703,9 +3711,25 @@ two such paths, `norm_paths_apart`, the two components where they part,
 global were apart from the caller's write set, and every target is inside
 it (`ce_wr_inside`, below); a new const cell bound to an lvalue is apart
 from the targets by the aliasing check and the same lemma about two
-paths, as byte ranges (`ce_share_loc`, not proved); one bound to a term
+paths, as byte ranges (`ce_share_loc`, proved but for an argument of an
+empty fixed array type); one bound to a term
 that is not an lvalue is in new blocks with
-everything it reaches (`place_sim`). `aux_stable`: the parameters'
+everything it reaches (`place_sim`). What the list of arguments hands to
+the entry for this is `arg_apart` (`call_args_apart`, `SimCallStmt.thy`,
+proved): the pointer passed for a by-value argument that is not scalar is
+a place of a location that the argument resolves to in a mutable cell of
+the caller, or is protected against the caller's write set. An argument
+that is not an lvalue is in new blocks (`call_args_new`: the second
+conclusion of the place claim, carried through the list). An lvalue has a
+base variable; if its location is read-only (a const cell, an alias cell,
+a global), the pointer of the base is protected (the sharing clause, or
+clause 8 for a pointer variable and for the root of a lazy tree:
+`walk_base_apart_ro`) and so is every part of it along the walk
+(`prot_at_walk`, the descriptors that casts made on the way being in new
+blocks); if it is in a mutable cell, the argument resolves in the mode
+that is not writable (`lvalue_resolves`: an lvalue that evaluates and
+whose base is a local or a reference resolves; only one whose base is a
+global does not). `aux_stable`: the parameters'
 variables are in new blocks, and the place of a target does not depend on
 the bytes of the targets.
 
@@ -3751,21 +3775,66 @@ target, 4 bytes, and not the cell of `r`: this is why the frame clause of
 the call claim is not stated with whole cells. `ret_ok` gives
 `call_res_ok`.
 
-What is open in this form. Four facts about one owned cell and paths
-into it carry the argument. The first is proved as far as the pieces go,
-the second for a location relative to its cell, and the other two are
-not:
+What is proved of the exit (`SimCallView.thy`, in the locale `call_exit`).
+The callee's final state is looked at in the caller's shape (section
+12.9, `call_leave`): `msv` is the callee's final MiniC state with the
+caller's variables, `str` the Core state that the call returns, and `fmv`
+the callee's exit frame map cut to the caller's cells, with the caller's
+bases, return region, targets and kept paths and the footprint `FM_Foot
+fm` with the blocks of `FM_Foot fm'` that are newer than the call. For
+these: `frame_rel` (`cv_frame_rel`), `stmt_inv` (`cv_stmt_inv`), the frame
+clause from the state `msE` of the call (`cv_ext`), `fm_kept`, the heap
+blocks, and `wr_le` (`cv_wr_le`, from `cv_reach`). How the clauses go:
+
+- The cells: their representation, ownership (`mut_owned`), the heap
+  clause and the alias clause are those of the callee's exit relation,
+  which is about the whole store, restricted to the caller's cells (the
+  cells of the caller have the same type, region, bound and mutability in
+  the callee's frame maps: `parg_inv` at the entry, `fm_kept` through the
+  body).
+- The footprint is smaller than the callee's, so what a cell reaches has
+  to be shown to be in it: a mutable cell reaches heap blocks, which are
+  old heap blocks of the caller or new (`cv_heap_foot`); a const cell and
+  a global are protected by the caller's sharing clause in `msE`, the
+  callee's frame clause is inside the caller's (`cv_up`), so they are
+  frozen (`prot_frozen`), and the value that the store has for the cell
+  when the callee returns is represented by the same bytes, so it reaches
+  the same blocks through the same ranges (`cv_same`: the ranges are
+  determined by the bytes, `reach_ranges_bytes`; no frame theorem of Core
+  for a const cell is needed).
+- `vars_rel`, `sizes_rel`, `ptrs_rel` and the places of the caller's
+  targets: the caller's stability clause in `msE` (`cv_aux`).
+  `aux_stable` for the view: a state that the view's write set allows
+  from `msv` is one that the caller's allows from `msE` (`ext_frame_trans`
+  with `wr_le`; the stack list of the view is the callee's, and the frame
+  clause is taken with the caller's stack list under it,
+  `ext_frame_restack`).
+- `targets_ok` and `keep_ok`: the caller's targets and kept paths are
+  kept paths of the callee, so they are valid in the store that the
+  callee leaves (`cv_keep_post`, from the callee's `keep_ok`).
+- `pieces_ok`: the pieces of any frame are apart, by ownership for its
+  own cells and by the geometry for its targets (`pieces_ok_geom`, for the
+  view's own relation and the places that the stability clause gives).
+- `share_ok` and clause 8: what was protected at the call is protected in
+  the view, because the write set has grown by new blocks only (`cv_prot`,
+  `ptrs_apart_step`).
+- `ret_buf_ok`: the caller's own return buffer is in no block that the
+  callee may change.
+
+Four facts about one owned cell and paths into it carry the argument.
+The first, the second and the fourth are proved; the third is the open
+lemma of the exit:
 
 - *Two paths.* Two valid paths of one owned cell, neither a prefix of the
   other up to casts, have pieces that are apart: disjoint ranges, disjoint
   reached blocks, and the range of the one in no block of the other, for
   any two types (`loc_pieces_apart`, `SimCallGeom.thy`, above). This gives
   `pieces_ok` for the callee's targets at entry (`pieces_ok_targets`) and
-  is what the caller's at exit needs (from `mut_owned` of the callee's
-  relation, which is about every mutable cell). Not proved: that the walk
+  for the caller's pieces at exit (`pieces_ok_geom`, `SimCallView.thy`:
+  own cells and targets). The walk
   to the one reads no byte that a write inside the other's piece can
   change, which is the part of `aux_stable` that is about the places of
-  the targets. Two of its three parts are proved:
+  the targets. Its three parts:
   - *Where the walk goes* (`lvalue_walk`, `SimRefWalk.thy`), for every
     lvalue. The address that `lower_addr` gives is reached from the
     pointer of the *base* (the base variable's representation, or for a
@@ -3823,8 +3892,8 @@ not:
     elements).
 
   Two shapes that the front end accepts need more than the cells say,
-  and the invariant has a clause for each (section 12.4); what is open is
-  to use them at the entry:
+  and the invariant has a clause for each (section 12.4), which the entry
+  uses:
   - *A lazy reference whose base pointer variable is shadowed*, passed as
     a `ref` argument (`gaps-6c/Shadow.b`). The third conjunct of
     `ptrs_rel` says that the pointer variable at the root of the tree
@@ -3864,26 +3933,40 @@ not:
   (`prot_in_blocks`). (`frame_covers`, the same notion for the frame's
   own statements, is proved for a path without array casts and is used
   by no case.)
-- *What a piece reaches after the call.* `wr_le` for the caller says that
+- *What a piece reaches after the call* (`cv_reach`, stated and not
+  proved). `wr_le` for the caller says that
   its pieces reach, after the call, only blocks that its write set
   reached before, or new ones. The callee's `stmt_post` says this of the
   targets. A piece of the caller with a target of the callee below it
   reaches what the target's value reaches and what the bytes outside the
-  target lead to, which the call did not change: this decomposition of
-  `reach_blocks` along a path is not stated (`reach_ranges_bytes` and
-  `path_step_ranges`, `PlaceRanges.thy`, are the two halves of it for one
-  step).
+  target lead to, which the call did not change. The ranges are proved to
+  be what they were (`cv_range`). For the blocks the expected argument is:
+  a block that a value reaches is the data block of a descriptor at a
+  path without casts below it (a decomposition of `reach_blocks` along a
+  path, not stated; `path_step_ranges` and `reach_ranges_bytes`,
+  `PlaceRanges.thy`, are the two halves of it for one step). If a target
+  of the callee is at or above that path up to casts, the block is
+  reached by the target's value when the callee returns, which the
+  callee's `wr_le` bounds, or it is the data block of an array that the
+  target views, whose descriptor the callee cannot write. If no target is,
+  the walk along the path reads only descriptors and variant tags that
+  the callee did not write (a target below such a node is in blocks that
+  the node reaches or inside a component, `below_desc`, `gnode_step`; a
+  target that does not alias it is apart, `loc_pieces_apart`), so the
+  path is valid at the call with the same places, and the block was
+  reached by the caller's piece then.
 - *The caller's targets are valid paths after the call* (`targets_ok` of
   the caller). This is what clause 7 of the invariant, the kept paths
-  (section 12.4), is for, and the statements keep it. What is open is the
-  entry: the frame map of a callee that is entered with targets has to
-  have the caller's targets and the caller's kept paths as its `FM_Keep`,
-  and `keep_ok` for it holds because a `ref` argument in a cell older
+  (section 12.4), is for, and the statements keep it. At the entry, the
+  frame map of a callee has the caller's targets and the caller's kept
+  paths as its `FM_Keep`, and `keep_ok` for it holds (`ce_keep`) because a
+  `ref` argument in a cell older
   than the caller's frame extends a target of the caller as a list
   (`env_wr` and what `interp_lvalue` resolves in writable mode), and two
   targets of the caller do not alias (`lvalues_alias_extend`). At the
   exit, the callee's `keep_ok` is the validity of the caller's targets
-  and of the caller's kept paths in the store that Core hands back.
+  and of the caller's kept paths in the store that Core hands back
+  (`cv_targets_ok`, `cv_keep`).
 
 And `call_res_ok` says that the returned aggregate reaches only new
 blocks, which holds for a Core callee (the result is not allocated, at a
