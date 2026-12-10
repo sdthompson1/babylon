@@ -28,7 +28,7 @@ section \<open>The MS_Call\<close>
    st' that Core has after the updates of the ref arguments (xs_call,
    SimCallExtRun.thy). *)
 lemma call_run_extern_any:
-  fixes st st' :: "'w InterpState" and ms1 :: "'w MState"
+  fixes st st' stn :: "'w InterpState" and ms1 :: "'w MState"
   assumes cs: "call_site m cnames mainName prog enc P hmap d ctx cg fm st ms1 f info tys args vs rvals svals avals
                  rrs subst R F1 T k"
     and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
@@ -37,16 +37,20 @@ lemma call_run_extern_any:
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
     and sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
+    and cok: "callok st (f, tys)"
+    and ifn: "map fst ifargs = CF_Args cf" and ifl: "length ifargs = length (FI_TmArgs info)"
+    and ifv: "\<forall>i < length (FI_TmArgs info). fst (snd (ifargs ! i)) = fst (snd (FI_TmArgs info ! i))"
+    and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
   shows "\<exists>ms2 retv fm2 msE. calls ctx ms1 f (rvals @ svals @ avals) ms2 retv
        \<and> call_out cg fm st st' R (ret_kind (FI_ReturnType info))
              (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
-  by (rule call_site.xs_call[OF cs cf body ok Er aru vt sm'])
+  by (rule call_site.xs_call[OF cs cf body ok Er aru vt sm' cok ifn ifl ifv fold])
 
 
 section \<open>The arguments and the MS_Call\<close>
 
 lemma call_mid_extern_any:
-  fixes st st' :: "'w InterpState"
+  fixes st st' stn :: "'w InterpState"
   assumes T: "\<And>tm. term_sim k tm" and PL: "\<And>tm. place_sim k tm" and LV: "\<And>tm. lvalue_sim k tm"
     and TS: "\<forall>j \<le> k. \<forall>tms. terms_sim j tms"
     and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
@@ -69,6 +73,11 @@ lemma call_mid_extern_any:
     and vt: "value_has_type genv v
                (ity st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)))"
     and sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
+    and cok: "callok st (f, tys)"
+    and ifn: "map fst ifargs = CF_Args cf" and ifl: "length ifargs = length (FI_TmArgs info)"
+    and ifv: "\<forall>i < length (FI_TmArgs info). fst (snd (ifargs ! i)) = fst (snd (FI_TmArgs info ! i))"
+    and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs)))
+                 (Inr (cleared st info tys)) = Inr stn"
   shows "call_stmt_mid_ok cg fm st st' f tys args info s' v"
   unfolding call_stmt_mid_ok_def
 proof (intro allI impI)
@@ -92,7 +101,7 @@ proof (intro allI impI)
     and cs: "call_site m cnames mainName prog enc P hmap d ctx cg fm st ms1 f info tys args vs rvals svals avals
                rrs ?subst R (FM_Foot fm \<union> new_blocks msd ms1) (new_blocks msd ms1) k"
     by (elim exE conjE)
-  from call_run_extern_any[OF cs cf body ok Er aru vt sm']
+  from call_run_extern_any[OF cs cf body ok Er aru vt sm' cok ifn ifl ifv fold]
   obtain ms2 retv fm2 msE where call: "calls ctx ms1 f (rvals @ svals @ avals) ms2 retv"
     and co: "call_out cg fm st st' R (ret_kind (FI_ReturnType info))
                (ity st (apply_subst ?subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
@@ -134,7 +143,7 @@ proof (rule call_stmt_simI)
   let ?rty = "FI_ReturnType info"
   let ?irty = "apply_subst ?subst ?rty"
   \<comment> \<open>Core\<close>
-  from call_core_extern[OF fr info cf body call] obtain E rrs vs w' us where
+  from call_core_extern[OF fr info cf body call] obtain E rrs vs w' us ifargs stn where
     ok: "extern_ok f E"
     and lrr: "length rrs = length (FI_TmArgs info)" and lvs: "length vs = length (FI_TmArgs info)"
     and alen: "length args = length (FI_TmArgs info)"
@@ -148,6 +157,9 @@ proof (rule call_stmt_simI)
     and Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vp: "value_position st (Inr v) = Inr v"
+    and ifn: "map fst ifargs = CF_Args cf" and ifl: "length ifargs = length (FI_TmArgs info)"
+    and ifv: "\<forall>i < length (FI_TmArgs info). fst (snd (ifargs ! i)) = fst (snd (FI_TmArgs info ! i))"
+    and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
     by (elim exE conjE)
   have vt: "value_has_type genv v (ity st ?irty)"
     using call_value_typed[OF fr info cat wrl call] unfolding fr_value_has_type_genv[OF fr] .
@@ -159,7 +171,7 @@ proof (rule call_stmt_simI)
   \<comment> \<open>the arguments and the call\<close>
   have mid: "call_stmt_mid_ok cg fm st st' f tys args info s' v"
     by (rule call_mid_extern_any[OF T PL LV TS cf body info cat tcp trt sza szt lvs evs lrr rrsdef refok nal
-          ok Er aru vt sm'])
+          ok Er aru vt sm' cok ifn ifl ifv fold])
   show "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
               \<and> fm_kept fm fm' (length (IS_Store st))

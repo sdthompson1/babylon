@@ -89,14 +89,17 @@ section \<open>Core's side of the call\<close>
    applied to the world, the type arguments and the values; its updates
    written to the locations of the ref arguments in parameter order, from
    the caller's state with the new world; and the check of the returned
-   value in the caller's state. *)
+   value in the caller's state. Core binds the arguments also for a function
+   without a body (the fold of process_one_arg); the state that this gives
+   is not used by the call, and is what the entry of the call is stated for
+   (ext_entry, SimCallExtArgs.thy). *)
 lemma call_core_extern:
   fixes st st' :: "'w InterpState"
   assumes fr: "frame_rel cg fm st ms"
     and info: "fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info"
     and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
     and call: "interp_function_call d (Suc k) st f tys args = Inr (st', v)"
-  shows "\<exists>E rrs vs w' us.
+  shows "\<exists>E rrs vs w' us ifargs stn.
            extern_ok f E
            \<and> length rrs = length (FI_TmArgs info) \<and> length vs = length (FI_TmArgs info)
            \<and> length args = length (FI_TmArgs info)
@@ -109,10 +112,14 @@ lemma call_core_extern:
                  interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2)
            \<and> E (IS_World st) (map (ity st) tys) vs = (w', us, v)
            \<and> apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'
-           \<and> value_position st (Inr v) = Inr v"
+           \<and> value_position st (Inr v) = Inr v
+           \<and> map fst ifargs = CF_Args cf \<and> length ifargs = length (FI_TmArgs info)
+           \<and> (\<forall>i < length (FI_TmArgs info). fst (snd (ifargs ! i)) = fst (snd (FI_TmArgs info ! i)))
+           \<and> fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
 proof -
   from call_core_any[OF fr info cf call] obtain ifn rrs vs pre where
     ifl: "fmlookup (IS_Functions st) f = Some ifn"
+    and ifn: "map fst (IF_Args ifn) = CF_Args cf"
     and ial: "length (IF_Args ifn) = length (FI_TmArgs info)"
     and ifv: "\<forall>i < length (IF_Args ifn). fst (snd (IF_Args ifn ! i)) = fst (snd (FI_TmArgs info ! i))"
     and lrr: "length rrs = length (FI_TmArgs info)" and lvs: "length vs = length (FI_TmArgs info)"
@@ -124,6 +131,7 @@ proof -
                  (fst (snd (FI_TmArgs info ! i)) = Ref \<or> fst (snd (FI_TmArgs info ! j)) = Ref) \<longrightarrow>
                  interp_lvalue d k False st (args ! i) = Inr l1 \<longrightarrow>
                  interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2"
+    and fold: "fold process_one_arg (zip (IF_Args ifn) (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr pre"
     and cb: "call_body (interp_statement_list d k) st ifn (map (ity st) tys) rrs (map Inr vs) pre = Inr (st', v)"
     by (elim exE conjE)
   from fr_funs[OF fr] cf have
@@ -161,9 +169,12 @@ proof -
   then have aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and rv: "r = v" and vp: "value_position st (Inr v) = Inr v"
     by (auto split: sum.splits dest: value_position_InrD)
+  have ifv': "\<forall>i < length (FI_TmArgs info). fst (snd (IF_Args ifn ! i)) = fst (snd (FI_TmArgs info ! i))"
+    using ifv ial by simp
   show ?thesis
-    by (rule exI[of _ E], rule exI[of _ rrs], rule exI[of _ vs], rule exI[of _ w'], rule exI[of _ us])
-       (intro conjI ok lrr lvs alen rrsdef evs refok nal Er[unfolded rv] aru vp)
+    by (rule exI[of _ E], rule exI[of _ rrs], rule exI[of _ vs], rule exI[of _ w'], rule exI[of _ us],
+        rule exI[of _ "IF_Args ifn"], rule exI[of _ pre])
+       (intro conjI ok lrr lvs alen rrsdef evs refok nal Er[unfolded rv] aru vp ifn ial ifv' fold)
 qed
 
 end
