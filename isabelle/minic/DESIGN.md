@@ -3038,17 +3038,17 @@ and the statement invariant together (section 12.4 has the notions):
   cell is a new piece of the write set, in a new block;
 - a store: in `SimStmtPlace.thy`, `lvalue_writable` (what `interp_lvalue`
   resolves in writable mode is one of the frame's own cells or extends the
-  path of a target), `frame_covers` (such a location is inside the write
-  set; proved for a path with no array cast, and used by no case of stage
-  6b: it is for the `ref` arguments of a call), `prot_write` (a write
-  inside the write set leaves the representation, the reach and the ranges
-  of a protected cell unchanged) and `place_of_owned` (the value at a
-  place inside an owned value is owned); in `SimPlaceUpdate.thy`, the
+  path of a target), `prot_write` (a write inside the write set leaves the
+  representation, the reach and the ranges of a protected cell unchanged)
+  and `place_of_owned` (the value at a place inside an owned value is
+  owned); in `SimPlaceUpdate.thy`, the
   update of a value along `place_of` (`place_update_node`,
   `place_update_write`, `target_update`: section 12.8); in
   `SimStmtStore.thy`, `frame_store` (the relation, the invariant and the
   frame clause after a store through a place of a writable location, for
-  every path, array casts included);
+  every path, array casts included; that the bytes written are inside the
+  write set is `fstore_written` and `fstore_ri` there, and for the two
+  writes of a swap `wp_ri`, `SimStmtSwapFrame.thy`);
 - a change of mutable cells (`SimStmtChange.thy`):
   `frame_change`, the relation, the invariant and the bound on the write
   set from what holds of each mutable cell, each protected cell and each
@@ -3212,17 +3212,12 @@ equal worlds it is `mext` (`ext_frame_mext`). This clause is what
 protects the pending temporaries of an enclosing term (the value of `f(x)`
 while `g(y)` runs in `f(x) + g(y)`), about which the relation says nothing.
 
-The frame clause of the call claim is at the granularity of the places of
-the `ref` arguments: `ext_frame R X ms ms'` holds for *every* `R` and `X`
-that cover the locations of the `ref` arguments. `loc_covered fm st ms a
-path R X` says that wherever the location `(a, path)` is found to be (in
-`ms` or in a state that the statements of a term lead to, since its place
-may be a descriptor that those statements build), what can be written
-through it is inside `R` or in a block of `X` or in a new block (a fixed
-array with no elements has no range, so nothing is asked of it). So a
-caller in a statement takes its own write set, which covers every
-location it can write (`frame_covers`), and a call inside a term, which
-has no `ref` parameter, takes the empty one and gets `mext`. A whole-cell
+The frame clause of a call is at the granularity of the pieces of the
+caller's write set (below), not of whole cells. Of the memory that
+existed at the call, the callee writes only what its `ref` parameters
+name, and the range and the blocks of every `ref` argument are inside a
+piece of the caller (`ce_wr_inside`, section 12.10); a call inside a
+term, which has no `ref` parameter, has the empty write set. A whole-cell
 frame clause would not do: a caller that has a const cell viewing one part
 of a cell and passes a `ref` to another part of it down could not
 re-establish its const cell from "the callee wrote somewhere in the cell".
@@ -3419,10 +3414,14 @@ inside a term. Its clauses, with the reason for each:
    kind, array casts included, is the same place in the later memory and
    is frozen again (`frozen_step`; the descriptor that a cast of a fixed
    array to a descriptor type makes is outside the value, in a new block,
-   and the two memories have to agree on it), and likewise along a whole
-   path (`frozen_place_of`). The three lemmas for a step from an anchored
-   place of one of the first two kinds are `anchor_step_here`,
-   `anchor_step_desc` and `anchor_step_cast`.
+   and the two memories have to agree on it). Along a whole path there
+   is one such hypothesis for every cast of that kind on the way; no case
+   needs a frozen place at the end of a path (a by-value aggregate
+   parameter has the empty path, and the walk of a `ref` declaration goes
+   step by step with the new blocks in hand: `walk_anch`), so that is not
+   stated. The three lemmas for a step from an anchored place of one of
+   the first two kinds are `anchor_step_here`, `anchor_step_desc` and
+   `anchor_step_cast`.
 
    How it is established for a cell that nothing writes: a const cell
    that has bytes of its own, and a global, are apart from the write set
@@ -3795,7 +3794,7 @@ are proved from the interface of section 12.3 and do not unfold
 | `SimStmtChange.thy`, `SimStmtSwapFrame.thy` | `frame_change` and `frame_swap` (section 12.3) |
 | `SimStmtLower.thy` | what does not depend on the states: the helpers of `lower_stmt` only add names (`lower_stmt_used_le`); the environment after a statement is the one that the typing gives (`lower_stmt_env`); introduction and elimination rules for the claims and for `stmt_post`; the size hypotheses of the parts |
 | `SimStmtList.thy` | `stmts_sim_Nil`, `stmts_sim_Cons` |
-| `SimStmtDecl.thy` | `stmt_sim_VarDecl_Var` |
+| `SimStmtDecl.thy` | the declaration of a local with the store of its first value (`decl_init_run`); `stmt_sim_VarDecl_Var` |
 | `SimStmtAssign.thy` | `stmt_sim_Assign` |
 | `SimStmtBlock.thy` | `stmt_sim_Block` |
 | `SimStmtCtl.thy` | `stmt_res`, the conclusion `stmt_post` with the run as a parameter: its composition (`stmt_res_seq`), under `mext`, through a scope (`stmt_res_scope`) and at a `break` (`frame_scope_break`) |
@@ -3805,7 +3804,7 @@ are proved from the interface of section 12.3 and do not unfold
 | `SimRefApart.thy` | clause 8 for a new reference: the types along a path of a mutable cell (`okty_path`), `view_end`; a part of a protected value is protected (`prot_at`, `prot_at_step`, `prot_at_walk`); the root of a read-only location (`ro_root_prot`), the pointer of a base variable (`base_ptr_apart_ro`); `ref_ptr_apart_ro`, `ref_ptr_apart_rw`; the root of a frozen tree (`freeze_base_rep`, `freeze_lazy_base`) |
 | `SimStmtRef.thy` | `stmt_sim_VarDecl_Ref` |
 | `SimStmtSwap.thy` | `frame_swap_any`, `swap_code` (the temporary and the three moves), `stmt_sim_Swap` |
-| `SimStmtCall.thy` | the claim `call_stmt_sim` (section 12.4); the result of a call as the result of a term (`call_res_expr_ok`) and its cast (`cast_result_run`, `call_res_cast`); the declaration of a local with the store of its first value (`decl_init_run`, `decl_unit_run`); `stmt_sim_VarDeclCall`, `stmt_sim_AssignCall` |
+| `SimStmtCall.thy` | the claim `call_stmt_sim` (section 12.4); the result of a call as the result of a term (`call_res_expr_ok`) and its cast (`cast_result_run`, `call_res_cast`); the declaration of a local that holds the unit value, with nothing to store (`decl_unit_run`); `stmt_sim_VarDeclCall`, `stmt_sim_AssignCall` |
 | `SimStmtStep.thy` | the cases in which `lower_stmt` fails (fuel 0 is in the claims; a `Ghost` flag; the six ghost forms), and `stmt_step`: the two statement claims at fuel `n` from the claims below `n`, for every statement |
 
 How the cases go:
@@ -3822,9 +3821,12 @@ How the cases go:
 - *The declaration of a `var`.* The initialiser is in a value position, at
   a complete type: its value reaches no block (`value_position_reach`).
   The declaration and the store into the new variable write only new
-  blocks, so the whole is `mext`, which is `ext_frame` with nothing
-  written. `frame_bind_mut` gives the relation and the invariant for
-  `bind_mutable_local` with the frame map extended by the new cell: its
+  blocks (`decl_init_run`: `decl_local` and `init_local`, run in a state
+  in which the result of a term is valid, leave the new variable in a new
+  block, holding the value), so the whole is `mext`, which is `ext_frame`
+  with nothing written. `frame_bind_mut` gives the relation and the
+  invariant for `bind_mutable_local` with the frame map extended by the
+  new cell: its
   region is the block of the new variable, its bound the current
   `MM_Next`, and it is mutable. The new cell is a new piece of the write
   set, in a new block and reaching nothing, which `wr_le` allows; the
@@ -3867,8 +3869,8 @@ How the cases go:
   caller's state before the call (`value_position`), so the value reaches
   no block (`value_position_reach`), and it is typed by type soundness
   (`call_value_typed`, `apply_cast_opt_sound`). Then, for a declaration,
-  the new variable and the store of its first value (`decl_init_run`, the
-  common part with `stmt_sim_VarDecl_Var`) and `frame_bind_mut`; for an
+  the new variable and the store of its first value (`decl_init_run`, as
+  in `stmt_sim_VarDecl_Var`) and `frame_bind_mut`; for an
   assignment, `assign_store` with the left-hand side resolved by
   `lvalue_sim` in the state after the call, which is Core's order, and
   `frame_store`. The frame clause of the call and the statements after it
@@ -4362,7 +4364,7 @@ block of `r`, which is why the comparison of blocks failed.) In `h(m[0],
 m[1])` with `function h(ref x: i32[3], b: i32[])` the target is the first
 row, 12 bytes at offset 0, and `b` views the second, 12 bytes at offset
 12. The statement `n = 5` of `f` resolves to the target's location, the
-write is inside the piece (`frame_covers`), and `prot_write` keeps the
+write is inside the piece (`fstore_written`), and `prot_write` keeps the
 representation of `b`: that lemma is proved, for exactly this situation.
 
 Leaving a frame with targets. Section 12.9 has the exit of a callee
@@ -4543,9 +4545,9 @@ Four facts about one owned cell and paths into it carry the argument:
   caller's const cells, for the globals and for an argument that is
   protected in the caller (`ce_share_old`, `ce_share_global`,
   `ce_share_new`); the cell of a scalar parameter is a new block
-  (`prot_in_blocks`). (`frame_covers`, the same notion for the frame's
-  own statements, is proved for a path without array casts and is used
-  by no case.)
+  (`prot_in_blocks`). (For the frame's own statements the same notion
+  is about the bytes that a store writes: `fstore_written`,
+  `SimStmtStore.thy`.)
 - *What a piece reaches after the call* (`cv_reach`, `SimCallView.thy`,
   proved). `wr_le` for the caller says that its pieces reach, after the
   call, only blocks that its write set reached before, or new ones. The

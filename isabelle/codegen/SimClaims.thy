@@ -428,24 +428,6 @@ definition range_in :: "MPtr \<times> nat \<Rightarrow> (MPtr \<times> nat) set 
      (\<exists>b off. fst rg = MP_Addr b off
         \<and> (b \<in> X \<or> (\<exists>off' n'. (MP_Addr b off', n') \<in> R \<and> off' \<le> off \<and> off + snd rg \<le> off' + n')))"
 
-(* A location (a cell and a path, as interp_lvalue gives them) is covered by
-   a write set: wherever the location is found to be, in the state or in a
-   state that the statements of a term lead to (its place may be a
-   descriptor that those statements build), what can be written through it
-   is inside the write set or in a new block. This is what a store through
-   the location needs, and what a call needs of its ref arguments. (A fixed
-   array with no elements has no range: wr_range.) *)
-definition loc_covered :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> nat \<Rightarrow> LValuePath list
-                            \<Rightarrow> (MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> bool" where
-  "loc_covered fm st ms a path R X \<longleftrightarrow>
-     (\<forall>ms1 q ty v bs.
-        mext ms ms1 \<longrightarrow> lv_place UNIV fm ms1 a path q \<longrightarrow>
-        type_at_path genv (cell_ty fm a) (cell_pfx fm a @ path) = Some ty \<longrightarrow>
-        get_value_at_path (IS_Store st ! a) path = Inr v \<longrightarrow>
-        mem_read (MS_Mem ms1) q (gsz genv enc ty) = Some bs \<longrightarrow>
-        (empty_array ty \<or> range_in (wr_range ty q bs) R (X \<union> new_blocks ms ms1))
-        \<and> wr_reach (MS_Mem ms1) ty v bs \<subseteq> X \<union> new_blocks ms ms1)"
-
 
 section \<open>Calls\<close>
 

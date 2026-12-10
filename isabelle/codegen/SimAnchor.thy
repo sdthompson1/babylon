@@ -1104,65 +1104,6 @@ proof -
   qed
 qed
 
-(* Along a whole path. A cast from a fixed to a descriptor type on the way
-   makes a descriptor that is outside the frozen value (in a block that the
-   walk allocated), so the two memories have to agree on each such
-   descriptor; every other place of the walk is inside the bytes and the
-   ranges of the frozen value. *)
-lemma frozen_place_of:
-  assumes fz: "frozen G mem mem' ty v q0"
-  shows "place_of G genv enc mem ty q0 path q \<Longrightarrow> get_value_at_path v path = Inr v'
-         \<Longrightarrow> type_at_path genv ty path = Some ty'
-         \<Longrightarrow> \<forall>pre s post q1 T1 T2. path = pre @ s # post \<longrightarrow> place_of G genv enc mem ty q0 (pre @ [s]) q1
-                 \<longrightarrow> type_at_path genv ty pre = Some T1 \<longrightarrow> type_at_path genv T1 [s] = Some T2
-                 \<longrightarrow> (\<exists>elemTy dims dims'. T1 = CoreTy_Array elemTy dims \<and> s = LVPath_ArrayCast dims'
-                         \<and> dims_all_fixed dims \<and> \<not> dims_all_fixed dims')
-                 \<longrightarrow> ranges_agree mem mem' {(q1, gsz genv enc T2)}
-         \<Longrightarrow> place_of G genv enc mem' ty q0 path q \<and> frozen G mem mem' ty' v' q"
-proof (induction path arbitrary: q v' ty' rule: rev_induct)
-  case Nil
-  then show ?case using fz by simp
-next
-  case (snoc x xs)
-  note pl = snoc.prems(1) and gv = snoc.prems(2) and tp = snoc.prems(3) and new = snoc.prems(4)
-  from pl[unfolded place_of_snoc] obtain q1 ty1 ty2 where pl1: "place_of G genv enc mem ty q0 xs q1"
-    and tp1: "type_at_path genv ty xs = Some ty1"
-    and stp: "step_place G genv enc mem ty1 q1 x q" and tps: "type_at_path genv ty1 [x] = Some ty2"
-    by blast
-  from gv[unfolded get_value_at_path_snoc] obtain v1 where gv1: "get_value_at_path v xs = Inr v1"
-    and sg: "step_get v1 x = Some v'" by blast
-  have t2: "ty' = ty2" using tp tp1 tps by (simp add: PlaceOf.type_at_path_append)
-  have new1: "\<forall>pre s post q1 T1 T2. xs = pre @ s # post \<longrightarrow> place_of G genv enc mem ty q0 (pre @ [s]) q1
-                 \<longrightarrow> type_at_path genv ty pre = Some T1 \<longrightarrow> type_at_path genv T1 [s] = Some T2
-                 \<longrightarrow> (\<exists>elemTy dims dims'. T1 = CoreTy_Array elemTy dims \<and> s = LVPath_ArrayCast dims'
-                         \<and> dims_all_fixed dims \<and> \<not> dims_all_fixed dims')
-                 \<longrightarrow> ranges_agree mem mem' {(q1, gsz genv enc T2)}"
-  proof (intro allI impI)
-    fix pre s post qa T1 T2
-    assume e: "xs = pre @ s # post" and a: "place_of G genv enc mem ty q0 (pre @ [s]) qa"
-      and b: "type_at_path genv ty pre = Some T1" and c: "type_at_path genv T1 [s] = Some T2"
-      and dd: "\<exists>elemTy dims dims'. T1 = CoreTy_Array elemTy dims \<and> s = LVPath_ArrayCast dims'
-                 \<and> dims_all_fixed dims \<and> \<not> dims_all_fixed dims'"
-    have e': "xs @ [x] = pre @ s # (post @ [x])" unfolding e by simp
-    show "ranges_agree mem mem' {(qa, gsz genv enc T2)}" by (rule new[rule_format, OF e' a b c dd])
-  qed
-  from snoc.IH[OF pl1 gv1 tp1 new1] have pl1': "place_of G genv enc mem' ty q0 xs q1"
-    and fz1: "frozen G mem mem' ty1 v1 q1" by simp_all
-  have nn: "(\<exists>elemTy dims dims'. ty1 = CoreTy_Array elemTy dims \<and> x = LVPath_ArrayCast dims'
-                 \<and> dims_all_fixed dims \<and> \<not> dims_all_fixed dims')
-            \<longrightarrow> ranges_agree mem mem' {(q, gsz genv enc ty2)}"
-  proof
-    assume dd: "\<exists>elemTy dims dims'. ty1 = CoreTy_Array elemTy dims \<and> x = LVPath_ArrayCast dims'
-                 \<and> dims_all_fixed dims \<and> \<not> dims_all_fixed dims'"
-    have e': "xs @ [x] = xs @ x # []" by simp
-    show "ranges_agree mem mem' {(q, gsz genv enc ty2)}" by (rule new[rule_format, OF e' pl tp1 tps dd])
-  qed
-  note S = frozen_step[OF stp tps sg fz1 nn]
-  have "place_of G genv enc mem' ty q0 (xs @ [x]) q"
-    unfolding place_of_snoc using pl1' tp1 S(1) tps by blast
-  with S(2) show ?case unfolding t2 by simp
-qed
-
 end
 
 end

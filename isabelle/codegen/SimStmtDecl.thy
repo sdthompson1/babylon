@@ -20,6 +20,108 @@ begin
 context codegen_sim
 begin
 
+section \<open>The declaration of a local and the store of its first value\<close>
+
+(* decl_local and init_local, run in a state in which the result e of a term
+   is valid: the new variable is in a new block and holds the value. *)
+lemma decl_init_run:
+  fixes st :: "'w InterpState" and ms1 :: "'w MState"
+  assumes fr1: "frame_rel cg fm st ms1" and nm1: "names_ok ms1 s1"
+    and dl: "decl_local cg x ty s1 = Inr ((decl, rep), s2)"
+    and il: "init_local cg rep ty e s2 = Inr (init, s')"
+    and wk: "is_well_kinded (CG_TyEnv cg) ty" and szk: "szok st ty"
+    and r1: "res_ok F st ms1 e ty v1" and F: "F \<subseteq> {..<MM_Next (MS_Mem ms1)}"
+    and vt: "value_has_type genv v1 (ity st ty)"
+    and re: "\<And>mem bs. rep_val genv enc hmap mem (ity st ty) v1 bs
+               \<Longrightarrow> reach_blocks genv enc mem (ity st ty) v1 bs = {}"
+  shows "\<exists>ms2 n cty. runs ctx ms1 ([decl] @ init) ms2 MO_Normal \<and> mext ms1 ms2 \<and> names_ok ms2 s'
+          \<and> MM_Next (MS_Mem ms1) < MM_Next (MS_Mem ms2)
+          \<and> ((rep = VR_Scalar n cty \<and> scalar_ty ty = Some cty
+                \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Scalar cty (MM_Next (MS_Mem ms1))))
+             \<or> (rep = VR_Buf n \<and> scalar_ty ty = None
+                \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Buf (MM_Next (MS_Mem ms1)))))
+          \<and> val_at {MM_Next (MS_Mem ms1)} ms2 (MP_Addr (MM_Next (MS_Mem ms1)) 0) (ity st ty) v1"
+proof -
+  let ?b = "MM_Next (MS_Mem ms1)"
+  from dl obtain n where ln: "local_name (CG_Fun cg) x s1 = Inr (n, s2)"
+    and dr: "(decl, rep) = (case scalar_ty ty of
+                              Some cty \<Rightarrow> (MS_DeclScalar n cty, VR_Scalar n cty)
+                            | None \<Rightarrow> (MS_DeclBuf n (buf_size (cg_size cg ty)), VR_Buf n))"
+    by (auto simp: decl_local_def elim!: cg_bind_InrE)
+  note lnf = local_name_Inr[OF ln]
+  have fresh: "MiniCSemantics.lookup_var ms1 n = None" by (rule names_ok_fresh[OF nm1 lnf(1)])
+  have bF: "?b \<notin> F" using F by auto
+  show ?thesis
+  proof (cases "scalar_ty ty")
+    case (Some cty)
+    from dr Some have decl: "decl = MS_DeclScalar n cty" and rep: "rep = VR_Scalar n cty" by simp_all
+    from il have init: "init = [MS_Assign n e]" and s': "s' = s2" unfolding rep init_local_def by simp_all
+    from res_ok_scalarD[OF r1 Some] obtain mv1 where sv1: "scalar_val hmap v1 = Some mv1"
+      and ht1: "val_has_ty mv1 cty" and e1v: "eval_expr enc ms1 e = Some mv1"
+      by blast
+    from runs_decl_assign_enc[OF fresh fr_mem_wf[OF fr1] e1v ht1]
+    obtain ms2 where run: "runs ctx ms1 [MS_DeclScalar n cty, MS_Assign n e] ms2 MO_Normal"
+      and ext: "mext ms1 ms2" and nx: "MM_Next (MS_Mem ms2) = Suc ?b"
+      and lk: "MiniCSemantics.lookup_var ms2 n = Some (MVar_Scalar cty ?b)"
+      and oth: "\<And>y. y \<noteq> n \<Longrightarrow> MiniCSemantics.lookup_var ms2 y = MiniCSemantics.lookup_var ms1 y"
+      and ld: "mem_load enc (MS_Mem ms2) cty (MP_Addr ?b 0) = Some mv1"
+      by blast
+    have nm2: "names_ok ms2 s'" unfolding s' by (rule names_ok_new_var[OF nm1 lnf(2) oth])
+    have ity1: "ity st ty = ty" by (rule scalar_ty_ity[OF Some])
+    have va: "val_at {?b} ms2 (MP_Addr ?b 0) (ity st ty) v1"
+      unfolding ity1 by (rule var_holds_val_at[OF lk ld Some sv1 vt[unfolded ity1]]) simp
+    show ?thesis
+      by (rule exI[of _ ms2], rule exI[of _ n], rule exI[of _ cty])
+         (use run ext nm2 nx lk va rep Some in \<open>simp add: decl init\<close>)
+  next
+    case None
+    from dr None have decl: "decl = MS_DeclBuf n (buf_size (cg_size cg ty))" and rep: "rep = VR_Buf n"
+      by simp_all
+    from il have init: "init = [MS_Copy (ME_AddrOf n) e (cg_size cg ty)]" and s': "s' = s2"
+      unfolding rep init_local_def by simp_all
+    note evs = eval_cg_size(1)[OF fr1 wk szk]
+    from eval_buf_size[OF evs gsz_fits[OF szk]] obtain kb where
+      szb: "eval_size enc ms1 (buf_size (cg_size cg ty)) = Some kb" and nz: "kb \<noteq> 0"
+      and le: "gsz genv enc (ity st ty) \<le> kb"
+      by blast
+    let ?ms2 = "declare_var ms1 n MVar_Buf kb"
+    have run2: "runs ctx ms1 [decl] ?ms2 MO_Normal"
+      unfolding decl by (rule runs_decl_buf(1)[OF fresh szb[folded ctx_enc] nz])
+    have ext2: "mext ms1 ?ms2" by (rule mext_declare[OF fresh])
+    have nm2: "names_ok ?ms2 s2" by (rule names_ok_declare[OF nm1 lnf(2)])
+    have nx2: "MM_Next (MS_Mem ?ms2) = Suc ?b" by simp
+    have tv: "temp_var st ?ms2 ty n ?b"
+      unfolding temp_var_def None option.case using le by (simp add: lookup_var_declare)
+    have fr2: "frame_rel cg fm st ?ms2" by (rule frame_rel_mext[OF fr1 ext2])
+    have r2: "res_ok F st ?ms2 e ty v1" by (rule res_ok_keeps[OF r1 mext_keeps[OF ext2 F]])
+    show ?thesis
+    proof (rule runs_temp_store[OF fr2 wk szk tv r2 vt bF])
+      fix m'
+      let ?ms3 = "?ms2 \<lparr> MS_Mem := m' \<rparr>"
+      assume run3: "runs1 ctx ?ms2 (temp_store cg ty n e) ?ms3 MO_Normal"
+        and mx: "\<And>n'. n' \<le> ?b \<Longrightarrow> mextw n' ?ms2 ?ms3"
+        and va0: "(\<And>mem bs. rep_val genv enc hmap mem (ity st ty) v1 bs
+                     \<Longrightarrow> reach_blocks genv enc mem (ity st ty) v1 bs = {})
+                  \<Longrightarrow> val_at {?b} ?ms3 (MP_Addr ?b 0) (ity st ty) v1"
+      have ts: "temp_store cg ty n e = MS_Copy (ME_AddrOf n) e (cg_size cg ty)"
+        unfolding temp_store_def None by simp
+      have run: "runs ctx ms1 ([decl] @ init) ?ms3 MO_Normal"
+        unfolding init by (rule runs_append[OF run2 runs_single[OF run3[unfolded ts]]])
+      have ext: "mext ms1 ?ms3" by (rule mextw_trans'[OF ext2 mx[OF order_refl]])
+      have nm3: "names_ok ?ms3 s'" unfolding s' by (rule names_ok_cong[OF nm2]) simp
+      have nx3: "?b < MM_Next (MS_Mem ?ms3)" using mextw_next[OF mx[OF order_refl]] nx2 by simp
+      have lk: "MiniCSemantics.lookup_var ?ms3 n = Some (MVar_Buf ?b)" by (simp add: lookup_var_declare)
+      have va: "val_at {?b} ?ms3 (MP_Addr ?b 0) (ity st ty) v1" by (rule va0) (rule re)
+      show ?thesis
+        by (rule exI[of _ ?ms3], rule exI[of _ n])
+           (use run ext nm3 nx3 lk va rep None in blast)
+    qed
+  qed
+qed
+
+
+section \<open>The statement\<close>
+
 lemma stmt_sim_VarDecl_Var:
   assumes IH: "term_sim k t"
   shows "stmt_sim (Suc k) (CoreStmt_VarDecl g x Var ty t)"
@@ -46,12 +148,6 @@ proof (rule stmt_simI)
     and il: "init_local cg rep ty e s2 = Inr (init, s')"
     and S: "S = St @ [decl] @ init" and cg': "cg' = cg_bind_var cg env' x rep"
     by (auto split: prod.splits elim!: cg_bind_InrE)
-  from dl obtain n where ln: "local_name (CG_Fun cg) x s1 = Inr (n, s2)"
-    and dr: "(decl, rep) = (case scalar_ty ty of
-                              Some cty \<Rightarrow> (MS_DeclScalar n cty, VR_Scalar n cty)
-                            | None \<Rightarrow> (MS_DeclBuf n (buf_size (cg_size cg ty)), VR_Buf n))"
-    by (auto simp: decl_local_def elim!: cg_bind_InrE)
-  note lnf = local_name_Inr[OF ln]
   from ex obtain v1 where vp: "value_position st (interp_term d k st t) = Inr v1"
     and res: "res = Continue (bind_mutable_local x v1 st)"
     by (auto split: sum.splits simp del: bind_mutable_local.simps)
@@ -66,101 +162,32 @@ proof (rule stmt_simI)
   let ?F1 = "FM_Foot fm \<union> new_blocks ms ms1"
   let ?b = "MM_Next (MS_Mem ms1)"
   have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr ext1])
-  have fresh: "MiniCSemantics.lookup_var ms1 n = None" by (rule names_ok_fresh[OF nm1 lnf(1)])
   have vt1g: "value_has_type genv v1 (ity st ty)" by (rule fr_term_typed(1)[OF fr tt ev])
   have vt1: "value_has_type ?env v1 (ity st ty)" by (rule fr_term_typed(2)[OF fr tt ev])
   have re: "reach_blocks genv enc mem (ity st ty) v1 bs = {}"
     if "rep_val genv enc hmap mem (ity st ty) v1 bs" for mem bs
     by (rule value_position_reach(2)[OF fr vp[unfolded ev] vt1g cty that])
   have F1b: "?F1 \<subseteq> {..<?b}" by (rule foot_new_below[OF fr ext1])
-  have bF1: "?b \<notin> ?F1" using F1b by auto
   \<comment> \<open>the declaration and the store into the new variable\<close>
-  have "\<exists>ms2. runs ctx ms1 ([decl] @ init) ms2 MO_Normal \<and> mext ms1 ms2 \<and> names_ok ms2 s'
+  have "\<exists>ms2 n cty. runs ctx ms1 ([decl] @ init) ms2 MO_Normal \<and> mext ms1 ms2 \<and> names_ok ms2 s'
           \<and> ?b < MM_Next (MS_Mem ms2)
-          \<and> (case scalar_ty ty of
-                Some cty \<Rightarrow> rep = VR_Scalar n cty
-                            \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Scalar cty ?b)
-              | None \<Rightarrow> rep = VR_Buf n \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Buf ?b))
+          \<and> ((rep = VR_Scalar n cty \<and> scalar_ty ty = Some cty
+                \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Scalar cty ?b))
+             \<or> (rep = VR_Buf n \<and> scalar_ty ty = None
+                \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Buf ?b)))
           \<and> val_at {?b} ms2 (MP_Addr ?b 0) (ity st ty) v1"
-  proof (cases "scalar_ty ty")
-    case (Some cty)
-    from dr Some have decl: "decl = MS_DeclScalar n cty" and rep: "rep = VR_Scalar n cty" by simp_all
-    from il have init: "init = [MS_Assign n e]" and s': "s' = s2" unfolding rep init_local_def by simp_all
-    from res_ok_scalarD[OF r1 Some] obtain mv1 where sv1: "scalar_val hmap v1 = Some mv1"
-      and ht1: "val_has_ty mv1 cty" and e1v: "eval_expr enc ms1 e = Some mv1"
-      by blast
-    from runs_decl_assign_enc[OF fresh fr_mem_wf[OF fr1] e1v ht1]
-    obtain ms2 where run: "runs ctx ms1 [MS_DeclScalar n cty, MS_Assign n e] ms2 MO_Normal"
-      and ext: "mext ms1 ms2" and nx: "MM_Next (MS_Mem ms2) = Suc ?b"
-      and lk: "MiniCSemantics.lookup_var ms2 n = Some (MVar_Scalar cty ?b)"
-      and oth: "\<And>y. y \<noteq> n \<Longrightarrow> MiniCSemantics.lookup_var ms2 y = MiniCSemantics.lookup_var ms1 y"
-      and ld: "mem_load enc (MS_Mem ms2) cty (MP_Addr ?b 0) = Some mv1"
-      by blast
-    have nm2: "names_ok ms2 s'" unfolding s' by (rule names_ok_new_var[OF nm1 lnf(2) oth])
-    have ity1: "ity st ty = ty" by (rule scalar_ty_ity[OF Some])
-    have va: "val_at {?b} ms2 (MP_Addr ?b 0) (ity st ty) v1"
-      unfolding ity1 by (rule var_holds_val_at[OF lk ld Some sv1 vt1g[unfolded ity1]]) simp
-    show ?thesis
-      unfolding decl init Some option.case using run ext nm2 nx lk va rep by auto
-  next
-    case None
-    from dr None have decl: "decl = MS_DeclBuf n (buf_size (cg_size cg ty))" and rep: "rep = VR_Buf n"
-      by simp_all
-    from il have init: "init = [MS_Copy (ME_AddrOf n) e (cg_size cg ty)]" and s': "s' = s2"
-      unfolding rep init_local_def by simp_all
-    note evs = eval_cg_size(1)[OF fr1 wk szs(1)]
-    from eval_buf_size[OF evs gsz_fits[OF szs(1)]] obtain kb where
-      szb: "eval_size enc ms1 (buf_size (cg_size cg ty)) = Some kb" and nz: "kb \<noteq> 0"
-      and le: "gsz genv enc (ity st ty) \<le> kb"
-      by blast
-    let ?ms2 = "declare_var ms1 n MVar_Buf kb"
-    have run2: "runs ctx ms1 [decl] ?ms2 MO_Normal"
-      unfolding decl by (rule runs_decl_buf(1)[OF fresh szb[folded ctx_enc] nz])
-    have ext2: "mext ms1 ?ms2" by (rule mext_declare[OF fresh])
-    have nm2: "names_ok ?ms2 s2" by (rule names_ok_declare[OF nm1 lnf(2)])
-    have nx2: "MM_Next (MS_Mem ?ms2) = Suc ?b" by simp
-    have tv: "temp_var st ?ms2 ty n ?b"
-      unfolding temp_var_def None option.case using le by (simp add: lookup_var_declare)
-    have fr2: "frame_rel cg fm st ?ms2" by (rule frame_rel_mext[OF fr1 ext2])
-    have r2: "res_ok ?F1 st ?ms2 e ty v1" by (rule res_ok_keeps[OF r1 mext_keeps[OF ext2 F1b]])
-    show ?thesis
-    proof (rule runs_temp_store[OF fr2 wk szs(1) tv r2 vt1g bF1])
-    fix m'
-    let ?ms3 = "?ms2 \<lparr> MS_Mem := m' \<rparr>"
-    assume run3: "runs1 ctx ?ms2 (temp_store cg ty n e) ?ms3 MO_Normal"
-      and mx: "\<And>n'. n' \<le> ?b \<Longrightarrow> mextw n' ?ms2 ?ms3"
-      and va0: "(\<And>mem bs. rep_val genv enc hmap mem (ity st ty) v1 bs
-                   \<Longrightarrow> reach_blocks genv enc mem (ity st ty) v1 bs = {})
-                \<Longrightarrow> val_at {?b} ?ms3 (MP_Addr ?b 0) (ity st ty) v1"
-    have ts: "temp_store cg ty n e = MS_Copy (ME_AddrOf n) e (cg_size cg ty)"
-      unfolding temp_store_def None by simp
-    have run: "runs ctx ms1 ([decl] @ init) ?ms3 MO_Normal"
-      unfolding init by (rule runs_append[OF run2 runs_single[OF run3[unfolded ts]]])
-    have ext: "mext ms1 ?ms3" by (rule mextw_trans'[OF ext2 mx[OF order_refl]])
-    have nm3: "names_ok ?ms3 s'" unfolding s' by (rule names_ok_cong[OF nm2]) simp
-    have nx3: "?b < MM_Next (MS_Mem ?ms3)" using mextw_next[OF mx[OF order_refl]] nx2 by simp
-    have lk: "MiniCSemantics.lookup_var ?ms3 n = Some (MVar_Buf ?b)" by (simp add: lookup_var_declare)
-    have va: "val_at {?b} ?ms3 (MP_Addr ?b 0) (ity st ty) v1" by (rule va0) (rule re)
-    show ?thesis
-      unfolding None option.case using run ext nm3 nx3 lk va rep by blast
-    qed
-  qed
-  then obtain ms2 where run2: "runs ctx ms1 ([decl] @ init) ms2 MO_Normal" and ext2: "mext ms1 ms2"
+    by (rule decl_init_run[OF fr1 nm1 dl il wk szs(1) r1 F1b vt1g]) (rule re)
+  then obtain ms2 n cty where run2: "runs ctx ms1 ([decl] @ init) ms2 MO_Normal" and ext2: "mext ms1 ms2"
     and nm2: "names_ok ms2 s'" and nx2: "?b < MM_Next (MS_Mem ms2)"
-    and rp: "case scalar_ty ty of
-                Some cty \<Rightarrow> rep = VR_Scalar n cty
-                            \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Scalar cty ?b)
-              | None \<Rightarrow> rep = VR_Buf n \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Buf ?b)"
+    and rep: "(rep = VR_Scalar n cty \<and> scalar_ty ty = Some cty
+                 \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Scalar cty ?b))
+              \<or> (rep = VR_Buf n \<and> scalar_ty ty = None
+                 \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Buf ?b))"
     and va: "val_at {?b} ms2 (MP_Addr ?b 0) (ity st ty) v1"
     by (elim exE conjE)
   have ext: "mext ms ms2" by (rule mext_trans[OF ext1 ext2])
   have run: "runs ctx ms S ms2 MO_Normal" unfolding S by (rule runs_append[OF run1 run2])
   have bnew: "?b \<in> new_blocks ms ms2" using mext_next[OF ext1] nx2 by (simp add: new_blocks_def)
-  obtain cty where rep: "(rep = VR_Scalar n cty \<and> scalar_ty ty = Some cty
-                             \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Scalar cty ?b))
-                         \<or> (rep = VR_Buf n \<and> scalar_ty ty = None
-                             \<and> MiniCSemantics.lookup_var ms2 n = Some (MVar_Buf ?b))"
-    using rp by (cases "scalar_ty ty") auto
   \<comment> \<open>the environment after the declaration\<close>
   have cgE: "CG_TyEnv cg' = env'" unfolding cg' cg_bind_var_def by simp
   have cgV: "CG_Vars cg' = fmupd x rep (CG_Vars cg)" unfolding cg' cg_bind_var_def by simp
