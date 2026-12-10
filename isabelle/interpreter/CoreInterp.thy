@@ -1167,9 +1167,7 @@ lemma checked_call_no_contract:
     - run: statement-list evaluator (interp_statement_list, partially applied to depth and fuel)
     - state: the caller's state (just before the call)
     - f: the InterpFun being called
-    - tyArgs: the type arguments of the call, with the caller's own type variables
-        replaced (one ground type for each type parameter of f, in order). An external
-        function is given them; a Core body gets them through preCallState
+    - tyArgs: the actual type arguments of the call (ground types, one per type parameter of f)
     - refResults, valResults: term arguments (already evaluated)
     - preCallState: the state at the start of the call body (i.e. 'state', but with the caller's
         local variables removed, and the callee's argument variables bound instead)
@@ -1202,8 +1200,7 @@ definition call_body ::
         | Inl err \<Rightarrow>
             Inl err)
     | Inr externFun \<Rightarrow>
-        \<comment> \<open>For an external function, we need to call the externFun (on the world, the
-           type arguments and the argument values) and apply any ref updates
+        \<comment> \<open>For an external function, we need to call the externFun and apply any ref updates
            that it gives us. The external 'world' might change as well.\<close>
         (let vals = rights valResults;
              refs = rights (map (\<lambda>((_, vr, _), refResult).
@@ -1868,16 +1865,15 @@ where
                 argTuples = zip (IF_Args f) (zip refResults valResults);
                 \<comment> \<open>Resolve each argTy against the caller's IS_TyArgs (which is
                     ground by the well-formedness invariant) before binding it.
-                    This gives the callee a fully ground IS_TyArgs. (An external
-                    function is given the resolved list itself, by call_body.) \<close>
-                resolvedTys = map (apply_subst (IS_TyArgs state)) argTys;
-                calleeTyArgs = fmap_of_list (zip (IF_TyArgs f) resolvedTys);
+                    This gives the callee a fully ground IS_TyArgs.\<close>
+                calleeTyArgsList = map (apply_subst (IS_TyArgs state)) argTys;
+                calleeTyArgsMap = fmap_of_list (zip (IF_TyArgs f) calleeTyArgsList);
                 \<comment> \<open>Create a 'cleared state' for running the function body. The mode
                     (IS_Ghost) is kept: the body runs in the mode of the call.\<close>
                 clearedState = state \<lparr> IS_Locals := fmempty,
                                        IS_Refs := fmempty,
                                        IS_ConstLocals := {||},
-                                       IS_TyArgs := calleeTyArgs \<rparr>
+                                       IS_TyArgs := calleeTyArgsMap \<rparr>
             in
               \<comment> \<open>Create a 'pre call state' by adding the arguments, one by one, into the
                   cleared state.\<close>
@@ -1896,8 +1892,8 @@ where
                   \<comment> \<open>Now delegate to 'checked_call' to run the pre- and post-condition checks,
                      and 'call_body' to run the function itself.\<close>
                   checked_call (interp_term_list d fuel) f refResults valResults
-                    calleeTyArgs clearedState
-                    (call_body (interp_statement_list d fuel) state f resolvedTys
+                    calleeTyArgsMap clearedState
+                    (call_body (interp_statement_list d fuel) state f calleeTyArgsList
                        refResults valResults preCallState))))
     | None \<Rightarrow> Inl TypeError)"
 

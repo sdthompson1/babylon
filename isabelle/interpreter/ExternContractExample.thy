@@ -2,20 +2,22 @@ theory ExternContractExample
   imports ExternContract
 begin
 
-(* An extern function whose results depend on the type arguments of the call
-   can satisfy extern_fun_contract. The example has the signature of
+(* This example shows that
 
      extern function alloc_array<T>(ref array: T[*], dim: u64)
 
-   which makes `array` an array of `dim` default values of T. The array that
-   the Core function hands back holds its elements, and a default value of one
-   type is not a default value of another; so the function has to know T, and
-   it does: an ExternFunc is given the type arguments of the call.
+   can satisfy `extern_fun_contract`. This function resizes `array` to size
+   `dim`, filling any new values with the default value of T.
+
+   The default value of T depends on T (e.g. `CV_Bool False` for a bool,
+   `CV_FiniteInt sign bits 0` for an integer, etc.), so the function has to
+   know T, and it does -- an ExternFunc is passed the world, the type args,
+   and the term args as its three inputs.
 
    The example is abstract in the default values: `dflt ty` is any value of
    the type `ty`, for every ground, well-kinded `ty`. *)
 
-(* Given the type argument [ty] and the arguments [a, n], the function hands
+(* Given the type argument [ty] and the arguments [a, n], this function hands
    back the allocatable array of n elements `dflt ty` (as the new value of the
    ref parameter) and the unit value. The world is not changed. (On any other
    input it hands back the empty array.) *)

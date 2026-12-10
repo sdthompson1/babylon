@@ -11,13 +11,8 @@ datatype LValuePath =
 
 
 (* Externally defined functions *)
-(* The function is passed a "world", the type arguments of the call and the
-   (term) arguments, and returns new world, new values of any ref arguments, and
-   return value.
-   The type arguments are those of the call with the caller's own type variables
-   replaced: one ground type for each type parameter of the function, in order.
-   The results of a generic function may depend on them (a function that
-   allocates an array of default values of its type parameter, for example). *)
+(* The ExternFunc is passed a "world" and the (type and term) arguments of the call,
+   and returns the new world, new values of any ref arguments, and the call's return value. *)
 type_synonym 'w ExternFunc =
   "'w \<Rightarrow> CoreType list \<Rightarrow> CoreValue list \<Rightarrow> 'w \<times> CoreValue list \<times> CoreValue"
 

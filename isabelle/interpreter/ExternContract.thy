@@ -5,16 +5,10 @@ begin
 (* This file defines the obligations that all extern functions are expected to satisfy.
    Discharging these is the responsibility of whoever provides the extern functions. *)
 
-(* An extern function is applied to the world, the type arguments of the call (one
-   ground type for each type parameter of the function, in order; see ExternFunc)
-   and the values of the term arguments. Each clause below speaks of the function
-   applied to all three. *)
-
 (* Typing: for every valid input (type args, term args, world), the extern
    function returns a valid return value of the (substituted) return type, together
    with a valid list of ref updates (one per Ref parameter) at the (substituted)
-   Ref-parameter types. The substitution is the one that the type args make: it
-   maps each type parameter of the function to the type arg at its position.
+   Ref-parameter types.
    "Valid input" means that there is one type arg for each type parameter, that the
    type args are ground, well-kinded types (but not necessarily runtime types;
    extern functions can be called from ghost code), and that the term args (values)
@@ -50,10 +44,8 @@ definition extern_fun_respects_purity :: "FunInfo \<Rightarrow> 'w ExternFunc \<
 (* Ghost independence: this says that the result of an extern function is unchanged
    by ghost erasure. Specifically, if an extern function is called with all its
    "ghost" arguments omitted, then it returns the same results, except that the
-   ghost ref-updates are omitted. The type arguments are the same in both calls:
-   there are no ghost type parameters, and ghost erasure does not change the type
-   arguments of a call. (This holds for all inputs of the correct length, not just
-   well-typed ones.) *)
+   ghost ref-updates are omitted. (This holds for all inputs of the correct length,
+   not just well-typed ones.) *)
 definition extern_fun_ghost_independent :: "FunInfo \<Rightarrow> 'w ExternFunc \<Rightarrow> bool" where
   "extern_fun_ghost_independent funInfo externFun =
    (\<forall>world tys vals. length vals = length (FI_TmArgs funInfo) \<longrightarrow>
