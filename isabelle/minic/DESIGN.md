@@ -571,8 +571,10 @@ a size below `2^64`: every size the expression computes on the way must
 be below `2^64` too (a fixed array with no elements has size 0 whatever
 its element type, but the expression still computes the element size).
 
-**Dynamic part (not proved; it belongs to the simulation proof, whose
-relation carries the bound as the clause `sizes_rel`, section 12.3):** "in
+**Dynamic part (it belongs to the simulation proof, whose relation
+carries the bound as the clause `sizes_rel`, section 12.3; its one
+interesting case, the call, is proved for a function with a body, sections
+12.9 and 12.10, and the induction itself is stage 6e):** "in
 every state of a Core run from `main`, `IS_TyArgs` of the running function
 `f` is bounded by `B_f`" is an induction over the interpreter whose only
 interesting case is the call (`calleeTyArgs` in `interp_function_call`):
@@ -1949,7 +1951,12 @@ numbers are referred to from elsewhere and do not change.
    every type fits at the bounds). Open: the dynamic part, that every
    instantiation a Core run performs respects the bounds. The relation
    carries it (`sizes_rel`, section 12.3), and the case that has to
-   establish it, the call, is not proved.
+   establish it, the call, is proved for a function with a body (sections
+   12.9 and 12.10: the size premise of every claim includes the bound of
+   each call site, `callok`, which the step theorems derive for the
+   callee's body from `sizeable_call_bound`). What is left is the
+   induction over the run (stage 6e), which has to give the premise for
+   `main`.
 3. **Sharing between const cells and their origins** (sections 3.5, 4). The
    representation relation cannot be a plain injection from cells to
    regions. The relation of the simulation constrains the mutable cells
