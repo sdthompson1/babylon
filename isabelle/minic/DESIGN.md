@@ -1650,7 +1650,9 @@ printed so far); supplying a model is a few lines per function.
 Defined in `codegen/StateRep.thy`; nothing uses it yet, since the theorem it
 is a hypothesis of (section 8) is not proved. It is stated for an extern `f`
 with Core implementation `E :: 'w ExternFunc`, MiniC model `M :: 'w MExtern`
-and `FunInfo` `info`:
+and `FunInfo` `info`. The Core function is applied to the world, the
+instantiation and the argument values, as the interpreter applies it
+(`call_body`):
 
 > `extern_rep env enc hmap info E M`: for every world `w`, instantiation
 > `tys` of `f`'s type parameters, Core argument values `vs` of the
@@ -1663,7 +1665,7 @@ and `FunInfo` `info`:
 > (`arg_rep`); the return buffer, if any, is a readable region of `|rty|`
 > bytes; each `ref` region and the return region is disjoint from every
 > other region, `protected_disjoint`):
-> if `E w vs = (w', refUpds, ret)` then `M w mem as = Some (w', mem', r)`
+> if `E w tys vs = (w', refUpds, ret)` then `M w mem as = Some (w', mem', r)`
 > for some `mem'` and `r` such that
 >   - `mem_agrees_outside mem mem' R X`: every block live in `mem` and not
 >     in `X` (the heap blocks reachable from the `ref` arguments, which the
@@ -1748,33 +1750,53 @@ bytes of its region and the blocks that its value reaches; for one of an
 incomplete array type, the bytes of the data and the blocks that the
 elements reach.
 
-*A known defect (risk 22):* a generic extern function whose result
-depends on its type arguments has no Core model. `'w ExternFunc`
-(`interpreter/InterpState.thy`) is a function of the world and of the
-argument values; the type arguments of the call are not passed to it
-(`call_body`). `extern_fun_well_typed`, a clause of `extern_fun_contract`,
-asks that the results have the instantiated types for every instantiation
-at which the argument values are typed; `extern_fun_contract` is a
-hypothesis of `codegen_correct` (section 8) and of the well-formedness of
-the interpreter's state that type soundness starts from
-(`MakeInterpStateCorrect.thy`). For `alloc_array<T>(ref array: T[*], dim:
-u64)` the arguments, an empty array and a number, are typed at every `T`,
-so the array that the function hands back has to be typed at every
-`T[*]`, and an array value holds its elements: it has none (checked in
-Isabelle for this signature; the lemma is not in the session). So no Core
-function that satisfies the contract makes an array of `dim` default
-elements, and with `extern_rep` no MiniC model that allocates as `Test.c`
-and `Array.c` do is related to one: the hypotheses of the theorem cannot
-hold of a module that declares `alloc_array` together with a model of it
-that behaves as the C function does, so a program that allocates is
-outside the theorem as it is stated.
-`free_array`, the `print_*` functions and a generic function whose
-results are built from its arguments are not affected. The repair is on
-the Core side (the instantiated type arguments passed to the
-`ExternFunc`, with `extern_fun_well_typed` and `extern_rep` stated for
-the instantiation that was passed); it is not decided.
+*The type arguments (risk 22).* `'w ExternFunc`
+(`interpreter/InterpState.thy`) is a function of the world, the type
+arguments of the call and the argument values:
 
-Because the Core `ExternFunc` is total and deterministic in `(w, vs)`,
+    'w ExternFunc = 'w ⇒ CoreType list ⇒ CoreValue list ⇒ 'w × CoreValue list × CoreValue
+
+It takes the type arguments because the results of a generic function may
+depend on them. `alloc_array<T>(ref array: T[*], dim: u64)` is the
+example: its arguments, an empty array and a number, are typed at every
+`T`, and the array that it hands back holds `dim` default values of `T`
+(an array value holds its elements, and a default `i32` is not a default
+`bool`), so a function of the world and the values alone could not be
+typed at every instantiation and return an element. The list that
+`call_body` passes is the call's type arguments with the caller's own
+type variables replaced (`map (apply_subst (IS_TyArgs st)) tys` for a
+call with type arguments `tys` in the state `st`): one ground type for
+each type parameter of the function, in order, the list of which the
+`IS_TyArgs` of a callee is made. They are the types whose sizes the
+generated call passes (section 3.4), and they need not be runtime types:
+an extern function can be called from ghost code.
+
+`extern_fun_contract` (`interpreter/ExternContract.thy`), a hypothesis of
+`codegen_correct` (section 8) and of the well-formedness of the
+interpreter's state that type soundness starts from
+(`MakeInterpStateCorrect.thy`), speaks of the function applied to all
+three. Its typing clause `extern_fun_well_typed` says: for every world,
+every list `tys` of ground, well-kinded types, one for each type
+parameter, and all values typed at the parameter types instantiated by
+`tys`, the results of `E w tys vs` have the return type and the types of
+the `ref` parameters instantiated by `tys`. The other two clauses (a pure
+function returns the world it was given; a call without the ghost
+arguments, at the same type arguments, gives the same results) are stated
+for all type arguments.
+`extern_rep` is stated for the same application: its `tys` is the
+instantiation that the interpreter passes.
+
+A Core function with the behaviour of `alloc_array` satisfies the contract:
+`alloc_array_core_contract` (`interpreter/ExternContractExample.thy`), for
+the signature above and any `dflt` such that `dflt ty` is a value of every
+ground, well-kinded type `ty`, proves `extern_fun_contract` of the function
+that, given `[ty]` and `[a, n]`, hands back the allocatable array of `n`
+elements `dflt ty` and the unit value. The lemma is abstract in the
+default values: the function built from `default_value`, and its relation
+to a MiniC model that allocates as `Test.c` and `Array.c` do, are stage
+6d's.
+
+Because the Core `ExternFunc` is total and deterministic in `(w, tys, vs)`,
 whether an allocation succeeds is decided by `w`: `E` returns `false` (and
 unchanged refs) in exactly the worlds where the allocation "fails", and the
 hypothesis forces `M` to return the representation of that same result, so
@@ -2179,12 +2201,15 @@ numbers are referred to from elsewhere and do not change.
     pointer points into, which may hold other parts of a cell of the
     caller (`fill(r.buf)`). To be fixed by stating the condition over
     byte ranges, as the write set of a frame is stated.
-22. **Generic extern functions on the Core side** (section 6.2). Known
-    defect: an `ExternFunc` is not given the type arguments of the call,
-    so no Core function that satisfies `extern_fun_contract` behaves as
-    `alloc_array<T>` does, and a program that allocates is outside
-    `codegen_correct` as stated. The repair changes the interpreter and
-    is not decided.
+22. **Generic extern functions on the Core side** (section 6.2). The
+    results of a generic extern function may depend on its type arguments
+    (`alloc_array<T>` hands back default values of `T`), and a Core
+    function that was not told them could not satisfy
+    `extern_fun_contract` and behave so. Settled: an `ExternFunc` is given
+    the type arguments of the call, the contract and `extern_rep` are
+    stated for the function applied to them, and a function with the
+    behaviour of `alloc_array` satisfies the contract
+    (`alloc_array_core_contract`).
 
 
 ## 10. Rules of Core that the generator relies on, and deferred items
@@ -2359,9 +2384,8 @@ Deferred:
   it (section 12.7).
 - `extern_rep` should classify parameters and results by the declared
   types (risk 19) and state its frame condition over byte ranges (risk
-  21); no allocating extern model has been shown to satisfy it, and none
-  can be until an `ExternFunc` is given the type arguments (risk 22;
-  section 6.2).
+  21); no allocating extern model has been shown to satisfy it (section
+  6.2).
 - Running generated MiniC programs in the Haskell driver, as a second
   oracle next to the C output, needs code equations for the interpreter
   without `Suc` on the left-hand side: `CodeExport.thy` uses
@@ -2677,7 +2701,7 @@ work is in five parts:
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
 | 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
 | 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form for the two call statements, `call_stmt_sim` (section 12.4), is proved for every function that has a body too: `call_stmt_step` (section 12.10); the two statements are proved from it (section 12.8), so that `stmt_step` is about every statement |
-| 6d | extern calls, with the fix of `extern_rep` (risks 19, 21 and 22) | not started |
+| 6d | extern calls, with the fix of `extern_rep` (risks 19 and 21) | not started |
 | 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
 
 What 6a proves is the theorem `term_step` (`SimTermStep.thy`):
@@ -3730,11 +3754,14 @@ bytes; a by-value argument of an empty fixed array type has to be exempt
 there as it is in the sharing clause (section 12.4, clause 4), or the
 hypothesis cannot be discharged for it (section 12.10, "A place of no
 bytes"). Its frame condition has to be at the granularity of the caller's
-pieces (risk 21), and its Core side has to be able to model an allocation
-(risk 22). Nothing in the relation connects the `ExternFunc` that the
-interpreter's state has for an extern function with the model that the
-MiniC context has for it: `funs_rel` says only that there is one, so the
-hypothesis of the theorem has to enter the relation or the locale.
+pieces (risk 21). Its Core side can model an allocation: the `ExternFunc`
+is applied to the instantiated type arguments (section 6.2), which are
+the types whose sizes the generated call passes, `ity st ty` for each type
+argument `ty` of the call. Nothing in the relation connects the
+`ExternFunc` that the interpreter's state has for an extern function with
+the model that the MiniC context has for it: `funs_rel` says only that
+there is one, so the hypothesis of the theorem has to enter the relation
+or the locale.
 
 *Tying the knot* (stage 6e). The induction on the fuel uses `term_step`,
 `stmt_step` and the call part of the step, for both call claims:
