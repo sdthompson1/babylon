@@ -173,6 +173,7 @@ proof (rule call_simI)
                                            (map (apply_subst (IS_TyArgs full)) tyArgs)) \<rparr>))
              = Inr preF" and
     bodyF0: "call_body (interp_statement_list d fuel) full f
+               (map (apply_subst (IS_TyArgs full)) tyArgs)
                (map_args (interp_writable_lvalue d fuel) full (IF_Args f) argTms)
                (map_args (interp_term d fuel) full (IF_Args f) argTms) preF
              = Inr (newFull, retVal)" and
@@ -482,6 +483,7 @@ proof (rule call_simI)
                  = Inr (Return (mc_state postF) retVal)"
       by (rule interp_statement_list_Inr_more_fuel[OF F1]) simp
     have cb: "call_body (interp_statement_list d ?G) (mc_state full) (mc_interp_fun f)
+                (map (apply_subst (IS_TyArgs (mc_state full))) tyArgs)
                 (map (interp_writable_lvalue d ?G (mc_state full)) (map match_compile_term argTms))
                 (map (interp_term d ?G (mc_state full)) (map match_compile_term argTms))
                 (mc_state preF) = Inr (mc_state newFull, retVal)"
@@ -493,9 +495,11 @@ proof (rule call_simI)
     thus ?thesis by blast
   next
     case (Inr ext)
-    \<comment> \<open>An extern function: it sees the same world and the same argument
-        values, because the original run evaluated every argument
-        successfully.\<close>
+    \<comment> \<open>An extern function: it sees the same world, the same type arguments
+        (the pass does not change those of a call, and the compiled state has
+        the caller's) and the same argument values, because the original run
+        evaluated every argument successfully.\<close>
+    let ?tysF = "map (apply_subst (IS_TyArgs full)) tyArgs"
     have lenR: "length (IF_Args f) = length ?refsF" using len_args by simp
     have lenV: "length (IF_Args f) = length ?valsF" using len_args by simp
     note inv = fold_process_one_arg_inr_inversion[OF foldF lenR lenV]
@@ -530,8 +534,8 @@ proof (rule call_simI)
       from args_agree_lvalue[OF this ev_i]
       show "?refsG ! i = ?refsF ! i" using r i_lt len_args by simp
     qed
-    obtain w upd rv where ext_eq: "ext (IS_World full) (rights ?valsF) = (w, upd, rv)"
-      by (cases "ext (IS_World full) (rights ?valsF)") auto
+    obtain w upd rv where ext_eq: "ext (IS_World full) ?tysF (rights ?valsF) = (w, upd, rv)"
+      by (cases "ext (IS_World full) ?tysF (rights ?valsF)") auto
     \<comment> \<open>The returned value passed the check of the original call (R4); the
         compiled call makes the same check of the same value.\<close>
     from bodyF Inr ext_eq obtain fin rv0 where
@@ -546,7 +550,8 @@ proof (rule call_simI)
                   (rights (map (\<lambda>((_, vr, _), rr). if vr = Ref then rr else Inl TypeError)
                                 (zip (IF_Args f) ?refsF))) upd = Inr (mc_state fin)"
       using apply_ref_updates_mc[of "full \<lparr> IS_World := w \<rparr>"] aru by simp
-    have cb: "call_body (interp_statement_list d F0) (mc_state full) (mc_interp_fun f) ?refsG ?valsG
+    have cb: "call_body (interp_statement_list d F0) (mc_state full) (mc_interp_fun f)
+                (map (apply_subst (IS_TyArgs (mc_state full))) tyArgs) ?refsG ?valsG
                 (mc_state preF) = Inr (mc_state newFull, retVal)"
       unfolding call_body_def mc_interp_fun_simps vals_eq refs_eq
       using Inr ext_eq aru' nf rv cc by (simp add: Let_def)

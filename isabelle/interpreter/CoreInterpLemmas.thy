@@ -485,6 +485,7 @@ lemma interp_function_call_InrE:
                                         (map (apply_subst (IS_TyArgs state)) argTys)) \<rparr>))
          = Inr preCallState"
     and "call_body (interp_statement_list d fuel) state f
+           (map (apply_subst (IS_TyArgs state)) argTys)
            (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
            (map_args (interp_term d fuel) state (IF_Args f) argTms) preCallState = Inr r"
     and "IS_Ghost state = NotGhost \<Longrightarrow> IF_Ghost f = NotGhost"
@@ -507,7 +508,8 @@ next
       by (cases "IF_Ghost f") auto
     let ?refResults = "map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms"
     let ?valResults = "map_args (interp_term d fuel) state (IF_Args f) argTms"
-    let ?calleeTyArgs = "fmap_of_list (zip (IF_TyArgs f) (map (apply_subst (IS_TyArgs state)) argTys))"
+    let ?resolvedTys = "map (apply_subst (IS_TyArgs state)) argTys"
+    let ?calleeTyArgs = "fmap_of_list (zip (IF_TyArgs f) ?resolvedTys)"
     let ?clearedState = "state \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
                                   IS_ConstLocals := {||},
                                   IS_TyArgs := ?calleeTyArgs \<rparr>"
@@ -524,17 +526,17 @@ next
                Some err \<Rightarrow> Inl err
              | None \<Rightarrow> checked_call (interp_term_list d fuel) f ?refResults ?valResults
                          ?calleeTyArgs ?clearedState
-                         (call_body (interp_statement_list d fuel) state f ?refResults ?valResults
-                            preCallState)) = Inr r"
+                         (call_body (interp_statement_list d fuel) state f ?resolvedTys
+                            ?refResults ?valResults preCallState)) = Inr r"
         by (simp add: Let_def)
       hence "checked_call (interp_term_list d fuel) f ?refResults ?valResults
               ?calleeTyArgs ?clearedState
-              (call_body (interp_statement_list d fuel) state f ?refResults ?valResults
-                 preCallState) = Inr r"
+              (call_body (interp_statement_list d fuel) state f ?resolvedTys
+                 ?refResults ?valResults preCallState) = Inr r"
         by (auto split: option.splits)
       from checked_call_Inr[OF this]
-      have body: "call_body (interp_statement_list d fuel) state f ?refResults ?valResults
-                    preCallState = Inr r" .
+      have body: "call_body (interp_statement_list d fuel) state f ?resolvedTys
+                    ?refResults ?valResults preCallState = Inr r" .
       show ?thesis by (rule that[OF lk len_args len_tys fold body gh])
     qed
   qed

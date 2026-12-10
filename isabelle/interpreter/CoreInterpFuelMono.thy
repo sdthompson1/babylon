@@ -2159,7 +2159,8 @@ next
                       map_args ev state (IF_Args fn) argTms
                       = map (\<lambda>p. ev (arg_state state (fst p)) (snd p)) ?pairs"
             by (simp add: map_args_def case_prod_beta)
-          let ?calleeTyArgs = "fmap_of_list (zip (IF_TyArgs fn) (map (apply_subst (IS_TyArgs state)) argTys))"
+          let ?resolvedTys = "map (apply_subst (IS_TyArgs state)) argTys"
+          let ?calleeTyArgs = "fmap_of_list (zip (IF_TyArgs fn) ?resolvedTys)"
           let ?clearedState = "state \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
                                          IS_ConstLocals := {||},
                                          IS_TyArgs := ?calleeTyArgs \<rparr>"
@@ -2244,7 +2245,7 @@ next
             have IH_alias0: "\<And>arg tm. (arg, tm) \<in> set (zip (IF_Args fn) argTms)
                               \<Longrightarrow> interp_lvalue d fuel False (arg_state state arg) tm \<noteq> Inl InsufficientFuel
                               \<Longrightarrow> \<forall>f'\<ge>fuel. interp_lvalue d f' False (arg_state state arg) tm = interp_lvalue d fuel False (arg_state state arg) tm"
-              by (rule "50.IH"(3)[OF Some ngh False tyLen refl refl refl refl refl PreCall])
+              by (rule "50.IH"(3)[OF Some ngh False tyLen refl refl refl refl refl refl PreCall])
             have alias_eq: "call_args_alias (IF_Args fn) (map_args (interp_lvalue d f'' False) state (IF_Args fn) argTms)
                             = call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms)"
             proof (rule arg_cong[where f = "call_args_alias (IF_Args fn)"],
@@ -2262,14 +2263,14 @@ next
                               Some err \<Rightarrow> Inl err
                             | None \<Rightarrow> checked_call (interp_term_list d f'') fn ?refs'' ?vals''
                                         ?calleeTyArgs ?clearedState
-                                        (call_body (interp_statement_list d f'') state fn?refs'' ?vals'' preCallState))"
+                                        (call_body (interp_statement_list d f'') state fn ?resolvedTys ?refs'' ?vals'' preCallState))"
               using f'_eq using Some len_args len_tys fold'' alias_eq by (simp add: Let_def)
             have rhs0: "interp_function_call d (Suc fuel) state fnName argTys argTms
                          = (case call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms) of
                               Some err \<Rightarrow> Inl err
                             | None \<Rightarrow> checked_call (interp_term_list d fuel) fn ?refResults ?valResults
                                         ?calleeTyArgs ?clearedState
-                                        (call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState))"
+                                        (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState))"
               using Some len_args len_tys PreCall by (simp add: Let_def)
             show ?thesis
             proof (cases "call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms)")
@@ -2280,16 +2281,16 @@ next
             have lhs: "interp_function_call d f' state fnName argTys argTms
                          = checked_call (interp_term_list d f'') fn ?refs'' ?vals''
                              ?calleeTyArgs ?clearedState
-                             (call_body (interp_statement_list d f'') state fn?refs'' ?vals'' preCallState)"
+                             (call_body (interp_statement_list d f'') state fn ?resolvedTys ?refs'' ?vals'' preCallState)"
               unfolding lhs0 None by simp
             have rhs: "interp_function_call d (Suc fuel) state fnName argTys argTms
                          = checked_call (interp_term_list d fuel) fn ?refResults ?valResults
                              ?calleeTyArgs ?clearedState
-                             (call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState)"
+                             (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState)"
               unfolding rhs0 None by simp
             have noFuel': "checked_call (interp_term_list d fuel) fn ?refResults ?valResults
                              ?calleeTyArgs ?clearedState
-                             (call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState)
+                             (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState)
                            \<noteq> Inl InsufficientFuel"
               using noFuel rhs by argo
 
@@ -2297,7 +2298,7 @@ next
             have IH_pre0: "\<And>s :: 'w InterpState. interp_term_list d fuel s (IF_Requires fn) \<noteq> Inl InsufficientFuel
                              \<Longrightarrow> \<forall>f'\<ge>fuel. interp_term_list d f' s (IF_Requires fn)
                                              = interp_term_list d fuel s (IF_Requires fn)"
-              by (rule "50.IH"(5)[OF Some ngh False tyLen refl refl refl refl refl PreCall None])
+              by (rule "50.IH"(5)[OF Some ngh False tyLen refl refl refl refl refl refl PreCall None])
             have IH_pre: "\<And>s :: 'w InterpState. interp_term_list d fuel s (IF_Requires fn) \<noteq> Inl InsufficientFuel
                             \<Longrightarrow> interp_term_list d f'' s (IF_Requires fn)
                                   = interp_term_list d fuel s (IF_Requires fn)"
@@ -2305,7 +2306,7 @@ next
             have IH_post0: "\<And>s :: 'w InterpState. interp_term_list d fuel s (IF_Ensures fn) \<noteq> Inl InsufficientFuel
                               \<Longrightarrow> \<forall>f'\<ge>fuel. interp_term_list d f' s (IF_Ensures fn)
                                               = interp_term_list d fuel s (IF_Ensures fn)"
-              by (rule "50.IH"(6)[OF Some ngh False tyLen refl refl refl refl refl PreCall None])
+              by (rule "50.IH"(6)[OF Some ngh False tyLen refl refl refl refl refl refl PreCall None])
             have IH_post: "\<And>s :: 'w InterpState. interp_term_list d fuel s (IF_Ensures fn) \<noteq> Inl InsufficientFuel
                              \<Longrightarrow> interp_term_list d f'' s (IF_Ensures fn)
                                    = interp_term_list d fuel s (IF_Ensures fn)"
@@ -2314,14 +2315,14 @@ next
             (* The body: by the IH for interp_statement_list (internal function), or
                because the extern function sees the same arguments. *)
             have agree_body:
-              "call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState \<noteq> Inl InsufficientFuel
-               \<Longrightarrow> call_body (interp_statement_list d f'') state fn?refs'' ?vals'' preCallState
-                     = call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState"
+              "call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState \<noteq> Inl InsufficientFuel
+               \<Longrightarrow> call_body (interp_statement_list d f'') state fn ?resolvedTys ?refs'' ?vals'' preCallState
+                     = call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState"
             proof -
-              assume body_ne: "call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState
+              assume body_ne: "call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState
                                  \<noteq> Inl InsufficientFuel"
-              show "call_body (interp_statement_list d f'') state fn?refs'' ?vals'' preCallState
-                      = call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState"
+              show "call_body (interp_statement_list d f'') state fn ?resolvedTys ?refs'' ?vals'' preCallState
+                      = call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState"
               proof (cases "IF_Body fn")
                 case (Inl bodyStmts)
                 (* Internal function: execute body statements *)
@@ -2344,10 +2345,10 @@ next
             qed
 
             have "checked_call (interp_term_list d f'') fn ?refs'' ?vals'' ?calleeTyArgs ?clearedState
-                    (call_body (interp_statement_list d f'') state fn?refs'' ?vals'' preCallState)
+                    (call_body (interp_statement_list d f'') state fn ?resolvedTys ?refs'' ?vals'' preCallState)
                   = checked_call (interp_term_list d fuel) fn ?refResults ?valResults
                       ?calleeTyArgs ?clearedState
-                      (call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState)"
+                      (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState)"
               by (rule checked_call_agree[where ev' = "interp_term_list d f''",
                                           OF noFuel' refs_len refs_agree valResults_eq
                                              IH_pre IH_post agree_body])
@@ -3460,7 +3461,8 @@ next
                       map_args ev state (IF_Args fn) argTms
                       = map (\<lambda>p. ev (arg_state state (fst p)) (snd p)) ?pairs"
             by (simp add: map_args_def case_prod_beta)
-          let ?calleeTyArgs = "fmap_of_list (zip (IF_TyArgs fn) (map (apply_subst (IS_TyArgs state)) argTys))"
+          let ?resolvedTys = "map (apply_subst (IS_TyArgs state)) argTys"
+          let ?calleeTyArgs = "fmap_of_list (zip (IF_TyArgs fn) ?resolvedTys)"
           let ?clearedState = "state \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
                                          IS_ConstLocals := {||},
                                          IS_TyArgs := ?calleeTyArgs \<rparr>"
@@ -3543,7 +3545,7 @@ next
             have IH_alias0: "\<And>arg tm. (arg, tm) \<in> set (zip (IF_Args fn) argTms)
                               \<Longrightarrow> interp_lvalue d fuel False (arg_state state arg) tm \<noteq> Inl InsufficientFuel
                               \<Longrightarrow> \<forall>d'\<ge>d. interp_lvalue d' fuel False (arg_state state arg) tm = interp_lvalue d fuel False (arg_state state arg) tm"
-              by (rule "50.IH"(3)[OF Some ngh False tyLen refl refl refl refl refl PreCall])
+              by (rule "50.IH"(3)[OF Some ngh False tyLen refl refl refl refl refl refl PreCall])
             have alias_eq: "call_args_alias (IF_Args fn) (map_args (interp_lvalue d' fuel False) state (IF_Args fn) argTms)
                             = call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms)"
             proof (rule arg_cong[where f = "call_args_alias (IF_Args fn)"],
@@ -3561,14 +3563,14 @@ next
                               Some err \<Rightarrow> Inl err
                             | None \<Rightarrow> checked_call (interp_term_list d' fuel) fn ?refs' ?vals'
                                         ?calleeTyArgs ?clearedState
-                                        (call_body (interp_statement_list d' fuel) state fn?refs' ?vals' preCallState))"
+                                        (call_body (interp_statement_list d' fuel) state fn ?resolvedTys ?refs' ?vals' preCallState))"
               using Some len_args len_tys fold' alias_eq by (simp add: Let_def)
             have rhs0: "interp_function_call d (Suc fuel) state fnName argTys argTms
                          = (case call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms) of
                               Some err \<Rightarrow> Inl err
                             | None \<Rightarrow> checked_call (interp_term_list d fuel) fn ?refResults ?valResults
                                         ?calleeTyArgs ?clearedState
-                                        (call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState))"
+                                        (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState))"
               using Some len_args len_tys PreCall by (simp add: Let_def)
             show ?thesis
             proof (cases "call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms)")
@@ -3579,16 +3581,16 @@ next
             have lhs: "interp_function_call d' (Suc fuel) state fnName argTys argTms
                          = checked_call (interp_term_list d' fuel) fn ?refs' ?vals'
                              ?calleeTyArgs ?clearedState
-                             (call_body (interp_statement_list d' fuel) state fn?refs' ?vals' preCallState)"
+                             (call_body (interp_statement_list d' fuel) state fn ?resolvedTys ?refs' ?vals' preCallState)"
               unfolding lhs0 None by simp
             have rhs: "interp_function_call d (Suc fuel) state fnName argTys argTms
                          = checked_call (interp_term_list d fuel) fn ?refResults ?valResults
                              ?calleeTyArgs ?clearedState
-                             (call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState)"
+                             (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState)"
               unfolding rhs0 None by simp
             have noFuel': "checked_call (interp_term_list d fuel) fn ?refResults ?valResults
                              ?calleeTyArgs ?clearedState
-                             (call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState)
+                             (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState)
                            \<noteq> Inl InsufficientFuel"
               using noFuel rhs by argo
 
@@ -3596,7 +3598,7 @@ next
             have IH_pre0: "\<And>s :: 'w InterpState. interp_term_list d fuel s (IF_Requires fn) \<noteq> Inl InsufficientFuel
                              \<Longrightarrow> \<forall>d'\<ge>d. interp_term_list d' fuel s (IF_Requires fn)
                                           = interp_term_list d fuel s (IF_Requires fn)"
-              by (rule "50.IH"(5)[OF Some ngh False tyLen refl refl refl refl refl PreCall None])
+              by (rule "50.IH"(5)[OF Some ngh False tyLen refl refl refl refl refl refl PreCall None])
             have IH_pre: "\<And>s :: 'w InterpState. interp_term_list d fuel s (IF_Requires fn) \<noteq> Inl InsufficientFuel
                             \<Longrightarrow> interp_term_list d' fuel s (IF_Requires fn)
                                   = interp_term_list d fuel s (IF_Requires fn)"
@@ -3604,7 +3606,7 @@ next
             have IH_post0: "\<And>s :: 'w InterpState. interp_term_list d fuel s (IF_Ensures fn) \<noteq> Inl InsufficientFuel
                               \<Longrightarrow> \<forall>d'\<ge>d. interp_term_list d' fuel s (IF_Ensures fn)
                                            = interp_term_list d fuel s (IF_Ensures fn)"
-              by (rule "50.IH"(6)[OF Some ngh False tyLen refl refl refl refl refl PreCall None])
+              by (rule "50.IH"(6)[OF Some ngh False tyLen refl refl refl refl refl refl PreCall None])
             have IH_post: "\<And>s :: 'w InterpState. interp_term_list d fuel s (IF_Ensures fn) \<noteq> Inl InsufficientFuel
                              \<Longrightarrow> interp_term_list d' fuel s (IF_Ensures fn)
                                    = interp_term_list d fuel s (IF_Ensures fn)"
@@ -3613,14 +3615,14 @@ next
             (* The body: by the IH for interp_statement_list (internal function), or
                because the extern function sees the same arguments. *)
             have agree_body:
-              "call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState \<noteq> Inl InsufficientFuel
-               \<Longrightarrow> call_body (interp_statement_list d' fuel) state fn?refs' ?vals' preCallState
-                     = call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState"
+              "call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState \<noteq> Inl InsufficientFuel
+               \<Longrightarrow> call_body (interp_statement_list d' fuel) state fn ?resolvedTys ?refs' ?vals' preCallState
+                     = call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState"
             proof -
-              assume body_ne: "call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState
+              assume body_ne: "call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState
                                  \<noteq> Inl InsufficientFuel"
-              show "call_body (interp_statement_list d' fuel) state fn?refs' ?vals' preCallState
-                      = call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState"
+              show "call_body (interp_statement_list d' fuel) state fn ?resolvedTys ?refs' ?vals' preCallState
+                      = call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState"
               proof (cases "IF_Body fn")
                 case (Inl bodyStmts)
                 (* Internal function: execute body statements *)
@@ -3643,10 +3645,10 @@ next
             qed
 
             have "checked_call (interp_term_list d' fuel) fn ?refs' ?vals' ?calleeTyArgs ?clearedState
-                    (call_body (interp_statement_list d' fuel) state fn?refs' ?vals' preCallState)
+                    (call_body (interp_statement_list d' fuel) state fn ?resolvedTys ?refs' ?vals' preCallState)
                   = checked_call (interp_term_list d fuel) fn ?refResults ?valResults
                       ?calleeTyArgs ?clearedState
-                      (call_body (interp_statement_list d fuel) state fn?refResults ?valResults preCallState)"
+                      (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults preCallState)"
               by (rule checked_call_agree[where ev' = "interp_term_list d' fuel",
                                           OF noFuel' refs_len refs_agree valResults_eq
                                              IH_pre IH_post agree_body])

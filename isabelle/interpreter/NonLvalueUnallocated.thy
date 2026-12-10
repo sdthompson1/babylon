@@ -42,7 +42,7 @@ section \<open>The result of a call\<close>
 (* A call checks the value that the body returns as a value position (R4),
    in the state of the caller. *)
 lemma call_body_value_position:
-  assumes "call_body run state f refResults valResults preCallState = Inr (state', v)"
+  assumes "call_body run state f tys refResults valResults preCallState = Inr (state', v)"
   shows "\<exists>v'. value_position state (Inr v) = Inr v'"
   using assms
   by (auto simp: call_body_def Let_def split: sum.splits ExecResult.splits prod.splits)
@@ -61,6 +61,7 @@ next
   proof (rule interp_function_call_InrE[OF assms(1)[unfolded Suc]])
     fix f preCallState
     assume "call_body (interp_statement_list d n) state f
+              (map (apply_subst (IS_TyArgs state)) tyArgs)
               (map_args (interp_writable_lvalue d n) state (IF_Args f) argTms)
               (map_args (interp_term d n) state (IF_Args f) argTms) preCallState = Inr (state', v)"
     from call_body_value_position[OF this] assms(2) show ?thesis

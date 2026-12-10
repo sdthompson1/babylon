@@ -158,7 +158,7 @@ proof -
   have vht_eq: "value_has_type (env \<lparr> TE_ProofGoal := g \<rparr>) = value_has_type env"
     by (rule ext)+ simp
   show ?thesis
-    unfolding extern_fun_contract_def extern_fun_well_typed_def
+    unfolding extern_fun_contract_def extern_fun_well_typed_def Let_def
     using is_well_kinded_cong_env[where env' = "env \<lparr> TE_ProofGoal := g \<rparr>" and env = env]
           is_runtime_type_cong_env[where env' = "env \<lparr> TE_ProofGoal := g \<rparr>" and env = env]
           vht_eq
@@ -173,7 +173,7 @@ proof -
   have vht_eq: "value_has_type (env \<lparr> TE_ProofTopLevel := b \<rparr>) = value_has_type env"
     by (rule ext)+ simp
   show ?thesis
-    unfolding extern_fun_contract_def extern_fun_well_typed_def
+    unfolding extern_fun_contract_def extern_fun_well_typed_def Let_def
     using is_well_kinded_cong_env[where env' = "env \<lparr> TE_ProofTopLevel := b \<rparr>" and env = env]
           is_runtime_type_cong_env[where env' = "env \<lparr> TE_ProofTopLevel := b \<rparr>" and env = env]
           vht_eq
@@ -449,7 +449,7 @@ proof -
     by (rule ext)+ (rule value_has_type_cong_env[OF dc dt tv])
   have ext_eq: "\<And>externFun. extern_fun_contract env1 funInfo externFun
                               = extern_fun_contract env2 funInfo externFun"
-    by (simp add: extern_fun_contract_def extern_fun_well_typed_def wk_eq rt_eq vht_eq)
+    by (simp add: extern_fun_contract_def extern_fun_well_typed_def Let_def wk_eq rt_eq vht_eq)
   show ?thesis
     unfolding fun_info_matches_interp_fun_def
     by (simp add: body_eq body_fun_eq ext_eq split: sum.splits)

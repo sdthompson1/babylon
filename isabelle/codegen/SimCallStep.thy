@@ -374,6 +374,7 @@ proof -
                                         (map (apply_subst (IS_TyArgs st)) tys)) \<rparr>))
          = Inr pre"
       and cb': "call_body (interp_statement_list d k) st ifn'
+           (map (apply_subst (IS_TyArgs st)) tys)
            (map_args (interp_writable_lvalue d k) st (IF_Args ifn') args)
            (map_args (interp_term d k) st (IF_Args ifn') args) pre = Inr (st', v)"
     have e: "ifn' = ifn" using l' ifl by simp
@@ -386,7 +387,8 @@ proof -
       unfolding cleared_def callee_tyargs_def ita ..
     have fold: "fold process_one_arg (zip (IF_Args ifn) (zip ?refR ?valR)) (Inr (cleared st info tys)) = Inr pre"
       using fold' unfolding e cl .
-    have cb: "call_body (interp_statement_list d k) st ifn ?refR ?valR pre = Inr (st', v)"
+    have cb: "call_body (interp_statement_list d k) st ifn (map (apply_subst (IS_TyArgs st)) tys)
+                ?refR ?valR pre = Inr (st', v)"
       using cb' unfolding e .
     have vnth: "?valR ! i = interp_term d k st (args ! i)" if i: "i < length args" for i
     proof -
