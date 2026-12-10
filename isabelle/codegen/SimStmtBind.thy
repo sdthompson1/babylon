@@ -572,7 +572,7 @@ proof -
       qed
     qed
     have A: "\<forall>rg \<in> insert ?rg (frame_R fm st ms').
-               ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg
+               (placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg)
                \<and> (\<forall>rg' \<in> cell_ranges (MS_Mem ms') ty v r. ptr_regions_disjoint rg' rg)"
       using q1 d1 d2 by blast
     show ?thesis unfolding prot_ok_def R' X' by (rule conjI[OF A conjI[OF q2 q3]])

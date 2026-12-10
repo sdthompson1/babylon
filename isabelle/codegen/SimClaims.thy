@@ -61,6 +61,36 @@ lemma empty_array_Array [simp]:
 lemma empty_array_gsz: "empty_array ty \<Longrightarrow> gsz env enc ty = 0"
   unfolding empty_array_def by auto
 
+(* A value that reaches no block has a representation that reads no byte
+   range (every range is in a block). *)
+lemma reach_ranges_empty:
+  assumes "reach_blocks env enc mem ty v bs = {}"
+  shows "reach_ranges env enc mem ty v bs = {}"
+proof (rule ccontr)
+  assume "reach_ranges env enc mem ty v bs \<noteq> {}"
+  then obtain p n where pn: "(p, n) \<in> reach_ranges env enc mem ty v bs" by auto
+  from reach_ranges_Addr[OF pn] obtain b off where p: "p = MP_Addr b off" by blast
+  from pn have "b \<in> reach_blocks env enc mem ty v bs" unfolding reach_ranges_blocks p by blast
+  with assms show False by simp
+qed
+
+(* A complete type whose values have no bytes and no place of their own: the
+   empty fixed arrays of complete elements. A location of such a type in a
+   mutable cell has no range that could be written (wr_range), and a
+   protected cell of such a type has no bytes that could be compared with
+   the write set (prot_ok, prot_in): the address at which it is seen need
+   not be that of a component of anything. *)
+definition placeless :: "CoreType \<Rightarrow> bool" where
+  "placeless ty \<longleftrightarrow> is_complete_type ty \<and> empty_array ty"
+
+lemma placelessD:
+  assumes "placeless ty"
+  shows "is_complete_type ty" and "empty_array ty"
+  using assms unfolding placeless_def by simp_all
+
+lemma placeless_gsz: "placeless ty \<Longrightarrow> gsz env enc ty = 0"
+  unfolding placeless_def by (simp add: empty_array_gsz)
+
 (* The representation at the root of the tree of a lazy reference, and the
    static type of that root node. *)
 fun ll_base :: "LazyLv \<Rightarrow> VarRep" where
@@ -348,6 +378,12 @@ proof -
   show "\<exists>al sizes. v = CV_Array al sizes fmempty \<and> sizes_count sizes = 0" using v el cnt by blast
 qed
 
+(* And its representation reads no byte range. *)
+lemma empty_array_ranges:
+  assumes "rep_val genv enc hmap mem ty v bs" and "empty_array ty"
+  shows "reach_ranges genv enc mem' ty v bs = {}"
+  by (rule reach_ranges_empty[OF empty_array_rep(2)[OF assms]])
+
 (* The frame's own mutable cells: the ones it made, in scope or shadowed. *)
 definition fm_own :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> nat set" where
   "fm_own fm st = {a. FM_StoreBase fm \<le> a \<and> a < length (IS_Store st) \<and> a \<in> FM_Mut fm}"
@@ -531,7 +567,17 @@ definition pieces_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w 
       no block of the write set and reaches none. (The ranges are compared
       as bytes: a parameter of type T[] can be a view of one part of a
       block while a ref parameter is another part of the same block,
-      DESIGN.md section 12.6.) *)
+      DESIGN.md section 12.6.)
+
+      A cell of an empty fixed array type (placeless) has no bytes, and
+      nothing is asked of where its address lies among the ranges of the
+      write set: ptr_regions_disjoint is strict for a range of no bytes (one
+      that lies strictly inside another range is not disjoint from it), no
+      write can change such a cell, and its address may be one of which the
+      invariant knows only the block (the pointer that a frame holds for a
+      ref to an empty array is the place of a component, or the descriptor
+      of a view, somewhere in a caller). Its block is in no block of the
+      write set, as for every cell: that is what keeps the address valid. *)
 definition cell_ranges :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> (MPtr \<times> nat) set" where
   "cell_ranges mem ty v r =
      (case region_bytes genv enc mem ty r of
@@ -541,7 +587,7 @@ definition cell_ranges :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \
 definition prot_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> bool" where
   "prot_ok fm st ms ty v r \<longleftrightarrow>
      (\<forall>rg \<in> frame_R fm st ms.
-         ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg
+         (placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg)
          \<and> (\<forall>rg' \<in> cell_ranges (MS_Mem ms) ty v r. ptr_regions_disjoint rg' rg))
      \<and> fst r \<notin> frame_X fm st ms
      \<and> cell_reach genv enc (MS_Mem ms) ty v r \<inter> frame_X fm st ms = {}"
@@ -550,7 +596,7 @@ definition prot_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MS
 definition prot_in :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> bool" where
   "prot_in R X mem ty v r \<longleftrightarrow>
      (\<forall>rg \<in> R.
-         ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg
+         (placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg)
          \<and> (\<forall>rg' \<in> cell_ranges mem ty v r. ptr_regions_disjoint rg' rg))
      \<and> fst r \<notin> X
      \<and> cell_reach genv enc mem ty v r \<inter> X = {}"

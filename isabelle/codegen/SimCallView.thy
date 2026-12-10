@@ -2560,13 +2560,13 @@ proof -
   proof (intro conjI ballI)
     fix rgw assume w: "rgw \<in> frame_R fmv str msv"
     from WL w have "rgw \<in> frame_R fm st msE \<or> ptr_in {?N1..} (fst rgw)" by blast
-    then show "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rgw"
+    then show "placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rgw"
     proof
       assume "rgw \<in> frame_R fm st msE"
       with P show ?thesis by blast
     next
       assume nw: "ptr_in {?N1..} (fst rgw)"
-      show ?thesis by (rule new[OF nw]) (use rF in \<open>simp add: region_ptr_def\<close>)
+      show ?thesis by (rule disjI2, rule new[OF nw]) (use rF in \<open>simp add: region_ptr_def\<close>)
     qed
   next
     fix rgw rg' assume w: "rgw \<in> frame_R fmv str msv" and r': "rg' \<in> cell_ranges (MS_Mem msE) ty v r"

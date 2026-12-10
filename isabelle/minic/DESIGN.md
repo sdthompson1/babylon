@@ -1437,8 +1437,8 @@ and nothing about which cells share:
   of the relation because it fails while the body of `let x = a in ...`
   is evaluated, when the cell of `x` is the place of the writable `a`;
   inside a term nothing is written, so nothing is needed. Every statement
-  case maintains it (section 12.8); the call, which has to establish it
-  for the callee, is not proved (section 12.6 has the argument).
+  case maintains it (section 12.8), and the call establishes it for the
+  callee (section 12.10).
 
 Ownership is not stated with a *root map* over whole cells (cells with the
 same root may share, others are disjoint). One root per cell is not enough
@@ -1961,8 +1961,9 @@ numbers are referred to from elsewhere and do not change.
    `stmt_inv` compares byte ranges, so that a `T[]` view of a part of a
    cell passed next to a `ref` into another part satisfies it, and the
    lemma that an assignment needs of it is proved (`prot_write`); the
-   statement cases of section 12.8 maintain it. Open: the call, which has
-   to establish it for the callee (section 12.6).
+   statement cases of section 12.8 maintain it, and the call of a function
+   with a body establishes it for the callee (section 12.10). Open: the
+   call of an extern function (stage 6d).
 4. **Undefined payload bytes of variants.** A model that made every read of
    an undefined byte UB would break at the first variant copy. Settled:
    `MB_Undef` is copyable and only decoding is UB (section 2.1), the
@@ -2606,7 +2607,7 @@ work is in five parts:
 | --- | --- | --- |
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
 | 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
-| 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form for the two call statements, `call_stmt_sim`, is stated (section 12.4) and the two statements are proved from it (section 12.8), so that `stmt_step` is about every statement; `call_stmt_sim` itself is not proved for any function (section 12.6) |
+| 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form for the two call statements, `call_stmt_sim` (section 12.4), is proved for every function that has a body too: `call_stmt_step` (section 12.10); the two statements are proved from it (section 12.8), so that `stmt_step` is about every statement |
 | 6d | extern calls, with the fix of `extern_rep` (risk 19) | not started |
 | 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
 
@@ -2678,10 +2679,24 @@ claim in its form without `ref` parameters (section 12.4), the one that
 `term_step` assumes. The hypothesis that `f` has a body is all that is
 asked of `f`: a function of the module without a body is an extern
 function, whose case is stage 6d, and stage 6e combines the two by cases
-on `CF_Body`. Section 12.9 says how the proof goes. There is no such
-theorem yet for `call_stmt_sim`: it is proved for no function (section
-12.6), so the induction of stage 6e cannot be run until it is, for a
-function with a body here and for an extern function in stage 6d.
+on `CF_Body`. Section 12.9 says how the proof goes.
+
+The same for the form of the claim that the two call statements use is the
+theorem `call_stmt_step` (`SimCallStmt.thy`), in the same locale:
+
+    theorem call_stmt_step:
+      assumes "⋀j tm. j < n ⟹ term_sim j tm"
+          and "⋀j tms. j < n ⟹ terms_sim j tms"
+          and "⋀j tm. j < n ⟹ place_sim j tm"
+          and "⋀j tm. j < n ⟹ lvalue_sim j tm"
+          and "⋀j stmts. j < n ⟹ stmts_sim j stmts"
+          and "fmlookup (CM_Functions m) f = Some cf"
+          and "CF_Body cf = Some body"
+      shows "call_stmt_sim n f tys args"
+
+Section 12.10 says how the proof goes. So the step of the induction of
+stage 6e is there for everything but a function without a body: the two
+call claims for an extern function are stage 6d.
 
 ### 12.2 The execution layer (`MiniCExec.thy`)
 
@@ -3233,7 +3248,7 @@ blocks:
   from a range that it lies strictly inside, so a range `(q, 0)` at such
   a place could not be shown apart from the other pieces. Every other
   location in a mutable cell has its range inside the cell's bytes or in
-  a block that the cell reaches (`loc_piece_in_cell`, section 12.6).
+  a block that the cell reaches (`loc_piece_in_cell`, section 12.10).
 
 `frame_R fm st ms` is the set of the ranges and `frame_X fm st ms` the
 union of the block sets. The blocks of a piece are heap blocks that the
@@ -3274,10 +3289,22 @@ inside a term. Its clauses, with the reason for each:
    range of `frame_R`; it is in no block of `frame_X` and reaches none.
    The ranges are compared as *bytes*, not as blocks: a parameter of type
    `T[]` can be a view of one part of a block while a `ref` parameter is
-   another part of the same block (`f(r.n, r.a)`, section 12.6). A const
+   another part of the same block (`f(r.n, r.a)`, section 12.10). A const
    cell holds a copy in Core and may be a pointer to the original in
    MiniC, and this is the clause that keeps it from being written under
-   its reader (`prot_write`). `reach_blocks` is unchanged and keeps its
+   its reader (`prot_write`). One kind of cell is exempt from the
+   comparison of its own bytes: a cell of an empty fixed array type of
+   complete elements (`placeless`), which has no bytes. Nothing is asked
+   of where its address lies among the ranges of the write set, only that
+   its block is in no block of `frame_X` (which keeps the address valid).
+   `ptr_regions_disjoint` is strict for a range of no bytes (one that lies
+   strictly inside another is not disjoint from it); no write can change
+   such a cell; and its address may be one of which the invariant knows
+   the block only: the pointer that a frame holds for a `ref` to an empty
+   array is the place of a component, or the descriptor of a view (an
+   empty array seen through a descriptor has the descriptor's place,
+   section 3.4), somewhere in a caller. It is the type that has no range
+   as a piece either (`wr_range`, clause 1). `reach_blocks` is unchanged and keeps its
    other uses (the footprint, `keeps`, ownership); `reach_ranges` is the
    finer notion next to it, with its own frame lemma
    (`rep_val_ranges_frame`: a representation is unchanged when memory
@@ -3478,6 +3505,16 @@ inside a term. Its clauses, with the reason for each:
    reference establishes it (section 12.8); a function that is entered
    without `ref` parameters has an empty write set (`ptrs_apart_now`).
 
+   One fact of this kind needs no clause: no pointer variable of the frame
+   (and no pointer variable at the root of a lazy tree) points into a
+   block of `frame_X`, at any type (`ptr_var_out`, `lazy_base_out`,
+   `SimCallEmpty.thy`). It follows from clause 5: the state in which such
+   a block is freed is one that the frame clause allows
+   (`ext_frame_drop`), and the pointer would not be anchored in it
+   (`anchored_live`). The entry of a callee uses it for a pointer at an
+   empty fixed array type, of which clause 8 says nothing when the
+   location can be written.
+
 And: the frame's blocks and cells are above `FM_Base` and `FM_StoreBase`;
 every block of the stack list of the current scope is below `MM_Next` and
 is no heap block.
@@ -3598,432 +3635,9 @@ How the cases go:
 
 These are sketches, against the definitions of sections 12.3 and 12.4.
 Every statement case is proved (section 12.8), the two statements with a
-call from the claim `call_stmt_sim` (section 12.4); and `call_sim` is
-proved for a function that has a body (section 12.9).
-
-*`call_stmt_sim` for a function that has a body* (stage 6c) is not proved.
-The proof has the shape of section 12.9: the declaration of the return
-buffer or of the result variable, the arguments, the entry of the callee's
-frame, the body by `stmts_sim` at the lower fuel, the exit. What is new
-against section 12.9 is the `ref` arguments, the callee's invariant on
-entry when there are targets, and the caller's relation and invariant
-after the call, which section 12.9 does not need (there the caller's
-state is unchanged and its memory is extended). The next three paragraphs
-say how these are expected to go.
-
-*Entering a frame with targets* (stage 6c). Section 12.9 has the frame map
-and the entry of a callee without `ref` parameters. Two steps of the
-general entry are proved (`SimCallCore.thy`). Core's side, `call_core`:
-every argument is evaluated as a writable lvalue and as a term in the
-caller's state; the argument of a `ref` parameter resolved to a location;
-and for two arguments one of which is a `ref`, the locations that they
-resolve to in the mode that is not writable do not alias. And the
-arguments, `call_args_loc`: in the state after the statements of all of
-them, every result is valid as in section 12.9, and every argument that is
-passed by pointer and that Core resolves as an lvalue, in either mode,
-evaluates to a place of the location that it resolved to (`arg_loc`). The
-two facts about one argument are the place claim and the lvalue claim
-about the same statements (`runs_det`); the premise of the lvalue claim,
-that the path is valid, holds because the argument was evaluated as a term
-too (`lvalue_value_path`). This covers a `ref` argument and a by-value
-argument that is an lvalue alike.
-
-The relation at the entry is proved for any parameters (`call_enter_rel`,
-`SimCallEnterRef.thy`, from `frame_rel_pargs`, `SimCallFrame.thy`): the
-callee's frame map is the caller's with the callee's bases and return
-region, the targets and the kept paths described below, and one const cell
-per by-value parameter (`pcells` with `param_cell` says which value, type
-and region each of these cells has); a `ref` parameter adds no cell
-(`frame_rel_param_ref`). Two lemmas for the exit are proved as well. The
-relation and the invariant do not read blocks outside the footprint
-(`inv_outside`, `SimCallOut.thy`): this is for the return buffer, which the
-callee fills, and for the store of a scalar result into the call's result
-variable. And leaving the callee's frame is the exit of a scope
-(`call_leave`, `SimCallLeave.thy`, by `frame_scope_exit` of section 12.8),
-once the caller's relation and invariant are known for the callee's final
-memory with the caller's variables.
-
-The geometry of the locations in a mutable cell is proved
-(`SimCallGeom.thy`). A walk from the bytes of an owned value of complete
-type is followed node by node (`gnode`: the bytes at the place represent
-the value there, which owns what it reaches; the type is complete or a
-view of complete elements; at a complete type the block of the place is
-not reached by the value). One step, of any kind, array casts included,
-leads to a node whose piece is *inside* the piece of the node it came
-from: what it reaches is reached by that node, and its range is inside
-that node's range or in a block that the node reaches (`gnode_step`,
-`gnode_walk`; `inside`). Two components of one node by two different
-steps that are no casts are apart (`children_apart`, from
-`two_parts_apart` and `elem_offset_disjoint`). So the piece of a location
-`(a, p, q)` of a mutable cell is inside the piece of the cell, and its
-range is in no block that it reaches (`loc_piece_in_cell`); the pieces of
-two locations of one cell that do not alias are apart
-(`loc_pieces_apart`: the two paths, without the casts that are followed by
-another step, part at a node, `norm_paths_apart`), and so are those of
-locations in two cells (`cells_pieces_apart`, by `mut_owned`). A frame
-whose write set is its targets therefore has `pieces_ok`
-(`pieces_ok_targets`): this is clause 3 of the callee's invariant on
-entry. The lemmas are about `piece` of a tag `WT_Target a p q` for any
-location, not only for a target of the frame map, and for any `frame_rel`.
-
-The step theorem for `call_stmt_sim` (`call_stmt_step`) is proved from
-one lemma that is stated and not proved, in three theories that are not
-in the session yet: `SimCallEnterInv.thy` (the locale `call_entry`: the
-hypotheses of the entry, and the callee's invariant on entry clause by
-clause), `SimCallView.thy` (the locale `call_exit`, which extends it with
-what the body's `stmt_post` gives: the caller's relation and invariant in
-the callee's final memory) and `SimCallStmt.thy` (the arguments, the
-`MS_Call`, the claim). The lemma is `ce_arg_empty_apart`, at the entry:
-the sharing clause for a by-value argument of an empty fixed array type
-that is an lvalue in a mutable cell of the caller. The invariant as it
-stands does not give it (the known gap at the end of this section). Every
-other clause of the callee's invariant on entry is proved, and so is the
-exit.
-
-The rest of this section says how the entry and the exit go.
-The callee's
-frame map has
-`FM_Wr` the targets: for each `ref` parameter the cell and the path that
-`interp_lvalue` gave and the pointer that `call_args_loc` gave, which the
-parameter's variable holds. A `ref` parameter is an entry of `IS_Refs`,
-and its representation is the `VR_Ptr` clause of `rep_at` as it stands.
-
-The callee's `stmt_inv` on entry, clause by clause. `env_wr`: the callee
-has no mutable local yet, and the path of each reference is the path of
-its target. `targets_ok`: the target's cell is one the caller could write
-(`lvalue_writable` in the caller), so it is mutable and below the new
-`FM_StoreBase`; the place is in memory that existed before the call; the
-path is valid because the call evaluated the argument as an rvalue too;
-the type of a `ref` parameter is complete or `T[]`; two targets do not
-alias because the call passed the aliasing check. `pieces_ok`: there is
-no own cell, and two targets are apart by a lemma that 6c has to prove:
-two valid paths of one owned cell, neither a prefix of the other, have
-disjoint places and reach disjoint blocks (from `cell_owned`; the swap has
-the ingredients, for two leaves of one complete type: the normal form of
-two such paths, `norm_paths_apart`, the two components where they part,
-`two_parts_apart`, and what is below a component, `node_leaf`, all in
-`SimPlaceSwap.thy`); targets in two cells are apart by `mut_owned`. `share_ok`: an older const cell and a
-global were apart from the caller's write set, and every target is inside
-it (`ce_wr_inside`, below); a new const cell bound to an lvalue is apart
-from the targets by the aliasing check and the same lemma about two
-paths, as byte ranges (`ce_share_loc`, proved but for an argument of an
-empty fixed array type); one bound to a term
-that is not an lvalue is in new blocks with
-everything it reaches (`place_sim`). What the list of arguments hands to
-the entry for this is `arg_apart` (`call_args_apart`, `SimCallStmt.thy`,
-proved): the pointer passed for a by-value argument that is not scalar is
-a place of a location that the argument resolves to in a mutable cell of
-the caller, or is protected against the caller's write set. An argument
-that is not an lvalue is in new blocks (`call_args_new`: the second
-conclusion of the place claim, carried through the list). An lvalue has a
-base variable; if its location is read-only (a const cell, an alias cell,
-a global), the pointer of the base is protected (the sharing clause, or
-clause 8 for a pointer variable and for the root of a lazy tree:
-`walk_base_apart_ro`) and so is every part of it along the walk
-(`prot_at_walk`, the descriptors that casts made on the way being in new
-blocks); if it is in a mutable cell, the argument resolves in the mode
-that is not writable (`lvalue_resolves`: an lvalue that evaluates and
-whose base is a local or a reference resolves; only one whose base is a
-global does not). `aux_stable`: the parameters'
-variables are in new blocks, and the place of a target does not depend on
-the bytes of the targets.
-
-The two shapes of `test/cases/codegen/ViewAlias.b` that block granularity
-excluded. In `f(r.n, r.a)` with `type R = {a: i32[3], n: i32}` and
-`function f(ref n: i32, b: i32[])`, the one target is `(r, [n], q)` with
-`q` at offset 12 of the block of `r`; its piece has the range of 4 bytes
-at `q` and reaches nothing. The const cell of `b` is a descriptor in a
-temporary of the caller whose data pointer points to offset 0 of the same
-block: its own bytes are in another block, its `reach_ranges` is the one
-range of 12 bytes at offset 0, disjoint from the piece's range, and
-`frame_X` is empty, so `prot_ok` holds. (Its `cell_reach` contains the
-block of `r`, which is why the comparison of blocks failed.) In `h(m[0],
-m[1])` with `function h(ref x: i32[3], b: i32[])` the target is the first
-row, 12 bytes at offset 0, and `b` views the second, 12 bytes at offset
-12. The statement `n = 5` of `f` resolves to the target's location, the
-write is inside the piece (`frame_covers`), and `prot_write` keeps the
-representation of `b`: that lemma is proved, for exactly this situation.
-
-Leaving a frame with targets. Section 12.9 has the exit of a callee
-without `ref` parameters, which concludes nothing about the caller's
-relation. Here the body runs by `stmts_sim`, `call_fun` frees the
-callee's blocks and restores the caller's variables, and `restore_scope`
-cuts the store back. The callee's relation at the end is about the whole
-store, so it gives the representation, the footprint, the ownership and
-the heap clause of the caller's cells in the final memory, and the freed
-blocks are not reached by them for the same reason as at a scope exit
-(`heap_ok`, and the callee's stack list holds no heap block). The callee's
-frame clause is `ext_frame` with its write set at entry, which is the
-targets; the call claim hands it to the caller for any `R` and `X` that
-cover the `ref` arguments, and the caller takes its own write set. Then
-the caller's stability clause gives `vars_rel`, `sizes_rel` and the places
-of its own targets in the final state (`aux_stableD`), and its const cells
-and the globals, which were apart from its write set, have the bytes and
-the ranges they had (`rep_val_ranges_frame`), so `share_ok` holds again
-with the same geometry. The caller's pieces: its own cells and the cells
-of its targets are mutable cells of the callee's relation, so they are
-owned and apart (`mut_owned`), and two targets in one cell are apart by
-the lemma about two paths. With a caller that is itself a callee of the
-same shape (a function with the parameters of `f` that passes its `ref`
-on, with its view `b` live), the write set that it hands down is its
-target, 4 bytes, and not the cell of `r`: this is why the frame clause of
-the call claim is not stated with whole cells. `ret_ok` gives
-`call_res_ok`.
-
-What is proved of the exit (`SimCallView.thy`, in the locale `call_exit`).
-The callee's final state is looked at in the caller's shape (section
-12.9, `call_leave`): `msv` is the callee's final MiniC state with the
-caller's variables, `str` the Core state that the call returns, and `fmv`
-the callee's exit frame map cut to the caller's cells, with the caller's
-bases, return region, targets and kept paths and the footprint `FM_Foot
-fm` with the blocks of `FM_Foot fm'` that are newer than the call. For
-these: `frame_rel` (`cv_frame_rel`), `stmt_inv` (`cv_stmt_inv`), the frame
-clause from the state `msE` of the call (`cv_ext`), `fm_kept`, the heap
-blocks, and `wr_le` (`cv_wr_le`, from `cv_range` and `cv_reach`). How the clauses go:
-
-- The cells: their representation, ownership (`mut_owned`), the heap
-  clause and the alias clause are those of the callee's exit relation,
-  which is about the whole store, restricted to the caller's cells (the
-  cells of the caller have the same type, region, bound and mutability in
-  the callee's frame maps: `parg_inv` at the entry, `fm_kept` through the
-  body).
-- The footprint is smaller than the callee's, so what a cell reaches has
-  to be shown to be in it: a mutable cell reaches heap blocks, which are
-  old heap blocks of the caller or new (`cv_heap_foot`); a const cell and
-  a global are protected by the caller's sharing clause in `msE`, the
-  callee's frame clause is inside the caller's (`cv_up`), so they are
-  frozen (`prot_frozen`), and the value that the store has for the cell
-  when the callee returns is represented by the same bytes, so it reaches
-  the same blocks through the same ranges (`cv_same`: the ranges are
-  determined by the bytes, `reach_ranges_bytes`; no frame theorem of Core
-  for a const cell is needed).
-- `vars_rel`, `sizes_rel`, `ptrs_rel` and the places of the caller's
-  targets: the caller's stability clause in `msE` (`cv_aux`).
-  `aux_stable` for the view: a state that the view's write set allows
-  from `msv` is one that the caller's allows from `msE` (`ext_frame_trans`
-  with `wr_le`; the stack list of the view is the callee's, and the frame
-  clause is taken with the caller's stack list under it,
-  `ext_frame_restack`).
-- `targets_ok` and `keep_ok`: the caller's targets and kept paths are
-  kept paths of the callee, so they are valid in the store that the
-  callee leaves (`cv_keep_post`, from the callee's `keep_ok`).
-- `pieces_ok`: the pieces of any frame are apart, by ownership for its
-  own cells and by the geometry for its targets (`pieces_ok_geom`, for the
-  view's own relation and the places that the stability clause gives).
-- `share_ok` and clause 8: what was protected at the call is protected in
-  the view, because the write set has grown by new blocks only (`cv_prot`,
-  `ptrs_apart_step`).
-- `ret_buf_ok`: the caller's own return buffer is in no block that the
-  callee may change.
-
-Four facts about one owned cell and paths into it carry the argument.
-The first, the second and the fourth are proved; the third is the open
-lemma of the exit:
-
-- *Two paths.* Two valid paths of one owned cell, neither a prefix of the
-  other up to casts, have pieces that are apart: disjoint ranges, disjoint
-  reached blocks, and the range of the one in no block of the other, for
-  any two types (`loc_pieces_apart`, `SimCallGeom.thy`, above). This gives
-  `pieces_ok` for the callee's targets at entry (`pieces_ok_targets`) and
-  for the caller's pieces at exit (`pieces_ok_geom`, `SimCallView.thy`:
-  own cells and targets). The walk
-  to the one reads no byte that a write inside the other's piece can
-  change, which is the part of `aux_stable` that is about the places of
-  the targets. Its three parts:
-  - *Where the walk goes* (`lvalue_walk`, `SimRefWalk.thy`), for every
-    lvalue. The address that `lower_addr` gives is reached from the
-    pointer of the *base* (the base variable's representation, or for a
-    lazy reference the representation at the root of its tree,
-    `rep_base`; that pointer is a place of the base's own path in the
-    region of its root) by the rest of the path, and the descriptor of
-    every cast from a fixed to a descriptor type on the way is in a block
-    that the lvalue's statements allocated (`place_ofT`, `PlaceWalk.thy`:
-    `place_of` with that one fact added). `ref_addr` (section 12.8) says
-    more, of fewer lvalues: for one that indexes or casts no allocatable
-    array and has no lazy base, the address stays a place in every memory
-    in which the base variable is anchored.
-  - *What the walk reads* (`walk_kept`, `SimCallWalk.thy`). A walk from a
-    node of an owned value can be taken again in another memory that
-    agrees on the blocks of those view descriptors, in which the first
-    place is readable, and in which every descriptor that the walk reads
-    and no cast made (the first place, a field, an element) has the bytes
-    it had and readable data (`desc_kept`), where the path reads on
-    (`reads_on`: a path that ends in casts between descriptor types reads
-    nothing more). A step into a record, a variant or a fixed array reads
-    nothing, and that its place is readable follows.
-  - *That a memory which the callee's frame clause allows has kept those
-    descriptors* (`ce_tgt_kept`, `SimCallEnterInv.thy`, proved from one
-    stated lemma). The part of the path that belongs to the base variable
-    (the pointer that a `ref` of the caller holds, with the view
-    descriptor that it may point to) is stable by the caller's own
-    invariant (`ce_base_kept`): a state that the callee's frame clause
-    allows is, with the caller's variables, one that the caller's frame
-    clause allows, relative to the state of the call with the return
-    buffer of the call as it is later (`ce_kept_up`, `ce_ext_up`,
-    `ce_caller_aux`: the callee's write set is inside the caller's, and
-    the buffer, which is not, is a block that nothing of the caller's
-    reads, `inv_outside`). So the caller's `vars_rel` and `ptrs_rel` hold
-    there: the base pointer is the same, it is a place of the base's
-    path, and it is anchored at the base's type (for a lazy base: the
-    third conjunct of `ptrs_rel`, and the path of the root of the tree is
-    the same in every state, `ll_at_base`, because the lazy part of the
-    path has one step per node of the tree, `ll_steps`). The rest of the
-    path is `walk_kept`. Each descriptor that it reads and no cast made
-    is the range of the piece of a prefix of the path, at a complete type
-    `T[*]`, and is kept if it is apart from the callee's write set
-    (`ce_desc_kept`), and it is (`ce_desc_apart`), with its block and the
-    block of its data. It is apart from a target that does not alias the
-    prefix by `loc_pieces_apart`. A target that aliases the prefix is at or
-    below it up to casts (above it, it would alias the target of the walk,
-    which the call's check excludes). The two paths in normal form share
-    the prefix without its casts, whose place is one (`place_path_loc`),
-    and the casts from there to the array keep the place: a cast to an
-    allocatable array is from one (`alloc_casts_same`). The walk from
-    there to the target reads the descriptor, so the target's piece is in
-    blocks that the array reaches (`below_desc`, `SimCallWalk.thy`), which
-    the block of a complete `T[*]` is not (the fifth fact of `gnode`), and
-    does not reach the data block (`below_desc_data`: an element does not,
-    by ownership, and a cast to a fixed type is the array of the
-    elements).
-
-  Two shapes that the front end accepts need more than the cells say,
-  and the invariant has a clause for each (section 12.4), which the entry
-  uses:
-  - *A lazy reference whose base pointer variable is shadowed*, passed as
-    a `ref` argument (`gaps-6c/Shadow.b`). The third conjunct of
-    `ptrs_rel` says that the pointer variable at the root of the tree
-    holds the same pointer, anchored, in every state that the caller's
-    frame clause allows, of which the callee's are some.
-  - *A view parameter passed on by value next to a `ref` argument*
-    (`gaps-6c/PassView.b`). The cell of the by-value parameter in the
-    callee has as its region the descriptor that the caller's pointer
-    variable points to; clause 8 of the caller (`ptrs_apart`) says that
-    it is apart from the caller's write set, which contains the callee's.
-    The callee's own clause 8 at entry (`ce_apart`, proved): a by-value
-    aggregate parameter holds the region of its const cell, which is
-    protected (from the sharing clause); a `ref` parameter of a view type
-    holds the descriptor of its argument, which is new, or a `T[*]` in a
-    cell of the caller (apart from the data, which is the piece), or the
-    view of a pointer variable of the caller (`ce_arg_view_apart`, from
-    `view_end2`, `SimCallArgWalk.thy`: where a walk ends at an incomplete
-    type).
-- *A location is inside the write set*, for every path: the range and
-  the blocks of a `ref` argument are inside the piece of the caller that
-  it extends, or in a block that the piece reaches (`ce_wr_inside`,
-  `SimCallEnterInv.thy`, proved; `ce_R_inside`, `ce_X_sub`). For a
-  location in an own mutable cell of the caller it is
-  `loc_piece_in_cell`. For one whose path extends the path `p0` of a
-  target of the caller, the walk to it passes a place of `p0`, from which
-  `gnode_walk` gives the claim; that place may be another one than the
-  caller's pointer (two walks of one path differ in the descriptors of
-  views only, `twin_walk`), and the piece is the same at both
-  (`twin_piece`). The geometry is taken in the callee's own relation,
-  where the caller's cells and pieces are what they were
-  (`ce_piece_old`). It turns the callee's frame clause into the caller's,
-  and protection in the caller into protection in the callee
-  (`prot_in_inside`, `ce_prot`): this is the sharing clause for the
-  caller's const cells, for the globals and for an argument that is
-  protected in the caller (`ce_share_old`, `ce_share_global`,
-  `ce_share_new`); the cell of a scalar parameter is a new block
-  (`prot_in_blocks`). (`frame_covers`, the same notion for the frame's
-  own statements, is proved for a path without array casts and is used
-  by no case.)
-- *What a piece reaches after the call* (`cv_reach`, `SimCallView.thy`,
-  proved). `wr_le` for the caller says that its pieces reach, after the
-  call, only blocks that its write set reached before, or new ones. The
-  callee's `stmt_post` says this of the targets (`cv_callee_X`, with
-  `ce_X_sub`). A piece of the caller with a target of the callee below it
-  reaches what the target's value reaches and what the bytes outside the
-  target lead to, which the call did not change. The ranges are what
-  they were (`cv_range`). For the blocks:
-  - A block that a value reaches is the data block of a descriptor at a
-    path without casts below it (`desc_at`, `reach_desc_path`: the
-    definition of `reach_blocks` read along `path_loc`).
-  - `cnode a kp q ty v bs v' bs'` says that the location `(a, kp)` of a
-    mutable cell of the caller, `kp` without casts, has the same place
-    `q` in the memory of the entry (value `v`, bytes `bs`) and in the
-    memory of the exit (`v'`, `bs'`). A path without casts has one place
-    (`cf_place_unique`), which is what lets a node that is reached in
-    two ways be identified.
-  - With no target of the callee at or above a node, the bytes that say
-    where its components are (the tag of a variant, a descriptor) are
-    unchanged (`cv_tag_kept`, `cv_desc_kept`, from `cv_node_kept`): a
-    target that does not alias the node is apart from all of it
-    (`loc_pieces_apart`, `cells_pieces_apart`), and one strictly below
-    it is inside one component, after the tag or in a block that the
-    node reaches (`cv_below_apart`). So a step that the exit takes is a
-    step of the entry, to the same place (`step_sync`, `cv_step`), and
-    so is a walk (`cv_sync`).
-  - A target of the callee that is the node up to casts (`cv_at_target`):
-    what a component of the node reaches at the exit is reached by the
-    target (`cv_under_target`; `loc_child` gives the component of a
-    location at the place of the path without casts, whatever casts the
-    location's own path has), and so is the data block of the node if
-    the target is the node itself or an allocatable array at the same
-    place (`alloc_casts_same`). If the target is a view or a fixed array
-    of the node's data, the callee cannot write the node's descriptor
-    (`cv_at_apart`), and the block is the one of the entry.
-  - `cv_desc` puts these together by induction along the path to the
-    descriptor: the block is reached by a target of the callee at the
-    exit, or by the node at the entry.
-  - For an own cell of the caller this is the claim, from the cell. A
-    target `(a, p, q)` of the caller has a path with casts; the node at
-    `strip_casts p` is reached from the cell by a walk that the entry
-    takes too (a target of the callee extends a target of the caller as
-    a list, so none is strictly above it), and the piece is that node
-    (an allocatable array at the same place, when the block is the data
-    block of the piece itself) or its components are components of the
-    node.
-- *The caller's targets are valid paths after the call* (`targets_ok` of
-  the caller). This is what clause 7 of the invariant, the kept paths
-  (section 12.4), is for, and the statements keep it. At the entry, the
-  frame map of a callee has the caller's targets and the caller's kept
-  paths as its `FM_Keep`, and `keep_ok` for it holds (`ce_keep`) because a
-  `ref` argument in a cell older
-  than the caller's frame extends a target of the caller as a list
-  (`env_wr` and what `interp_lvalue` resolves in writable mode), and two
-  targets of the caller do not alias (`lvalues_alias_extend`). At the
-  exit, the callee's `keep_ok` is the validity of the caller's targets
-  and of the caller's kept paths in the store that Core hands back
-  (`cv_targets_ok`, `cv_keep`).
-
-And `call_res_ok` says that the returned aggregate reaches only new
-blocks, which holds for a Core callee (the result is not allocated, at a
-complete type) and needs another argument for an extern function whose
-return type is incomplete.
-
-**A known gap of the invariant (open): a pointer at an empty fixed array
-type.** `step_place` takes a cast of a descriptor to a fixed type with no
-elements by the place of the descriptor itself (section 3.4), so a `ref`
-parameter of type `T[0]` whose argument is a view holds the address of a
-descriptor that an outer frame built, at a complete type, in a mutable
-cell. The invariant says where a pointer variable points only through
-the cell (the geometry of `SimCallGeom.thy`, which gives an empty array
-no range), or by clause 8, which speaks of read-only locations and of
-incomplete types. When the function passes that parameter on by value
-next to a `ref` argument, the callee's sharing clause asks that the
-address be apart from the callee's targets, and nothing gives it
-(`ce_arg_empty_apart`, stated and not proved; the program, which the
-front end accepts and whose code is right, is `gaps-6c/EmptyRef.b` in the
-development notes). Clause 8 cannot simply be extended to empty array
-types as it is: a `ref` to an empty array that is a field of an own cell
-has its address inside the cell's range, so "apart from every range of
-the write set" is false of it. The sharing clause asks two things of the
-address, and they are of different kinds. That its block is in no block
-that the frame may change in any way is true of every pointer at an
-empty array type, and is what the generated code needs (the block has to
-stay live). That it does not lie strictly inside a range of the write set
-is asked only because the clause compares the cell's own bytes with
-`ptr_regions_disjoint`, which is strict for a range of no bytes; a cell
-with no bytes has nothing that a write can change. The expected repair
-(not made): the sharing clause and clause 8 ask of an empty fixed array
-type only that the block is not in `frame_X`, and clause 8 asks it of
-every pointer variable at such a type; then the entry needs, for an
-argument of an empty array type, the block of the address only, which
-the caller's clause 8 gives when the address is the caller's pointer and
-the geometry gives when it is the place of a component. Stage 6d meets
-the same question in `extern_rep`, which uses `ptr_regions_disjoint` for
-the regions of a call.
+call from the claim `call_stmt_sim` (section 12.4); and both call claims
+are proved for a function that has a body (sections 12.9 and 12.10). What
+is left is the call of an extern function and the induction itself.
 
 *An extern call* (stage 6d). `calls_extern` runs the model; `extern_rep`
 (section 6.2) relates the arguments at their regions, gives the frame
@@ -4036,12 +3650,24 @@ the old one with the new blocks. A reallocation moves the data of a
 target of type `T[*]` and with it the place of a lazy reference; the
 write set is stated over the places that the targets have in the current
 state, and the blocks of `frame_X` may change in any way, so this can be
-said.
+said. What stage 6d has to prove is the two claims themselves for a
+function of the module with `CF_Body cf = None`: `call_sim n f tys args`
+and `call_stmt_sim n f tys args`, the conclusions of `call_step` and
+`call_stmt_step` (section 12.1); the claims at lower fuel are not needed,
+because the model runs no Core. The arguments are those of section 12.10
+up to the `MS_Call` (`call_args_loc`, `call_args_walk`, `call_args_apart`
+do not depend on what is called). `extern_rep` compares the regions of a
+call with `ptr_regions_disjoint`, which is strict for a region of no
+bytes; a by-value argument of an empty fixed array type has to be exempt
+there as it is in the sharing clause (section 12.4, clause 4), or the
+hypothesis cannot be discharged for it (section 12.10, "A place of no
+bytes").
 
 *Tying the knot* (stage 6e). The induction on the fuel uses `term_step`,
 `stmt_step` and the call part of the step, for both call claims:
-`call_step` and its counterpart for `call_stmt_sim` for a function with a
-body, the extern cases of stage 6d for one without. The call of the Core
+`call_step` and `call_stmt_step` for a function with a body, the extern
+cases of stage 6d for one without (by cases on `CF_Body` of the function
+that the typing of the call gives). The call of the Core
 `main` from the generated `main` is expected to be an instance of
 `call_sim`, for a frame map that has the globals and no cell: `check_main`
 gives `main` no parameter, no type parameter and the unit return type, so
@@ -4434,7 +4060,7 @@ How the cases go:
   type of the root node (`freeze_base_rep`, `freeze_lazy_base`), so the
   clause is the base variable's. For a pointer, the address is a walk
   from the pointer `q0` of the base variable with the descriptors of its
-  views in new blocks (`lvalue_walk`, section 12.6; the run of the
+  views in new blocks (`lvalue_walk`, section 12.10; the run of the
   address is the one that `ref_addr` describes, `runs_det`). If the base
   is read-only, `q0` is protected (the base's own clause when it is a
   pointer variable; `ro_root_prot` when it is a buffer or a scalar: the
@@ -4475,16 +4101,6 @@ scalar result the store into the result variable.
 | `SimCallRet.thy` | leaving: `call_leave_pure`, from `stmt_post` of the body in its `Return` branch |
 | `SimCallStep.thy` | the `MS_Call`: `call_run_pure` (entering, the body by `stmts_sim`, leaving), `callee_szok` (the size hypothesis of the body), `call_core_pure` (Core's side of a successful call), `ext_frame_call` (the frame clause of the whole call) |
 | `SimCallClaim.thy` | what the typing of a call gives (`call_ret_well_kinded`, `call_ret_complete`, `call_result_typed`), the arguments and the call from the state after the declaration (`call_mid_pure`), `call_sim_body`, `call_step` |
-| `SimCallCore.thy` | for a call with any parameters (the first two steps towards `call_stmt_sim`, section 12.6): Core's side with the `ref` arguments' locations and the outcome of the aliasing check (`call_core`, `call_args_alias_NoneD`); an lvalue that resolves and evaluates has a valid path with that value (`lvalue_value_path`); the arguments with the locations of those that are lvalues (`arg_loc`, `call_args_loc`) |
-| `SimCallFrame.thy` | the relation at the entry of a function with any parameters: the fields of a frame map that the relation does not read (`frame_rel_fields`), one `ref` parameter (`frame_rel_param_ref`), what the fold keeps and makes (`parg_inv`, `pcells`), the fold of `process_one_arg` (`frame_rel_pargs`) |
-| `SimCallOut.thy` | the relation, the invariant and the write set in a state that differs in blocks outside the footprint (`inv_outside`; `ptr_apart_agree`) |
-| `SimCallLeave.thy` | leaving a callee's frame as the exit of a scope (`call_leave`, from `frame_scope_exit`) |
-| `SimCallEnterRef.thy` | the relation, `names_ok` and the cells at the entry of a callee with any parameters, from `bind_params` and the arguments (`param_cell`, `param_arg_region`, `call_enter_rel`) |
-| `SimCallGeom.thy` | the geometry of locations in a mutable cell: `inside`, `gnode`, `gnode_step`, `gnode_walk`, `children_apart`; the piece is the same at two places of one path (`twin_piece`); `loc_piece_in_cell`, `loc_pieces_apart`, `cells_pieces_apart`; `pieces_ok_targets` (a frame whose write set is its targets has `pieces_ok`) |
-| `PlaceWalk.thy` | `place_ofT T`: `place_of` with the descriptor of every cast from a fixed to a descriptor type in a block of `T` (`view_step`); it implies `place_of`, and has the same structure lemmas (`place_ofT_append`, `place_ofT_snoc`, `place_ofT_mono`, `place_ofT_agree`); `no_alloc_cast` (no cast step of a path is taken at an array type with an allocatable dimension). Outside the locale |
-| `SimRefWalk.thy` | the address of any lvalue as a walk from its base: `rep_base`, `walk_base` (the base: a representation that is not lazy, its pointer, its location), `base_walk` (the walk, `place_ofT` over the new blocks), `base_walk_step`; the tree of a lazy reference (`lazy_walk`; `ll_steps`, the number of steps from the root of the tree); `ref_walk` and its cases; `lvalue_walk` (for a base that is not lazy and an lvalue without `casts_alloc` it concludes `no_alloc_cast`; for a lazy base, that the type at the base is the instance of the root's type and that the lazy part of the path has `ll_steps` steps); a run has one result (`runs_det`) |
-| `SimCallWalk.thy` | a walk in another memory: `reads_on`, `desc_kept`, `walk_kept_step`, `walk_kept`; the piece of a location below a descriptor is in blocks that the descriptor reaches (`read_step_below`, `below_desc`) |
-| `SimCallArgWalk.thy` | the walks to the arguments of a call, in the state after all of them: `arg_walk` (the facts of `lvalue_walk`, later; `T` the blocks that the arguments' statements allocated), `arg_walk_later`, `call_args_walk` (the list of arguments once more, with the walks); the root of a lazy reference's tree has the same path in every state (`ll_at_base`); a pointer variable of a callee's environment is a parameter's own (`par_cg_lookup`, `par_cg_ptr`); where a walk ends at an incomplete type, casts of allocatable arrays allowed (`view_end2`); a location of a mutable cell is a node with a piece (`loc_piece`), a descriptor is apart from its own data (`desc_self_apart`), the ranges that a node reads are its range or in blocks that it reaches (`node_ranges`), the data of a descriptor node is readable (`gnode_desc_data`), the type after a step that is no cast is complete (`okty_path_last`) |
 
 *Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the
 interpreter's function the body and the parameter names of the module's.
@@ -4587,3 +4203,449 @@ statement invariant; the aliasing check of the call (it compares a `ref`
 argument with another argument); the second reading of `lower_addr`
 (`lvalue_sim`); and any statement about the Core state that the call
 returns other than its world.
+
+### 12.10 The call of a function with `ref` parameters
+
+`call_stmt_sim` (section 12.4) for a function of the module that has a
+body, `call_stmt_sim_body`, from the term, term-list, place and lvalue
+claims and `stmts_sim` at the fuel below; `call_stmt_step` (section 12.1)
+is its statement for every fuel. The proof has the shape of section 12.9:
+the declaration of the return buffer or of the result variable, the
+arguments, the entry of the callee's frame, the body by `stmts_sim` at the
+lower fuel, the exit. What is new against section 12.9 is the `ref`
+arguments, the callee's invariant on entry when there are targets, and
+the caller's relation and invariant after the call, which section 12.9
+does not need (there the caller's state is unchanged and its memory is
+extended).
+
+| Theory | Content |
+| --- | --- |
+| `SimCallCore.thy` | for a call with any parameters: Core's side with the `ref` arguments' locations and the outcome of the aliasing check (`call_core`, `call_args_alias_NoneD`); an lvalue that resolves and evaluates has a valid path with that value (`lvalue_value_path`); the arguments with the locations of those that are lvalues (`arg_loc`, `call_args_loc`) |
+| `SimCallFrame.thy` | the relation at the entry of a function with any parameters: the fields of a frame map that the relation does not read (`frame_rel_fields`), one `ref` parameter (`frame_rel_param_ref`), what the fold keeps and makes (`parg_inv`, `pcells`), the fold of `process_one_arg` (`frame_rel_pargs`) |
+| `SimCallOut.thy` | the relation, the invariant and the write set in a state that differs in blocks outside the footprint (`inv_outside`; `ptr_apart_agree`) |
+| `SimCallLeave.thy` | leaving a callee's frame as the exit of a scope (`call_leave`, from `frame_scope_exit`) |
+| `SimCallEnterRef.thy` | the relation, `names_ok` and the cells at the entry of a callee with any parameters, from `bind_params` and the arguments (`param_cell`, `param_arg_region`, `call_enter_rel`) |
+| `SimCallGeom.thy` | the geometry of locations in a mutable cell: `inside`, `gnode`, `gnode_step`, `gnode_walk`, `children_apart`; the piece is the same at two places of one path (`twin_piece`); `loc_piece_in_cell`, `loc_pieces_apart`, `cells_pieces_apart`; `pieces_ok_targets` (a frame whose write set is its targets has `pieces_ok`) |
+| `PlaceWalk.thy` | `place_ofT T`: `place_of` with the descriptor of every cast from a fixed to a descriptor type in a block of `T` (`view_step`); it implies `place_of`, and has the same structure lemmas (`place_ofT_append`, `place_ofT_snoc`, `place_ofT_mono`, `place_ofT_agree`); `no_alloc_cast` (no cast step of a path is taken at an array type with an allocatable dimension). Outside the locale |
+| `SimRefWalk.thy` | the address of any lvalue as a walk from its base: `rep_base`, `walk_base` (the base: a representation that is not lazy, its pointer, its location), `base_walk` (the walk, `place_ofT` over the new blocks), `base_walk_step`; the tree of a lazy reference (`lazy_walk`; `ll_steps`, the number of steps from the root of the tree); `ref_walk` and its cases; `lvalue_walk` (for a base that is not lazy and an lvalue without `casts_alloc` it concludes `no_alloc_cast`; for a lazy base, that the type at the base is the instance of the root's type and that the lazy part of the path has `ll_steps` steps); a run has one result (`runs_det`) |
+| `SimCallWalk.thy` | a walk in another memory: `reads_on`, `desc_kept`, `walk_kept_step`, `walk_kept`; the piece of a location below a descriptor is in blocks that the descriptor reaches (`read_step_below`, `below_desc`) |
+| `SimCallArgWalk.thy` | the walks to the arguments of a call, in the state after all of them: `arg_walk` (the facts of `lvalue_walk`, later; `T` the blocks that the arguments' statements allocated), `arg_walk_later`, `call_args_walk` (the list of arguments once more, with the walks); the root of a lazy reference's tree has the same path in every state (`ll_at_base`); a pointer variable of a callee's environment is a parameter's own (`par_cg_lookup`, `par_cg_ptr`); where a walk ends at an incomplete type, casts of allocatable arrays allowed (`view_end2`); a location of a mutable cell is a node with a piece (`loc_piece`), a descriptor is apart from its own data (`desc_self_apart`), the ranges that a node reads are its range or in blocks that it reaches (`node_ranges`), the data of a descriptor node is readable (`gnode_desc_data`), the type after a step that is no cast is complete (`okty_path_last`) |
+| `SimCallEmpty.thy` | where a place of no bytes is: no pointer variable points into a block that the frame may free (`ptr_var_out`), where a walk ends that ends with casts (`cast_end`), the place of a component and the blocks below its node (`child_block`) |
+| `SimCallEnterInv.thy` | the locale `call_entry` (the hypotheses of the entry) and the callee's invariant on entry, clause by clause |
+| `SimCallView.thy` | the locale `call_exit`, which extends it with what the body's `stmt_post` gives: the caller's relation and invariant in the callee's final memory (`call_view`) |
+| `SimCallStmt.thy` | the arguments (`call_args_apart`, `call_mid`), the `MS_Call` (`call_run`), the claim (`call_stmt_sim_body`, `call_stmt_step`) |
+
+*Entering a frame with targets.* Section 12.9 has the frame map
+and the entry of a callee without `ref` parameters. Core's side and the
+arguments (`SimCallCore.thy`). Core's side, `call_core`:
+every argument is evaluated as a writable lvalue and as a term in the
+caller's state; the argument of a `ref` parameter resolved to a location;
+and for two arguments one of which is a `ref`, the locations that they
+resolve to in the mode that is not writable do not alias. And the
+arguments, `call_args_loc`: in the state after the statements of all of
+them, every result is valid as in section 12.9, and every argument that is
+passed by pointer and that Core resolves as an lvalue, in either mode,
+evaluates to a place of the location that it resolved to (`arg_loc`). The
+two facts about one argument are the place claim and the lvalue claim
+about the same statements (`runs_det`); the premise of the lvalue claim,
+that the path is valid, holds because the argument was evaluated as a term
+too (`lvalue_value_path`). This covers a `ref` argument and a by-value
+argument that is an lvalue alike.
+
+The relation at the entry is proved for any parameters (`call_enter_rel`,
+`SimCallEnterRef.thy`, from `frame_rel_pargs`, `SimCallFrame.thy`): the
+callee's frame map is the caller's with the callee's bases and return
+region, the targets and the kept paths described below, and one const cell
+per by-value parameter (`pcells` with `param_cell` says which value, type
+and region each of these cells has); a `ref` parameter adds no cell
+(`frame_rel_param_ref`). Two lemmas for the exit are proved as well. The
+relation and the invariant do not read blocks outside the footprint
+(`inv_outside`, `SimCallOut.thy`): this is for the return buffer, which the
+callee fills, and for the store of a scalar result into the call's result
+variable. And leaving the callee's frame is the exit of a scope
+(`call_leave`, `SimCallLeave.thy`, by `frame_scope_exit` of section 12.8),
+once the caller's relation and invariant are known for the callee's final
+memory with the caller's variables.
+
+The geometry of the locations in a mutable cell is proved
+(`SimCallGeom.thy`). A walk from the bytes of an owned value of complete
+type is followed node by node (`gnode`: the bytes at the place represent
+the value there, which owns what it reaches; the type is complete or a
+view of complete elements; at a complete type the block of the place is
+not reached by the value). One step, of any kind, array casts included,
+leads to a node whose piece is *inside* the piece of the node it came
+from: what it reaches is reached by that node, and its range is inside
+that node's range or in a block that the node reaches (`gnode_step`,
+`gnode_walk`; `inside`). Two components of one node by two different
+steps that are no casts are apart (`children_apart`, from
+`two_parts_apart` and `elem_offset_disjoint`). So the piece of a location
+`(a, p, q)` of a mutable cell is inside the piece of the cell, and its
+range is in no block that it reaches (`loc_piece_in_cell`); the pieces of
+two locations of one cell that do not alias are apart
+(`loc_pieces_apart`: the two paths, without the casts that are followed by
+another step, part at a node, `norm_paths_apart`), and so are those of
+locations in two cells (`cells_pieces_apart`, by `mut_owned`). A frame
+whose write set is its targets therefore has `pieces_ok`
+(`pieces_ok_targets`): this is clause 3 of the callee's invariant on
+entry. The lemmas are about `piece` of a tag `WT_Target a p q` for any
+location, not only for a target of the frame map, and for any `frame_rel`.
+
+The entry and the exit are two locales: `call_entry`
+(`SimCallEnterInv.thy`) has the hypotheses of the entry and proves the
+callee's invariant clause by clause; `call_exit` (`SimCallView.thy`)
+extends it with what the body's `stmt_post` gives and proves the caller's
+relation and invariant in the callee's final memory. `call_run`
+(`SimCallStmt.thy`) builds both. The rest of this section says how the
+entry and the exit go.
+The callee's
+frame map has
+`FM_Wr` the targets: for each `ref` parameter the cell and the path that
+`interp_lvalue` gave and the pointer that `call_args_loc` gave, which the
+parameter's variable holds. A `ref` parameter is an entry of `IS_Refs`,
+and its representation is the `VR_Ptr` clause of `rep_at` as it stands.
+
+The callee's `stmt_inv` on entry, clause by clause. `env_wr`: the callee
+has no mutable local yet, and the path of each reference is the path of
+its target. `targets_ok`: the target's cell is one the caller could write
+(`lvalue_writable` in the caller), so it is mutable and below the new
+`FM_StoreBase`; the place is in memory that existed before the call; the
+path is valid because the call evaluated the argument as an rvalue too;
+the type of a `ref` parameter is complete or `T[]`; two targets do not
+alias because the call passed the aliasing check. `pieces_ok`: there is
+no own cell, and two targets are apart by the geometry above
+(`pieces_ok_targets`: two valid paths of one owned cell, neither a prefix
+of the other up to casts, have disjoint places and reach disjoint blocks;
+targets in two cells are apart by `mut_owned`). `share_ok`: an older const cell and a
+global were apart from the caller's write set, and every target is inside
+it (`ce_wr_inside`, below); a new const cell bound to an lvalue is apart
+from the targets by the aliasing check and the same lemma about two
+paths, as byte ranges (`ce_share_loc`; for an argument of an empty fixed
+array type, which has no bytes, see "A place of no bytes" below); one
+bound to a term
+that is not an lvalue is in new blocks with
+everything it reaches (`place_sim`). What the list of arguments hands to
+the entry for this is `arg_apart` (`call_args_apart`, `SimCallStmt.thy`,
+proved): the pointer passed for a by-value argument that is not scalar is
+a place of a location that the argument resolves to in a mutable cell of
+the caller, or is protected against the caller's write set. An argument
+that is not an lvalue is in new blocks (`call_args_new`: the second
+conclusion of the place claim, carried through the list). An lvalue has a
+base variable; if its location is read-only (a const cell, an alias cell,
+a global), the pointer of the base is protected (the sharing clause, or
+clause 8 for a pointer variable and for the root of a lazy tree:
+`walk_base_apart_ro`) and so is every part of it along the walk
+(`prot_at_walk`, the descriptors that casts made on the way being in new
+blocks); if it is in a mutable cell, the argument resolves in the mode
+that is not writable (`lvalue_resolves`: an lvalue that evaluates and
+whose base is a local or a reference resolves; only one whose base is a
+global does not). `aux_stable`: the parameters'
+variables are in new blocks, and the place of a target does not depend on
+the bytes of the targets.
+
+The two shapes of `test/cases/codegen/ViewAlias.b` that block granularity
+excluded. In `f(r.n, r.a)` with `type R = {a: i32[3], n: i32}` and
+`function f(ref n: i32, b: i32[])`, the one target is `(r, [n], q)` with
+`q` at offset 12 of the block of `r`; its piece has the range of 4 bytes
+at `q` and reaches nothing. The const cell of `b` is a descriptor in a
+temporary of the caller whose data pointer points to offset 0 of the same
+block: its own bytes are in another block, its `reach_ranges` is the one
+range of 12 bytes at offset 0, disjoint from the piece's range, and
+`frame_X` is empty, so `prot_ok` holds. (Its `cell_reach` contains the
+block of `r`, which is why the comparison of blocks failed.) In `h(m[0],
+m[1])` with `function h(ref x: i32[3], b: i32[])` the target is the first
+row, 12 bytes at offset 0, and `b` views the second, 12 bytes at offset
+12. The statement `n = 5` of `f` resolves to the target's location, the
+write is inside the piece (`frame_covers`), and `prot_write` keeps the
+representation of `b`: that lemma is proved, for exactly this situation.
+
+Leaving a frame with targets. Section 12.9 has the exit of a callee
+without `ref` parameters, which concludes nothing about the caller's
+relation. Here the body runs by `stmts_sim`, `call_fun` frees the
+callee's blocks and restores the caller's variables, and `restore_scope`
+cuts the store back. The callee's relation at the end is about the whole
+store, so it gives the representation, the footprint, the ownership and
+the heap clause of the caller's cells in the final memory, and the freed
+blocks are not reached by them for the same reason as at a scope exit
+(`heap_ok`, and the callee's stack list holds no heap block). The callee's
+frame clause is `ext_frame` with its write set at entry, which is the
+targets; the call claim hands it to the caller for any `R` and `X` that
+cover the `ref` arguments, and the caller takes its own write set. Then
+the caller's stability clause gives `vars_rel`, `sizes_rel` and the places
+of its own targets in the final state (`aux_stableD`), and its const cells
+and the globals, which were apart from its write set, have the bytes and
+the ranges they had (`rep_val_ranges_frame`), so `share_ok` holds again
+with the same geometry. The caller's pieces: its own cells and the cells
+of its targets are mutable cells of the callee's relation, so they are
+owned and apart (`mut_owned`), and two targets in one cell are apart by
+the lemma about two paths. With a caller that is itself a callee of the
+same shape (a function with the parameters of `f` that passes its `ref`
+on, with its view `b` live), the write set that it hands down is its
+target, 4 bytes, and not the cell of `r`: this is why the frame clause of
+the call claim is not stated with whole cells. `ret_ok` gives
+`call_res_ok`.
+
+What is proved of the exit (`SimCallView.thy`, in the locale `call_exit`).
+The callee's final state is looked at in the caller's shape (section
+12.9, `call_leave`): `msv` is the callee's final MiniC state with the
+caller's variables, `str` the Core state that the call returns, and `fmv`
+the callee's exit frame map cut to the caller's cells, with the caller's
+bases, return region, targets and kept paths and the footprint `FM_Foot
+fm` with the blocks of `FM_Foot fm'` that are newer than the call. For
+these: `frame_rel` (`cv_frame_rel`), `stmt_inv` (`cv_stmt_inv`), the frame
+clause from the state `msE` of the call (`cv_ext`), `fm_kept`, the heap
+blocks, and `wr_le` (`cv_wr_le`, from `cv_range` and `cv_reach`). How the clauses go:
+
+- The cells: their representation, ownership (`mut_owned`), the heap
+  clause and the alias clause are those of the callee's exit relation,
+  which is about the whole store, restricted to the caller's cells (the
+  cells of the caller have the same type, region, bound and mutability in
+  the callee's frame maps: `parg_inv` at the entry, `fm_kept` through the
+  body).
+- The footprint is smaller than the callee's, so what a cell reaches has
+  to be shown to be in it: a mutable cell reaches heap blocks, which are
+  old heap blocks of the caller or new (`cv_heap_foot`); a const cell and
+  a global are protected by the caller's sharing clause in `msE`, the
+  callee's frame clause is inside the caller's (`cv_up`), so they are
+  frozen (`prot_frozen`), and the value that the store has for the cell
+  when the callee returns is represented by the same bytes, so it reaches
+  the same blocks through the same ranges (`cv_same`: the ranges are
+  determined by the bytes, `reach_ranges_bytes`; no frame theorem of Core
+  for a const cell is needed).
+- `vars_rel`, `sizes_rel`, `ptrs_rel` and the places of the caller's
+  targets: the caller's stability clause in `msE` (`cv_aux`).
+  `aux_stable` for the view: a state that the view's write set allows
+  from `msv` is one that the caller's allows from `msE` (`ext_frame_trans`
+  with `wr_le`; the stack list of the view is the callee's, and the frame
+  clause is taken with the caller's stack list under it,
+  `ext_frame_restack`).
+- `targets_ok` and `keep_ok`: the caller's targets and kept paths are
+  kept paths of the callee, so they are valid in the store that the
+  callee leaves (`cv_keep_post`, from the callee's `keep_ok`).
+- `pieces_ok`: the pieces of any frame are apart, by ownership for its
+  own cells and by the geometry for its targets (`pieces_ok_geom`, for the
+  view's own relation and the places that the stability clause gives).
+- `share_ok` and clause 8: what was protected at the call is protected in
+  the view, because the write set has grown by new blocks only (`cv_prot`,
+  `ptrs_apart_step`).
+- `ret_buf_ok`: the caller's own return buffer is in no block that the
+  callee may change.
+
+Four facts about one owned cell and paths into it carry the argument:
+
+- *Two paths.* Two valid paths of one owned cell, neither a prefix of the
+  other up to casts, have pieces that are apart: disjoint ranges, disjoint
+  reached blocks, and the range of the one in no block of the other, for
+  any two types (`loc_pieces_apart`, `SimCallGeom.thy`, above). This gives
+  `pieces_ok` for the callee's targets at entry (`pieces_ok_targets`) and
+  for the caller's pieces at exit (`pieces_ok_geom`, `SimCallView.thy`:
+  own cells and targets). The walk
+  to the one reads no byte that a write inside the other's piece can
+  change, which is the part of `aux_stable` that is about the places of
+  the targets. Its three parts:
+  - *Where the walk goes* (`lvalue_walk`, `SimRefWalk.thy`), for every
+    lvalue. The address that `lower_addr` gives is reached from the
+    pointer of the *base* (the base variable's representation, or for a
+    lazy reference the representation at the root of its tree,
+    `rep_base`; that pointer is a place of the base's own path in the
+    region of its root) by the rest of the path, and the descriptor of
+    every cast from a fixed to a descriptor type on the way is in a block
+    that the lvalue's statements allocated (`place_ofT`, `PlaceWalk.thy`:
+    `place_of` with that one fact added). `ref_addr` (section 12.8) says
+    more, of fewer lvalues: for one that indexes or casts no allocatable
+    array and has no lazy base, the address stays a place in every memory
+    in which the base variable is anchored.
+  - *What the walk reads* (`walk_kept`, `SimCallWalk.thy`). A walk from a
+    node of an owned value can be taken again in another memory that
+    agrees on the blocks of those view descriptors, in which the first
+    place is readable, and in which every descriptor that the walk reads
+    and no cast made (the first place, a field, an element) has the bytes
+    it had and readable data (`desc_kept`), where the path reads on
+    (`reads_on`: a path that ends in casts between descriptor types reads
+    nothing more). A step into a record, a variant or a fixed array reads
+    nothing, and that its place is readable follows.
+  - *That a memory which the callee's frame clause allows has kept those
+    descriptors* (`ce_tgt_kept`, `SimCallEnterInv.thy`). The part of the path that belongs to the base variable
+    (the pointer that a `ref` of the caller holds, with the view
+    descriptor that it may point to) is stable by the caller's own
+    invariant (`ce_base_kept`): a state that the callee's frame clause
+    allows is, with the caller's variables, one that the caller's frame
+    clause allows, relative to the state of the call with the return
+    buffer of the call as it is later (`ce_kept_up`, `ce_ext_up`,
+    `ce_caller_aux`: the callee's write set is inside the caller's, and
+    the buffer, which is not, is a block that nothing of the caller's
+    reads, `inv_outside`). So the caller's `vars_rel` and `ptrs_rel` hold
+    there: the base pointer is the same, it is a place of the base's
+    path, and it is anchored at the base's type (for a lazy base: the
+    third conjunct of `ptrs_rel`, and the path of the root of the tree is
+    the same in every state, `ll_at_base`, because the lazy part of the
+    path has one step per node of the tree, `ll_steps`). The rest of the
+    path is `walk_kept`. Each descriptor that it reads and no cast made
+    is the range of the piece of a prefix of the path, at a complete type
+    `T[*]`, and is kept if it is apart from the callee's write set
+    (`ce_desc_kept`), and it is (`ce_desc_apart`), with its block and the
+    block of its data. It is apart from a target that does not alias the
+    prefix by `loc_pieces_apart`. A target that aliases the prefix is at or
+    below it up to casts (above it, it would alias the target of the walk,
+    which the call's check excludes). The two paths in normal form share
+    the prefix without its casts, whose place is one (`place_path_loc`),
+    and the casts from there to the array keep the place: a cast to an
+    allocatable array is from one (`alloc_casts_same`). The walk from
+    there to the target reads the descriptor, so the target's piece is in
+    blocks that the array reaches (`below_desc`, `SimCallWalk.thy`), which
+    the block of a complete `T[*]` is not (the fifth fact of `gnode`), and
+    does not reach the data block (`below_desc_data`: an element does not,
+    by ownership, and a cast to a fixed type is the array of the
+    elements).
+
+  Two shapes that the front end accepts need more than the cells say,
+  and the invariant has a clause for each (section 12.4), which the entry
+  uses:
+  - *A lazy reference whose base pointer variable is shadowed*, passed as
+    a `ref` argument (`gaps-6c/Shadow.b`). The third conjunct of
+    `ptrs_rel` says that the pointer variable at the root of the tree
+    holds the same pointer, anchored, in every state that the caller's
+    frame clause allows, of which the callee's are some.
+  - *A view parameter passed on by value next to a `ref` argument*
+    (`gaps-6c/PassView.b`). The cell of the by-value parameter in the
+    callee has as its region the descriptor that the caller's pointer
+    variable points to; clause 8 of the caller (`ptrs_apart`) says that
+    it is apart from the caller's write set, which contains the callee's.
+    The callee's own clause 8 at entry (`ce_apart`, proved): a by-value
+    aggregate parameter holds the region of its const cell, which is
+    protected (from the sharing clause); a `ref` parameter of a view type
+    holds the descriptor of its argument, which is new, or a `T[*]` in a
+    cell of the caller (apart from the data, which is the piece), or the
+    view of a pointer variable of the caller (`ce_arg_view_apart`, from
+    `view_end2`, `SimCallArgWalk.thy`: where a walk ends at an incomplete
+    type).
+- *A location is inside the write set*, for every path: the range and
+  the blocks of a `ref` argument are inside the piece of the caller that
+  it extends, or in a block that the piece reaches (`ce_wr_inside`,
+  `SimCallEnterInv.thy`, proved; `ce_R_inside`, `ce_X_sub`). For a
+  location in an own mutable cell of the caller it is
+  `loc_piece_in_cell`. For one whose path extends the path `p0` of a
+  target of the caller, the walk to it passes a place of `p0`, from which
+  `gnode_walk` gives the claim; that place may be another one than the
+  caller's pointer (two walks of one path differ in the descriptors of
+  views only, `twin_walk`), and the piece is the same at both
+  (`twin_piece`). The geometry is taken in the callee's own relation,
+  where the caller's cells and pieces are what they were
+  (`ce_piece_old`). It turns the callee's frame clause into the caller's,
+  and protection in the caller into protection in the callee
+  (`prot_in_inside`, `ce_prot`): this is the sharing clause for the
+  caller's const cells, for the globals and for an argument that is
+  protected in the caller (`ce_share_old`, `ce_share_global`,
+  `ce_share_new`); the cell of a scalar parameter is a new block
+  (`prot_in_blocks`). (`frame_covers`, the same notion for the frame's
+  own statements, is proved for a path without array casts and is used
+  by no case.)
+- *What a piece reaches after the call* (`cv_reach`, `SimCallView.thy`,
+  proved). `wr_le` for the caller says that its pieces reach, after the
+  call, only blocks that its write set reached before, or new ones. The
+  callee's `stmt_post` says this of the targets (`cv_callee_X`, with
+  `ce_X_sub`). A piece of the caller with a target of the callee below it
+  reaches what the target's value reaches and what the bytes outside the
+  target lead to, which the call did not change. The ranges are what
+  they were (`cv_range`). For the blocks:
+  - A block that a value reaches is the data block of a descriptor at a
+    path without casts below it (`desc_at`, `reach_desc_path`: the
+    definition of `reach_blocks` read along `path_loc`).
+  - `cnode a kp q ty v bs v' bs'` says that the location `(a, kp)` of a
+    mutable cell of the caller, `kp` without casts, has the same place
+    `q` in the memory of the entry (value `v`, bytes `bs`) and in the
+    memory of the exit (`v'`, `bs'`). A path without casts has one place
+    (`cf_place_unique`), which is what lets a node that is reached in
+    two ways be identified.
+  - With no target of the callee at or above a node, the bytes that say
+    where its components are (the tag of a variant, a descriptor) are
+    unchanged (`cv_tag_kept`, `cv_desc_kept`, from `cv_node_kept`): a
+    target that does not alias the node is apart from all of it
+    (`loc_pieces_apart`, `cells_pieces_apart`), and one strictly below
+    it is inside one component, after the tag or in a block that the
+    node reaches (`cv_below_apart`). So a step that the exit takes is a
+    step of the entry, to the same place (`step_sync`, `cv_step`), and
+    so is a walk (`cv_sync`).
+  - A target of the callee that is the node up to casts (`cv_at_target`):
+    what a component of the node reaches at the exit is reached by the
+    target (`cv_under_target`; `loc_child` gives the component of a
+    location at the place of the path without casts, whatever casts the
+    location's own path has), and so is the data block of the node if
+    the target is the node itself or an allocatable array at the same
+    place (`alloc_casts_same`). If the target is a view or a fixed array
+    of the node's data, the callee cannot write the node's descriptor
+    (`cv_at_apart`), and the block is the one of the entry.
+  - `cv_desc` puts these together by induction along the path to the
+    descriptor: the block is reached by a target of the callee at the
+    exit, or by the node at the entry.
+  - For an own cell of the caller this is the claim, from the cell. A
+    target `(a, p, q)` of the caller has a path with casts; the node at
+    `strip_casts p` is reached from the cell by a walk that the entry
+    takes too (a target of the callee extends a target of the caller as
+    a list, so none is strictly above it), and the piece is that node
+    (an allocatable array at the same place, when the block is the data
+    block of the piece itself) or its components are components of the
+    node.
+- *The caller's targets are valid paths after the call* (`targets_ok` of
+  the caller). This is what clause 7 of the invariant, the kept paths
+  (section 12.4), is for, and the statements keep it. At the entry, the
+  frame map of a callee has the caller's targets and the caller's kept
+  paths as its `FM_Keep`, and `keep_ok` for it holds (`ce_keep`) because a
+  `ref` argument in a cell older
+  than the caller's frame extends a target of the caller as a list
+  (`env_wr` and what `interp_lvalue` resolves in writable mode), and two
+  targets of the caller do not alias (`lvalues_alias_extend`). At the
+  exit, the callee's `keep_ok` is the validity of the caller's targets
+  and of the caller's kept paths in the store that Core hands back
+  (`cv_targets_ok`, `cv_keep`).
+
+And `call_res_ok` says that the returned aggregate reaches only new
+blocks, which holds for a Core callee (the result is not allocated, at a
+complete type) and needs another argument for an extern function whose
+return type is incomplete.
+
+**A place of no bytes: a by-value argument of an empty fixed array
+type.** `step_place` takes a cast of a descriptor to a fixed type with no
+elements by the place of the descriptor itself (section 3.4), so a `ref`
+parameter of type `T[0]` whose argument is a view holds the address of a
+descriptor that an outer frame built, at a complete type, in a mutable
+cell. The invariant says where a pointer variable points only through
+the cell (the geometry of `SimCallGeom.thy`, which gives an empty array
+no range), or by clause 8, which speaks of read-only locations and of
+incomplete types. When the function passes that parameter on by value
+next to a `ref` argument (`gaps-6c/EmptyRef.b` in the development notes,
+which the front end accepts and whose code is right), the callee has a
+const cell at that address. The sharing clause asks of such a cell only
+that its block is in no block of the callee's `frame_X` (`placeless`,
+clause 4 of section 12.4): that the address does not lie strictly inside
+a range of the write set cannot be known of it, is false of other
+pointers at such a type (a `ref` to an empty array that is a field of an
+own cell has its address inside the cell's range), and is not needed,
+since a cell with no bytes has nothing that a write can change. The block
+(`ce_arg_empty_out`, `SimCallEnterInv.thy`), by where the walk to the
+argument ends (`cast_end`, `SimCallEmpty.thy`: the last casts keep the
+place unless one of them makes a descriptor, and a fixed type from which
+a cast leads to an empty one is empty):
+
+- in a block that the arguments' statements allocated (a cast of a fixed
+  array made a descriptor), which is newer than the footprint;
+- at the pointer of the base variable of the caller: no pointer variable
+  of a frame points into a block of its `frame_X` (`ptr_var_out`,
+  `lazy_base_out`, from the caller's stability clause, section 12.4), and
+  the callee's `frame_X` is inside the caller's (`ce_X_sub`); or at the
+  cell of the base itself, whose block no target reaches (`ce_cell_live`);
+- at the place of a component of a location in the cell (the last step of
+  the path that is no cast). No target is at or above that location (it
+  would alias the argument). A target that does not alias the location is
+  apart from its piece, and the component is in the block of the piece's
+  range or in a block that the piece reaches; a target that aliases it is
+  strictly below it, so what it reaches, a component of the node at the
+  location's path without casts reaches, and the place of a component is
+  in no block that a component of its node reaches: a component inside
+  the bytes of the node is in the node's block, which the node does not
+  reach, and an element of a descriptor is in the data block, which no
+  element reaches (`ce_child_out`, from `child_block` and `loc_child`).
+
+Stage 6d meets the same question in `extern_rep`, which compares the
+regions of a call with `ptr_regions_disjoint`: a by-value region of no
+bytes should be exempt there in the same way.
+

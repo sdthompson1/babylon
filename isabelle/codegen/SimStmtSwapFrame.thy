@@ -91,7 +91,7 @@ section \<open>Two writes inside a write set: the memory, and the protected cell
    from the ranges of R, which is in no block of X and reaches none, is as
    it was after a write inside R or in a block of X. *)
 lemma prot_write_gen:
-  assumes p1': "\<forall>rg \<in> R. ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
+  assumes p1': "\<forall>rg \<in> R. placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
     and p2': "\<forall>rg \<in> R. \<forall>rg' \<in> cell_ranges mem ty v r. ptr_regions_disjoint rg' rg"
     and p3: "fst r \<notin> X" and p4: "cell_reach genv enc mem ty v r \<inter> X = {}"
     and cr: "cell_rep genv enc hmap mem ty v r"
@@ -101,15 +101,25 @@ lemma prot_write_gen:
     and "cell_reach genv enc mem' ty v r = cell_reach genv enc mem ty v r"
     and "cell_ranges mem' ty v r = cell_ranges mem ty v r"
 proof -
-  note p1 = p1'[rule_format] and p2 = p2'[rule_format]
+  note p2 = p2'[rule_format]
   have "cell_rep genv enc hmap mem' ty v r \<and> cell_reach genv enc mem' ty v r = cell_reach genv enc mem ty v r
         \<and> cell_ranges mem' ty v r = cell_ranges mem ty v r"
-  proof (cases "new = []")
+  proof (cases "new = [] \<or> placeless ty")
     case True
-    have "mem' = mem" by (rule write_empty[OF wr[unfolded True]])
-    with cr show ?thesis by simp
+    then show ?thesis
+    proof
+      assume ne: "new = []"
+      have "mem' = mem" by (rule write_empty[OF wr[unfolded ne]])
+      with cr show ?thesis by simp
+    next
+      assume pl: "placeless ty"
+      show ?thesis using placeless_write[OF pl cr wr] by (intro conjI)
+    qed
   next
-    case False
+    case F0: False
+    then have False: "new \<noteq> []" and npl: "\<not> placeless ty" by simp_all
+    have p1: "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg" if "rg \<in> R" for rg
+      using p1'[rule_format, OF that] npl by simp
     from cell_rep_bytes[OF cr] obtain bs where
       rd: "mem_read mem (region_ptr r) (gsz genv enc ty) = Some bs"
       and rep: "rep_val genv enc hmap mem ty v bs" by blast
@@ -174,7 +184,7 @@ lemma prot_two_writes:
          \<and> cell_reach genv enc mem2 ty v r = cell_reach genv enc (MS_Mem ms) ty v r
          \<and> cell_ranges mem2 ty v r = cell_ranges (MS_Mem ms) ty v r"
 proof -
-  from pr have p1: "\<forall>rg \<in> frame_R fm st ms. ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
+  from pr have p1: "\<forall>rg \<in> frame_R fm st ms. placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
     and p2: "\<forall>rg \<in> frame_R fm st ms. \<forall>rg' \<in> cell_ranges (MS_Mem ms) ty v r. ptr_regions_disjoint rg' rg"
     and p3: "fst r \<notin> frame_X fm st ms"
     and p4: "cell_reach genv enc (MS_Mem ms) ty v r \<inter> frame_X fm st ms = {}"

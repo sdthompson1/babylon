@@ -431,6 +431,37 @@ proof (rule ranges_agreeI)
     by simp
 qed
 
+(* The same when a range of no bytes need not be disjoint from anything: of
+   such a range, only its block is kept. *)
+lemma ext_frame_ranges_agree0:
+  assumes ef: "ext_frame R X ms ms'"
+    and nX: "\<And>p n b off. (p, n) \<in> Rs \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> X"
+    and dj: "\<And>rg rg'. rg \<in> Rs \<Longrightarrow> rg' \<in> R \<Longrightarrow> snd rg = 0 \<or> ptr_regions_disjoint rg rg'"
+  shows "ranges_agree (MS_Mem ms) (MS_Mem ms') Rs"
+proof (rule ranges_agreeI)
+  fix b off n data assume rin: "(MP_Addr b off, n) \<in> Rs" and lk: "fmlookup (MM_Blocks (MS_Mem ms)) b = Some data"
+  have bX: "b \<notin> X" by (rule nX[OF rin refl])
+  from frame_kept_live[OF ef_kept[OF ef] lk bX] obtain data' where lk': "fmlookup (MM_Blocks (MS_Mem ms')) b = Some data'"
+    and len: "length data' = length data"
+    and eq: "\<forall>k < length data. (\<forall>ofs n. (MP_Addr b ofs, n) \<in> R \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n))
+                \<longrightarrow> data' ! k = data ! k"
+    by (elim exE conjE)
+  have "data' ! k = data ! k" if k: "off \<le> k" "k < off + n" "k < length data" for k
+  proof -
+    have "\<forall>ofs n'. (MP_Addr b ofs, n') \<in> R \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n')"
+    proof (intro allI impI)
+      fix ofs n' assume "(MP_Addr b ofs, n') \<in> R"
+      from dj[OF rin this] have "n = 0 \<or> off + n \<le> ofs \<or> ofs + n' \<le> off"
+        by (auto simp: ptr_regions_disjoint_def)
+      with k show "\<not> (ofs \<le> k \<and> k < ofs + n')" by auto
+    qed
+    with eq k(3) show ?thesis by simp
+  qed
+  with lk' len show "\<exists>d'. fmlookup (MM_Blocks (MS_Mem ms')) b = Some d' \<and> length d' = length data
+                  \<and> (\<forall>k. off \<le> k \<longrightarrow> k < off + n \<longrightarrow> k < length data \<longrightarrow> d' ! k = data ! k)"
+    by simp
+qed
+
 lemma ext_frame_blocks_agree:
   assumes ef: "ext_frame R X ms ms'" and below: "S \<subseteq> {..<MM_Next (MS_Mem ms)}" and SX: "S \<inter> X = {}"
     and nR: "\<And>p n b off. (p, n) \<in> R \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> S"
@@ -1273,7 +1304,7 @@ proof -
     and P3 = P[THEN conjunct2, THEN conjunct2]
   have inF: "b \<in> F" if "(MP_Addr b off, n) \<in> ?Rs" for b off n by (rule frozen_blocks[OF rb pin that])
   have ag: "ranges_agree (MS_Mem ms) (MS_Mem ms') ?Rs"
-  proof (rule ext_frame_ranges_agree[OF ef])
+  proof (rule ext_frame_ranges_agree0[OF ef])
     fix p n b off assume rin: "(p, n) \<in> ?Rs" and p: "p = MP_Addr b off"
     from rin have "p = region_ptr r \<or> (p, n) \<in> reach_ranges genv enc (MS_Mem ms) ty v bs" by auto
     then show "b \<notin> X"
@@ -1288,15 +1319,15 @@ proof -
     qed
   next
     fix rg rg' assume rin: "rg \<in> ?Rs" and r': "rg' \<in> R \<union> RR"
-    from r' show "ptr_regions_disjoint rg rg'"
+    from r' show "snd rg = 0 \<or> ptr_regions_disjoint rg rg'"
     proof
       assume fR: "rg' \<in> R"
-      from P1[OF fR] rin show ?thesis by auto
+      from P1[OF fR] rin placeless_gsz[of ty genv enc] show ?thesis by auto
     next
       assume rR: "rg' \<in> RR"
       obtain p n where rg: "rg = (p, n)" by (cases rg)
       obtain p' n' where rg': "rg' = (p', n')" by (cases rg')
-      show ?thesis
+      have "ptr_regions_disjoint rg rg'"
       proof (cases p)
         case MP_Null
         then show ?thesis unfolding rg rg' ptr_regions_disjoint_def by simp
@@ -1313,6 +1344,7 @@ proof -
           ultimately show ?thesis unfolding rg rg' ptr_regions_disjoint_def A A' by auto
         qed
       qed
+      then show ?thesis ..
     qed
   qed
   show ?thesis by (rule frozenI[OF pin rd rep rb ag])
@@ -1439,13 +1471,15 @@ proof -
       unfolding prot_in_def cr1 cb1 rp
     proof (intro conjI ballI)
       fix rg assume rg: "rg \<in> R'"
-      show "ptr_regions_disjoint (q, gsz genv enc ty) rg"
+      show "placeless ty \<or> ptr_regions_disjoint (q, gsz genv enc ty) rg"
         using R'[OF rg]
       proof
         assume "rg \<in> R" then show ?thesis using P by blast
       next
         assume "ptr_in {?N..} (fst rg)"
-        then show ?thesis by (rule old_new_disjoint[rotated]) (use bN q in simp)
+        then have "ptr_regions_disjoint (q, gsz genv enc ty) rg"
+          by (rule old_new_disjoint[rotated]) (use bN q in simp)
+        then show ?thesis ..
       qed
     next
       fix rg rg' assume rg: "rg \<in> R'" and rg': "rg' \<in> reach_ranges genv enc (MS_Mem ms) ty v bs"

@@ -450,6 +450,36 @@ section \<open>Sharing: a write under a const cell\<close>
    representation, and what it reaches and reads as they were. The cell may
    be a view (a descriptor whose data pointer points into a block that the
    write set has ranges in): the ranges are compared as bytes. *)
+(* A cell with no bytes of an empty fixed array type is as it was after any
+   write: it has no bytes and its representation reads nothing. *)
+lemma placeless_write:
+  assumes pl: "placeless ty" and cr: "cell_rep genv enc hmap mem ty v r"
+    and wr: "mem_write mem p new = Some m'"
+  shows "cell_rep genv enc hmap m' ty v r"
+    and "cell_reach genv enc m' ty v r = cell_reach genv enc mem ty v r"
+    and "cell_ranges m' ty v r = cell_ranges mem ty v r"
+proof -
+  note em = placelessD(2)[OF pl]
+  from cell_rep_bytes[OF cr] obtain bs where
+    rd: "mem_read mem (region_ptr r) (gsz genv enc ty) = Some bs"
+    and rep: "rep_val genv enc hmap mem ty v bs" by blast
+  have g: "gsz genv enc ty = 0" by (rule placeless_gsz[OF pl])
+  have bs: "bs = []" by (rule empty_array_rep(1)[OF rep em])
+  have rd': "mem_read m' (region_ptr r) (gsz genv enc ty) = Some bs"
+    using rd wr unfolding g bs
+    by (auto simp: mem_write_def mem_read_def split: MPtr.splits option.splits if_splits)
+  have rb: "region_bytes genv enc mem ty r = Some bs" unfolding region_bytes_def by (rule rd)
+  have rb': "region_bytes genv enc m' ty r = Some bs" unfolding region_bytes_def by (rule rd')
+  show "cell_rep genv enc hmap m' ty v r"
+    unfolding cell_rep_def rb' using empty_array_rep(4)[OF rep em, of m'] by simp
+  show "cell_reach genv enc m' ty v r = cell_reach genv enc mem ty v r"
+    unfolding cell_reach_def rb rb'
+    using empty_array_rep(2)[OF rep em, of m'] empty_array_rep(2)[OF rep em, of mem] by simp
+  show "cell_ranges m' ty v r = cell_ranges mem ty v r"
+    unfolding cell_ranges_def rb rb'
+    using empty_array_ranges[OF rep em, of m'] empty_array_ranges[OF rep em, of mem] by simp
+qed
+
 lemma prot_write:
   fixes ms :: "'w MState"
   assumes pr: "prot_ok fm st ms ty v r"
@@ -460,6 +490,14 @@ lemma prot_write:
     and "cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r"
     and "cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r"
 proof -
+  have "cell_rep genv enc hmap m' ty v r
+        \<and> cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r
+        \<and> cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r"
+  proof (cases "placeless ty")
+  case True
+  show ?thesis using placeless_write[OF True cr wr] by (intro conjI)
+next
+  case npl: False
   from cell_rep_bytes[OF cr] obtain bs where
     rd: "mem_read (MS_Mem ms) (region_ptr r) (gsz genv enc ty) = Some bs"
     and rep: "rep_val genv enc hmap (MS_Mem ms) ty v bs" by blast
@@ -467,7 +505,7 @@ proof -
     using rd by (simp add: cell_ranges_def region_bytes_def)
   have crc: "cell_reach genv enc (MS_Mem ms) ty v r = reach_blocks genv enc (MS_Mem ms) ty v bs"
     using rd by (simp add: cell_reach_def region_bytes_def)
-  from pr have p1: "\<And>rg. rg \<in> frame_R fm st ms \<Longrightarrow> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
+  from pr npl have p1: "\<And>rg. rg \<in> frame_R fm st ms \<Longrightarrow> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
     and p2: "\<And>rg rg'. rg \<in> frame_R fm st ms \<Longrightarrow> rg' \<in> reach_ranges genv enc (MS_Mem ms) ty v bs
                 \<Longrightarrow> ptr_regions_disjoint rg' rg"
     and p3: "fst r \<notin> frame_X fm st ms"
@@ -504,12 +542,17 @@ proof -
     show ?thesis by (rule ptr_regions_disjoint_sub[OF p2[OF rg pn] le])
   qed
   note w' = rep_val_ranges_write[OF venc rd rep wr dj dj']
-  show "cell_rep genv enc hmap m' ty v r"
+  have c1: "cell_rep genv enc hmap m' ty v r"
     unfolding cell_rep_def region_bytes_def using w'(1,2) by blast
-  show "cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r"
+  have c2: "cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r"
     unfolding crc using w'(1,4) by (simp add: cell_reach_def region_bytes_def)
-  show "cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r"
+  have c3: "cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r"
     unfolding crg using w'(1,3) by (simp add: cell_ranges_def region_bytes_def)
+  show ?thesis using c1 c2 c3 by (intro conjI)
+  qed
+  then show "cell_rep genv enc hmap m' ty v r"
+    and "cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r"
+    and "cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r" by blast+
 qed
 
 

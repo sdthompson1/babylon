@@ -269,18 +269,24 @@ section \<open>A part of a protected value is protected\<close>
 
 (* The place q holds the value v at the type ty, and its bytes and the
    ranges that the representation reads are apart from the write set
-   (prot_in, said of a place). *)
+   (prot_in, said of a place). As in prot_in, nothing is asked of where a
+   place of no bytes of an empty fixed array type lies among the ranges of
+   the write set; its block is in none of the write set's blocks. *)
 definition prot_at :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> MPtr \<Rightarrow> bool" where
   "prot_at R X mem ty v q \<longleftrightarrow>
      (\<exists>bs. mem_read mem q (gsz genv enc ty) = Some bs \<and> rep_val genv enc hmap mem ty v bs
-         \<and> (\<forall>rg' \<in> insert (q, gsz genv enc ty) (reach_ranges genv enc mem ty v bs). rg_apart R X rg'))"
+         \<and> (placeless ty \<or> (\<forall>rg \<in> R. ptr_regions_disjoint (q, gsz genv enc ty) rg))
+         \<and> \<not> ptr_in X q
+         \<and> (\<forall>rg' \<in> reach_ranges genv enc mem ty v bs. rg_apart R X rg'))"
 
 lemma prot_at_in:
   assumes "prot_at R X mem ty v (MP_Addr b off)"
   shows "prot_in R X mem ty v (b, off)"
 proof -
   from assms obtain bs where rd: "mem_read mem (MP_Addr b off) (gsz genv enc ty) = Some bs"
-    and ap: "\<forall>rg' \<in> insert (MP_Addr b off, gsz genv enc ty) (reach_ranges genv enc mem ty v bs). rg_apart R X rg'"
+    and own: "placeless ty \<or> (\<forall>rg \<in> R. ptr_regions_disjoint (MP_Addr b off, gsz genv enc ty) rg)"
+    and nx: "\<not> ptr_in X (MP_Addr b off)"
+    and ap: "\<forall>rg' \<in> reach_ranges genv enc mem ty v bs. rg_apart R X rg'"
     unfolding prot_at_def by blast
   have rp: "region_ptr (b, off) = MP_Addr b off" by (simp add: region_ptr_def)
   have rbytes: "region_bytes genv enc mem ty (b, off) = Some bs" unfolding region_bytes_def rp by (rule rd)
@@ -288,17 +294,16 @@ proof -
     unfolding cell_ranges_def rbytes by simp
   have crb: "cell_reach genv enc mem ty v (b, off) = reach_blocks genv enc mem ty v bs"
     unfolding cell_reach_def rbytes by simp
-  have own: "rg_apart R X (MP_Addr b off, gsz genv enc ty)" using ap by blast
   show ?thesis
     unfolding prot_in_def cr crb rp
   proof (intro conjI ballI)
     fix rg assume "rg \<in> R"
-    then show "ptr_regions_disjoint (MP_Addr b off, gsz genv enc ty) rg" using own unfolding rg_apart_def by blast
+    then show "placeless ty \<or> ptr_regions_disjoint (MP_Addr b off, gsz genv enc ty) rg" using own by blast
   next
     fix rg rg' assume "rg \<in> R" and "rg' \<in> reach_ranges genv enc mem ty v bs"
     then show "ptr_regions_disjoint rg' rg" using ap unfolding rg_apart_def by blast
   next
-    show "fst (b, off) \<notin> X" using own unfolding rg_apart_def by simp
+    show "fst (b, off) \<notin> X" using nx by simp
     show "reach_blocks genv enc mem ty v bs \<inter> X = {}"
     proof (rule ccontr)
       assume "reach_blocks genv enc mem ty v bs \<inter> X \<noteq> {}"
@@ -328,36 +333,34 @@ proof -
   have rr: "reach_ranges genv enc mem ty v' bs = reach_ranges genv enc mem ty v bs"
     by (rule reach_ranges_bytes[OF venc genv_tags rep' rep])
   note P = pi[unfolded prot_in_def cr crb rp]
-  have ap: "\<forall>rg' \<in> insert (MP_Addr b off, gsz genv enc ty) (reach_ranges genv enc mem ty v' bs). rg_apart R X rg'"
+  have o1: "placeless ty \<or> (\<forall>rg \<in> R. ptr_regions_disjoint (MP_Addr b off, gsz genv enc ty) rg)"
+    using P by blast
+  have o2: "\<not> ptr_in X (MP_Addr b off)" using P by simp
+  have ap: "\<forall>rg' \<in> reach_ranges genv enc mem ty v' bs. rg_apart R X rg'"
   proof
-    fix rg' assume "rg' \<in> insert (MP_Addr b off, gsz genv enc ty) (reach_ranges genv enc mem ty v' bs)"
-    then have "rg' = (MP_Addr b off, gsz genv enc ty) \<or> rg' \<in> reach_ranges genv enc mem ty v bs"
-      unfolding rr by blast
-    then show "rg_apart R X rg'"
-    proof
-      assume e: "rg' = (MP_Addr b off, gsz genv enc ty)"
-      show ?thesis unfolding e rg_apart_def using P by auto
+    fix rg' assume "rg' \<in> reach_ranges genv enc mem ty v' bs"
+    then have m: "rg' \<in> reach_ranges genv enc mem ty v bs" unfolding rr .
+    show "rg_apart R X rg'"
+      unfolding rg_apart_def
+    proof (intro conjI ballI allI impI)
+      fix rg assume "rg \<in> R"
+      then show "ptr_regions_disjoint rg' rg" using P m by blast
     next
-      assume m: "rg' \<in> reach_ranges genv enc mem ty v bs"
-      show ?thesis
-        unfolding rg_apart_def
-      proof (intro conjI ballI allI impI)
-        fix rg assume "rg \<in> R"
-        then show "ptr_regions_disjoint rg' rg" using P m by blast
-      next
-        fix b' off' assume f: "fst rg' = MP_Addr b' off'"
-        then have "(MP_Addr b' off', snd rg') \<in> reach_ranges genv enc mem ty v bs"
-          using m by (metis prod.collapse)
-        then have "b' \<in> reach_blocks genv enc mem ty v bs" unfolding reach_ranges_blocks by blast
-        with P show "b' \<notin> X" by blast
-      qed
+      fix b' off' assume f: "fst rg' = MP_Addr b' off'"
+      then have "(MP_Addr b' off', snd rg') \<in> reach_ranges genv enc mem ty v bs"
+        using m by (metis prod.collapse)
+      then have "b' \<in> reach_blocks genv enc mem ty v bs" unfolding reach_ranges_blocks by blast
+      with P show "b' \<notin> X" by blast
     qed
   qed
-  show ?thesis unfolding prot_at_def using rd rep' ap by blast
+  show ?thesis unfolding prot_at_def using rd rep' o1 o2 ap by blast
 qed
 
 (* One step. T is the set of blocks in which the walk made its descriptors;
-   it is apart from the write set. *)
+   it is apart from the write set. From a place of an empty fixed array type
+   the only step is a cast: to an empty fixed array type again, at the same
+   place, or to a descriptor type, whose descriptor is new; either way the
+   value has no elements and its representation reads nothing. *)
 lemma prot_at_step:
   assumes pa: "prot_at R X mem ty v q1"
     and stp: "step_place G genv enc mem ty q1 s q" and tps: "type_at_path genv ty [s] = Some ty'"
@@ -368,23 +371,22 @@ lemma prot_at_step:
 proof -
   from pa obtain bs where rd: "mem_read mem q1 (gsz genv enc ty) = Some bs"
     and rep: "rep_val genv enc hmap mem ty v bs"
-    and ap: "\<forall>rg' \<in> insert (q1, gsz genv enc ty) (reach_ranges genv enc mem ty v bs). rg_apart R X rg'"
+    and own1: "placeless ty \<or> (\<forall>rg \<in> R. ptr_regions_disjoint (q1, gsz genv enc ty) rg)"
+    and nx1: "\<not> ptr_in X q1"
+    and apr: "\<forall>rg' \<in> reach_ranges genv enc mem ty v bs. rg_apart R X rg'"
     unfolding prot_at_def by blast
   from step_place_sound[OF venc rep rd stp tps sg] obtain bs' where
     rd': "mem_read mem q (gsz genv enc ty') = Some bs'" and rep': "rep_val genv enc hmap mem ty' v' bs'" by blast
   note C = step_place_ranges[OF venc rep rd stp tps sg rd']
-  have a1: "\<forall>rg' \<in> reach_ranges genv enc mem ty' v' bs'. rg_apart R X rg'"
-    by (rule rg_apart_covered[OF C(1) ap])
-  have a2: "rg_apart R X (q, gsz genv enc ty')"
-  proof (cases "view_step ty s")
-    case True
-    with vw have "ptr_in T q" by simp
-    then obtain b off where q: "q = MP_Addr b off" and bT: "b \<in> T" by (rule ptr_in_AddrE)
+  \<comment> \<open>a new descriptor is apart\<close>
+  have newA: "rg_apart R X (q, n)" if "ptr_in T q" for n
+  proof -
+    from that obtain b off where q: "q = MP_Addr b off" and bT: "b \<in> T" by (rule ptr_in_AddrE)
     show ?thesis
       unfolding rg_apart_def q
     proof (intro conjI ballI allI impI)
       fix rg assume rg: "rg \<in> R"
-      show "ptr_regions_disjoint (MP_Addr b off, gsz genv enc ty') rg"
+      show "ptr_regions_disjoint (MP_Addr b off, n) rg"
       proof (cases "fst rg")
         case MP_Null
         then show ?thesis unfolding ptr_regions_disjoint_def by simp
@@ -395,18 +397,77 @@ proof -
         then show ?thesis unfolding ptr_regions_disjoint_def MP_Addr by simp
       qed
     next
-      fix b' off' assume "fst (MP_Addr b off, gsz genv enc ty') = MP_Addr b' off'"
+      fix b' off' assume "fst (MP_Addr b off, n) = MP_Addr b' off'"
       then show "b' \<notin> X" using bT TX by auto
     qed
-  next
-    case False
-    have "\<forall>rg' \<in> {(q, gsz genv enc ty')}. rg_apart R X rg'"
-      by (rule rg_apart_covered[OF C(2)[OF False[unfolded view_step_def]] ap])
-    then show ?thesis by simp
   qed
-  have "\<forall>rg' \<in> insert (q, gsz genv enc ty') (reach_ranges genv enc mem ty' v' bs'). rg_apart R X rg'"
-    using a1 a2 by blast
-  then show ?thesis unfolding prot_at_def using rd' rep' by blast
+  show ?thesis
+  proof (cases "placeless ty")
+    case npl: False
+    with own1 have "\<forall>rg \<in> R. ptr_regions_disjoint (q1, gsz genv enc ty) rg" by blast
+    with nx1 have ownA: "rg_apart R X (q1, gsz genv enc ty)" unfolding rg_apart_def by (cases q1) auto
+    have ap: "\<forall>rg' \<in> insert (q1, gsz genv enc ty) (reach_ranges genv enc mem ty v bs). rg_apart R X rg'"
+      using ownA apr by blast
+    have a1: "\<forall>rg' \<in> reach_ranges genv enc mem ty' v' bs'. rg_apart R X rg'"
+      by (rule rg_apart_covered[OF C(1) ap])
+    have a2: "rg_apart R X (q, gsz genv enc ty')"
+    proof (cases "view_step ty s")
+      case True
+      with vw have "ptr_in T q" by simp
+      then show ?thesis by (rule newA)
+    next
+      case False
+      have "\<forall>rg' \<in> {(q, gsz genv enc ty')}. rg_apart R X rg'"
+        by (rule rg_apart_covered[OF C(2)[OF False[unfolded view_step_def]] ap])
+      then show ?thesis by simp
+    qed
+    have b1: "\<forall>rg \<in> R. ptr_regions_disjoint (q, gsz genv enc ty') rg" using a2 unfolding rg_apart_def by blast
+    have b2: "\<not> ptr_in X q" using a2 unfolding rg_apart_def by (cases q) auto
+    show ?thesis unfolding prot_at_def using rd' rep' a1 b1 b2 by blast
+  next
+    case pl: True
+    note cT = placelessD(1)[OF pl] and em = placelessD(2)[OF pl]
+    from em obtain ety dims where ty: "ty = CoreTy_Array ety dims" and fx: "dims_all_fixed dims"
+      and z: "dims_count dims = 0" unfolding empty_array_def by blast
+    from empty_array_rep(5)[OF rep em] obtain al sizes where v: "v = CV_Array al sizes fmempty"
+      and cnt: "sizes_count sizes = 0" by blast
+    from sg[unfolded v] obtain dims' where s: "s = LVPath_ArrayCast dims'" by (cases s) simp_all
+    from sg[unfolded v s] have m': "sizes_match_dims sizes dims'"
+      and v': "v' = CV_Array (allocatable_dims dims') sizes fmempty" by (auto split: if_splits)
+    from tps[unfolded ty s] have ty': "ty' = CoreTy_Array ety dims'" by (auto split: if_splits)
+    have cE: "is_complete_type ety" using cT unfolding ty by simp
+    show ?thesis
+    proof (cases "dims_all_fixed dims'")
+      case fx': True
+      have sz: "sizes = dims_sizes dims'" by (rule sizes_match_dims_fixed[OF m' fx'])
+      have "dims_count dims' = sizes_count sizes" unfolding sz by simp
+      with cnt have z': "dims_count dims' = 0" by simp
+      have em': "empty_array ty'" unfolding ty' using fx' z' by simp
+      have pl': "placeless ty'" unfolding placeless_def using em' cE dims_fixed_no_unknown[OF fx'] unfolding ty' by simp
+      from stp[unfolded ty s step_place_cast] fx fx' have qq: "q = q1" by simp
+      have rr0: "reach_ranges genv enc mem ty' v' bs' = {}" by (rule empty_array_ranges[OF rep' em'])
+      show ?thesis unfolding prot_at_def using rd' rep' pl' nx1[folded qq] rr0 by blast
+    next
+      case nf': False
+      have "view_step ty s" unfolding ty s using fx nf' by simp
+      with vw have qT: "ptr_in T q" by simp
+      note A = newA[OF qT, of "gsz genv enc ty'"]
+      have b1: "\<forall>rg \<in> R. ptr_regions_disjoint (q, gsz genv enc ty') rg" using A unfolding rg_apart_def by blast
+      have b2: "\<not> ptr_in X q" using A unfolding rg_apart_def by (cases q) auto
+      \<comment> \<open>the descriptor of an array with no elements has the null pointer\<close>
+      have "\<exists>p. take (enc_ptr_size enc) bs' = encode_ptr enc p \<and> p = MP_Null"
+      proof (rule rep_val_Desc_E[OF rep'[unfolded ty' v'] nf'])
+        fix p assume tk: "take (enc_ptr_size enc) bs' = encode_ptr enc p"
+          and nl: "sizes_count sizes = 0 \<Longrightarrow> p = MP_Null"
+        from nl[OF cnt] tk show ?thesis by blast
+      qed
+      then have tk: "take (enc_ptr_size enc) bs' = encode_ptr enc MP_Null" by blast
+      have dp: "desc_ptr enc bs' = Some MP_Null" by (rule desc_ptr_of_take[OF venc tk])
+      have "reach_blocks genv enc mem ty' v' bs' = {}" unfolding ty' v' using nf' dp by (simp add: desc_ptr_def)
+      then have rr0: "reach_ranges genv enc mem ty' v' bs' = {}" by (rule reach_ranges_empty)
+      show ?thesis unfolding prot_at_def using rd' rep' b1 b2 rr0 by blast
+    qed
+  qed
 qed
 
 (* Along a walk. *)
@@ -445,7 +506,8 @@ proof -
   note P = pi[unfolded prot_in_def]
   have c1: "\<exists>b off v. q = MP_Addr b off \<and> val_at F ms q ty v \<and> prot_in R X (MS_Mem ms) ty v (b, off)"
     using q va pi by blast
-  have c2: "\<forall>rg \<in> R. ptr_regions_disjoint (q, gsz genv enc ty) rg" using P unfolding q region_ptr_def by auto
+  have c2: "\<forall>rg \<in> R. ptr_regions_disjoint (q, gsz genv enc ty) rg" if "\<not> is_complete_type ty"
+    using P that placelessD(1)[of ty] unfolding q region_ptr_def by auto
   have c3: "\<not> ptr_in X q" using P unfolding q by simp
   show ?thesis unfolding ptr_apart_def using c1 c2 c3 by blast
 qed

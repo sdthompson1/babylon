@@ -80,11 +80,17 @@ lemma prot_in_inside:
 proof -
   note P = pi[unfolded prot_in_def]
   have nr: "fst r \<notin> X" and nc: "cell_reach genv enc mem ty v r \<inter> X = {}" using P by blast+
-  have own: "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg'" if "rg' \<in> R'" for rg'
-  proof -
+  have own: "placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg'" if "rg' \<in> R'" for rg'
+  proof (cases "placeless ty")
+    case True
+    then show ?thesis ..
+  next
+    case False
     from ins[OF that] obtain rg where rg: "rg \<in> R" and i: "inside rg' rg X" by blast
-    from P rg have d: "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg" by blast
-    show ?thesis by (rule disjoint_inside[OF d _ i]) (use nr in \<open>simp add: region_ptr_def\<close>)
+    from P rg False have d: "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg" by blast
+    have "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg'"
+      by (rule disjoint_inside[OF d _ i]) (use nr in \<open>simp add: region_ptr_def\<close>)
+    then show ?thesis ..
   qed
   have rng: "ptr_regions_disjoint rho rg'" if "rg' \<in> R'" and rho: "rho \<in> cell_ranges mem ty v r" for rg' rho
   proof -
@@ -113,7 +119,7 @@ lemma prot_in_blocks:
   unfolding prot_in_def
 proof (intro conjI ballI)
   fix rg assume rg: "rg \<in> R"
-  show "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
+  have "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
   proof (cases "fst rg")
     case MP_Null
     then show ?thesis unfolding ptr_regions_disjoint_def by (simp add: region_ptr_def)
@@ -123,6 +129,7 @@ proof (intro conjI ballI)
     from RB[OF this] rB have "fst r \<noteq> b" by blast
     then show ?thesis unfolding ptr_regions_disjoint_def MP_Addr by (simp add: region_ptr_def)
   qed
+  then show "placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg" ..
 next
   fix rg rho assume rg: "rg \<in> R" and rho: "rho \<in> cell_ranges mem ty v r"
   show "ptr_regions_disjoint rho rg"
@@ -1698,30 +1705,6 @@ proof -
 qed
 
 
-(* The same for an argument of an empty fixed array type, which has no
-   bytes: the address passed does not lie strictly inside a range that the
-   callee can write, and is in none of its blocks. NOT PROVED, and not
-   provable from the invariant as it stands (gap G8). The piece of such a
-   location has no range (wr_range, gap G5), so the geometry of
-   SimCallGeom.thy says nothing of where the address is. It is: a new
-   descriptor, or the place of an allocatable array of the cell, or the
-   pointer of a view variable of the caller (the three cases above, when the
-   path ends with a cast of a descriptor to the empty type); or the place of
-   a component of the cell that has the empty type, which is inside the
-   bytes of its parent node and apart from its siblings (children_apart, for
-   the bytes of a component in place of its wr_range); or the pointer of a
-   variable of the caller at an empty array type, of which the caller's
-   invariant says nothing (G8). *)
-lemma ce_arg_empty_apart:
-  assumes i: "i < length (FI_TmArgs info)"
-    and bpi: "param_by_ptr (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))"
-    and lv: "interp_lvalue d k w st (args ! i) = Inr (a, p)" and am: "a \<in> FM_Mut fm"
-    and avi: "avals ! i = MV_Ptr qi"
-    and E: "empty_array (ity st (apply_subst subst (fst (FI_TmArgs info ! i))))"
-    and na: "\<And>a2 p2 q2. (a2, p2, q2) \<in> W \<Longrightarrow> (a2, p2, q2) \<noteq> (a, p, qi) \<Longrightarrow> \<not> lvalues_alias (a, p) (a2, p2)"
-  shows "(\<forall>rg \<in> frame_R fmn stn ms0. ptr_regions_disjoint (qi, 0) rg) \<and> \<not> ptr_in (frame_X fmn stn ms0) qi"
-  sorry
-
 (* A by-value argument that is an lvalue in a mutable cell of the caller
    (the first alternative of arg_apart). The aliasing check keeps its
    location apart from the location of every ref argument, so its piece is
@@ -1730,8 +1713,8 @@ lemma ce_arg_empty_apart:
    representation reads. The ranges are the range of the piece or lie in
    blocks of the piece (node_ranges). The bytes of the place are the range
    of the piece at a complete type; at a view type they are a descriptor
-   (ce_arg_view_apart); an empty fixed array has none
-   (ce_arg_empty_apart). *)
+   (ce_arg_view_apart); an empty fixed array has none, and of its address
+   the clause asks the block only (ce_arg_empty_out). *)
 lemma ce_share_loc:
   assumes i: "i < length (FI_TmArgs info)" and vr: "fst (snd (FI_TmArgs info ! i)) = Var"
     and ns: "\<not> is_scalar (fst (FI_TmArgs info ! i))"
@@ -1873,25 +1856,25 @@ proof -
     qed
   qed
   \<comment> \<open>the bytes of the place\<close>
-  have own: "rg_apart ?R ?X (?q, gsz genv enc ?tyi)"
+  have own: "(placeless ?tyi \<or> (\<forall>rg \<in> ?R. ptr_regions_disjoint (?q, gsz genv enc ?tyi) rg)) \<and> \<not> ptr_in ?X ?q"
   proof (cases "is_complete_type ?tyi")
     case True
     show ?thesis
     proof (cases "empty_array ?tyi")
       case False
-      show ?thesis using rgp unfolding wr_range_complete[OF True False] .
+      from rgp[unfolded wr_range_complete[OF True False] rg_apart_def] show ?thesis by simp
     next
       case E: True
-      have g0: "gsz genv enc ?tyi = 0" by (rule empty_array_gsz[OF E])
+      have pl: "placeless ?tyi" unfolding placeless_def using True E by simp
       have na: "\<not> lvalues_alias (adr, path) (a2, p2)" if "(a2, p2, q2) \<in> W" and "(a2, p2, q2) \<noteq> (adr, path, ?q)"
         for a2 p2 q2 by (rule nav[OF that(1)])
-      from ce_arg_empty_apart[OF i bpi lv am av E na] show ?thesis unfolding rg_apart_def g0 by simp
+      from ce_arg_empty_out[OF i bpi lv am av E na] pl show ?thesis by simp
     qed
   next
     case False
     have na: "\<not> lvalues_alias (adr, path) (a2, p2)" if "(a2, p2, q2) \<in> W" and "(a2, p2, q2) \<noteq> (adr, path, ?q)"
       for a2 p2 q2 by (rule nav[OF that(1)])
-    from ce_arg_view_apart[OF i bpi lv am av False na] show ?thesis unfolding rg_apart_def by simp
+    from ce_arg_view_apart[OF i bpi lv am av False na] show ?thesis by simp
   qed
   have pa: "prot_at ?R ?X (MS_Mem ms0) ?tyi (vs ! i) ?q"
     unfolding prot_at_def using gnodeD(1)[OF nd] gnodeD(2)[OF nd] own rng by blast
