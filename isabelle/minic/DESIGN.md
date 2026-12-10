@@ -4236,8 +4236,8 @@ extended).
 | `SimCallStmt.thy` | the arguments (`call_args_apart`, `call_mid`), the `MS_Call` (`call_run`), the claim (`call_stmt_sim_body`, `call_stmt_step`) |
 
 *Entering a frame with targets.* Section 12.9 has the frame map
-and the entry of a callee without `ref` parameters. Core's side and the
-arguments (`SimCallCore.thy`). Core's side, `call_core`:
+and the entry of a callee without `ref` parameters. The two first steps
+of the general entry are in `SimCallCore.thy`. Core's side, `call_core`:
 every argument is evaluated as a writable lvalue and as a term in the
 caller's state; the argument of a `ref` parameter resolved to a location;
 and for two arguments one of which is a `ref`, the locations that they
