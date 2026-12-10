@@ -308,7 +308,9 @@ lemma xe_ref:
     \<and> rep_val genv enc hmap (MS_Mem ms1) (ity st (apply_subst subst (fst (FI_TmArgs info ! i)))) (vs ! i) bs
     \<and> piece fmn stn ms0 (WT_Target a p (MP_Addr b off))
          = Some (wr_range (ity st (apply_subst subst (fst (FI_TmArgs info ! i)))) (MP_Addr b off) bs,
-                 wr_reach (MS_Mem ms1) (ity st (apply_subst subst (fst (FI_TmArgs info ! i)))) (vs ! i) bs)"
+                 wr_reach (MS_Mem ms1) (ity st (apply_subst subst (fst (FI_TmArgs info ! i)))) (vs ! i) bs)
+    \<and> reach_blocks genv enc (MS_Mem ms1) (ity st (apply_subst subst (fst (FI_TmArgs info ! i)))) (vs ! i) bs
+         \<subseteq> F1"
 proof -
   let ?ty = "ity st (apply_subst subst (fst (FI_TmArgs info ! i)))"
   have pb: "param_by_ptr (fst (FI_TmArgs info ! i)) (fst (snd (FI_TmArgs info ! i)))"
@@ -338,7 +340,7 @@ proof -
     unfolding wr .
   show ?thesis
     by (rule exI[of _ a], rule exI[of _ p], rule exI[of _ b], rule exI[of _ off], rule exI[of _ bs])
-       (intro conjI rk av tw lv w(2) alt w(4) tp gv lp bF rd rep pc)
+       (intro conjI rk av tw lv w(2) alt w(4) tp gv lp bF rd rep pc reach)
 qed
 
 (* Two ref arguments have two targets. *)

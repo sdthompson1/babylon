@@ -473,15 +473,180 @@ lemma xx_hkeep: "FM_Heap fm - frame_X fm st xmsE \<subseteq> xH2"
   unfolding xH2_def xx_XE using xx_X_heap by blast
 
 
+subsection \<open>The locations of the ref arguments, as the caller sees them\<close>
+
+(* The n-th ref argument: its location, the blocks that its old value
+   reached (the blocks of its piece), and those that the update reaches
+   (xnew). *)
+definition xloc :: "nat \<Rightarrow> nat \<times> LValuePath list" where
+  "xloc n = projr (rrs ! (ref_params info ! n))"
+
+definition xold :: "nat \<Rightarrow> nat set" where
+  "xold n = snd (xpiece n)"
+
+abbreviation xcr :: "nat \<Rightarrow> nat set" where
+  "xcr c \<equiv> cell_reach genv enc (MS_Mem xmsE) (FM_Typing fm ! c) (IS_Store st ! c) (FM_Regions fm ! c)"
+
+abbreviation xcr' :: "nat \<Rightarrow> nat set" where
+  "xcr' c \<equiv> cell_reach genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)"
+
+(* The ref arguments whose location is in the cell c. *)
+definition xin :: "nat \<Rightarrow> nat set" where
+  "xin c = {n. n < length (ref_params info) \<and> fst (xloc n) = c}"
+
+lemma xx_X_old: "pieces_X cs.xpcs = (\<Union>n < length (ref_params info). xold n)"
+  unfolding xe_pcs pieces_X_def xold_def by auto
+
+lemma xx_agreeE: "mem_agree F1 (MS_Mem ms1) xmemE"
+  unfolding mem_agree_def
+proof
+  fix b assume b: "b \<in> F1"
+  have nb: "\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr" using xx_buf(2) b by blast
+  from xx_sameE nb show "fmlookup (MM_Blocks xmemE) b = fmlookup (MM_Blocks (MS_Mem ms1)) b" by simp
+qed
+
+(* The piece of the n-th ref argument is the piece of its location in the
+   caller's frame, with the buffer as the model left it. *)
+lemma xx_old_piece:
+  assumes n: "n < length (ref_params info)"
+  shows "\<exists>a p q. xloc n = (a, p) \<and> a \<in> FM_Mut fm \<and> lv_place F1 fm xmsE a p q
+           \<and> piece fm st xmsE (WT_Target a p q) = Some (fst (xpiece n), snd (xpiece n))"
+proof -
+  let ?i = "ref_params info ! n"
+  note rn = ref_params_nth[OF n]
+  let ?ty = "ity st (apply_subst subst (fst (FI_TmArgs info ! ?i)))"
+  from xe_ref[OF rn] obtain a p b off bs where rk: "rrs ! ?i = Inr (a, p)"
+    and av: "avals ! ?i = MV_Ptr (MP_Addr b off)" and tw: "(a, p, MP_Addr b off) \<in> W"
+    and lv: "interp_lvalue d k True st (args ! ?i) = Inr (a, p)"
+    and am: "a \<in> FM_Mut fm" and alt: "a < length (IS_Store st)" and al: "FM_Alias fm a = None"
+    and tp: "type_at_path genv (FM_Typing fm ! a) p = Some ?ty"
+    and gv: "get_value_at_path (IS_Store st ! a) p = Inr (vs ! ?i)"
+    and lp: "lv_place F1 fm ms1 a p (MP_Addr b off)" and bF: "b \<in> F1"
+    and rd: "mem_read (MS_Mem ms1) (MP_Addr b off) (gsz genv enc ?ty) = Some bs"
+    and rep: "rep_val genv enc hmap (MS_Mem ms1) ?ty (vs ! ?i) bs"
+    and pc: "piece fmn stn ms0 (WT_Target a p (MP_Addr b off))
+             = Some (wr_range ?ty (MP_Addr b off) bs, wr_reach (MS_Mem ms1) ?ty (vs ! ?i) bs)"
+    and reach: "reach_blocks genv enc (MS_Mem ms1) ?ty (vs ! ?i) bs \<subseteq> F1"
+    by (elim exE conjE)
+  have ty: "ref_ty info (map (ity st) tys) n = ?ty" unfolding ref_ty_def by (rule cs.xs_ipar[OF rn(1)])
+  have xp: "xpiece n = (wr_range ?ty (MP_Addr b off) bs, wr_reach (MS_Mem ms1) ?ty (vs ! ?i) bs)"
+    unfolding ptr_piece_def ty ref_val_def ref_ptr_def av by (simp add: rd)
+  have rdE: "mem_read xmemE (MP_Addr b off) (gsz genv enc ?ty) = Some bs"
+    using mem_read_agree_in[OF xx_agreeE, of "MP_Addr b off" "gsz genv enc ?ty"] bF rd by simp
+  have ag: "blocks_agree (MS_Mem ms1) xmemE (reach_blocks genv enc (MS_Mem ms1) ?ty (vs ! ?i) bs)"
+    by (rule blocks_agree_subset[OF mem_agree_blocks[OF xx_agreeE] reach])
+  have wr: "wr_reach xmemE ?ty (vs ! ?i) bs = wr_reach (MS_Mem ms1) ?ty (vs ! ?i) bs"
+    unfolding wr_reach_def reach_blocks_agree[OF ag] ..
+  have "piece fm st xmsE (WT_Target a p (MP_Addr b off))
+        = Some (wr_range ?ty (MP_Addr b off) bs, wr_reach xmemE ?ty (vs ! ?i) bs)"
+    unfolding piece_def by (simp add: tp gv rdE)
+  then have pcE: "piece fm st xmsE (WT_Target a p (MP_Addr b off)) = Some (fst (xpiece n), snd (xpiece n))"
+    unfolding wr xp by simp
+  have lpE: "lv_place F1 fm xmsE a p (MP_Addr b off)"
+    using lp unfolding lv_place_def by (simp add: place_of_agree[OF xx_agreeE])
+  have xl: "xloc n = (a, p)" unfolding xloc_def rk by simp
+  show ?thesis using xl am lpE pcE by blast
+qed
+
+(* What the old value of a ref argument reached is reached by its cell. *)
+lemma xx_old_in:
+  assumes n: "n < length (ref_params info)"
+  shows "fst (xloc n) \<in> FM_Mut fm" and "xold n \<subseteq> xcr (fst (xloc n))"
+proof -
+  from xx_old_piece[OF n] obtain a p q where xl: "xloc n = (a, p)" and am: "a \<in> FM_Mut fm"
+    and lp: "lv_place F1 fm xmsE a p q"
+    and pc: "piece fm st xmsE (WT_Target a p q) = Some (fst (xpiece n), snd (xpiece n))" by blast
+  show "fst (xloc n) \<in> FM_Mut fm" unfolding xl using am by simp
+  show "xold n \<subseteq> xcr (fst (xloc n))" unfolding xl xold_def using loc_piece_in_cell(1)[OF xx_frE am lp pc] by simp
+qed
+
+lemma xx_cr_disj:
+  assumes "c \<in> FM_Mut fm" and "c' \<in> FM_Mut fm" and "c \<noteq> c'"
+  shows "xcr c \<inter> xcr c' = {}"
+  using fr_owned[OF xx_frE, unfolded mut_owned_def, THEN conjunct2, rule_format, OF assms] by blast
+
+lemma xx_cr_old:
+  assumes c: "c \<in> FM_Mut fm"
+  shows "xcr c \<subseteq> FM_Heap fm" and "xcr c \<subseteq> {..<MM_Next (MS_Mem ms1)}"
+proof -
+  show h: "xcr c \<subseteq> FM_Heap fm" by (rule mut_heap[OF fr_owned[OF xx_frE] c])
+  from h fr_heap_foot[OF fr] fr_foot_below[OF fr] show "xcr c \<subseteq> {..<MM_Next (MS_Mem ms1)}" by blast
+qed
+
+(* What a cell reaches apart from the old values of the ref arguments in it
+   is in no piece of the call. *)
+lemma xx_cr_rest:
+  assumes c: "c \<in> FM_Mut fm"
+  shows "(xcr c - (\<Union>n \<in> xin c. xold n)) \<inter> pieces_X cs.xpcs = {}"
+proof (rule ccontr)
+  assume "(xcr c - (\<Union>n \<in> xin c. xold n)) \<inter> pieces_X cs.xpcs \<noteq> {}"
+  then obtain x n where xc: "x \<in> xcr c" and nin: "x \<notin> (\<Union>n \<in> xin c. xold n)"
+    and n: "n < length (ref_params info)" and xo: "x \<in> xold n" unfolding xx_X_old by auto
+  from nin n xo have ne: "fst (xloc n) \<noteq> c" unfolding xin_def by auto
+  note O = xx_old_in[OF n]
+  from xx_cr_disj[OF O(1) c ne] O(2) xo xc show False by blast
+qed
+
+(* The updates of two ref arguments reach no block in common. *)
+lemma xx_new_disj:
+  assumes "n < length (ref_params info)" and "l < length (ref_params info)" and "n \<noteq> l"
+  shows "xnew n \<inter> xnew l = {}"
+  unfolding xnew_def
+  by (rule res[unfolded results_rep_def, THEN conjunct2, THEN conjunct2, THEN conjunct1, rule_format, OF assms])
+
+
 subsection \<open>The mutable cells and the pieces\<close>
 
-(* TO BE PROVED (deliverable 8, the main part): the four hypotheses of
-   frame_change_heap that are about the cells that the updates change.
-   They follow from one lemma about a node (a mutable cell, or the node of a
-   target of the caller) with the locations of the ref arguments below it
-   as leaves: see agent-notes/PROGRESS.md for the plan. *)
-lemma xx_mut:
+(* TO BE PROVED (deliverable 8, the main part): a mutable cell after the
+   call. It represents the value that the updates of the ref arguments in it
+   give, owns what it reaches, and reaches what it reached apart from the old
+   values of those arguments, and what their updates reach. This is the node
+   lemma for a cell (agent-notes/PROGRESS.md has the plan). *)
+lemma xx_cell:
   assumes "c \<in> FM_Mut fm"
+  shows "cell_rep genv enc hmap mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)"
+    and "cell_owned genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)"
+    and "xcr' c \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
+  sorry
+
+lemma xx_cell_cases:
+  assumes c: "c \<in> FM_Mut fm" and x: "x \<in> xcr' c"
+  obtains (old) "x \<in> xcr c" and "x \<notin> (\<Union>n \<in> xin c. xold n)"
+  | (new) n where "n < length (ref_params info)" and "fst (xloc n) = c" and "x \<in> xnew n"
+proof -
+  from subsetD[OF xx_cell(3)[OF c] x] show thesis
+  proof (rule UnE)
+    assume "x \<in> xcr c - (\<Union>n \<in> xin c. xold n)"
+    then have "x \<in> xcr c" and "x \<notin> (\<Union>n \<in> xin c. xold n)" by simp_all
+    then show thesis by (rule old)
+  next
+    assume "x \<in> (\<Union>n \<in> xin c. xnew n)"
+    then obtain n where n: "n \<in> xin c" and xn: "x \<in> xnew n" by blast
+    from n have "n < length (ref_params info)" and "fst (xloc n) = c" unfolding xin_def by simp_all
+    then show thesis using xn by (rule new)
+  qed
+qed
+
+(* A block that a cell still reaches of what it reached is in no piece of
+   the call and is not new, so no update reaches it. *)
+lemma xx_cross:
+  assumes a: "a \<in> FM_Mut fm" and xa: "x \<in> xcr a" and xo: "x \<notin> (\<Union>n \<in> xin a. xold n)"
+    and l: "l < length (ref_params info)" and xl: "x \<in> xnew l"
+  shows False
+proof -
+  from subsetD[OF xx_new(1)[OF l] xl] have "x \<in> pieces_X cs.xpcs \<or> MM_Next (MS_Mem ms1) \<le> x" by simp
+  moreover have "x \<notin> pieces_X cs.xpcs"
+  proof
+    assume "x \<in> pieces_X cs.xpcs"
+    with xa xo have "x \<in> (xcr a - (\<Union>n \<in> xin a. xold n)) \<inter> pieces_X cs.xpcs" by simp
+    with xx_cr_rest[OF a] show False by simp
+  qed
+  moreover have "x < MM_Next (MS_Mem ms1)" using subsetD[OF xx_cr_old(2)[OF a] xa] by simp
+  ultimately show False by simp
+qed
+
+lemma xx_mut:
+  assumes c: "c \<in> FM_Mut fm"
   shows "cell_rep genv enc hmap mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)
        \<and> cell_owned genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)
        \<and> cell_reach genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c) \<subseteq> xH2
@@ -489,13 +654,86 @@ lemma xx_mut:
            \<subseteq> (\<Union>c' \<in> FM_Mut fm. cell_reach genv enc (MS_Mem xmsE) (FM_Typing fm ! c') (IS_Store st ! c')
                                      (FM_Regions fm ! c'))
              \<union> {MM_Next (MS_Mem xmsE)..}"
-  sorry
+proof (intro conjI)
+  note C = xx_cell[OF c]
+  show "cell_rep genv enc hmap mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)" by (rule C(1))
+  show "cell_owned genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)" by (rule C(2))
+  show "xcr' c \<subseteq> xH2"
+  proof
+    fix x assume "x \<in> xcr' c"
+    from c this show "x \<in> xH2"
+    proof (cases rule: xx_cell_cases)
+      case old
+      have "x \<in> FM_Heap fm" by (rule subsetD[OF xx_cr_old(1)[OF c] old(1)])
+      moreover have "x \<notin> pieces_X cs.xpcs"
+      proof
+        assume "x \<in> pieces_X cs.xpcs"
+        with old have "x \<in> (xcr c - (\<Union>n \<in> xin c. xold n)) \<inter> pieces_X cs.xpcs" by simp
+        with xx_cr_rest[OF c] show False by simp
+      qed
+      ultimately show ?thesis unfolding xH2_def by simp
+    next
+      case (new n)
+      then show ?thesis unfolding xH2_def by auto
+    qed
+  qed
+  show "xcr' c \<subseteq> (\<Union>c' \<in> FM_Mut fm. xcr c') \<union> {MM_Next (MS_Mem xmsE)..}"
+  proof
+    fix x assume "x \<in> xcr' c"
+    from c this show "x \<in> (\<Union>c' \<in> FM_Mut fm. xcr c') \<union> {MM_Next (MS_Mem xmsE)..}"
+    proof (cases rule: xx_cell_cases)
+      case old
+      with c show ?thesis by blast
+    next
+      case (new n)
+      from subsetD[OF xx_new(1)[OF new(1)] new(3)]
+      have "x \<in> pieces_X cs.xpcs \<or> MM_Next (MS_Mem ms1) \<le> x" by simp
+      then show ?thesis
+      proof
+        assume "x \<in> pieces_X cs.xpcs"
+        then obtain l where l: "l < length (ref_params info)" and xo: "x \<in> xold l" unfolding xx_X_old by auto
+        note O = xx_old_in[OF l]
+        from subsetD[OF O(2) xo] O(1) show ?thesis by blast
+      next
+        assume "MM_Next (MS_Mem ms1) \<le> x"
+        then show ?thesis by (simp add: xx_nxE)
+      qed
+    qed
+  qed
+qed
 
 lemma xx_mdisj:
-  assumes "c \<in> FM_Mut fm" and "c' \<in> FM_Mut fm" and "c \<noteq> c'"
+  assumes c: "c \<in> FM_Mut fm" and c': "c' \<in> FM_Mut fm" and ne: "c \<noteq> c'"
   shows "cell_reach genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)
        \<inter> cell_reach genv enc mem' (FM_Typing fm ! c') (IS_Store st' ! c') (FM_Regions fm ! c') = {}"
-  sorry
+proof (rule ccontr)
+  assume "xcr' c \<inter> xcr' c' \<noteq> {}"
+  then obtain x where x1: "x \<in> xcr' c" and x2: "x \<in> xcr' c'" by blast
+  from c x1 show False
+  proof (cases rule: xx_cell_cases)
+    case o1: old
+    from c' x2 show False
+    proof (cases rule: xx_cell_cases)
+      case old
+      have "x \<in> xcr c \<inter> xcr c'" using o1(1) old(1) by simp
+      with xx_cr_disj[OF c c' ne] show False by simp
+    next
+      case (new l)
+      show False by (rule xx_cross[OF c o1 new(1) new(3)])
+    qed
+  next
+    case n1: (new n)
+    from c' x2 show False
+    proof (cases rule: xx_cell_cases)
+      case old
+      show False by (rule xx_cross[OF c' old n1(1) n1(3)])
+    next
+      case (new l)
+      have "n \<noteq> l" using n1(2) new(2) ne by auto
+      from xx_new_disj[OF n1(1) new(1) this] n1(3) new(3) show False by blast
+    qed
+  qed
+qed
 
 lemma xx_piece:
   assumes "t \<in> wr_tags fm st"
