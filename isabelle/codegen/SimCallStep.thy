@@ -157,6 +157,48 @@ qed
 
 section \<open>The MS_Call\<close>
 
+(* What the MS_Call of a function without ref parameters has done, from the
+   state ms1 in which its arguments were evaluated to the state ms2 after
+   it: the variables and the stack list are those of ms1, no block number
+   is reused, the world is w, every block that is older than the call is as
+   it was, except the block of the return region R, and the result v is
+   the returned scalar or is represented in the return region. It is the
+   same for a function with a body (call_run_pure) and for an extern
+   function (call_run_extern, SimCallExtern.thy). *)
+definition call_done :: "'w InterpState \<Rightarrow> CoreType \<Rightarrow> CoreType \<Rightarrow> Region option \<Rightarrow> 'w \<Rightarrow> CoreValue
+                         \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> MVal option \<Rightarrow> bool" where
+  "call_done st rty irty R w v ms1 ms2 retv \<longleftrightarrow>
+     MS_Globals ms2 = MS_Globals ms1 \<and> MS_Locals ms2 = MS_Locals ms1 \<and> MS_Stack ms2 = MS_Stack ms1
+     \<and> MM_Next (MS_Mem ms1) \<le> MM_Next (MS_Mem ms2) \<and> mem_wf (MS_Mem ms2) \<and> w = MS_World ms2
+     \<and> (\<forall>b < MM_Next (MS_Mem ms1). (\<forall>r. R = Some r \<longrightarrow> b \<noteq> fst r) \<longrightarrow>
+           fmlookup (MM_Blocks (MS_Mem ms2)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b)
+     \<and> (\<forall>b < MM_Next (MS_Mem ms1). fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<longrightarrow>
+           fmlookup (MM_Blocks (MS_Mem ms2)) b \<noteq> None)
+     \<and> (case ret_kind rty of
+          RK_Scalar cty \<Rightarrow> (\<exists>mv. retv = Some mv \<and> scalar_val hmap v = Some mv \<and> val_has_ty mv cty)
+        | RK_Unit \<Rightarrow> retv = None
+        | RK_Buf \<Rightarrow> retv = None
+            \<and> (\<exists>r bs mem0. R = Some r
+                  \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc (ity st irty)) = Some bs
+                  \<and> rep_val genv enc hmap mem0 (ity st irty) v bs))"
+
+lemma call_doneD:
+  assumes "call_done st rty irty R w v ms1 ms2 retv"
+  shows "MS_Globals ms2 = MS_Globals ms1" and "MS_Locals ms2 = MS_Locals ms1" and "MS_Stack ms2 = MS_Stack ms1"
+    and "MM_Next (MS_Mem ms1) \<le> MM_Next (MS_Mem ms2)" and "mem_wf (MS_Mem ms2)" and "w = MS_World ms2"
+    and "\<forall>b < MM_Next (MS_Mem ms1). (\<forall>r. R = Some r \<longrightarrow> b \<noteq> fst r) \<longrightarrow>
+           fmlookup (MM_Blocks (MS_Mem ms2)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b"
+    and "\<forall>b < MM_Next (MS_Mem ms1). fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<longrightarrow>
+           fmlookup (MM_Blocks (MS_Mem ms2)) b \<noteq> None"
+    and "case ret_kind rty of
+          RK_Scalar cty \<Rightarrow> (\<exists>mv. retv = Some mv \<and> scalar_val hmap v = Some mv \<and> val_has_ty mv cty)
+        | RK_Unit \<Rightarrow> retv = None
+        | RK_Buf \<Rightarrow> retv = None
+            \<and> (\<exists>r bs mem0. R = Some r
+                  \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc (ity st irty)) = Some bs
+                  \<and> rep_val genv enc hmap mem0 (ity st irty) v bs)"
+  using assms unfolding call_done_def by blast+
+
 (* The call itself, from the state ms1 in which the arguments have been
    evaluated: entering (call_enter_pure), the body (the statement-list claim
    at lower fuel), leaving (call_leave_pure). The hypotheses are those of
@@ -199,20 +241,7 @@ lemma call_run_pure:
     and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
     and xb: "interp_statement_list d k stn body = Inr (Return post v)"
   shows "\<exists>ms2 retv. calls ctx ms1 f (rvals @ svals @ avals) ms2 retv
-       \<and> MS_Globals ms2 = MS_Globals ms1 \<and> MS_Locals ms2 = MS_Locals ms1 \<and> MS_Stack ms2 = MS_Stack ms1
-       \<and> MM_Next (MS_Mem ms1) \<le> MM_Next (MS_Mem ms2) \<and> mem_wf (MS_Mem ms2) \<and> IS_World post = MS_World ms2
-       \<and> (\<forall>b < MM_Next (MS_Mem ms1). (\<forall>r. R = Some r \<longrightarrow> b \<noteq> fst r) \<longrightarrow>
-             fmlookup (MM_Blocks (MS_Mem ms2)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b)
-       \<and> (\<forall>b < MM_Next (MS_Mem ms1). fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<longrightarrow>
-             fmlookup (MM_Blocks (MS_Mem ms2)) b \<noteq> None)
-       \<and> (case ret_kind (FI_ReturnType info) of
-            RK_Scalar cty \<Rightarrow> (\<exists>mv. retv = Some mv \<and> scalar_val hmap v = Some mv \<and> val_has_ty mv cty)
-          | RK_Unit \<Rightarrow> retv = None
-          | RK_Buf \<Rightarrow> retv = None
-              \<and> (\<exists>r bs mem0. R = Some r
-                    \<and> mem_read (MS_Mem ms2) (region_ptr r)
-                         (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info)))) = Some bs
-                    \<and> rep_val genv enc hmap mem0 (ity st (apply_subst subst (FI_ReturnType info))) v bs))"
+       \<and> call_done st (FI_ReturnType info) (apply_subst subst (FI_ReturnType info)) R (IS_World post) v ms1 ms2 retv"
 proof -
   let ?cgf = "fun_cg m f cf info"
   let ?rty = "FI_ReturnType info"
@@ -304,39 +333,40 @@ proof -
     using interp_statement_list_static[OF xb] unfolding static_parts_eq_def by simp
   then have ip: "ity post ?rty = ity st (apply_subst subst ?rty)"
     unfolding tyn subst using callee_ity[OF info tylen fun_sig_tyvars(2)[OF info]] by simp
-  show ?thesis
-    using call gl2 lc2 stk2 nx2 wf2 wd2 same stays retv unfolding ip
-    by (intro exI[of _ ms2] exI[of _ retv]) blast
+  have "call_done st ?rty (apply_subst subst ?rty) R (IS_World post) v ms1 ms2 retv"
+    unfolding call_done_def using gl2 lc2 stk2 nx2 wf2 wd2 same stays retv[unfolded ip] by blast
+  with call show ?thesis by blast
 qed
 
 
 section \<open>Core's side of the call\<close>
 
-(* A successful call of a function with a body, all of whose parameters are
-   by value: the arguments evaluated in the caller's state, the state that
-   the body starts in, the body's run to a `return`, the check of the
-   returned value, and the state handed back. *)
-lemma call_core_pure:
+(* A successful call of a function of the module all of whose parameters are
+   by value, up to the point where the callee matters: the function that
+   the interpreter's state has for the name, the arguments evaluated in
+   the caller's state, the state pre that a body would start in, and what
+   call_body made of it. *)
+lemma call_core_args:
   fixes st st' :: "'w InterpState"
   assumes fr: "frame_rel cg fm st ms"
     and info: "fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info"
-    and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = Some body"
+    and cf: "fmlookup (CM_Functions m) f = Some cf"
     and vars: "list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info)"
     and call: "interp_function_call d (Suc k) st f tys args = Inr (st', v)"
-  shows "\<exists>ifargs rrs vs stn post.
-           map fst ifargs = CF_Args cf \<and> length ifargs = length (FI_TmArgs info)
-           \<and> (\<forall>i < length ifargs. fst (snd (ifargs ! i)) = Var)
+  shows "\<exists>ifn rrs vs pre.
+           fmlookup (IS_Functions st) f = Some ifn
+           \<and> map fst (IF_Args ifn) = CF_Args cf \<and> length (IF_Args ifn) = length (FI_TmArgs info)
+           \<and> (\<forall>i < length (IF_Args ifn). fst (snd (IF_Args ifn ! i)) = Var)
            \<and> length rrs = length (FI_TmArgs info) \<and> length vs = length (FI_TmArgs info)
            \<and> length args = length (FI_TmArgs info)
            \<and> (\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i))
-           \<and> fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn
-           \<and> interp_statement_list d k stn body = Inr (Return post v)
-           \<and> value_position st (Inr v) = Inr v \<and> st' = restore_scope st post"
+           \<and> fold process_one_arg (zip (IF_Args ifn) (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr pre
+           \<and> call_body (interp_statement_list d k) st ifn (map (apply_subst (IS_TyArgs st)) tys)
+               rrs (map Inr vs) pre = Inr (st', v)"
 proof -
   from funs_relD[OF fr_funs[OF fr] cf] obtain ifn where ifl: "fmlookup (IS_Functions st) f = Some ifn"
-    and ifnm: "map fst (IF_Args ifn) = CF_Args cf" and ifb0: "\<And>body. CF_Body cf = Some body \<Longrightarrow> IF_Body ifn = Inl body"
+    and ifnm: "map fst (IF_Args ifn) = CF_Args cf"
     by blast
-  have ifb: "IF_Body ifn = Inl body" by (rule ifb0[OF body])
   have "funs_exist_in_state st (CG_TyEnv cg)" using fr_matches[OF fr] unfolding state_matches_env_def by blast
   from this[unfolded funs_exist_in_state_def, rule_format, OF info] ifl
   have ifm: "fun_info_matches_interp_fun (CG_TyEnv cg) info ifn" by simp
@@ -413,25 +443,69 @@ proof -
       have "?valR ! i = Inr (vs ! i)" by (subst mv[symmetric]) (use i alen ial lvs in simp)
       then show "interp_term d k st (args ! i) = Inr (vs ! i)" using vnth[OF i] by simp
     qed
-    from cb have "(case interp_statement_list d k pre body of
-                     Inr (Return postCallState retVal) \<Rightarrow>
-                       (case value_position st (Inr retVal) of
-                          Inl err \<Rightarrow> Inl err
-                        | Inr _ \<Rightarrow> Inr (restore_scope st postCallState, retVal))
-                   | Inr (Continue _) \<Rightarrow> Inl RuntimeError
-                   | Inl err \<Rightarrow> Inl err) = Inr (st', v)"
-      unfolding call_body_def ifb by simp
-    then obtain post where xb: "interp_statement_list d k pre body = Inr (Return post v)"
-      and vp: "value_position st (Inr v) = Inr v" and st': "st' = restore_scope st post"
-      by (auto split: sum.splits ExecResult.splits dest: value_position_InrD)
     have ifv: "\<forall>i < length (IF_Args ifn). fst (snd (IF_Args ifn ! i)) = Var" using flags by blast
     have lrr: "length ?refR = length (FI_TmArgs info)" using lR(1) ial by simp
     have fold2: "fold process_one_arg (zip (IF_Args ifn) (zip ?refR (map Inr vs))) (Inr (cleared st info tys)) = Inr pre"
       unfolding mv by (rule fold)
+    have cb2: "call_body (interp_statement_list d k) st ifn (map (apply_subst (IS_TyArgs st)) tys)
+                 ?refR (map Inr vs) pre = Inr (st', v)"
+      unfolding mv by (rule cb)
     show ?thesis
-      using ifnm ial ifv lrr lvs alen[unfolded ial] evs fold2 xb vp st'
-      by (intro exI[of _ "IF_Args ifn"] exI[of _ ?refR] exI[of _ vs] exI[of _ pre] exI[of _ post]) blast
+      using ifl ifnm ial ifv lrr lvs alen[unfolded ial] evs fold2 cb2
+      by (intro exI[of _ ifn] exI[of _ ?refR] exI[of _ vs] exI[of _ pre]) blast
   qed
+qed
+
+(* A successful call of a function with a body, all of whose parameters are
+   by value: the arguments evaluated in the caller's state, the state that
+   the body starts in, the body's run to a `return`, the check of the
+   returned value, and the state handed back. *)
+lemma call_core_pure:
+  fixes st st' :: "'w InterpState"
+  assumes fr: "frame_rel cg fm st ms"
+    and info: "fmlookup (TE_Functions (CG_TyEnv cg)) f = Some info"
+    and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = Some body"
+    and vars: "list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info)"
+    and call: "interp_function_call d (Suc k) st f tys args = Inr (st', v)"
+  shows "\<exists>ifargs rrs vs stn post.
+           map fst ifargs = CF_Args cf \<and> length ifargs = length (FI_TmArgs info)
+           \<and> (\<forall>i < length ifargs. fst (snd (ifargs ! i)) = Var)
+           \<and> length rrs = length (FI_TmArgs info) \<and> length vs = length (FI_TmArgs info)
+           \<and> length args = length (FI_TmArgs info)
+           \<and> (\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i))
+           \<and> fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn
+           \<and> interp_statement_list d k stn body = Inr (Return post v)
+           \<and> value_position st (Inr v) = Inr v \<and> st' = restore_scope st post"
+proof -
+  from call_core_args[OF fr info cf vars call] obtain ifn rrs vs pre where
+    ifl: "fmlookup (IS_Functions st) f = Some ifn"
+    and ifnm: "map fst (IF_Args ifn) = CF_Args cf" and ial: "length (IF_Args ifn) = length (FI_TmArgs info)"
+    and ifv: "\<forall>i < length (IF_Args ifn). fst (snd (IF_Args ifn ! i)) = Var"
+    and lrr: "length rrs = length (FI_TmArgs info)" and lvs: "length vs = length (FI_TmArgs info)"
+    and alen: "length args = length (FI_TmArgs info)"
+    and evs: "\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i)"
+    and fold: "fold process_one_arg (zip (IF_Args ifn) (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr pre"
+    and cb: "call_body (interp_statement_list d k) st ifn (map (apply_subst (IS_TyArgs st)) tys)
+               rrs (map Inr vs) pre = Inr (st', v)"
+    by (elim exE conjE)
+  from funs_relD[OF fr_funs[OF fr] cf] obtain ifn' where l': "fmlookup (IS_Functions st) f = Some ifn'"
+    and ifb0: "\<And>body. CF_Body cf = Some body \<Longrightarrow> IF_Body ifn' = Inl body"
+    by blast
+  have ifb: "IF_Body ifn = Inl body" using ifb0[OF body] l' ifl by simp
+  from cb have "(case interp_statement_list d k pre body of
+                   Inr (Return postCallState retVal) \<Rightarrow>
+                     (case value_position st (Inr retVal) of
+                        Inl err \<Rightarrow> Inl err
+                      | Inr _ \<Rightarrow> Inr (restore_scope st postCallState, retVal))
+                 | Inr (Continue _) \<Rightarrow> Inl RuntimeError
+                 | Inl err \<Rightarrow> Inl err) = Inr (st', v)"
+    unfolding call_body_def ifb by simp
+  then obtain post where xb: "interp_statement_list d k pre body = Inr (Return post v)"
+    and vp: "value_position st (Inr v) = Inr v" and st': "st' = restore_scope st post"
+    by (auto split: sum.splits ExecResult.splits dest: value_position_InrD)
+  show ?thesis
+    using ifnm ial ifv lrr lvs alen evs fold xb vp st'
+    by (intro exI[of _ "IF_Args ifn"] exI[of _ rrs] exI[of _ vs] exI[of _ pre] exI[of _ post]) blast
 qed
 
 end

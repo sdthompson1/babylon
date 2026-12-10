@@ -527,11 +527,11 @@ definition prot_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MS
      \<and> fst r \<notin> frame_X fm st ms
      \<and> cell_reach genv enc (MS_Mem ms) ty v r \<inter> frame_X fm st ms = {}"
 
-(* The same against any write set (prot_at, ExternRep.thy). *)
+(* The same against any write set (region_apart, ExternRep.thy). *)
 abbreviation prot_in :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> bool" where
-  "prot_in \<equiv> prot_at genv enc"
+  "prot_in \<equiv> region_apart genv enc"
 
-lemmas prot_in_def = prot_at_def[of genv enc]
+lemmas prot_in_def = region_apart_def[of genv enc]
 
 lemma prot_ok_in: "prot_ok fm st ms ty v r = prot_in (frame_R fm st ms) (frame_X fm st ms) (MS_Mem ms) ty v r"
   unfolding prot_ok_def prot_in_def ..

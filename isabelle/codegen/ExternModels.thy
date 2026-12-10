@@ -939,7 +939,7 @@ proof (intro allI impI)
   from ar[unfolded arg_rep_def vs av R X] bp obtain b off bs where a: "a = MV_Ptr (MP_Addr b off)"
     and rd: "mem_read mem (MP_Addr b off) n = Some bs"
     and rep: "rep_val env enc hmap mem ty v bs"
-    and prot: "prot_at env enc {(pr, n)} {} mem ty v (b, off)"
+    and prot: "region_apart env enc {(pr, n)} {} mem ty v (b, off)"
     unfolding n_def by auto
   \<comment> \<open>the model copies the bytes into the buffer\<close>
   from pro obtain br or' dr where pr: "pr = MP_Addr br or'" and lkr: "fmlookup (MM_Blocks mem) br = Some dr"
@@ -957,7 +957,7 @@ proof (intro allI impI)
   have rr: "region_ranges env enc mem ty v (b, off) = reach_ranges env enc mem ty v bs"
     unfolding region_ranges_def region_bytes_def region_ptr_def using rd by (simp add: n_def)
   have dj: "\<forall>rg \<in> reach_ranges env enc mem ty v bs. ptr_regions_disjoint rg (MP_Addr br or', length bs)"
-    using prot unfolding prot_at_def rr lbs pr by simp
+    using prot unfolding region_apart_def rr lbs pr by simp
   have ag: "ranges_agree mem m2 (reach_ranges env enc mem ty v bs)"
     by (rule ranges_agree_write[OF wr[unfolded pr] dj])
   have rep2: "rep_val env enc hmap m2 ty v bs"

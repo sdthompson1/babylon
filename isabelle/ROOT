@@ -273,6 +273,7 @@ session Babylon = "HOL-Library" +
     "codegen/SimCallRet"
     "codegen/SimCallStep"
     "codegen/SimCallClaim"
+    "codegen/SimCallExtern"
     "codegen/SimCallCore"
     "codegen/SimCallFrame"
     "codegen/SimCallOut"

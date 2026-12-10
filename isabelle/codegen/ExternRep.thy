@@ -38,7 +38,7 @@ lemma empty_array_gsz: "empty_array ty \<Longrightarrow> gsz env enc ty = 0"
 (* A complete type whose values have no bytes and no place of their own: the
    empty fixed arrays of complete elements. A location of such a type has no
    range that could be written (piece_range), and a protected region of such
-   a type has no bytes that could be compared with a write set (prot_at):
+   a type has no bytes that could be compared with a write set (region_apart):
    the address at which it is seen need not be that of a component of
    anything. *)
 definition placeless :: "CoreType \<Rightarrow> bool" where
@@ -126,9 +126,9 @@ definition region_ranges :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> MMe
    strictly inside another range is not disjoint from it), and no write can
    change such a value. Its block is in no block of X, as for every region:
    that is what keeps the address valid. *)
-definition prot_at :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> MMem
+definition region_apart :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> MMem
                        \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> bool" where
-  "prot_at env enc R X mem ty v r \<longleftrightarrow>
+  "region_apart env enc R X mem ty v r \<longleftrightarrow>
      (\<forall>rg \<in> R.
          (placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz env enc ty) rg)
          \<and> (\<forall>rg' \<in> region_ranges env enc mem ty v r. ptr_regions_disjoint rg' rg))
@@ -205,7 +205,7 @@ definition call_pieces :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> FunIn
    - A scalar by-value argument is its MiniC value.
    - Any other by-value argument is a pointer to bytes that represent the
      value. The function only reads them, and what it reads is apart from
-     what the call may write (prot_at).
+     what the call may write (region_apart).
    - A ref argument is a pointer to bytes that represent the value, which
      owns the blocks that it reaches. If the type is incomplete (a view
      T[]) the function writes the elements and not the descriptor, and the
@@ -221,7 +221,7 @@ definition arg_rep :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat \<Ri
                   then val_owned env enc mem ty v bs
                        \<and> (\<not> is_complete_type ty \<longrightarrow>
                             (\<forall>rg \<in> R. ptr_regions_disjoint (MP_Addr b off, gsz env enc ty) rg) \<and> b \<notin> X)
-                  else prot_at env enc R X mem ty v (b, off))))"
+                  else region_apart env enc R X mem ty v (b, off))))"
 
 (* The arguments of a call as the C function gets them (DESIGN.md section
    3.4): retArgs is the pointer to the return buffer if the declared return
