@@ -11,9 +11,10 @@ datatype LValuePath =
 
 
 (* Externally defined functions *)
-(* The function is passed a "world" and the arguments, and returns new world, new
-   values of any ref arguments, and return value *)
-type_synonym 'w ExternFunc = "'w \<Rightarrow> CoreValue list \<Rightarrow> 'w \<times> CoreValue list \<times> CoreValue"
+(* The ExternFunc is passed a "world" and the (type and term) arguments of the call,
+   and returns the new world, new values of any ref arguments, and the call's return value. *)
+type_synonym 'w ExternFunc =
+  "'w \<Rightarrow> CoreType list \<Rightarrow> CoreValue list \<Rightarrow> 'w \<times> CoreValue list \<times> CoreValue"
 
 
 (* Function info for the interpreter *)

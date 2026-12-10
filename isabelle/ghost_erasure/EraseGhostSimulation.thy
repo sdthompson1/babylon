@@ -1579,6 +1579,7 @@ next
                                                (map (apply_subst (IS_TyArgs full)) argTys)) \<rparr>))
                  = Inr preF" and
         bodyF0: "call_body (interp_statement_list d fuel) full f
+                   (map (apply_subst (IS_TyArgs full)) argTys)
                    (map_args (interp_writable_lvalue d fuel) full (IF_Args f) argTms)
                    (map_args (interp_term d fuel) full (IF_Args f) argTms) preF
                  = Inr (newFull, retVal)" and
@@ -1991,7 +1992,9 @@ next
         qed
       next
         case (Inr externFun)
-        \<comment> \<open>Extern function. \<close>
+        \<comment> \<open>Extern function. It is given the same type arguments in both runs: the
+            call's, resolved against the caller's, which erasure keeps. \<close>
+        let ?tysF = "map (apply_subst (IS_TyArgs full)) argTys"
         let ?refsXF = "rights (map (\<lambda>((_, vr, _), refResult).
                                         if vr = Ref then refResult else Inl TypeError)
                                    (zip (IF_Args f) ?refsF))"
@@ -1999,9 +2002,9 @@ next
                                         if vr = Ref then refResult else Inl TypeError)
                                    (zip ?paramsE (map ?lvE (drop_ghost ?flagsF ?pts))))"
         obtain newWorld refUpdates externRetVal where
-          ext_eq: "externFun (IS_World full) (rights ?valsF)
+          ext_eq: "externFun (IS_World full) ?tysF (rights ?valsF)
                      = (newWorld, refUpdates, externRetVal)"
-          by (cases "externFun (IS_World full) (rights ?valsF)") auto
+          by (cases "externFun (IS_World full) ?tysF (rights ?valsF)") auto
         let ?fullW = "full \<lparr> IS_World := newWorld \<rparr>"
         let ?erasedW = "erased \<lparr> IS_World := newWorld \<rparr>"
         from bodyF Inr ext_eq
@@ -2056,7 +2059,7 @@ next
           using extern infoG f_lookup' Inr
           unfolding extern_funs_ghost_independent_def by blast
         let ?rflags = "ref_param_ghost_flags info"
-        have extE: "externFun (IS_World full) (drop_ghost ?flagsF (rights ?valsF))
+        have extE: "externFun (IS_World full) ?tysF (drop_ghost ?flagsF (rights ?valsF))
                       = (newWorld, drop_ghost ?rflags refUpdates, externRetVal)"
           by (rule extern_fun_ghost_independentD[OF gi lenV ext_eq])
 

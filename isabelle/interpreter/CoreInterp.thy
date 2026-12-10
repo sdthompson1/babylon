@@ -1167,6 +1167,7 @@ lemma checked_call_no_contract:
     - run: statement-list evaluator (interp_statement_list, partially applied to depth and fuel)
     - state: the caller's state (just before the call)
     - f: the InterpFun being called
+    - tyArgs: the actual type arguments of the call (ground types, one per type parameter of f)
     - refResults, valResults: term arguments (already evaluated)
     - preCallState: the state at the start of the call body (i.e. 'state', but with the caller's
         local variables removed, and the callee's argument variables bound instead)
@@ -1176,10 +1177,10 @@ lemma checked_call_no_contract:
 *)
 definition call_body ::
     "('w InterpState \<Rightarrow> CoreStatement list \<Rightarrow> InterpError + 'w ExecResult)
-     \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpFun
+     \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpFun \<Rightarrow> CoreType list
      \<Rightarrow> (InterpError + (nat \<times> LValuePath list)) list \<Rightarrow> (InterpError + CoreValue) list
      \<Rightarrow> 'w InterpState \<Rightarrow> InterpError + ('w InterpState \<times> CoreValue)" where
-  "call_body run state f refResults valResults preCallState =
+  "call_body run state f tyArgs refResults valResults preCallState =
     (case IF_Body f of
       Inl bodyStmts \<Rightarrow>
         \<comment> \<open>For a Core body, interpret the body statements in the preCallState,
@@ -1205,7 +1206,7 @@ definition call_body ::
              refs = rights (map (\<lambda>((_, vr, _), refResult).
                                     if vr = Ref then refResult else Inl TypeError)
                                 (zip (IF_Args f) refResults));
-             (newWorld, refUpdates, retVal) = externFun (IS_World state) vals;
+             (newWorld, refUpdates, retVal) = externFun (IS_World state) tyArgs vals;
              state' = state \<lparr> IS_World := newWorld \<rparr>
         in case apply_ref_updates state' refs refUpdates of
           Inr finalState \<Rightarrow>
@@ -1221,19 +1222,19 @@ definition call_body ::
    so that the induction hypothesis the function package generates for the body
    is the same as the one it would generate for an inline case split.) *)
 lemma call_body_cong [fundef_cong]:
-  assumes "state = state'" and "f = f'" and "refResults = refResults'"
+  assumes "state = state'" and "f = f'" and "tyArgs = tyArgs'" and "refResults = refResults'"
     and "valResults = valResults'" and "preCallState = preCallState'"
     and "\<And>bodyStmts. IF_Body f' = Inl bodyStmts
                      \<Longrightarrow> run preCallState' bodyStmts = run' preCallState' bodyStmts"
-  shows "call_body run state f refResults valResults preCallState
-         = call_body run' state' f' refResults' valResults' preCallState'"
+  shows "call_body run state f tyArgs refResults valResults preCallState
+         = call_body run' state' f' tyArgs' refResults' valResults' preCallState'"
 proof (cases "IF_Body f'")
   case (Inl bodyStmts)
-  then have "run preCallState' bodyStmts = run' preCallState' bodyStmts" by (rule assms(6))
-  with Inl assms(1-5) show ?thesis by (simp add: call_body_def)
+  then have "run preCallState' bodyStmts = run' preCallState' bodyStmts" by (rule assms(7))
+  with Inl assms(1-6) show ?thesis by (simp add: call_body_def)
 next
   case (Inr externFun)
-  with assms(1-5) show ?thesis by (simp add: call_body_def)
+  with assms(1-6) show ?thesis by (simp add: call_body_def)
 qed
 
 
@@ -1864,16 +1865,15 @@ where
                 argTuples = zip (IF_Args f) (zip refResults valResults);
                 \<comment> \<open>Resolve each argTy against the caller's IS_TyArgs (which is
                     ground by the well-formedness invariant) before binding it.
-                    This gives the callee a fully ground IS_TyArgs. \<close>
-                calleeTyArgs = fmap_of_list
-                  (zip (IF_TyArgs f)
-                       (map (apply_subst (IS_TyArgs state)) argTys));
+                    This gives the callee a fully ground IS_TyArgs.\<close>
+                calleeTyArgsList = map (apply_subst (IS_TyArgs state)) argTys;
+                calleeTyArgsMap = fmap_of_list (zip (IF_TyArgs f) calleeTyArgsList);
                 \<comment> \<open>Create a 'cleared state' for running the function body. The mode
                     (IS_Ghost) is kept: the body runs in the mode of the call.\<close>
                 clearedState = state \<lparr> IS_Locals := fmempty,
                                        IS_Refs := fmempty,
                                        IS_ConstLocals := {||},
-                                       IS_TyArgs := calleeTyArgs \<rparr>
+                                       IS_TyArgs := calleeTyArgsMap \<rparr>
             in
               \<comment> \<open>Create a 'pre call state' by adding the arguments, one by one, into the
                   cleared state.\<close>
@@ -1892,9 +1892,9 @@ where
                   \<comment> \<open>Now delegate to 'checked_call' to run the pre- and post-condition checks,
                      and 'call_body' to run the function itself.\<close>
                   checked_call (interp_term_list d fuel) f refResults valResults
-                    calleeTyArgs clearedState
-                    (call_body (interp_statement_list d fuel) state f refResults valResults
-                       preCallState))))
+                    calleeTyArgsMap clearedState
+                    (call_body (interp_statement_list d fuel) state f calleeTyArgsList
+                       refResults valResults preCallState))))
     | None \<Rightarrow> Inl TypeError)"
 
   by pat_completeness auto

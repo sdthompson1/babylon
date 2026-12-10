@@ -1131,6 +1131,7 @@ next
                                                  (map (apply_subst (IS_TyArgs state)) argTys)) \<rparr>))
                   = Inr preCallState" and
         body: "call_body (interp_statement_list d fuel) state f
+                 (map (apply_subst (IS_TyArgs state)) argTys)
                  (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
                  (map_args (interp_term d fuel) state (IF_Args f) argTms) preCallState
                  = Inr (state', retVal)"
@@ -1228,13 +1229,14 @@ next
       next
         case (Inr externFun)
         \<comment> \<open>Extern function. \<close>
+        let ?tys = "map (apply_subst (IS_TyArgs state)) argTys"
         let ?vals = "rights ?valResults"
         let ?refs = "rights (map (\<lambda>((_, vr, _), refResult).
                                       if vr = Ref then refResult else Inl TypeError)
                                  (zip (IF_Args f) ?refResults))"
         obtain newWorld refUpdates externRetVal where
-          ext_eq: "externFun (IS_World state) ?vals = (newWorld, refUpdates, externRetVal)"
-          by (cases "externFun (IS_World state) ?vals") auto
+          ext_eq: "externFun (IS_World state) ?tys ?vals = (newWorld, refUpdates, externRetVal)"
+          by (cases "externFun (IS_World state) ?tys ?vals") auto
         let ?stateW = "state \<lparr> IS_World := newWorld \<rparr>"
         from body Inr ext_eq
         obtain finalState where final_eq:

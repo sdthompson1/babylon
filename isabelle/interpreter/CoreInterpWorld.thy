@@ -186,7 +186,7 @@ definition funs_respect_purity ::
                      \<and> TE_FunctionImpure benv = FI_Impure info
                      \<and> core_statement_list_type benv g body \<noteq> None)
          | Inr externFun \<Rightarrow>
-             \<not> FI_Impure info \<longrightarrow> (\<forall>world vals. fst (externFun world vals) = world))"
+             \<not> FI_Impure info \<longrightarrow> (\<forall>world tys vals. fst (externFun world tys vals) = world))"
 
 lemma funs_exist_in_state_respect_purity:
   assumes "funs_exist_in_state state env"
@@ -208,7 +208,7 @@ proof (intro allI impI)
                     \<and> TE_FunctionImpure benv = FI_Impure info
                     \<and> core_statement_list_type benv g body \<noteq> None)
         | Inr externFun \<Rightarrow>
-            \<not> FI_Impure info \<longrightarrow> (\<forall>world vals. fst (externFun world vals) = world)"
+            \<not> FI_Impure info \<longrightarrow> (\<forall>world tys vals. fst (externFun world tys vals) = world)"
   proof (cases "IF_Body f")
     case (Inl body)
     let ?benv = "body_env_for env (map fst (IF_Args f)) info"
@@ -689,6 +689,7 @@ next
                                                  (map (apply_subst (IS_TyArgs state)) argTys)) \<rparr>))
                   = Inr preCallState" and
         body: "call_body (interp_statement_list d fuel) state f
+                 (map (apply_subst (IS_TyArgs state)) argTys)
                  (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
                  (map_args (interp_term d fuel) state (IF_Args f) argTms) preCallState
                  = Inr (state', retVal)"
@@ -710,7 +711,7 @@ next
                             \<and> TE_FunctionImpure benv = FI_Impure info
                             \<and> core_statement_list_type benv g body \<noteq> None)
                 | Inr externFun \<Rightarrow>
-                    \<not> FI_Impure info \<longrightarrow> (\<forall>world vals. fst (externFun world vals) = world)"
+                    \<not> FI_Impure info \<longrightarrow> (\<forall>world tys vals. fst (externFun world tys vals) = world)"
         unfolding funs_respect_purity_def by blast
 
       show "IS_World state' = IS_World state"
@@ -745,14 +746,15 @@ next
       next
         case (Inr externFun)
         \<comment> \<open>Extern function: a pure one returns the world it was given. \<close>
+        let ?tys = "map (apply_subst (IS_TyArgs state)) argTys"
         let ?vals = "rights ?valResults"
         let ?refs = "rights (map (\<lambda>((_, vr, _), refResult).
                                       if vr = Ref then refResult else Inl TypeError)
                                  (zip (IF_Args f) ?refResults))"
         obtain newWorld refUpdates externRetVal where
-          ext_eq: "externFun (IS_World state) ?vals = (newWorld, refUpdates, externRetVal)"
-          by (cases "externFun (IS_World state) ?vals") auto
-        from fp Inr np have "fst (externFun (IS_World state) ?vals) = IS_World state"
+          ext_eq: "externFun (IS_World state) ?tys ?vals = (newWorld, refUpdates, externRetVal)"
+          by (cases "externFun (IS_World state) ?tys ?vals") auto
+        from fp Inr np have "fst (externFun (IS_World state) ?tys ?vals) = IS_World state"
           by simp
         with ext_eq have nw: "newWorld = IS_World state" by simp
         let ?stateW = "state \<lparr> IS_World := newWorld \<rparr>"

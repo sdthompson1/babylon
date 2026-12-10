@@ -203,7 +203,9 @@ definition results_rep :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat 
    of the instantiated parameter types, memory and MiniC arguments that
    represent them (with the ref and return regions disjoint from every other
    region), the MiniC model returns
-   the world the Core function returns, a memory that agrees with the old
+   the world the Core function returns when it is applied to the world, the
+   instantiation (the type arguments, which the interpreter passes to an
+   ExternFunc) and the Core arguments, a memory that agrees with the old
    one outside the ref and return regions and the blocks reachable from the
    ref arguments, and results that represent the Core results. *)
 definition extern_rep :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat \<Rightarrow> MPtr) \<Rightarrow> FunInfo \<Rightarrow> 'w ExternFunc \<Rightarrow> 'w MExtern \<Rightarrow> bool" where
@@ -215,7 +217,7 @@ definition extern_rep :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat \
                retArgs = take (length as - length tys - length vs) as;
                argVals = drop (length as - length vs) as;
                refs = ref_args env enc ptys argVals
-           in case E w vs of (w', refUpds, ret) \<Rightarrow>
+           in case E w tys vs of (w', refUpds, ret) \<Rightarrow>
                 (\<exists>mem' r. M w mem as = Some (w', mem', r)
                    \<and> mem_agrees_outside mem mem'
                        (map (\<lambda>(ty, p). (p, gsz env enc ty)) refs
@@ -228,14 +230,15 @@ definition extern_rep :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat \
 section \<open>print_i32 satisfies extern_rep\<close>
 
 (* The Core side of print_i32 (Test.b): one by-value i32 argument, unit
-   result, the world extended by the printed line. *)
+   result, the world extended by the printed line. The function has no type
+   parameters; the type arguments it is given are not looked at. *)
 definition print_i32_info :: FunInfo where
   "print_i32_info = \<lparr> FI_TyArgs = [], FI_TmArgs = [(CoreTy_FiniteInt Signed IntBits_32, Var, NotGhost)],
                       FI_ReturnType = CoreTy_Record [], FI_Ghost = NotGhost, FI_Impure = True,
                       FI_Requires = [], FI_Ensures = [] \<rparr>"
 
 definition print_i32_core :: "World ExternFunc" where
-  "print_i32_core w vs =
+  "print_i32_core w tys vs =
     (case vs of [CV_FiniteInt _ _ i] \<Rightarrow> (w @ int_to_string i @ newline, [], CV_Record [])
      | _ \<Rightarrow> (w, [], CV_Record []))"
 
@@ -260,7 +263,7 @@ proof -
     from T obtain i where v: "v = CV_FiniteInt Signed IntBits_32 i"
       unfolding vs ptys by (cases v) auto
     from ar have a: "a = MV_Int Signed IntBits_32 i" unfolding arg_rep_def v by simp
-    have E: "print_i32_core w vs = (w @ int_to_string i @ newline, [], CV_Record [])"
+    have E: "print_i32_core w tys vs = (w @ int_to_string i @ newline, [], CV_Record [])"
       unfolding print_i32_core_def vs v by simp
     have M: "print_int_model w mem as = Some (w @ int_to_string i @ newline, mem, None)"
       unfolding print_int_model_def as a by simp
@@ -271,7 +274,7 @@ proof -
               retArgs = take (length as - length tys - length vs) as;
               argVals = drop (length as - length vs) as;
               refs = ref_args env enc ptys argVals
-          in case print_i32_core w vs of (w', refUpds, ret) \<Rightarrow>
+          in case print_i32_core w tys vs of (w', refUpds, ret) \<Rightarrow>
                (\<exists>mem' r. print_int_model w mem as = Some (w', mem', r)
                   \<and> mem_agrees_outside mem mem'
                       (map (\<lambda>(ty, p). (p, gsz env enc ty)) refs

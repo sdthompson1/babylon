@@ -121,6 +121,7 @@ lemma interp_function_call_I:
       and "call_args_alias (IF_Args f) (map (interp_lvalue d fuel False state) argTms) = None"
       and "IF_Requires f = []" and "IF_Ensures f = []"
       and "call_body (interp_statement_list d fuel) state f
+             (map (apply_subst (IS_TyArgs state)) argTys)
              (map (interp_writable_lvalue d fuel state) argTms)
              (map (interp_term d fuel state) argTms) preCallState = Inr r"
   shows "interp_function_call d (Suc fuel) state fnName argTys argTms = Inr r"

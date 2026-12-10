@@ -622,8 +622,9 @@ next
                                   IS_TyArgs := fmap_of_list (zip (IF_TyArgs f)
                                                  (map (apply_subst (IS_TyArgs state)) argTys)) \<rparr>))
                   = Inr preCallState" and
-        body: "call_body (interp_statement_list d fuel) state f (?refResults f) (?valResults f)
-                 preCallState = Inr (state', retVal)"
+        body: "call_body (interp_statement_list d fuel) state f
+                 (map (apply_subst (IS_TyArgs state)) argTys)
+                 (?refResults f) (?valResults f) preCallState = Inr (state', retVal)"
         by blast
       \<comment> \<open>Binding the arguments installs the callee's type arguments, so IS_TyArgs
           is not preserved at this point; restore_scope puts the caller's back. \<close>
@@ -663,13 +664,14 @@ next
       next
         case (Inr externFun)
         \<comment> \<open>Extern function. \<close>
+        let ?tys = "map (apply_subst (IS_TyArgs state)) argTys"
         let ?vals = "rights (?valResults f)"
         let ?refs = "rights (map (\<lambda>((_, vr, _), refResult).
                                       if vr = Ref then refResult else Inl TypeError)
                                  (zip (IF_Args f) (?refResults f)))"
         obtain newWorld refUpdates externRetVal where
-          ext_eq: "externFun (IS_World state) ?vals = (newWorld, refUpdates, externRetVal)"
-          by (cases "externFun (IS_World state) ?vals") auto
+          ext_eq: "externFun (IS_World state) ?tys ?vals = (newWorld, refUpdates, externRetVal)"
+          by (cases "externFun (IS_World state) ?tys ?vals") auto
         let ?stateW = "state \<lparr> IS_World := newWorld \<rparr>"
         from body Inr ext_eq
         obtain finalState where final_eq:

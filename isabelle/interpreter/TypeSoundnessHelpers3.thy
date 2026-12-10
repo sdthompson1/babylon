@@ -2117,6 +2117,7 @@ proof -
     using fun_info_types_tyvars_subset(2)[OF wf_env abs_empty fn_lookup] .
 
   \<comment> \<open>Abbreviations matching the interpreter's let-bound names. \<close>
+  let ?tys = "map (apply_subst (IS_TyArgs state)) tyArgs"
   let ?refResults = "map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms"
   let ?valResults = "map_args (interp_term d fuel) state (IF_Args f) argTms"
   let ?argTuples = "zip (IF_Args f) (zip ?refResults ?valResults)"
@@ -2141,7 +2142,7 @@ proof -
              | None \<Rightarrow>
                  checked_call (interp_term_list d fuel) f ?refResults ?valResults
                    tySubst ?clearedState
-                   (call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState)))"
+                   (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState)))"
     using f_lookup len_argTms len_tyArgs tySubst_def tyargs_eq
     by (simp add: Let_def ngh cong: sum.case_cong option.case_cong)
 
@@ -2241,7 +2242,7 @@ proof -
     \<comment> \<open>First, the body (or extern function) is sound; then so is the call,
         which wraps the contract checks around it. \<close>
     have call_sound: "sound_function_call_result state env storeTyping retTy
-                        (call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState)"
+                        (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState)"
     proof (cases "IF_Body f")
       case body_babylon: (Inl bodyStmts)
       \<comment> \<open>Babylon body. The fi_match assumption certifies that bodyStmts
@@ -2276,7 +2277,7 @@ proof -
         \<comment> \<open>Body errored. Sound by body_sound. \<close>
         from body_sound body_Inl have err_sound: "sound_error_result err" by simp
         from body_babylon body_Inl
-        have "call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState = Inl err"
+        have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inl err"
           by (simp add: call_body_def)
         thus ?thesis using err_sound by simp
       next
@@ -2286,7 +2287,7 @@ proof -
           case (Continue contState)
           \<comment> \<open>Body reached end without Return — interpreter returns RuntimeError. \<close>
           from body_babylon body_Inr Continue
-          have "call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState = Inl RuntimeError"
+          have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inl RuntimeError"
             by (simp add: call_body_def)
           thus ?thesis by simp
         next
@@ -2313,7 +2314,7 @@ proof -
             case error
             \<comment> \<open>The function returned an allocated value: a RuntimeError. \<close>
             from body_babylon body_Inr Return error
-            have "call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState
+            have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
                     = Inl RuntimeError"
               by (simp add: call_body_def)
             thus ?thesis by simp
@@ -2323,7 +2324,7 @@ proof -
           \<comment> \<open>Concrete form of the body result. \<close>
           from body_babylon body_Inr Return ok
           have interp_result:
-            "call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState
+            "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
                = Inr (restore_scope state postCallState, retVal)"
             by (simp add: call_body_def)
 
@@ -2467,8 +2468,8 @@ proof -
 
       \<comment> \<open>Unfold the externFun call. \<close>
       obtain newWorld refUpdates retVal where
-        ext_call: "externFun (IS_World state) ?vals = (newWorld, refUpdates, retVal)"
-        by (cases "externFun (IS_World state) ?vals") auto
+        ext_call: "externFun (IS_World state) ?tys ?vals = (newWorld, refUpdates, retVal)"
+        by (cases "externFun (IS_World state) ?tys ?vals") auto
       let ?stateW = "state \<lparr> IS_World := newWorld \<rparr>"
 
       \<comment> \<open>The fold succeeded, so all valResults are Inr and all Ref-position
@@ -2539,15 +2540,27 @@ proof -
           using v_typed_tySubst vals_at_i by simp
       qed
 
-      \<comment> \<open>Discharge the contract's preconditions: domain, ground and well-kinded
-          range, and the list_all2 typing of vals. \<close>
-      have prem_dom: "fmdom tySubst = fset_of_list (FI_TyArgs funInfo)"
-        using fmdom_tySubst .
+      \<comment> \<open>Discharge the contract's preconditions: one type argument for each type
+          parameter, each ground and well-kinded, and the list_all2 typing of vals.
+          The type arguments that the function is given are the call's, resolved
+          against the caller's: the list that tySubst is made of. \<close>
+      have prem_len: "length ?tys = length (FI_TyArgs funInfo)"
+        using ty_len by simp
 
-      have prem_range:
-        "\<forall>ty' \<in> fmran' tySubst.
+      have prem_ground:
+        "\<forall>ty' \<in> set ?tys.
            type_tyvars ty' = {} \<and> is_well_kinded env ty'"
-        using tySubst_range .
+      proof
+        fix ty' assume "ty' \<in> set ?tys"
+        then obtain t where t_in: "t \<in> set tyArgs"
+          and t_eq: "ty' = apply_subst (IS_TyArgs state) t" by auto
+        from ty_wk t_in have wk_t: "is_well_kinded env t"
+          by (simp add: list_all_iff)
+        show "type_tyvars ty' = {} \<and> is_well_kinded env ty'"
+          using is_well_kinded_apply_IS_TyArgs_ground[OF state_env wk_t]
+                is_well_kinded_apply_IS_TyArgs[OF state_env wk_t] t_eq
+          by simp
+      qed
 
       \<comment> \<open>vals satisfy the list_all2 typing. \<close>
       have prem_list_all2:
@@ -2580,22 +2593,25 @@ proof -
       qed
 
       \<comment> \<open>Apply the contract to get the post-conditions. \<close>
-      from ext_contract have ext_inst:
-        "fmdom tySubst = fset_of_list (FI_TyArgs funInfo) \<and>
-         (\<forall>ty' \<in> fmran' tySubst.
+      have ext_inst:
+        "length ?tys = length (FI_TyArgs funInfo) \<and>
+         (\<forall>ty' \<in> set ?tys.
               type_tyvars ty' = {} \<and> is_well_kinded env ty') \<and>
          list_all2 (value_has_type env) ?vals
                    (map (\<lambda>(ty, _). apply_subst tySubst ty) (FI_TmArgs funInfo))
-         \<longrightarrow> (case externFun (IS_World state) ?vals of
+         \<longrightarrow> (case externFun (IS_World state) ?tys ?vals of
                 (newWorld, refUpdates, retVal) \<Rightarrow>
                   value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo)) \<and>
                   list_all2 (value_has_type env) refUpdates
                     (map (\<lambda>(ty, _). apply_subst tySubst ty)
                          (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo))))"
-        unfolding extern_fun_contract_def extern_fun_well_typed_def by meson
-      from ext_inst prem_dom prem_range prem_list_all2
+        using ext_contract[unfolded extern_fun_contract_def extern_fun_well_typed_def Let_def,
+                           THEN conjunct1, THEN spec[where x = "IS_World state"],
+                           THEN spec[where x = "?tys"], THEN spec[where x = "?vals"]]
+        unfolding tySubst_def by blast
+      from ext_inst prem_len prem_ground prem_list_all2
       have contract_implies:
-        "case externFun (IS_World state) ?vals of
+        "case externFun (IS_World state) ?tys ?vals of
            (newWorld, refUpdates, retVal) \<Rightarrow>
              value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo)) \<and>
              list_all2 (value_has_type env) refUpdates
@@ -2990,7 +3006,7 @@ proof -
       \<comment> \<open>Compute the concrete interp result and discharge sound_function_call_result. \<close>
       from body_extern ext_call
       have interp_result:
-        "call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState
+        "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
            = (case apply_ref_updates ?stateW ?refs refUpdates of
                 Inr finalState \<Rightarrow>
                   (case value_position state (Inr retVal) of
@@ -3005,7 +3021,7 @@ proof -
         \<comment> \<open>apply_ref_updates errored — sound. \<close>
         from apply_refs_sound Inl have "sound_error_result err" by simp
         moreover from interp_result Inl have
-          "call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState = Inl err" by simp
+          "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inl err" by simp
         ultimately show ?thesis by simp
       next
         case (Inr finalState)
@@ -3138,7 +3154,7 @@ proof -
     \<comment> \<open>The postconditions, after a successful body. \<close>
     have post_ok:
       "\<And>newState retVal.
-         call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState = Inr (newState, retVal) \<Longrightarrow>
+         call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inr (newState, retVal) \<Longrightarrow>
          check_conditions (interp_term_list d fuel) (IF_Ensures f)
            (contract_post_args (IF_Args f) ?refResults ?valResults retVal)
            (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
@@ -3147,7 +3163,7 @@ proof -
          \<noteq> Some TypeError"
     proof -
       fix newState retVal
-      assume res: "call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState
+      assume res: "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
                      = Inr (newState, retVal)"
       from call_sound res obtain storeTyping' where
         sme_new: "state_matches_env newState env storeTyping'"
@@ -3329,7 +3345,7 @@ proof -
       have call_eq:
         "interp_function_call d (Suc fuel) state fnName tyArgs argTms
            = checked_call (interp_term_list d fuel) f ?refResults ?valResults tySubst ?clearedState
-               (call_body (interp_statement_list d fuel) state f?refResults ?valResults preCallState)"
+               (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState)"
         unfolding interp_eq using fold_Inr None by simp
       show ?thesis
         unfolding call_eq by (rule checked_call_sound[OF call_sound pre_ok post_ok])
