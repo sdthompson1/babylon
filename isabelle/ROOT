@@ -288,6 +288,7 @@ session Babylon = "HOL-Library" +
     "codegen/SimCallStmt"
     "codegen/SimCallExtCore"
     "codegen/SimExtChange"
+    "codegen/SimCallExtRun"
     "codegen/SimCallExtStmt"
 
     (* front_end *)

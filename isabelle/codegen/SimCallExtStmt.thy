@@ -1,5 +1,5 @@
 theory SimCallExtStmt
-  imports SimCallExtCore
+  imports SimCallExtRun
 begin
 
 (* ========================================================================== *)
@@ -25,7 +25,8 @@ section \<open>The MS_Call\<close>
 
 (* The call itself, at a call site (call_site, SimCallStmt.thy): the model
    runs, and the caller's state after it is as call_out says, for the state
-   st' that Core has after the updates of the ref arguments. *)
+   st' that Core has after the updates of the ref arguments (xs_call,
+   SimCallExtRun.thy). *)
 lemma call_run_extern_any:
   fixes st st' :: "'w InterpState" and ms1 :: "'w MState"
   assumes cs: "call_site m cnames mainName prog enc P hmap d ctx cg fm st ms1 f info tys args vs rvals svals avals
@@ -35,10 +36,11 @@ lemma call_run_extern_any:
     and Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
+    and sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
   shows "\<exists>ms2 retv fm2 msE. calls ctx ms1 f (rvals @ svals @ avals) ms2 retv
        \<and> call_out cg fm st st' R (ret_kind (FI_ReturnType info))
              (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
-  sorry
+  by (rule call_site.xs_call[OF cs cf body ok Er aru vt sm'])
 
 
 section \<open>The arguments and the MS_Call\<close>
@@ -66,6 +68,7 @@ lemma call_mid_extern_any:
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v
                (ity st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)))"
+    and sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
   shows "call_stmt_mid_ok cg fm st st' f tys args info s' v"
   unfolding call_stmt_mid_ok_def
 proof (intro allI impI)
@@ -89,7 +92,7 @@ proof (intro allI impI)
     and cs: "call_site m cnames mainName prog enc P hmap d ctx cg fm st ms1 f info tys args vs rvals svals avals
                rrs ?subst R (FM_Foot fm \<union> new_blocks msd ms1) (new_blocks msd ms1) k"
     by (elim exE conjE)
-  from call_run_extern_any[OF cs cf body ok Er aru vt]
+  from call_run_extern_any[OF cs cf body ok Er aru vt sm']
   obtain ms2 retv fm2 msE where call: "calls ctx ms1 f (rvals @ svals @ avals) ms2 retv"
     and co: "call_out cg fm st st' R (ret_kind (FI_ReturnType info))
                (ity st (apply_subst ?subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
@@ -150,10 +153,13 @@ proof (rule call_stmt_simI)
     using call_value_typed[OF fr info cat wrl call] unfolding fr_value_has_type_genv[OF fr] .
   have na: "\<not> is_allocated (IS_ExternAlloc st) v"
     using vp fr_mode[OF fr] by (simp add: value_position_Inr_iff)
+  have len': "length (IS_Store st') = length (IS_Store st)" using apply_ref_updates_frame[OF aru] by simp
+  have sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
+    by (rule call_state_typed[OF fr info cat wrl call len'])
   \<comment> \<open>the arguments and the call\<close>
   have mid: "call_stmt_mid_ok cg fm st st' f tys args info s' v"
     by (rule call_mid_extern_any[OF T PL LV TS cf body info cat tcp trt sza szt lvs evs lrr rrsdef refok nal
-          ok Er aru vt])
+          ok Er aru vt sm'])
   show "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
               \<and> fm_kept fm fm' (length (IS_Store st))
