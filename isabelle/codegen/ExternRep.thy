@@ -249,7 +249,9 @@ section \<open>The results of a call\<close>
 
    - The pointer of the k-th ref parameter points to bytes that represent
      the k-th new value, which owns the blocks that it reaches. The blocks
-     of its piece are blocks of the argument's piece, or new. For a ref
+     of its piece are blocks of the pieces of the call (of any ref
+     argument: a function may move a block from one ref parameter to
+     another, as a swap of two T[*] arrays does), or new. For a ref
      parameter of an incomplete type the descriptor has the bytes that it
      had: the caller may own it as a T[*] cell (DESIGN.md, risk 18).
    - The new values of two ref parameters reach no block in common.
@@ -265,8 +267,7 @@ definition results_rep :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat 
              \<and> rep_val env enc hmap mem' (ref_ty info tys k) (refUpds ! k) bs
              \<and> val_owned env enc mem' (ref_ty info tys k) (refUpds ! k) bs
              \<and> piece_reach env enc mem' (ref_ty info tys k) (refUpds ! k) bs
-                 \<subseteq> snd (ptr_piece env enc mem (ref_ty info tys k) (ref_val info vs k) (ref_ptr info argVals k))
-                   \<union> {MM_Next mem ..}
+                 \<subseteq> pieces_X (call_pieces env enc info tys vs mem retArgs argVals) \<union> {MM_Next mem ..}
              \<and> (\<not> is_complete_type (ref_ty info tys k) \<longrightarrow>
                   mem_read mem (ref_ptr info argVals k) (gsz env enc (ref_ty info tys k)) = Some bs))
      \<and> (\<forall>k < length (ref_params info). \<forall>l < length (ref_params info). k \<noteq> l \<longrightarrow>
