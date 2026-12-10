@@ -113,6 +113,33 @@ proof -
   show thesis by (rule that[OF lk info chk nm ps rt ne ls])
 qed
 
+(* A function without a body: an extern function. The program has the
+   same prototype for it, and no body: a call of it runs the model that the
+   context has for the name (call_fun, calls_extern). *)
+lemma generated_extern:
+  assumes cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
+  obtains mf info cname where "lookup_fun prog f = Some mf"
+    and "fmlookup (TE_Functions genv) f = Some info"
+    and "MF_Name mf = f" and "MF_Params mf = fun_params cf info"
+    and "MF_Ret mf = rk_cty (ret_kind (FI_ReturnType info))" and "MF_Extern mf = Some cname"
+proof -
+  from generated_fun[OF cf] obtain mf where lk: "lookup_fun prog f = Some mf"
+    and lf: "lower_function m cnames (fset_of_list (module_fun_names m)) fun_used f cf = Inr mf"
+    by blast
+  from lower_function_Inr[OF lf] obtain info u st1 where
+    info: "fmlookup (TE_Functions genv) f = Some info"
+    and chk: "check_fun_names (fset_of_list (module_fun_names m)) f cf info \<lparr> CS_Counter = 0, CS_Used = fun_used \<rparr>
+              = Inr (u, st1)"
+    and nm: "MF_Name mf = f" and ps: "MF_Params mf = fun_params cf info"
+    and rt: "MF_Ret mf = rk_cty (ret_kind (FI_ReturnType info))"
+    and ex: "CF_Body cf = None \<longrightarrow> MF_Extern mf \<noteq> None"
+    and bd: "\<forall>body. CF_Body cf = Some body \<longrightarrow>
+           MF_Extern mf = None \<and> (\<exists>cg' st2. lower_stmts (fun_cg m f cf info) body st1 = Inr ((MF_Body mf, cg'), st2))"
+    by (elim exE conjE)
+  from ex body obtain cname where ne: "MF_Extern mf = Some cname" by auto
+  show thesis by (rule that[OF lk info nm ps rt ne])
+qed
+
 section \<open>What the module's typing says of it\<close>
 
 (* The module is ghost free: no function is ghost or has a ghost parameter,

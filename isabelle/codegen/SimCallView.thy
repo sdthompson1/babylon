@@ -1642,7 +1642,7 @@ proof -
     and a2: "gnode ?M ty' qt vt bs''" and a3: "wr_reach ?M ty' vt bs'' \<subseteq> wr_reach ?M tya va bsa"
     and a4: "inside (wr_range ty' qt bs'') (wr_range tya qa bsa) (wr_reach ?M tya va bsa)" by blast
   have "type_at_path genv ?T (kp @ s # w @ cs) = Some ty'"
-    by (simp add: type_at_path_append C(3) type_at_path_Cons1_Some[OF ta] a1)
+    using a1 by (simp add: type_at_path_append C(3) type_at_path_Cons1_Some[OF ta])
   with Tn have te: "ty' = tyt" by simp
   have be: "bs'' = bst" using gnodeD(1)[OF a2] rdt unfolding te by simp
   note I = a4[unfolded te be] and Wt = a3[unfolded te be]

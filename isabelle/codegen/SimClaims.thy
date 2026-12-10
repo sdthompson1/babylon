@@ -46,21 +46,6 @@ begin
    targets of its ref parameters. A piece is named by a tag. *)
 datatype WrTag = WT_Cell nat | WT_Target nat "LValuePath list" MPtr
 
-(* A fixed array type with no elements. A value of it has no bytes and no
-   elements; and it is the one type whose values have no place of their
-   own: the cast of a view with no elements to such a type stays at the
-   descriptor of the view (step_place; the data pointer of that descriptor
-   is null), and that descriptor may be a temporary. *)
-definition empty_array :: "CoreType \<Rightarrow> bool" where
-  "empty_array ty \<longleftrightarrow> (\<exists>elemTy dims. ty = CoreTy_Array elemTy dims \<and> dims_all_fixed dims \<and> dims_count dims = 0)"
-
-lemma empty_array_Array [simp]:
-  "empty_array (CoreTy_Array elemTy dims) = (dims_all_fixed dims \<and> dims_count dims = 0)"
-  unfolding empty_array_def by simp
-
-lemma empty_array_gsz: "empty_array ty \<Longrightarrow> gsz env enc ty = 0"
-  unfolding empty_array_def by auto
-
 (* A value that reaches no block has a representation that reads no byte
    range (every range is in a block). *)
 lemma reach_ranges_empty:
@@ -73,23 +58,6 @@ proof (rule ccontr)
   from pn have "b \<in> reach_blocks env enc mem ty v bs" unfolding reach_ranges_blocks p by blast
   with assms show False by simp
 qed
-
-(* A complete type whose values have no bytes and no place of their own: the
-   empty fixed arrays of complete elements. A location of such a type in a
-   mutable cell has no range that could be written (wr_range), and a
-   protected cell of such a type has no bytes that could be compared with
-   the write set (prot_ok, prot_in): the address at which it is seen need
-   not be that of a component of anything. *)
-definition placeless :: "CoreType \<Rightarrow> bool" where
-  "placeless ty \<longleftrightarrow> is_complete_type ty \<and> empty_array ty"
-
-lemma placelessD:
-  assumes "placeless ty"
-  shows "is_complete_type ty" and "empty_array ty"
-  using assms unfolding placeless_def by simp_all
-
-lemma placeless_gsz: "placeless ty \<Longrightarrow> gsz env enc ty = 0"
-  unfolding placeless_def by (simp add: empty_array_gsz)
 
 (* The representation at the root of the tree of a lazy reference, and the
    static type of that root node. *)
@@ -251,15 +219,8 @@ section \<open>What a statement or a call leaves alone\<close>
    every block that was live is live with the same bytes, a dead block
    stays dead, the globals and the old variable bindings are kept, and the
    stack list grew by live blocks that are new. The world may change. *)
-definition frame_kept :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> MMem \<Rightarrow> MMem \<Rightarrow> bool" where
-  "frame_kept R X mem mem' \<longleftrightarrow>
-     (\<forall>b data. fmlookup (MM_Blocks mem) b = Some data \<longrightarrow> b \<notin> X \<longrightarrow>
-        (\<exists>data'. fmlookup (MM_Blocks mem') b = Some data' \<and> length data' = length data
-           \<and> (\<forall>k < length data.
-                 (\<forall>(p, n) \<in> R. \<forall>ofs. p = MP_Addr b ofs \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n))
-                 \<longrightarrow> data' ! k = data ! k)))
-     \<and> (\<forall>b < MM_Next mem. fmlookup (MM_Blocks mem) b = None \<longrightarrow> fmlookup (MM_Blocks mem') b = None)"
-
+(* frame_kept R X mem mem' is the part about the memory (ExternRep.thy: the
+   hypothesis on the models of extern functions says the same of a model). *)
 definition ext_frame :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
   "ext_frame R X ms ms' \<longleftrightarrow>
      MS_Globals ms' = MS_Globals ms \<and> vars_le ms ms'
@@ -329,21 +290,14 @@ section \<open>What a frame can write\<close>
    it, and its place may be the descriptor of a view (empty_array), about
    whose whereabouts no claim says anything. Every other place of a
    location in a mutable cell is determined by the cell (SimCallGeom.thy). *)
-definition wr_range :: "CoreType \<Rightarrow> MPtr \<Rightarrow> MByte list \<Rightarrow> MPtr \<times> nat" where
-  "wr_range ty q bs =
-     (if is_complete_type ty then (if empty_array ty then (MP_Null, 0) else (q, gsz genv enc ty))
-      else (case ty of
-              CoreTy_Array elemTy dims \<Rightarrow>
-                (case (desc_ptr enc bs, desc_sizes enc (length dims) bs) of
-                   (Some p, Some sizes) \<Rightarrow> (p, gsz genv enc elemTy * sizes_count sizes)
-                 | _ \<Rightarrow> (MP_Null, 0))
-            | _ \<Rightarrow> (MP_Null, 0)))"
+abbreviation wr_range :: "CoreType \<Rightarrow> MPtr \<Rightarrow> MByte list \<Rightarrow> MPtr \<times> nat" where
+  "wr_range \<equiv> piece_range genv enc"
 
-definition wr_reach :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> MByte list \<Rightarrow> nat set" where
-  "wr_reach mem ty v bs =
-     (if is_complete_type ty then reach_blocks genv enc mem ty v bs
-      else reach_blocks genv enc mem ty v bs
-           - (case desc_ptr enc bs of Some (MP_Addr blk off) \<Rightarrow> {blk} | _ \<Rightarrow> {}))"
+abbreviation wr_reach :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> MByte list \<Rightarrow> nat set" where
+  "wr_reach \<equiv> piece_reach genv enc"
+
+lemmas wr_range_def = piece_range_def[of genv enc]
+lemmas wr_reach_def = piece_reach_def[of genv enc]
 
 lemma wr_range_complete:
   "is_complete_type ty \<Longrightarrow> \<not> empty_array ty \<Longrightarrow> wr_range ty q bs = (q, gsz genv enc ty)"
@@ -560,11 +514,10 @@ definition pieces_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w 
       ref to an empty array is the place of a component, or the descriptor
       of a view, somewhere in a caller). Its block is in no block of the
       write set, as for every cell: that is what keeps the address valid. *)
-definition cell_ranges :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> (MPtr \<times> nat) set" where
-  "cell_ranges mem ty v r =
-     (case region_bytes genv enc mem ty r of
-        Some bs \<Rightarrow> reach_ranges genv enc mem ty v bs
-      | None \<Rightarrow> {})"
+abbreviation cell_ranges :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> (MPtr \<times> nat) set" where
+  "cell_ranges \<equiv> region_ranges genv enc"
+
+lemmas cell_ranges_def = region_ranges_def[of genv enc]
 
 definition prot_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> bool" where
   "prot_ok fm st ms ty v r \<longleftrightarrow>
@@ -574,14 +527,11 @@ definition prot_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MS
      \<and> fst r \<notin> frame_X fm st ms
      \<and> cell_reach genv enc (MS_Mem ms) ty v r \<inter> frame_X fm st ms = {}"
 
-(* The same against any write set. *)
-definition prot_in :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> bool" where
-  "prot_in R X mem ty v r \<longleftrightarrow>
-     (\<forall>rg \<in> R.
-         (placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg)
-         \<and> (\<forall>rg' \<in> cell_ranges mem ty v r. ptr_regions_disjoint rg' rg))
-     \<and> fst r \<notin> X
-     \<and> cell_reach genv enc mem ty v r \<inter> X = {}"
+(* The same against any write set (prot_at, ExternRep.thy). *)
+abbreviation prot_in :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightarrow> MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> Region \<Rightarrow> bool" where
+  "prot_in \<equiv> prot_at genv enc"
+
+lemmas prot_in_def = prot_at_def[of genv enc]
 
 lemma prot_ok_in: "prot_ok fm st ms ty v r = prot_in (frame_R fm st ms) (frame_X fm st ms) (MS_Mem ms) ty v r"
   unfolding prot_ok_def prot_in_def ..

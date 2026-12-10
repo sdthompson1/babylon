@@ -333,13 +333,10 @@ lemma call_core_pure:
            \<and> interp_statement_list d k stn body = Inr (Return post v)
            \<and> value_position st (Inr v) = Inr v \<and> st' = restore_scope st post"
 proof -
-  from fr_funs[OF fr] cf have
-    "\<exists>ifn. fmlookup (IS_Functions st) f = Some ifn \<and> map fst (IF_Args ifn) = CF_Args cf
-        \<and> (case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E))"
-    unfolding funs_rel_def by blast
-  then obtain ifn where ifl: "fmlookup (IS_Functions st) f = Some ifn"
-    and ifnm: "map fst (IF_Args ifn) = CF_Args cf" and ifb: "IF_Body ifn = Inl body"
-    using body by auto
+  from funs_relD[OF fr_funs[OF fr] cf] obtain ifn where ifl: "fmlookup (IS_Functions st) f = Some ifn"
+    and ifnm: "map fst (IF_Args ifn) = CF_Args cf" and ifb0: "\<And>body. CF_Body cf = Some body \<Longrightarrow> IF_Body ifn = Inl body"
+    by blast
+  have ifb: "IF_Body ifn = Inl body" by (rule ifb0[OF body])
   have "funs_exist_in_state st (CG_TyEnv cg)" using fr_matches[OF fr] unfolding state_matches_env_def by blast
   from this[unfolded funs_exist_in_state_def, rule_format, OF info] ifl
   have ifm: "fun_info_matches_interp_fun (CG_TyEnv cg) info ifn" by simp

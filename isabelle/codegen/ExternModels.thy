@@ -1,0 +1,1302 @@
+theory ExternModels
+  imports ExternRep DefaultValue RepValUnalloc RepValUpdate "../minic/MiniCExample"
+begin
+
+(* ========================================================================== *)
+(* Honest models satisfy extern_rep                                           *)
+(* (minic/DESIGN.md, section 6.2)                                             *)
+(* ========================================================================== *)
+
+(* extern_rep (ExternRep.thy) is a hypothesis of the simulation theorem. If
+   it asked too much of a model the theorem would say nothing about the C
+   functions that exist, and no proof that uses the hypothesis would show
+   it. This theory is the check: for five extern functions, each chosen for
+   a clause of the hypothesis, a Core function with extern_fun_contract and
+   a MiniC model that does what the C function does, related by extern_rep.
+
+   The theory is not imported by the simulation. *)
+
+
+section \<open>Helpers\<close>
+
+lemma frame_kept_refl: "frame_kept R X mem mem"
+  unfolding frame_kept_def by simp
+
+lemma drop_ghost_all:
+  assumes "\<forall>g \<in> set flags. g = NotGhost" and "length xs \<le> length flags"
+  shows "drop_ghost flags xs = xs"
+proof -
+  have f: "filter (\<lambda>(gh, _). gh = NotGhost) (zip flags xs) = zip flags xs"
+    by (rule filter_True) (use assms(1) in \<open>auto dest: set_zip_leftD\<close>)
+  have "map snd (zip flags xs) = xs" using assms(2)
+  proof (induction flags arbitrary: xs)
+    case (Cons g gs)
+    then show ?case by (cases xs) auto
+  qed simp
+  then show ?thesis by (simp add: drop_ghost_def f)
+qed
+
+(* A function without ghost parameters that hands back at most one new value
+   for each ref parameter is ghost independent. *)
+lemma ghost_independentI:
+  fixes E :: "'w ExternFunc"
+  assumes ng: "\<forall>p \<in> set (FI_TmArgs info). snd (snd p) = NotGhost"
+    and len: "\<And>w tys vals. length (fst (snd (E w tys vals)))
+                \<le> length (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs info))"
+  shows "extern_fun_ghost_independent info E"
+  unfolding extern_fun_ghost_independent_def
+proof (intro allI impI)
+  fix world :: 'w and tys :: "CoreType list" and vals :: "CoreValue list"
+  assume l: "length vals = length (FI_TmArgs info)"
+  obtain w' us r where res: "E world tys vals = (w', us, r)" by (rule prod_cases3)
+  have dv: "drop_ghost (param_ghost_flags info) vals = vals"
+    by (rule drop_ghost_all) (use ng l in \<open>auto simp: param_ghost_flags_def split_beta\<close>)
+  have du: "drop_ghost (ref_param_ghost_flags info) us = us"
+    by (rule drop_ghost_all) (use ng len[of world tys vals] in \<open>auto simp: ref_param_ghost_flags_def split_beta res\<close>)
+  show "case E world tys vals of
+          (newWorld, refUpdates, retVal) \<Rightarrow>
+            E world tys (drop_ghost (param_ghost_flags info) vals)
+              = (newWorld, drop_ghost (ref_param_ghost_flags info) refUpdates, retVal)"
+    unfolding dv res by (simp add: du)
+qed
+
+(* The results of a function with one ref parameter and the unit type. *)
+lemma results_rep_one_unit:
+  assumes "ref_params info = [i]" and "ret_kind (FI_ReturnType info) = RK_Unit"
+    and "mem_read mem' (ref_ptr info argVals 0) (gsz env enc (ref_ty info tys 0)) = Some bs"
+    and "rep_val env enc hmap mem' (ref_ty info tys 0) u bs"
+    and "val_owned env enc mem' (ref_ty info tys 0) u bs"
+    and "piece_reach env enc mem' (ref_ty info tys 0) u bs
+           \<subseteq> snd (ptr_piece env enc mem (ref_ty info tys 0) (ref_val info vs 0) (ref_ptr info argVals 0))
+             \<union> {MM_Next mem ..}"
+    and "\<not> is_complete_type (ref_ty info tys 0)
+           \<Longrightarrow> mem_read mem (ref_ptr info argVals 0) (gsz env enc (ref_ty info tys 0)) = Some bs"
+  shows "results_rep env enc hmap info tys vs mem mem' retArgs argVals [u] (CV_Record []) None"
+  unfolding results_rep_def assms(1,2) using assms(3-7) by auto
+
+(* The empty allocatable array is represented by a descriptor of zero
+   bytes, in any memory; it reaches no block. *)
+lemma empty_alloc_array_rep:
+  assumes venc: "valid_encoding enc"
+  shows "rep_val env enc hmap mem (CoreTy_Array ty [CoreDim_Allocatable]) (CV_Array al [0] fmempty)
+           (replicate (enc_ptr_size enc + 8) (MB_Byte 0))"
+    and "reach_blocks env enc mem (CoreTy_Array ty [CoreDim_Allocatable]) (CV_Array al [0] fmempty)
+           (replicate (enc_ptr_size enc + 8) (MB_Byte 0)) = {}"
+    and "val_owned env enc mem (CoreTy_Array ty [CoreDim_Allocatable]) (CV_Array al [0] fmempty)
+           (replicate (enc_ptr_size enc + 8) (MB_Byte 0))"
+proof -
+  let ?P = "enc_ptr_size enc"
+  let ?bs = "replicate (?P + 8) (MB_Byte 0)"
+  have nf: "\<not> dims_all_fixed [CoreDim_Allocatable]" by (simp add: dims_all_fixed_def)
+  have tk: "take ?P ?bs = encode_ptr enc MP_Null" by simp
+  have dp: "decode_ptr enc (take ?P ?bs) = Some MP_Null"
+    unfolding tk by (rule decode_ptr_encode_ptr[OF venc])
+  have dd: "desc_dims_ok enc [0] ?bs"
+    using desc_dims_ok_zero[OF venc, of 1] by (simp add: desc_size_def)
+  show "rep_val env enc hmap mem (CoreTy_Array ty [CoreDim_Allocatable]) (CV_Array al [0] fmempty) ?bs"
+    using nf tk dd by (simp add: sizes_valid_def sizes_count_def desc_size_def u64_max_def)
+  show "reach_blocks env enc mem (CoreTy_Array ty [CoreDim_Allocatable]) (CV_Array al [0] fmempty) ?bs = {}"
+    using nf dp by simp
+  show "val_owned env enc mem (CoreTy_Array ty [CoreDim_Allocatable]) (CV_Array al [0] fmempty) ?bs"
+    using nf dp by simp
+qed
+
+
+section \<open>print_i32: no region, the world changes\<close>
+
+(* extern function print_i32(i: i32) of Test.b: one by-value i32 argument,
+   unit result, the world extended by the printed line. *)
+definition print_i32_info :: FunInfo where
+  "print_i32_info = \<lparr> FI_TyArgs = [], FI_TmArgs = [(CoreTy_FiniteInt Signed IntBits_32, Var, NotGhost)],
+                      FI_ReturnType = CoreTy_Record [], FI_Ghost = NotGhost, FI_Impure = True,
+                      FI_Requires = [], FI_Ensures = [] \<rparr>"
+
+definition print_i32_core :: "World ExternFunc" where
+  "print_i32_core w tys vs =
+    (case vs of [CV_FiniteInt _ _ i] \<Rightarrow> (w @ int_to_string i @ newline, [], CV_Record [])
+     | _ \<Rightarrow> (w, [], CV_Record []))"
+
+lemma print_i32_core_shape: "\<exists>w'. print_i32_core w tys vs = (w', [], CV_Record [])"
+  unfolding print_i32_core_def by (simp split: list.split CoreValue.split)
+
+lemma print_i32_contract: "extern_fun_contract env print_i32_info print_i32_core"
+  unfolding extern_fun_contract_def
+proof (intro conjI)
+  show "extern_fun_well_typed env print_i32_info print_i32_core"
+    unfolding extern_fun_well_typed_def Let_def
+  proof (intro allI impI)
+    fix world tys vals
+    from print_i32_core_shape[of world tys vals] obtain w' where
+      r: "print_i32_core world tys vals = (w', [], CV_Record [])" by blast
+    show "case print_i32_core world tys vals of
+            (newWorld, refUpdates, retVal) \<Rightarrow>
+              value_has_type env retVal
+                (apply_subst (fmap_of_list (zip (FI_TyArgs print_i32_info) tys)) (FI_ReturnType print_i32_info)) \<and>
+              list_all2 (value_has_type env) refUpdates
+                (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs print_i32_info) tys)) ty)
+                     (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs print_i32_info)))"
+      unfolding r by (simp add: print_i32_info_def)
+  qed
+  show "extern_fun_respects_purity print_i32_info print_i32_core"
+    unfolding extern_fun_respects_purity_def by (simp add: print_i32_info_def)
+  show "extern_fun_ghost_independent print_i32_info print_i32_core"
+  proof (rule ghost_independentI)
+    show "\<forall>p \<in> set (FI_TmArgs print_i32_info). snd (snd p) = NotGhost" by (simp add: print_i32_info_def)
+    fix w tys vals
+    from print_i32_core_shape[of w tys vals]
+    show "length (fst (snd (print_i32_core w tys vals)))
+            \<le> length (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs print_i32_info))"
+      by auto
+  qed
+qed
+
+lemma print_i32_extern_rep:
+  "extern_rep env enc hmap print_i32_info print_i32_core print_int_model"
+  unfolding extern_rep_def
+proof (intro allI impI)
+  fix w tys vs mem retArgs argVals
+  assume tl: "length tys = length (FI_TyArgs print_i32_info)"
+    and T: "list_all2 (value_has_type env) vs (map fst (inst_param_types print_i32_info tys))"
+    and wf: "mem_wf mem"
+    and A: "args_rep env enc hmap print_i32_info tys vs mem retArgs argVals"
+  have tys: "tys = []" using tl by (simp add: print_i32_info_def)
+  have ptys: "inst_param_types print_i32_info tys = [(CoreTy_FiniteInt Signed IntBits_32, Var)]"
+    by (simp add: inst_param_types_def print_i32_info_def)
+  have rk: "ret_kind (FI_ReturnType print_i32_info) = RK_Unit" by (simp add: print_i32_info_def ret_kind_def)
+  have rp: "ref_params print_i32_info = []" by (simp add: ref_params_def print_i32_info_def)
+  have nbp: "\<not> param_by_ptr (CoreTy_FiniteInt Signed IntBits_32) Var" by (simp add: param_by_ptr_def)
+  have tm: "FI_TmArgs print_i32_info = [(CoreTy_FiniteInt Signed IntBits_32, Var, NotGhost)]"
+    by (simp add: print_i32_info_def)
+  from A have lv: "length vs = 1" and la: "length argVals = 1" and ra: "retArgs = []"
+    and ar: "arg_rep env enc hmap (pieces_R (call_pieces env enc print_i32_info tys vs mem retArgs argVals))
+               (pieces_X (call_pieces env enc print_i32_info tys vs mem retArgs argVals)) mem
+               (CoreTy_FiniteInt Signed IntBits_32) Var (CoreTy_FiniteInt Signed IntBits_32) (vs ! 0) (argVals ! 0)"
+    unfolding args_rep_def Let_def rk tm ptys by auto
+  from lv obtain v where vs: "vs = [v]" by (auto simp: length_Suc_conv)
+  from la obtain a where av: "argVals = [a]" by (auto simp: length_Suc_conv)
+  from ar have sv: "scalar_val hmap v = Some a" unfolding arg_rep_def vs av using nbp by simp
+  from T obtain i where v: "v = CV_FiniteInt Signed IntBits_32 i"
+    unfolding vs ptys by (cases v) auto
+  from sv have a: "a = MV_Int Signed IntBits_32 i" unfolding v by simp
+  have E: "print_i32_core w tys vs = (w @ int_to_string i @ newline, [], CV_Record [])"
+    unfolding print_i32_core_def vs v by simp
+  have M: "print_int_model w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+           = Some (w @ int_to_string i @ newline, mem, None)"
+    unfolding print_int_model_def ra tys av a by simp
+  have res: "results_rep env enc hmap print_i32_info tys vs mem mem retArgs argVals [] (CV_Record []) None"
+    unfolding results_rep_def rp rk by simp
+  show "case print_i32_core w tys vs of
+          (w', refUpds, ret) \<Rightarrow>
+            \<exists>mem' r. print_int_model w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+                       = Some (w', mem', r)
+               \<and> frame_kept (pieces_R (call_pieces env enc print_i32_info tys vs mem retArgs argVals))
+                            (pieces_X (call_pieces env enc print_i32_info tys vs mem retArgs argVals)) mem mem'
+               \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+               \<and> results_rep env enc hmap print_i32_info tys vs mem mem' retArgs argVals refUpds ret r"
+    unfolding E prod.case
+    using M frame_kept_refl res wf by (intro exI[of _ mem] exI[of _ None]) simp
+qed
+
+
+section \<open>free_array: a block of the piece is freed, the descriptor is written\<close>
+
+(* extern function free_array<T>(ref array: T[*]) of Test.b. The Core
+   function hands back the empty array. The model frees the block that the
+   descriptor points to and writes zero bytes over the descriptor. *)
+definition free_array_info :: FunInfo where
+  "free_array_info = \<lparr> FI_TyArgs = [''T''],
+                       FI_TmArgs = [(CoreTy_Array (CoreTy_Var ''T'') [CoreDim_Allocatable], Ref, NotGhost)],
+                       FI_ReturnType = CoreTy_Record [], FI_Ghost = NotGhost, FI_Impure = False,
+                       FI_Requires = [], FI_Ensures = [] \<rparr>"
+
+definition free_array_core :: "'w ExternFunc" where
+  "free_array_core w tys vs = (w, [CV_Array True [0] fmempty], CV_Record [])"
+
+lemma empty_alloc_array_typed:
+  assumes "is_well_kinded env ty" and "type_tyvars ty = {}"
+  shows "value_has_type env (CV_Array True [0] fmempty) (CoreTy_Array ty [CoreDim_Allocatable])"
+  using assms
+  by (auto simp: allocatable_dims_def array_dims_well_kinded_def fmap_matches_sizes_def sizes_valid_def)
+
+lemma free_array_contract: "extern_fun_contract env free_array_info (free_array_core :: 'w ExternFunc)"
+  unfolding extern_fun_contract_def
+proof (intro conjI)
+  show "extern_fun_well_typed env free_array_info (free_array_core :: 'w ExternFunc)"
+    unfolding extern_fun_well_typed_def Let_def
+  proof (intro allI impI, elim conjE)
+    fix world :: 'w and tys :: "CoreType list" and vals :: "CoreValue list"
+    assume len: "length tys = length (FI_TyArgs free_array_info)"
+      and tys_ok: "\<forall>ty' \<in> set tys. type_tyvars ty' = {} \<and> is_well_kinded env ty'"
+    from len obtain ty where tys: "tys = [ty]" by (auto simp: free_array_info_def length_Suc_conv)
+    from tys_ok tys have gr: "type_tyvars ty = {}" and wk: "is_well_kinded env ty" by simp_all
+    show "case free_array_core world tys vals of
+            (newWorld, refUpdates, retVal) \<Rightarrow>
+              value_has_type env retVal
+                (apply_subst (fmap_of_list (zip (FI_TyArgs free_array_info) tys)) (FI_ReturnType free_array_info)) \<and>
+              list_all2 (value_has_type env) refUpdates
+                (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs free_array_info) tys)) ty)
+                     (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs free_array_info)))"
+      using empty_alloc_array_typed[OF wk gr] by (simp add: free_array_core_def free_array_info_def tys)
+  qed
+  show "extern_fun_respects_purity free_array_info (free_array_core :: 'w ExternFunc)"
+    unfolding extern_fun_respects_purity_def by (simp add: free_array_core_def)
+  show "extern_fun_ghost_independent free_array_info (free_array_core :: 'w ExternFunc)"
+    by (rule ghost_independentI) (simp_all add: free_array_info_def free_array_core_def)
+qed
+
+lemma free_array_extern_rep:
+  assumes venc: "valid_encoding enc"
+  shows "extern_rep env enc hmap free_array_info (free_array_core :: World ExternFunc) (free_array_model enc)"
+  unfolding extern_rep_def
+proof (intro allI impI)
+  fix w :: World and tys vs mem retArgs argVals
+  assume tl: "length tys = length (FI_TyArgs free_array_info)"
+    and tyok: "\<forall>ty \<in> set tys. type_tyvars ty = {} \<and> is_well_kinded env ty \<and> is_complete_type ty \<and> math_free ty
+                               \<and> gsz env enc ty < u64_max"
+    and T: "list_all2 (value_has_type env) vs (map fst (inst_param_types free_array_info tys))"
+    and wf: "mem_wf mem"
+    and A: "args_rep env enc hmap free_array_info tys vs mem retArgs argVals"
+  let ?P = "enc_ptr_size enc"
+  let ?Z = "replicate (?P + 8) (MB_Byte 0)"
+  from tl obtain ty where tys: "tys = [ty]" by (auto simp: free_array_info_def length_Suc_conv)
+  let ?aty = "CoreTy_Array ty [CoreDim_Allocatable]"
+  have tm: "FI_TmArgs free_array_info = [(CoreTy_Array (CoreTy_Var ''T'') [CoreDim_Allocatable], Ref, NotGhost)]"
+    by (simp add: free_array_info_def)
+  have ptys: "inst_param_types free_array_info tys = [(?aty, Ref)]"
+    by (simp add: inst_param_types_def free_array_info_def tys)
+  have rk: "ret_kind (FI_ReturnType free_array_info) = RK_Unit" by (simp add: free_array_info_def ret_kind_def)
+  have rp: "ref_params free_array_info = [0]" by (simp add: ref_params_def free_array_info_def)
+  have nf: "\<not> dims_all_fixed [CoreDim_Allocatable]" by (simp add: dims_all_fixed_def)
+  have sz: "gsz env enc ?aty = ?P + 8" using nf by (simp add: desc_size_def)
+  have cty: "is_complete_type ?aty" using tyok tys by simp
+  have bp: "param_by_ptr (CoreTy_Array (CoreTy_Var ''T'') [CoreDim_Allocatable]) Ref" by (simp add: param_by_ptr_def)
+  define pcs where "pcs = call_pieces env enc free_array_info tys vs mem retArgs argVals"
+  from A have lv: "length vs = 1" and la: "length argVals = 1" and ra: "retArgs = []"
+    and ar: "arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem
+               (CoreTy_Array (CoreTy_Var ''T'') [CoreDim_Allocatable]) Ref ?aty (vs ! 0) (argVals ! 0)"
+    and ap: "pieces_apart pcs"
+    unfolding args_rep_def Let_def rk tm ptys pcs_def[symmetric] by auto
+  from lv obtain v where vs: "vs = [v]" by (auto simp: length_Suc_conv)
+  from la obtain a where av: "argVals = [a]" by (auto simp: length_Suc_conv)
+  from ar[unfolded arg_rep_def vs av] bp obtain b off bs where a: "a = MV_Ptr (MP_Addr b off)"
+    and rd0: "mem_read mem (MP_Addr b off) (gsz env enc ?aty) = Some bs"
+    and rep: "rep_val env enc hmap mem ?aty v bs"
+    by auto
+  note rd = rd0[unfolded sz]
+  let ?X = "reach_blocks env enc mem ?aty v bs"
+  have rt0: "ref_ty free_array_info tys 0 = ?aty" by (simp add: ref_ty_def ptys rp)
+  have rv0: "ref_val free_array_info vs 0 = v" by (simp add: ref_val_def rp vs)
+  have rq0: "ref_ptr free_array_info argVals 0 = MP_Addr b off" by (simp add: ref_ptr_def rp av a)
+  have pp: "ptr_piece env enc mem ?aty v (MP_Addr b off) = ((MP_Addr b off, ?P + 8), ?X)"
+    unfolding ptr_piece_def rd0 option.case piece_range_def piece_reach_def
+    using cty nf by (simp add: desc_size_def)
+  have pc: "pcs = [((MP_Addr b off, ?P + 8), ?X)]"
+    unfolding pcs_def call_pieces_def ra rp by (simp add: rt0 rv0 rq0 pp)
+  have R: "pieces_R pcs = {(MP_Addr b off, ?P + 8)}" and X: "pieces_X pcs = ?X"
+    unfolding pc by (simp_all add: pieces_R_def pieces_X_def)
+  from ap have bX: "b \<notin> ?X" unfolding pieces_apart_def X unfolding pc by simp
+  from mem_read_Some_block[OF rd] obtain data where
+    lkb: "fmlookup (MM_Blocks mem) b = Some data" and bnd: "off + (?P + 8) \<le> length data"
+    by auto
+  from T obtain al sizes elems where v: "v = CV_Array al sizes elems"
+    unfolding vs ptys by (cases v) auto
+  \<comment> \<open>what the model does after the block was freed (m1): the descriptor is zeroed\<close>
+  have tail: "\<exists>mem' r. free_array_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+                          = Some (w, mem', r)
+               \<and> frame_kept (pieces_R pcs) (pieces_X pcs) mem mem'
+               \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+               \<and> results_rep env enc hmap free_array_info tys vs mem mem' retArgs argVals
+                     [CV_Array True [0] fmempty] (CV_Record []) r"
+    if ld: "mem_load enc mem CTy_CharPtr (MP_Addr b off) = Some (MV_Ptr p)"
+      and fr: "(case p of MP_Null \<Rightarrow> Some mem
+                | MP_Addr blk o' \<Rightarrow> if o' = 0 then mem_free mem blk else None) = Some m1"
+      and nx1: "MM_Next m1 = MM_Next mem" and wf1: "mem_wf m1"
+      and blk1: "\<And>c. fmlookup (MM_Blocks m1) c = fmlookup (MM_Blocks mem) c
+                      \<or> (c \<in> ?X \<and> fmlookup (MM_Blocks m1) c = None)"
+    for p m1
+  proof -
+    have lkb1: "fmlookup (MM_Blocks m1) b = Some data" using blk1[of b] bX lkb by auto
+    define m2 where "m2 = m1 \<lparr> MM_Blocks := fmupd b (take off data @ ?Z @ drop (off + (?P + 8)) data) (MM_Blocks m1) \<rparr>"
+    have wr: "mem_write m1 (MP_Addr b off) ?Z = Some m2"
+      unfolding m2_def using lkb1 bnd by (simp add: mem_write_def)
+    have M: "free_array_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+             = Some (w, m2, None)"
+      unfolding free_array_model_def ra tys av a using ld fr wr by simp
+    have rd2: "mem_read m2 (MP_Addr b off) (gsz env enc ?aty) = Some ?Z"
+      unfolding sz using mem_read_mem_write[OF wr] by simp
+    have fk: "frame_kept (pieces_R pcs) (pieces_X pcs) mem m2"
+      unfolding frame_kept_def R X
+    proof (intro conjI allI impI)
+      fix c dc assume lc: "fmlookup (MM_Blocks mem) c = Some dc" and cX: "c \<notin> ?X"
+      have l1: "fmlookup (MM_Blocks m1) c = Some dc" using blk1[of c] cX lc by auto
+      show "\<exists>data'. fmlookup (MM_Blocks m2) c = Some data' \<and> length data' = length dc
+              \<and> (\<forall>k < length dc.
+                    (\<forall>(p, n) \<in> {(MP_Addr b off, ?P + 8)}. \<forall>ofs. p = MP_Addr c ofs \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n))
+                    \<longrightarrow> data' ! k = dc ! k)"
+      proof (cases "c = b")
+        case True
+        with lc lkb have dc: "dc = data" by simp
+        show ?thesis
+          unfolding True dc m2_def using bnd
+          by (auto simp: nth_append)
+      next
+        case False
+        then show ?thesis using l1 by (simp add: m2_def)
+      qed
+    next
+      fix c assume "c < MM_Next mem" and dead: "fmlookup (MM_Blocks mem) c = None"
+      then have "c \<noteq> b" using lkb by auto
+      moreover have "fmlookup (MM_Blocks m1) c = None" using blk1[of c] dead by auto
+      ultimately show "fmlookup (MM_Blocks m2) c = None" by (simp add: m2_def)
+    qed
+    have nx2: "MM_Next mem \<le> MM_Next m2" by (simp add: m2_def nx1)
+    have wf2: "mem_wf m2" by (rule mem_wf_write[OF wf1 wr])
+    note E = empty_alloc_array_rep(1)[OF venc, of env hmap m2 ty True]
+             empty_alloc_array_rep(2)[OF venc, of env m2 ty True]
+             empty_alloc_array_rep(3)[OF venc, of env m2 ty True]
+    have res: "results_rep env enc hmap free_array_info tys vs mem m2 retArgs argVals
+                 [CV_Array True [0] fmempty] (CV_Record []) None"
+      unfolding results_rep_def rp rk
+      using cty E rd2
+      by (simp add: rt0 rv0 rq0 piece_reach_def)
+    show ?thesis using M fk nx2 wf2 res by blast
+  qed
+  show "case free_array_core w tys vs of
+          (w', refUpds, ret) \<Rightarrow>
+            \<exists>mem' r. free_array_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+                       = Some (w', mem', r)
+               \<and> frame_kept (pieces_R (call_pieces env enc free_array_info tys vs mem retArgs argVals))
+                            (pieces_X (call_pieces env enc free_array_info tys vs mem retArgs argVals)) mem mem'
+               \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+               \<and> results_rep env enc hmap free_array_info tys vs mem mem' retArgs argVals refUpds ret r"
+    unfolding free_array_core_def prod.case pcs_def[symmetric]
+  proof (rule rep_val_Desc_E[OF rep[unfolded v] nf])
+    fix p
+    assume tk: "take ?P bs = encode_ptr enc p"
+      and z: "sizes_count sizes = 0 \<Longrightarrow> p = MP_Null"
+      and nz: "sizes_count sizes \<noteq> 0 \<Longrightarrow> \<exists>data. data_region_ok mem (allocatable_dims [CoreDim_Allocatable]) p
+                                      (gsz env enc ty * sizes_count sizes) data
+                              \<and> (\<forall>idx v. fmlookup elems idx = Some v \<longrightarrow>
+                                   rep_val env enc hmap mem ty v
+                                     (slice (elem_offset (gsz env enc ty) sizes idx) (gsz env enc ty) data))"
+    have rdp: "mem_read mem (MP_Addr b off) ?P = Some (take ?P bs)"
+      using mem_read_sub[OF rd, of 0 ?P] by (simp add: slice_def)
+    have ld: "mem_load enc mem CTy_CharPtr (MP_Addr b off) = Some (MV_Ptr p)"
+      by (rule mem_load_of_read[where bs = "take ?P bs"]) (simp_all add: rdp tk decode_ptr_encode_ptr[OF venc])
+    show "\<exists>mem' r. free_array_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+                          = Some (w, mem', r)
+               \<and> frame_kept (pieces_R pcs) (pieces_X pcs) mem mem'
+               \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+               \<and> results_rep env enc hmap free_array_info tys vs mem mem' retArgs argVals
+                     [CV_Array True [0] fmempty] (CV_Record []) r"
+    proof (cases p)
+      case MP_Null
+      show ?thesis by (rule tail[OF ld, of mem]) (simp_all add: MP_Null wf)
+    next
+      case (MP_Addr blk o')
+      with z have cnt: "sizes_count sizes \<noteq> 0" by auto
+      from nz[OF cnt] obtain dd where "data_region_ok mem True p (gsz env enc ty * sizes_count sizes) dd"
+        by (auto simp: allocatable_dims_def)
+      then have o0: "o' = 0" and live: "fmlookup (MM_Blocks mem) blk = Some dd"
+        unfolding data_region_ok_def MP_Addr by auto
+      have inX: "blk \<in> ?X"
+        unfolding v using nf tk decode_ptr_encode_ptr[OF venc, of p] by (simp add: MP_Addr)
+      define m1 where "m1 = mem \<lparr> MM_Blocks := fmdrop blk (MM_Blocks mem) \<rparr>"
+      have fre: "mem_free mem blk = Some m1"
+        unfolding mem_free_def m1_def using live by (simp add: fmdomI)
+      show ?thesis
+      proof (rule tail[OF ld, of m1])
+        show "(case p of MP_Null \<Rightarrow> Some mem | MP_Addr blk o' \<Rightarrow> if o' = 0 then mem_free mem blk else None) = Some m1"
+          by (simp add: MP_Addr o0 fre)
+        show "MM_Next m1 = MM_Next mem" by (simp add: m1_def)
+        show "mem_wf m1" by (rule mem_wf_free[OF wf fre])
+        fix c
+        show "fmlookup (MM_Blocks m1) c = fmlookup (MM_Blocks mem) c \<or> (c \<in> ?X \<and> fmlookup (MM_Blocks m1) c = None)"
+          using inX by (cases "c = blk") (simp_all add: m1_def)
+      qed
+    qed
+  qed
+qed
+
+
+section \<open>alloc_array: the type arguments, a new block, default values\<close>
+
+(* extern function alloc_array<T>(ref array: T[*], dim: u64) of Test.b. The
+   Core function is alloc_array_core (ExternContractExample.thy): the array
+   of dim default values of T, which it can make because it is given T. The
+   model is alloc_array_model (MiniCExample.thy): a new block of dim * |T|
+   zero bytes (none if dim is 0), and its address and dim in the
+   descriptor. A default value is represented by zero bytes.
+
+   The C function calls calloc and aborts when that fails; and no array
+   whose elements take 2^64 bytes or more has a representation. A model
+   has no outcome "abort" and a Core function is total, so the pair here is
+   capped: when dim * |T| is not below 2^64, both leave the array as it
+   was. (This is a finding about the hypothesis, not about this function:
+   DESIGN.md 6.2.) *)
+definition alloc_array_info :: FunInfo where
+  "alloc_array_info = \<lparr> FI_TyArgs = [''T''],
+                        FI_TmArgs = [(CoreTy_Array (CoreTy_Var ''T'') [CoreDim_Allocatable], Ref, NotGhost),
+                                     (CoreTy_FiniteInt Unsigned IntBits_64, Var, NotGhost)],
+                        FI_ReturnType = CoreTy_Record [], FI_Ghost = NotGhost, FI_Impure = False,
+                        FI_Requires = [], FI_Ensures = [] \<rparr>"
+
+definition alloc_array_capped :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (CoreType \<Rightarrow> CoreValue) \<Rightarrow> 'w ExternFunc" where
+  "alloc_array_capped env enc dflt w tys vals =
+    (case (tys, vals) of
+       ([ty], [a, CV_FiniteInt _ _ n]) \<Rightarrow>
+         if gsz env enc ty * nat n < u64_max then alloc_array_core dflt w tys vals
+         else (w, [a], CV_Record [])
+     | _ \<Rightarrow> alloc_array_core dflt w tys vals)"
+
+definition alloc_array_capped_model :: "MEncoding \<Rightarrow> World MExtern" where
+  "alloc_array_capped_model enc w mem args =
+    (case args of
+       [MV_Int Unsigned IntBits_64 sz, MV_Ptr arr, MV_Int Unsigned IntBits_64 n] \<Rightarrow>
+         if nat sz * nat n < u64_max then alloc_array_model enc w mem args else Some (w, mem, None)
+     | _ \<Rightarrow> None)"
+
+lemma alloc_array_capped_cases:
+  "alloc_array_capped env enc dflt w tys vals = alloc_array_core dflt w tys vals
+   \<or> (\<exists>a b. vals = [a, b] \<and> alloc_array_capped env enc dflt w tys vals = (w, [a], CV_Record []))"
+  unfolding alloc_array_capped_def by (auto split: list.split CoreValue.split)
+
+lemma alloc_array_capped_shape:
+  "\<exists>u. alloc_array_capped env enc dflt w tys vals = (w, [u], CV_Record [])"
+  using alloc_array_capped_cases[of env enc dflt w tys vals] alloc_array_core_shape[of dflt w tys vals]
+  by auto
+
+lemma alloc_array_capped_contract:
+  fixes dflt :: "CoreType \<Rightarrow> CoreValue"
+  assumes dflt: "\<And>ty. type_tyvars ty = {} \<Longrightarrow> is_well_kinded env ty \<Longrightarrow> value_has_type env (dflt ty) ty"
+  shows "extern_fun_contract env alloc_array_info (alloc_array_capped env' enc dflt :: 'w ExternFunc)"
+  unfolding extern_fun_contract_def
+proof (intro conjI)
+  have C: "extern_fun_contract env alloc_array_info (alloc_array_core dflt :: 'w ExternFunc)"
+    by (rule alloc_array_core_contract[OF dflt]) (simp_all add: alloc_array_info_def)
+  show "extern_fun_well_typed env alloc_array_info (alloc_array_capped env' enc dflt :: 'w ExternFunc)"
+    unfolding extern_fun_well_typed_def Let_def
+  proof (intro allI impI)
+    fix world :: 'w and tys :: "CoreType list" and vals :: "CoreValue list"
+    let ?s = "fmap_of_list (zip (FI_TyArgs alloc_array_info) tys)"
+    assume H: "length tys = length (FI_TyArgs alloc_array_info) \<and>
+               (\<forall>ty' \<in> set tys. type_tyvars ty' = {} \<and> is_well_kinded env ty') \<and>
+               list_all2 (value_has_type env) vals (map (\<lambda>(ty, _). apply_subst ?s ty) (FI_TmArgs alloc_array_info))"
+    note W = C[unfolded extern_fun_contract_def extern_fun_well_typed_def Let_def, THEN conjunct1, rule_format, OF H]
+    from alloc_array_capped_cases[of env' enc dflt world tys vals]
+    show "case alloc_array_capped env' enc dflt world tys vals of
+            (newWorld, refUpdates, retVal) \<Rightarrow>
+              value_has_type env retVal (apply_subst ?s (FI_ReturnType alloc_array_info)) \<and>
+              list_all2 (value_has_type env) refUpdates
+                (map (\<lambda>(ty, _). apply_subst ?s ty)
+                     (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs alloc_array_info)))"
+    proof (elim disjE exE conjE)
+      assume eq: "alloc_array_capped env' enc dflt world tys vals = alloc_array_core dflt world tys vals"
+      show ?thesis unfolding eq by (rule W)
+    next
+      fix a b assume vals: "vals = [a, b]"
+        and eq: "alloc_array_capped env' enc dflt world tys vals = (world, [a], CV_Record [])"
+      show ?thesis unfolding eq using H by (simp add: vals alloc_array_info_def)
+    qed
+  qed
+  show "extern_fun_respects_purity alloc_array_info (alloc_array_capped env' enc dflt :: 'w ExternFunc)"
+    unfolding extern_fun_respects_purity_def
+    using alloc_array_capped_shape[of env' enc dflt] by (metis fst_conv)
+  show "extern_fun_ghost_independent alloc_array_info (alloc_array_capped env' enc dflt :: 'w ExternFunc)"
+  proof (rule ghost_independentI)
+    show "\<forall>p \<in> set (FI_TmArgs alloc_array_info). snd (snd p) = NotGhost" by (simp add: alloc_array_info_def)
+    fix w :: 'w and tys vals
+    from alloc_array_capped_shape[of env' enc dflt w tys vals]
+    show "length (fst (snd (alloc_array_capped env' enc dflt w tys vals)))
+            \<le> length (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs alloc_array_info))"
+      by (auto simp: alloc_array_info_def)
+  qed
+qed
+
+(* Two writes, one after the other, into one block. *)
+lemma mem_write_two:
+  assumes lk: "fmlookup (MM_Blocks mem) b = Some data" and bnd: "off + length xs + length ys \<le> length data"
+  shows "\<exists>m1. mem_write mem (MP_Addr b off) xs = Some m1
+            \<and> MiniCMemory.ptr_add m1 (MP_Addr b off) (int (length xs)) = Some (MP_Addr b (off + length xs))
+            \<and> mem_write m1 (MP_Addr b (off + length xs)) ys
+                = Some (mem \<lparr> MM_Blocks := fmupd b (take off data @ xs @ ys @ drop (off + length xs + length ys) data)
+                                                  (MM_Blocks mem) \<rparr>)"
+proof -
+  let ?d1 = "take off data @ xs @ drop (off + length xs) data"
+  let ?m1 = "mem \<lparr> MM_Blocks := fmupd b ?d1 (MM_Blocks mem) \<rparr>"
+  have w1: "mem_write mem (MP_Addr b off) xs = Some ?m1" using lk bnd by (simp add: mem_write_def)
+  have l1: "length ?d1 = length data" using bnd by simp
+  have pa: "MiniCMemory.ptr_add ?m1 (MP_Addr b off) (int (length xs)) = Some (MP_Addr b (off + length xs))"
+    using bnd l1 by (simp add: MiniCMemory.ptr_add_def nat_add_distrib)
+  have t: "take (off + length xs) ?d1 = take off data @ xs" using bnd by simp
+  have dr: "drop (off + length xs + length ys) ?d1 = drop (off + length xs + length ys) data"
+    using bnd by (simp add: add.commute add.left_commute)
+  have w2: "mem_write ?m1 (MP_Addr b (off + length xs)) ys
+              = Some (mem \<lparr> MM_Blocks := fmupd b (take off data @ xs @ ys @ drop (off + length xs + length ys) data)
+                                                (MM_Blocks mem) \<rparr>)"
+    unfolding mem_write_def using bnd l1 t dr by simp
+  show ?thesis using w1 pa w2 by blast
+qed
+
+lemma alloc_array_extern_rep:
+  fixes dflt :: "CoreType \<Rightarrow> CoreValue"
+  assumes venc: "valid_encoding enc"
+    and dz: "\<And>ty mem. type_tyvars ty = {} \<Longrightarrow> is_well_kinded env ty \<Longrightarrow> is_complete_type ty \<Longrightarrow> math_free ty
+                \<Longrightarrow> rep_val env enc hmap mem ty (dflt ty) (replicate (gsz env enc ty) (MB_Byte 0))"
+  shows "extern_rep env enc hmap alloc_array_info (alloc_array_capped env enc dflt) (alloc_array_capped_model enc)"
+  unfolding extern_rep_def
+proof (intro allI impI)
+  fix w :: World and tys vs mem retArgs argVals
+  assume tl: "length tys = length (FI_TyArgs alloc_array_info)"
+    and tyok: "\<forall>ty \<in> set tys. type_tyvars ty = {} \<and> is_well_kinded env ty \<and> is_complete_type ty \<and> math_free ty
+                               \<and> gsz env enc ty < u64_max"
+    and T: "list_all2 (value_has_type env) vs (map fst (inst_param_types alloc_array_info tys))"
+    and wf: "mem_wf mem"
+    and A: "args_rep env enc hmap alloc_array_info tys vs mem retArgs argVals"
+  let ?P = "enc_ptr_size enc"
+  from tl obtain ty where tys: "tys = [ty]" by (auto simp: alloc_array_info_def length_Suc_conv)
+  let ?aty = "CoreTy_Array ty [CoreDim_Allocatable]"
+  let ?u64 = "CoreTy_FiniteInt Unsigned IntBits_64"
+  define esz where "esz = gsz env enc ty"
+  from tyok tys have gr: "type_tyvars ty = {}" and wk: "is_well_kinded env ty" and cpl: "is_complete_type ty"
+    and mfr: "math_free ty" and eszb: "esz < u64_max"
+    by (simp_all add: esz_def)
+  have tm: "FI_TmArgs alloc_array_info = [(CoreTy_Array (CoreTy_Var ''T'') [CoreDim_Allocatable], Ref, NotGhost),
+                                          (?u64, Var, NotGhost)]"
+    by (simp add: alloc_array_info_def)
+  have ptys: "inst_param_types alloc_array_info tys = [(?aty, Ref), (?u64, Var)]"
+    by (simp add: inst_param_types_def alloc_array_info_def tys)
+  have rk: "ret_kind (FI_ReturnType alloc_array_info) = RK_Unit" by (simp add: alloc_array_info_def ret_kind_def)
+  have rp: "ref_params alloc_array_info = [0]" by (simp add: ref_params_def alloc_array_info_def)
+  have nf: "\<not> dims_all_fixed [CoreDim_Allocatable]" by (simp add: dims_all_fixed_def)
+  have sz: "gsz env enc ?aty = ?P + 8" using nf by (simp add: desc_size_def)
+  have cty: "is_complete_type ?aty" using cpl by simp
+  have bp: "param_by_ptr (CoreTy_Array (CoreTy_Var ''T'') [CoreDim_Allocatable]) Ref" by (simp add: param_by_ptr_def)
+  have nbp: "\<not> param_by_ptr ?u64 Var" by (simp add: param_by_ptr_def)
+  define pcs where "pcs = call_pieces env enc alloc_array_info tys vs mem retArgs argVals"
+  from A have lv: "length vs = 2" and la: "length argVals = 2" and ra: "retArgs = []"
+    and ar: "\<forall>i < 2. arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem
+               (fst (FI_TmArgs alloc_array_info ! i)) (fst (snd (FI_TmArgs alloc_array_info ! i)))
+               (fst (inst_param_types alloc_array_info tys ! i)) (vs ! i) (argVals ! i)"
+    and ap: "pieces_apart pcs"
+    unfolding args_rep_def Let_def rk pcs_def[symmetric] by (auto simp: tm)
+  from lv obtain v vn where vs: "vs = [v, vn]" by (auto simp: length_Suc_conv numeral_2_eq_2)
+  from la obtain a an where av: "argVals = [a, an]" by (auto simp: length_Suc_conv numeral_2_eq_2)
+  from ar[rule_format, of 0] have ar0: "arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem
+               (CoreTy_Array (CoreTy_Var ''T'') [CoreDim_Allocatable]) Ref ?aty v a"
+    by (simp add: tm ptys vs av)
+  from ar[rule_format, of 1] have ar1: "arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem ?u64 Var ?u64 vn an"
+    by (simp add: tm ptys vs av)
+  from ar0[unfolded arg_rep_def] bp obtain b off bs where a: "a = MV_Ptr (MP_Addr b off)"
+    and rd0: "mem_read mem (MP_Addr b off) (gsz env enc ?aty) = Some bs"
+    and rep: "rep_val env enc hmap mem ?aty v bs"
+    and own: "val_owned env enc mem ?aty v bs"
+    by auto
+  note rd = rd0[unfolded sz]
+  from ar1 have sv: "scalar_val hmap vn = Some an" unfolding arg_rep_def using nbp by simp
+  from T obtain n where vn: "vn = CV_FiniteInt Unsigned IntBits_64 n" and nfit: "int_fits Unsigned IntBits_64 n"
+    unfolding vs ptys by (cases vn) auto
+  from sv have an: "an = MV_Int Unsigned IntBits_64 n" unfolding vn by simp
+  from nfit have n0: "0 \<le> n" and nmax: "nat n < u64_max" by (auto simp: u64_max_def nat_less_iff)
+  let ?X = "reach_blocks env enc mem ?aty v bs"
+  have rt0: "ref_ty alloc_array_info tys 0 = ?aty" by (simp add: ref_ty_def ptys rp)
+  have rv0: "ref_val alloc_array_info vs 0 = v" by (simp add: ref_val_def rp vs)
+  have rq0: "ref_ptr alloc_array_info argVals 0 = MP_Addr b off" by (simp add: ref_ptr_def rp av a)
+  have pp: "ptr_piece env enc mem ?aty v (MP_Addr b off) = ((MP_Addr b off, ?P + 8), ?X)"
+    unfolding ptr_piece_def rd0 option.case piece_range_def piece_reach_def
+    using cty nf by (simp add: desc_size_def)
+  have pc: "pcs = [((MP_Addr b off, ?P + 8), ?X)]"
+    unfolding pcs_def call_pieces_def ra rp by (simp add: rt0 rv0 rq0 pp)
+  have R: "pieces_R pcs = {(MP_Addr b off, ?P + 8)}" and X: "pieces_X pcs = ?X"
+    unfolding pc by (simp_all add: pieces_R_def pieces_X_def)
+  from mem_read_Some_block[OF rd] obtain data where
+    lkb: "fmlookup (MM_Blocks mem) b = Some data" and bnd: "off + (?P + 8) \<le> length data"
+    by auto
+  have args: "retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals
+              = [MV_U64 (int esz), MV_Ptr (MP_Addr b off), MV_U64 n]"
+    by (simp add: ra tys av a an esz_def)
+  have G: "\<exists>u mem' r. alloc_array_capped env enc dflt w tys vs = (w, [u], CV_Record [])
+               \<and> alloc_array_capped_model enc w mem [MV_U64 (int esz), MV_Ptr (MP_Addr b off), MV_U64 n] = Some (w, mem', r)
+               \<and> frame_kept (pieces_R pcs) (pieces_X pcs) mem mem'
+               \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+               \<and> results_rep env enc hmap alloc_array_info tys vs mem mem' retArgs argVals [u] (CV_Record []) r"
+  proof (cases "esz * nat n < u64_max")
+    case False
+    \<comment> \<open>too big: nothing happens\<close>
+    have E: "alloc_array_capped env enc dflt w tys vs = (w, [v], CV_Record [])"
+      unfolding alloc_array_capped_def tys vs vn using False by (simp add: esz_def)
+    have M: "alloc_array_capped_model enc w mem [MV_U64 (int esz), MV_Ptr (MP_Addr b off), MV_U64 n] = Some (w, mem, None)"
+      unfolding alloc_array_capped_model_def using False by simp
+    have res: "results_rep env enc hmap alloc_array_info tys vs mem mem retArgs argVals [v] (CV_Record []) None"
+      unfolding results_rep_def rp rk using rd0 rep own cpl
+      by (simp add: rt0 rv0 rq0 pp piece_reach_def)
+    show ?thesis using E M frame_kept_refl[of "pieces_R pcs" "pieces_X pcs" mem] res wf by blast
+  next
+    case fits: True
+    define elems where "elems = fmap_of_list (map (\<lambda>idx. (idx, dflt ty)) (all_indices [n]))"
+    define u where "u = CV_Array True [n] elems"
+    have E: "alloc_array_capped env enc dflt w tys vs = (w, [u], CV_Record [])"
+      unfolding alloc_array_capped_def alloc_array_core_def tys vs vn u_def elems_def using fits by (simp add: esz_def)
+    define zs where "zs = replicate (nat n * esz) (MB_Byte 0)"
+    define blk where "blk = MM_Next mem"
+    define m1 where "m1 = (if n = 0 then mem else fst (mem_alloc mem zs))"
+    define p where "p = (if n = 0 then MP_Null else MP_Addr blk 0)"
+    have bblk: "b \<noteq> blk" using wf lkb unfolding mem_wf_def blk_def by auto
+    have lkb1: "fmlookup (MM_Blocks m1) b = Some data"
+      unfolding m1_def using lkb bblk by (simp add: mem_alloc_def blk_def)
+    define desc where "desc = encode_ptr enc p @ encode_val enc (MV_U64 n)"
+    have e8: "length (enc_encode enc Unsigned IntBits_64 n) = 8"
+      using valid_encoding_length[OF venc nfit] by (simp only: byte_width.simps)
+    have l8: "length (encode_val enc (MV_U64 n)) = 8" by (simp add: e8)
+    have ldesc: "length desc = ?P + 8" by (simp add: desc_def e8)
+    define m3 where "m3 = m1 \<lparr> MM_Blocks := fmupd b (take off data @ desc @ drop (off + (?P + 8)) data) (MM_Blocks m1) \<rparr>"
+    from mem_write_two[OF lkb1, of off "encode_ptr enc p" "encode_val enc (MV_U64 n)"] bnd l8
+    obtain m2 where w1: "mem_write m1 (MP_Addr b off) (encode_ptr enc p) = Some m2"
+      and pa: "MiniCMemory.ptr_add m2 (MP_Addr b off) (int ?P) = Some (MP_Addr b (off + ?P))"
+      and w2: "mem_write m2 (MP_Addr b (off + ?P)) (encode_val enc (MV_U64 n)) = Some m3"
+      unfolding m3_def desc_def by (auto simp: add.assoc)
+    have M0: "alloc_array_model enc w mem [MV_U64 (int esz), MV_Ptr (MP_Addr b off), MV_U64 n] = Some (w, m3, None)"
+    proof (cases "n = 0")
+      case True
+      have m1e: "m1 = mem" "p = MP_Null" by (simp_all add: m1_def p_def True)
+      show ?thesis unfolding alloc_array_model_def using w1 pa w2 nfit True by (simp add: mem_store_def m1e)
+    next
+      case False
+      have al: "mem_alloc mem (replicate (nat n * esz) (MB_Byte 0)) = (m1, blk)"
+        by (simp add: m1_def blk_def mem_alloc_def zs_def False)
+      have pe: "p = MP_Addr blk 0" by (simp add: p_def False)
+      show ?thesis unfolding alloc_array_model_def using w1 pa w2 nfit False by (simp add: mem_store_def al pe)
+    qed
+    have M: "alloc_array_capped_model enc w mem [MV_U64 (int esz), MV_Ptr (MP_Addr b off), MV_U64 n] = Some (w, m3, None)"
+      unfolding alloc_array_capped_model_def using fits M0 by simp
+    \<comment> \<open>the memory that comes back\<close>
+    have lk3b: "fmlookup (MM_Blocks m3) b = Some (take off data @ desc @ drop (off + (?P + 8)) data)"
+      by (simp add: m3_def)
+    have lk3: "fmlookup (MM_Blocks m3) c = (if c = blk \<and> n \<noteq> 0 then Some zs else fmlookup (MM_Blocks mem) c)"
+      if "c \<noteq> b" for c
+      using that by (simp add: m3_def m1_def mem_alloc_def blk_def)
+    have nx3: "MM_Next mem \<le> MM_Next m3" by (simp add: m3_def m1_def mem_alloc_def)
+    have wf1: "mem_wf m1" unfolding m1_def using wf mem_wf_alloc[OF wf] by simp
+    have wf3: "mem_wf m3" using mem_wf_write[OF mem_wf_write[OF wf1 w1] w2] .
+    have rd3: "mem_read m3 (MP_Addr b off) (?P + 8) = Some desc"
+      unfolding mem_read_def using lk3b bnd ldesc by simp
+    have fk: "frame_kept (pieces_R pcs) (pieces_X pcs) mem m3"
+      unfolding frame_kept_def R X
+    proof (intro conjI allI impI)
+      fix c dc assume lc: "fmlookup (MM_Blocks mem) c = Some dc" and cX: "c \<notin> ?X"
+      have cblk: "c \<noteq> blk" using wf lc unfolding mem_wf_def blk_def by auto
+      show "\<exists>data'. fmlookup (MM_Blocks m3) c = Some data' \<and> length data' = length dc
+              \<and> (\<forall>k < length dc.
+                    (\<forall>(p, n) \<in> {(MP_Addr b off, ?P + 8)}. \<forall>ofs. p = MP_Addr c ofs \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n))
+                    \<longrightarrow> data' ! k = dc ! k)"
+      proof (cases "c = b")
+        case True
+        with lc lkb have dc: "dc = data" by simp
+        show ?thesis unfolding True dc lk3b using bnd ldesc by (auto simp: nth_append)
+      next
+        case False
+        then show ?thesis using lk3[OF False] lc cblk by simp
+      qed
+    next
+      fix c assume c: "c < MM_Next mem" and dead: "fmlookup (MM_Blocks mem) c = None"
+      then have "c \<noteq> b" "c \<noteq> blk" using lkb by (auto simp: blk_def)
+      then show "fmlookup (MM_Blocks m3) c = None" using lk3[of c] dead by simp
+    qed
+    \<comment> \<open>the new array is represented\<close>
+    have tk: "take ?P desc = encode_ptr enc p" by (simp add: desc_def)
+    have dec: "decode_ptr enc (take ?P desc) = Some p" unfolding tk by (rule decode_ptr_encode_ptr[OF venc])
+    have cnt: "sizes_count [n] = nat n" by (simp add: sizes_count_def)
+    have el: "val = dflt ty \<and> index_in_bounds [n] idx" if "fmlookup elems idx = Some val" for idx val
+      using that unfolding elems_def by (auto simp: fmlookup_of_list in_all_indices_iff[symmetric] dest!: map_of_SomeD)
+    have lzs: "length zs = esz * nat n" by (simp add: zs_def mult.commute)
+    have sl: "slice (elem_offset esz [n] idx) esz zs = replicate esz (MB_Byte 0)" if "index_in_bounds [n] idx" for idx
+      unfolding zs_def
+      by (rule slice_replicate) (use elem_offset_bound[OF that, of esz] in \<open>simp add: cnt mult.commute\<close>)
+    have dzr: "rep_val env enc hmap m3 ty (dflt ty) (replicate esz (MB_Byte 0))"
+      unfolding esz_def by (rule dz[OF gr wk cpl mfr])
+    have er: "reach_blocks env enc m3 ty (dflt ty) (replicate esz (MB_Byte 0)) = {}"
+      by (rule reach_blocks_zero[OF venc dzr])
+    have rdz: "mem_read m3 (MP_Addr blk 0) (esz * nat n) = Some zs" if "n \<noteq> 0"
+      unfolding mem_read_def using lk3[OF bblk[symmetric]] that lzs by simp
+    have rep3: "rep_val env enc hmap m3 ?aty u desc"
+      unfolding u_def
+    proof (rule rep_val_Desc_I[OF nf, where p = p])
+      show "sizes_match_dims [n] [CoreDim_Allocatable]" by simp
+      show "fmdom elems = fset_of_list (all_indices [n])" by (simp add: elems_def comp_def)
+      show "sizes_valid [n]" using nfit by (simp add: sizes_valid_def)
+      show "sizes_count [n] < u64_max" unfolding cnt by (rule nmax)
+      show "gsz env enc ty * sizes_count [n] < u64_max" unfolding cnt using fits by (simp add: esz_def)
+      show "length desc = desc_size ?P (length [CoreDim_Allocatable])" by (simp add: ldesc desc_size_def)
+      show "desc_dims_ok enc [n] desc"
+        unfolding desc_dims_ok_def by (simp add: desc_dim_offset_def desc_def slice_def e8)
+      show "take ?P desc = encode_ptr enc p" by (rule tk)
+      show "sizes_count [n] = 0 \<Longrightarrow> p = MP_Null" unfolding cnt p_def using n0 by simp
+      assume "sizes_count [n] \<noteq> 0"
+      then have nn: "n \<noteq> 0" unfolding cnt by auto
+      have dro: "data_region_ok m3 (allocatable_dims [CoreDim_Allocatable]) p (gsz env enc ty * sizes_count [n]) zs"
+        unfolding data_region_ok_def cnt esz_def[symmetric] p_def
+        using rdz[OF nn] nn lk3[OF bblk[symmetric]] by (simp add: allocatable_dims_def)
+      have "\<forall>idx val. fmlookup elems idx = Some val \<longrightarrow>
+              rep_val env enc hmap m3 ty val (slice (elem_offset (gsz env enc ty) [n] idx) (gsz env enc ty) zs)"
+        unfolding esz_def[symmetric] using el sl dzr by auto
+      with dro show "\<exists>data. data_region_ok m3 (allocatable_dims [CoreDim_Allocatable]) p (gsz env enc ty * sizes_count [n]) data
+              \<and> (\<forall>idx val. fmlookup elems idx = Some val \<longrightarrow>
+                   rep_val env enc hmap m3 ty val (slice (elem_offset (gsz env enc ty) [n] idx) (gsz env enc ty) data))"
+        by blast
+    qed
+    have elr: "reach_blocks env enc m3 ty val (slice (elem_offset esz [n] idx) esz zs) = {}"
+      if "fmlookup elems idx = Some val" for idx val
+      using el[OF that] sl er by simp
+    have reach3: "reach_blocks env enc m3 ?aty u desc = (if n = 0 then {} else {blk})"
+    proof (cases "n = 0")
+      case True
+      then show ?thesis unfolding u_def using nf dec by (simp add: p_def)
+    next
+      case False
+      then show ?thesis unfolding u_def using nf dec rdz[OF False] elr
+        by (auto simp: p_def cnt esz_def[symmetric])
+    qed
+    have own3: "val_owned env enc m3 ?aty u desc"
+    proof (cases "n = 0")
+      case True
+      then show ?thesis unfolding u_def using nf dec by (simp add: p_def)
+    next
+      case False
+      have "val_owned env enc m3 ty val (slice (elem_offset esz [n] idx) esz zs)"
+        if "fmlookup elems idx = Some val" for idx val
+        by (rule reach_empty_owned[OF elr[OF that]])
+      then show ?thesis unfolding u_def using nf dec rdz[OF False] elr False
+        by (simp add: p_def cnt esz_def[symmetric])
+    qed
+    have res: "results_rep env enc hmap alloc_array_info tys vs mem m3 retArgs argVals [u] (CV_Record []) None"
+      unfolding results_rep_def rp rk using rd3[folded sz] rep3 own3 reach3 cpl
+      by (simp add: rt0 rv0 rq0 pp piece_reach_def blk_def)
+    show ?thesis using E M fk nx3 wf3 res by blast
+  qed
+  then obtain u mem' r where E: "alloc_array_capped env enc dflt w tys vs = (w, [u], CV_Record [])"
+    and G': "alloc_array_capped_model enc w mem [MV_U64 (int esz), MV_Ptr (MP_Addr b off), MV_U64 n] = Some (w, mem', r)"
+      "frame_kept (pieces_R pcs) (pieces_X pcs) mem mem'" "MM_Next mem \<le> MM_Next mem'" "mem_wf mem'"
+      "results_rep env enc hmap alloc_array_info tys vs mem mem' retArgs argVals [u] (CV_Record []) r"
+    by blast
+  show "case alloc_array_capped env enc dflt w tys vs of
+          (w', refUpds, ret) \<Rightarrow>
+            \<exists>mem' r. alloc_array_capped_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+                       = Some (w', mem', r)
+               \<and> frame_kept (pieces_R (call_pieces env enc alloc_array_info tys vs mem retArgs argVals))
+                            (pieces_X (call_pieces env enc alloc_array_info tys vs mem retArgs argVals)) mem mem'
+               \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+               \<and> results_rep env enc hmap alloc_array_info tys vs mem mem' retArgs argVals refUpds ret r"
+    unfolding E prod.case pcs_def[symmetric] args using G' by blast
+qed
+
+(* With the interpreter's default values (dflt_of, DefaultValue.thy), for the
+   tables of an executable module. *)
+lemma dflt_of_rep_zero:
+  fixes st :: "'w InterpState"
+  assumes venc: "valid_encoding enc" and acyc: "datatypes_acyclic env" and tabs: "dt_tables_ok env"
+    and mf: "tables_math_free env" and hmap0: "hmap 0 = MP_Null"
+    and sme: "state_matches_env st env storeTyping" and wf: "tyenv_well_formed env"
+    and gr: "type_tyvars ty = {}" and wk: "is_well_kinded env ty" and mfr: "math_free ty"
+  shows "rep_val env enc hmap mem ty (dflt_of st ty) (replicate (gsz env enc ty) (MB_Byte 0))"
+proof -
+  from sme have dc: "IS_DataCtors st = TE_DataCtors env"
+    and bt: "IS_DataCtorsByType st = TE_DataCtorsByType env"
+    unfolding state_matches_env_def tables_match_def by simp_all
+  let ?f = "LEAST f. default_value f st ty \<noteq> Inl InsufficientFuel"
+  have ne: "default_value ?f st ty \<noteq> Inl InsufficientFuel"
+    by (rule LeastI_ex[OF default_value_terminates[OF acyc dc bt]])
+  from default_value_sound_main[OF sme wf wk gr, of ?f] ne dv_no_runtime(1)[of ?f st ty]
+  obtain v where dv: "default_value ?f st ty = Inr v"
+    by (cases "default_value ?f st ty") (auto elim: sound_error_result.elims)
+  have eq: "dflt_of st ty = v" unfolding dflt_of_def dv by simp
+  show ?thesis unfolding eq
+    by (rule default_value_rep_zero[where hmap = hmap and st = st, OF venc acyc tabs mf hmap0 dc bt wk mfr dv])
+qed
+
+theorem alloc_array_default_extern_rep:
+  fixes st :: "World InterpState"
+  assumes "valid_encoding enc" and "datatypes_acyclic env" and "dt_tables_ok env"
+    and "tables_math_free env" and "hmap 0 = MP_Null"
+    and "state_matches_env st env storeTyping" and "tyenv_well_formed env"
+  shows "extern_rep env enc hmap alloc_array_info (alloc_array_capped env enc (dflt_of st)) (alloc_array_capped_model enc)"
+    and "extern_fun_contract env alloc_array_info (alloc_array_capped env enc (dflt_of st) :: World ExternFunc)"
+proof -
+  show "extern_rep env enc hmap alloc_array_info (alloc_array_capped env enc (dflt_of st)) (alloc_array_capped_model enc)"
+    by (rule alloc_array_extern_rep[OF assms(1)]) (rule dflt_of_rep_zero[where hmap = hmap, OF assms])
+  show "extern_fun_contract env alloc_array_info (alloc_array_capped env enc (dflt_of st) :: World ExternFunc)"
+    by (rule alloc_array_capped_contract) (rule dflt_of_typed[OF assms(2,6,7)])
+qed
+
+
+section \<open>id: the declared type decides; the return buffer\<close>
+
+(* extern function id<T>(x: T): T. The parameter and the result have a type
+   variable as their declared type, so the C function gets a pointer to the
+   bytes of the argument and a return buffer, also when T is a scalar type
+   (DESIGN.md, risk 19):
+
+     void id(char *ret, uint64_t size, char *x) { memcpy(ret, x, size); } *)
+definition id_info :: FunInfo where
+  "id_info = \<lparr> FI_TyArgs = [''T''], FI_TmArgs = [(CoreTy_Var ''T'', Var, NotGhost)],
+               FI_ReturnType = CoreTy_Var ''T'', FI_Ghost = NotGhost, FI_Impure = False,
+               FI_Requires = [], FI_Ensures = [] \<rparr>"
+
+definition id_core :: "'w ExternFunc" where
+  "id_core w tys vs = (case vs of [v] \<Rightarrow> (w, [], v) | _ \<Rightarrow> (w, [], CV_Record []))"
+
+definition id_model :: "'w MExtern" where
+  "id_model w m args =
+    (case args of
+       [MV_Ptr ret, MV_Int Unsigned IntBits_64 sz, MV_Ptr x] \<Rightarrow>
+         (case mem_read m x (nat sz) of
+            None \<Rightarrow> None
+          | Some bs \<Rightarrow> (case mem_write m ret bs of None \<Rightarrow> None | Some m' \<Rightarrow> Some (w, m', None)))
+     | _ \<Rightarrow> None)"
+
+lemma id_contract: "extern_fun_contract env id_info (id_core :: 'w ExternFunc)"
+  unfolding extern_fun_contract_def
+proof (intro conjI)
+  show "extern_fun_well_typed env id_info (id_core :: 'w ExternFunc)"
+    unfolding extern_fun_well_typed_def Let_def
+  proof (intro allI impI, elim conjE)
+    fix world :: 'w and tys :: "CoreType list" and vals :: "CoreValue list"
+    assume len: "length tys = length (FI_TyArgs id_info)"
+      and vals_ok: "list_all2 (value_has_type env) vals
+                      (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs id_info) tys)) ty) (FI_TmArgs id_info))"
+    from len obtain ty where tys: "tys = [ty]" by (auto simp: id_info_def length_Suc_conv)
+    from vals_ok obtain v where vals: "vals = [v]" and vt: "value_has_type env v ty"
+      unfolding tys by (auto simp: id_info_def list_all2_Cons2)
+    show "case id_core world tys vals of
+            (newWorld, refUpdates, retVal) \<Rightarrow>
+              value_has_type env retVal
+                (apply_subst (fmap_of_list (zip (FI_TyArgs id_info) tys)) (FI_ReturnType id_info)) \<and>
+              list_all2 (value_has_type env) refUpdates
+                (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs id_info) tys)) ty)
+                     (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs id_info)))"
+      using vt by (simp add: id_core_def id_info_def tys vals)
+  qed
+  show "extern_fun_respects_purity id_info (id_core :: 'w ExternFunc)"
+    unfolding extern_fun_respects_purity_def by (simp add: id_core_def split: list.split)
+  show "extern_fun_ghost_independent id_info (id_core :: 'w ExternFunc)"
+    by (rule ghost_independentI) (simp_all add: id_info_def id_core_def split: list.split)
+qed
+
+(* A write that is disjoint from a set of byte ranges leaves them as they
+   were. *)
+lemma ranges_agree_write:
+  assumes wr: "mem_write mem (MP_Addr b off) new = Some mem'"
+    and dj: "\<forall>rg \<in> Rs. ptr_regions_disjoint rg (MP_Addr b off, length new)"
+  shows "ranges_agree mem mem' Rs"
+proof (rule ranges_agreeI)
+  fix c o' n d assume mem: "(MP_Addr c o', n) \<in> Rs" and lk: "fmlookup (MM_Blocks mem) c = Some d"
+  note lk' = mem_write_lookup[OF wr, of c]
+  show "\<exists>d'. fmlookup (MM_Blocks mem') c = Some d' \<and> length d' = length d
+            \<and> (\<forall>k. o' \<le> k \<longrightarrow> k < o' + n \<longrightarrow> k < length d \<longrightarrow> d' ! k = d ! k)"
+  proof (cases "c = b")
+    case False
+    then show ?thesis using lk' lk by simp
+  next
+    case True
+    from wr lk have bnd: "off + length new \<le> length d"
+      unfolding True by (auto simp: mem_write_def split: if_splits)
+    from dj[rule_format, OF mem] have ap: "o' + n \<le> off \<or> off + length new \<le> o'"
+      unfolding True by (simp add: ptr_regions_disjoint_def)
+    show ?thesis
+      using lk' lk bnd ap unfolding True
+      by (auto simp: splice_def nth_append)
+  qed
+qed
+
+lemma id_extern_rep:
+  assumes venc: "valid_encoding enc"
+  shows "extern_rep env enc hmap id_info (id_core :: 'w ExternFunc) id_model"
+  unfolding extern_rep_def
+proof (intro allI impI)
+  fix w :: 'w and tys vs mem retArgs argVals
+  assume tl: "length tys = length (FI_TyArgs id_info)"
+    and T: "list_all2 (value_has_type env) vs (map fst (inst_param_types id_info tys))"
+    and wf: "mem_wf mem"
+    and A: "args_rep env enc hmap id_info tys vs mem retArgs argVals"
+  from tl obtain ty where tys: "tys = [ty]" by (auto simp: id_info_def length_Suc_conv)
+  define n where "n = gsz env enc ty"
+  have tm: "FI_TmArgs id_info = [(CoreTy_Var ''T'', Var, NotGhost)]" by (simp add: id_info_def)
+  have ptys: "inst_param_types id_info tys = [(ty, Var)]" by (simp add: inst_param_types_def id_info_def tys)
+  have rty: "inst_ret_type id_info tys = ty" by (simp add: inst_ret_type_def id_info_def tys)
+  have rk: "ret_kind (FI_ReturnType id_info) = RK_Buf" by (simp add: id_info_def ret_kind_def)
+  have rp: "ref_params id_info = []" by (simp add: ref_params_def id_info_def)
+  have bp: "param_by_ptr (CoreTy_Var ''T'') Var" by (simp add: param_by_ptr_def)
+  define pcs where "pcs = call_pieces env enc id_info tys vs mem retArgs argVals"
+  from A obtain pr where lv: "length vs = 1" and la: "length argVals = 1" and ra: "retArgs = [MV_Ptr pr]"
+    and pro: "ptr_range_ok mem pr n"
+    and ar: "arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem (CoreTy_Var ''T'') Var ty (vs ! 0) (argVals ! 0)"
+    unfolding args_rep_def Let_def rk tm ptys rty pcs_def[symmetric] n_def by auto
+  from lv obtain v where vs: "vs = [v]" by (auto simp: length_Suc_conv)
+  from la obtain a where av: "argVals = [a]" by (auto simp: length_Suc_conv)
+  have pc: "pcs = [((pr, n), {})]"
+    unfolding pcs_def call_pieces_def ra rp rty n_def by simp
+  have R: "pieces_R pcs = {(pr, n)}" and X: "pieces_X pcs = {}"
+    unfolding pc by (simp_all add: pieces_R_def pieces_X_def)
+  from ar[unfolded arg_rep_def vs av R X] bp obtain b off bs where a: "a = MV_Ptr (MP_Addr b off)"
+    and rd: "mem_read mem (MP_Addr b off) n = Some bs"
+    and rep: "rep_val env enc hmap mem ty v bs"
+    and prot: "prot_at env enc {(pr, n)} {} mem ty v (b, off)"
+    unfolding n_def by auto
+  \<comment> \<open>the model copies the bytes into the buffer\<close>
+  from pro obtain br or' dr where pr: "pr = MP_Addr br or'" and lkr: "fmlookup (MM_Blocks mem) br = Some dr"
+    and bnd: "or' + n \<le> length dr"
+    by (auto simp: ptr_range_ok_def split: MPtr.splits option.splits)
+  have lbs: "length bs = n" by (rule mem_read_length[OF rd])
+  define m2 where "m2 = mem \<lparr> MM_Blocks := fmupd br (take or' dr @ bs @ drop (or' + n) dr) (MM_Blocks mem) \<rparr>"
+  have wr: "mem_write mem pr bs = Some m2"
+    unfolding m2_def pr using lkr bnd lbs by (simp add: mem_write_def)
+  have M: "id_model w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals) = Some (w, m2, None)"
+    unfolding id_model_def ra tys av a using rd wr by (simp add: n_def)
+  have rd2: "mem_read m2 pr n = Some bs"
+    using mem_read_mem_write[OF wr[unfolded pr]] lbs by (simp add: pr)
+  \<comment> \<open>what the representation of the argument reads was not written\<close>
+  have rr: "region_ranges env enc mem ty v (b, off) = reach_ranges env enc mem ty v bs"
+    unfolding region_ranges_def region_bytes_def region_ptr_def using rd by (simp add: n_def)
+  have dj: "\<forall>rg \<in> reach_ranges env enc mem ty v bs. ptr_regions_disjoint rg (MP_Addr br or', length bs)"
+    using prot unfolding prot_at_def rr lbs pr by simp
+  have ag: "ranges_agree mem m2 (reach_ranges env enc mem ty v bs)"
+    by (rule ranges_agree_write[OF wr[unfolded pr] dj])
+  have rep2: "rep_val env enc hmap m2 ty v bs"
+    using rep_val_ranges_frame_both[OF venc rep ag] by simp
+  have fk: "frame_kept (pieces_R pcs) (pieces_X pcs) mem m2"
+    unfolding frame_kept_def R X
+  proof (intro conjI allI impI)
+    fix c dc assume lc: "fmlookup (MM_Blocks mem) c = Some dc"
+    show "\<exists>data'. fmlookup (MM_Blocks m2) c = Some data' \<and> length data' = length dc
+            \<and> (\<forall>k < length dc.
+                  (\<forall>(p, n') \<in> {(pr, n)}. \<forall>ofs. p = MP_Addr c ofs \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n'))
+                  \<longrightarrow> data' ! k = dc ! k)"
+    proof (cases "c = br")
+      case True
+      with lc lkr have dc: "dc = dr" by simp
+      show ?thesis unfolding True dc m2_def pr using bnd lbs by (auto simp: nth_append)
+    next
+      case False
+      then show ?thesis using lc by (simp add: m2_def)
+    qed
+  next
+    fix c assume "fmlookup (MM_Blocks mem) c = None"
+    then show "fmlookup (MM_Blocks m2) c = None" using lkr by (auto simp: m2_def)
+  qed
+  have res: "results_rep env enc hmap id_info tys vs mem m2 retArgs argVals [] v None"
+    unfolding results_rep_def rp rk rty ra using rd2 rep2 by (simp add: n_def)
+  have E: "id_core w tys vs = (w, [], v)" by (simp add: id_core_def vs)
+  show "case id_core w tys vs of
+          (w', refUpds, ret) \<Rightarrow>
+            \<exists>mem' r. id_model w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+                       = Some (w', mem', r)
+               \<and> frame_kept (pieces_R (call_pieces env enc id_info tys vs mem retArgs argVals))
+                            (pieces_X (call_pieces env enc id_info tys vs mem retArgs argVals)) mem mem'
+               \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+               \<and> results_rep env enc hmap id_info tys vs mem mem' retArgs argVals refUpds ret r"
+    unfolding E prod.case pcs_def[symmetric]
+    using M fk res mem_wf_write[OF wf wr] by (intro exI[of _ m2] exI[of _ None]) (simp add: m2_def)
+qed
+
+
+section \<open>fill: a ref parameter of incomplete array type\<close>
+
+(* extern function fill(ref bytes: u8[]). The C function gets a pointer to
+   a descriptor (the data pointer, then the number of elements) and writes
+   the elements:
+
+     void fill(char *desc) {
+         char *data; uint64_t n;
+         memcpy(&data, desc, sizeof data); memcpy(&n, desc + sizeof data, 8);
+         for (uint64_t i = 0; i < n; i++) data[i] = 0;
+     }
+
+   It does not write the descriptor, and of the block that the elements are
+   in it writes the elements only: the caller may have passed a part of a
+   record (fill(r.buf) with r: {buf: u8[4], n: i32}), and r.n is in the
+   same block (DESIGN.md, risk 21). The piece of the call is the range of
+   the elements, with no block. *)
+definition fill_info :: FunInfo where
+  "fill_info = \<lparr> FI_TyArgs = [],
+                 FI_TmArgs = [(CoreTy_Array (CoreTy_FiniteInt Unsigned IntBits_8) [CoreDim_Unknown], Ref, NotGhost)],
+                 FI_ReturnType = CoreTy_Record [], FI_Ghost = NotGhost, FI_Impure = False,
+                 FI_Requires = [], FI_Ensures = [] \<rparr>"
+
+definition fill_core :: "'w ExternFunc" where
+  "fill_core w tys vs =
+    (case vs of
+       [CV_Array al sizes elems] \<Rightarrow>
+         (w, [CV_Array al sizes (fmmap (\<lambda>_. CV_FiniteInt Unsigned IntBits_8 0) elems)], CV_Record [])
+     | _ \<Rightarrow> (w, [], CV_Record []))"
+
+definition fill_model :: "MEncoding \<Rightarrow> 'w MExtern" where
+  "fill_model enc w mem args =
+    (case args of
+       [MV_Ptr dp] \<Rightarrow>
+         (case mem_read mem dp (enc_ptr_size enc + 8) of
+            Some bs \<Rightarrow>
+              (case (desc_ptr enc bs, desc_sizes enc 1 bs) of
+                 (Some p, Some [n]) \<Rightarrow>
+                   if n = 0 then Some (w, mem, None)
+                   else (case mem_write mem p (replicate (nat n) (MB_Byte 0)) of
+                           Some mem' \<Rightarrow> Some (w, mem', None)
+                         | None \<Rightarrow> None)
+               | _ \<Rightarrow> None)
+          | None \<Rightarrow> None)
+     | _ \<Rightarrow> None)"
+
+lemma fill_core_shape: "\<exists>us. fill_core w tys vs = (w, us, CV_Record []) \<and> length us \<le> 1"
+  unfolding fill_core_def by (simp split: list.split CoreValue.split)
+
+lemma fill_contract: "extern_fun_contract env fill_info (fill_core :: 'w ExternFunc)"
+  unfolding extern_fun_contract_def
+proof (intro conjI)
+  let ?u8 = "CoreTy_FiniteInt Unsigned IntBits_8"
+  show "extern_fun_well_typed env fill_info (fill_core :: 'w ExternFunc)"
+    unfolding extern_fun_well_typed_def Let_def
+  proof (intro allI impI, elim conjE)
+    fix world :: 'w and tys :: "CoreType list" and vals :: "CoreValue list"
+    assume len: "length tys = length (FI_TyArgs fill_info)"
+      and vals_ok: "list_all2 (value_has_type env) vals
+                      (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs fill_info) tys)) ty) (FI_TmArgs fill_info))"
+    from vals_ok obtain v where vals: "vals = [v]"
+      and vt: "value_has_type env v (CoreTy_Array ?u8 [CoreDim_Unknown])"
+      by (auto simp: fill_info_def list_all2_Cons2)
+    from vt obtain al sizes elems where v: "v = CV_Array al sizes elems" by (cases v) auto
+    have "value_has_type env (CV_Array al sizes (fmmap (\<lambda>_. CV_FiniteInt Unsigned IntBits_8 0) elems))
+            (CoreTy_Array ?u8 [CoreDim_Unknown])"
+      using vt unfolding v by (auto simp: fmap_matches_sizes_def)
+    then show "case fill_core world tys vals of
+            (newWorld, refUpdates, retVal) \<Rightarrow>
+              value_has_type env retVal
+                (apply_subst (fmap_of_list (zip (FI_TyArgs fill_info) tys)) (FI_ReturnType fill_info)) \<and>
+              list_all2 (value_has_type env) refUpdates
+                (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs fill_info) tys)) ty)
+                     (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs fill_info)))"
+      by (simp add: fill_core_def fill_info_def vals v)
+  qed
+  show "extern_fun_respects_purity fill_info (fill_core :: 'w ExternFunc)"
+    unfolding extern_fun_respects_purity_def using fill_core_shape by (metis fst_conv)
+  show "extern_fun_ghost_independent fill_info (fill_core :: 'w ExternFunc)"
+  proof (rule ghost_independentI)
+    show "\<forall>p \<in> set (FI_TmArgs fill_info). snd (snd p) = NotGhost" by (simp add: fill_info_def)
+    fix w :: 'w and tys vals
+    from fill_core_shape[of w tys vals]
+    show "length (fst (snd (fill_core w tys vals))) \<le> length (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs fill_info))"
+      by (auto simp: fill_info_def)
+  qed
+qed
+
+lemma fill_extern_rep:
+  assumes venc: "valid_encoding enc"
+  shows "extern_rep env enc hmap fill_info (fill_core :: 'w ExternFunc) (fill_model enc)"
+  unfolding extern_rep_def
+proof (intro allI impI)
+  fix w :: 'w and tys vs mem retArgs argVals
+  assume tl: "length tys = length (FI_TyArgs fill_info)"
+    and T: "list_all2 (value_has_type env) vs (map fst (inst_param_types fill_info tys))"
+    and wf: "mem_wf mem"
+    and A: "args_rep env enc hmap fill_info tys vs mem retArgs argVals"
+  let ?P = "enc_ptr_size enc"
+  let ?u8 = "CoreTy_FiniteInt Unsigned IntBits_8"
+  let ?aty = "CoreTy_Array ?u8 [CoreDim_Unknown]"
+  have tys: "tys = []" using tl by (simp add: fill_info_def)
+  have tm: "FI_TmArgs fill_info = [(?aty, Ref, NotGhost)]" by (simp add: fill_info_def)
+  have ptys: "inst_param_types fill_info tys = [(?aty, Ref)]" by (simp add: inst_param_types_def fill_info_def)
+  have rk: "ret_kind (FI_ReturnType fill_info) = RK_Unit" by (simp add: fill_info_def ret_kind_def)
+  have rp: "ref_params fill_info = [0]" by (simp add: ref_params_def fill_info_def)
+  have nf: "\<not> dims_all_fixed [CoreDim_Unknown]" by (simp add: dims_all_fixed_def)
+  have sz: "gsz env enc ?aty = ?P + 8" using nf by (simp add: desc_size_def)
+  have ncty: "\<not> is_complete_type ?aty" by simp
+  have bp: "param_by_ptr ?aty Ref" by (simp add: param_by_ptr_def)
+  define pcs where "pcs = call_pieces env enc fill_info tys vs mem retArgs argVals"
+  from A have lv: "length vs = 1" and la: "length argVals = 1" and ra: "retArgs = []"
+    and ar: "arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem ?aty Ref ?aty (vs ! 0) (argVals ! 0)"
+    unfolding args_rep_def Let_def rk tm ptys pcs_def[symmetric] by auto
+  from lv obtain v where vs: "vs = [v]" by (auto simp: length_Suc_conv)
+  from la obtain a where av: "argVals = [a]" by (auto simp: length_Suc_conv)
+  from ar[unfolded arg_rep_def vs av] bp ncty obtain b off bs where a: "a = MV_Ptr (MP_Addr b off)"
+    and rd0: "mem_read mem (MP_Addr b off) (gsz env enc ?aty) = Some bs"
+    and rep: "rep_val env enc hmap mem ?aty v bs"
+    and dd0: "\<forall>rg \<in> pieces_R pcs. ptr_regions_disjoint (MP_Addr b off, gsz env enc ?aty) rg"
+    by auto
+  note rd = rd0[unfolded sz]
+  from T have vt: "value_has_type env v ?aty" unfolding vs ptys by simp
+  from vt obtain al sizes elems where v: "v = CV_Array al sizes elems" by (cases v) auto
+  from vt have elty: "\<forall>idx val. fmlookup elems idx = Some val \<longrightarrow> value_has_type env val ?u8"
+    unfolding v by simp
+  from rep_val_Desc_E[OF rep[unfolded v] nf] obtain p where
+    D: "sizes_match_dims sizes [CoreDim_Unknown]" "fmdom elems = fset_of_list (all_indices sizes)"
+       "sizes_valid sizes" "sizes_count sizes < u64_max" "gsz env enc ?u8 * sizes_count sizes < u64_max"
+       "length bs = desc_size ?P (length [CoreDim_Unknown])" "desc_dims_ok enc sizes bs"
+       "take ?P bs = encode_ptr enc p"
+    and empty: "sizes_count sizes = 0 \<Longrightarrow> p = MP_Null"
+    and nonempty: "sizes_count sizes \<noteq> 0 \<Longrightarrow> \<exists>data. data_region_ok mem (allocatable_dims [CoreDim_Unknown]) p
+                       (gsz env enc ?u8 * sizes_count sizes) data
+                       \<and> (\<forall>idx v. fmlookup elems idx = Some v \<longrightarrow>
+                            rep_val env enc hmap mem ?u8 v
+                              (slice (elem_offset (gsz env enc ?u8) sizes idx) (gsz env enc ?u8) data))"
+    by blast
+  from D(1) obtain n where sizes: "sizes = [n]" by (cases sizes; cases "tl sizes") auto
+  have cnt: "sizes_count [n] = nat n" by (simp add: sizes_count_def)
+  have dp: "desc_ptr enc bs = Some p" by (rule desc_ptr_of_take[OF venc D(8)])
+  have ds: "desc_sizes enc 1 bs = Some [n]" using desc_sizes_of_dims_ok[OF venc D(3) D(7)] by (simp add: sizes)
+  let ?zs = "replicate (nat n) (MB_Byte 0)"
+  \<comment> \<open>an array of bytes reaches the block of its elements and no other\<close>
+  have er: "reach_blocks env enc mm ?u8 val x = {}" if "value_has_type env val ?u8" for mm val x
+    using that by (cases val) auto
+  have eo: "val_owned env enc mm ?u8 val x" if "value_has_type env val ?u8" for mm val x
+    by (rule reach_empty_owned[OF er[OF that]])
+  have pX: "piece_reach env enc mm ?aty (CV_Array al' [n] es) bs = {}"
+    if "\<forall>idx val. fmlookup es idx = Some val \<longrightarrow> value_has_type env val ?u8" for mm al' es
+    unfolding piece_reach_def using nf dp that er
+    by (auto simp: desc_ptr_def split: MPtr.splits option.splits)
+  have oX: "val_owned env enc mm ?aty (CV_Array al' [n] es) bs"
+    if "\<forall>idx val. fmlookup es idx = Some val \<longrightarrow> value_has_type env val ?u8" for mm al' es
+    using nf dp that er eo
+    by (auto simp: desc_ptr_def split: MPtr.splits option.splits)
+  have pr: "piece_range env enc ?aty (MP_Addr b off) bs = (p, nat n)"
+    unfolding piece_range_def using dp ds by (simp add: cnt)
+  have rt0: "ref_ty fill_info tys 0 = ?aty" by (simp add: ref_ty_def ptys rp)
+  have rv0: "ref_val fill_info vs 0 = v" by (simp add: ref_val_def rp vs)
+  have rq0: "ref_ptr fill_info argVals 0 = MP_Addr b off" by (simp add: ref_ptr_def rp av a)
+  have pp: "ptr_piece env enc mem ?aty v (MP_Addr b off) = ((p, nat n), {})"
+    unfolding ptr_piece_def rd0 option.case pr v sizes pX[OF elty] ..
+  have pc: "pcs = [((p, nat n), {})]"
+    unfolding pcs_def call_pieces_def ra rp by (simp add: rt0 rv0 rq0 pp)
+  have R: "pieces_R pcs = {(p, nat n)}" and X: "pieces_X pcs = {}"
+    unfolding pc by (simp_all add: pieces_R_def pieces_X_def)
+  have dd: "ptr_regions_disjoint (MP_Addr b off, ?P + 8) (p, nat n)"
+    using dd0 unfolding R sz by simp
+  have args: "retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals = [MV_Ptr (MP_Addr b off)]"
+    by (simp add: ra tys av a)
+  define es where "es = fmmap (\<lambda>_. CV_FiniteInt Unsigned IntBits_8 0) elems"
+  have E: "fill_core w tys vs = (w, [CV_Array al [n] es], CV_Record [])"
+    by (simp add: fill_core_def vs v sizes es_def)
+  have esl: "val = CV_FiniteInt Unsigned IntBits_8 0 \<and> index_in_bounds [n] idx" if "fmlookup es idx = Some val" for idx val
+  proof -
+    from that obtain v0 where "fmlookup elems idx = Some v0" and "val = CV_FiniteInt Unsigned IntBits_8 0"
+      unfolding es_def by (cases "fmlookup elems idx") auto
+    then have val: "val = CV_FiniteInt Unsigned IntBits_8 0" and dm: "idx |\<in>| fmdom elems"
+      by (auto intro: fmdomI)
+    have "index_in_bounds [n] idx" using dm[unfolded D(2) sizes fset_of_list_elem in_all_indices_iff] .
+    with val show ?thesis by simp
+  qed
+  have esty: "\<forall>idx val. fmlookup es idx = Some val \<longrightarrow> value_has_type env val ?u8"
+  proof (intro allI impI)
+    fix idx val assume "fmlookup es idx = Some val"
+    from esl[OF this] show "value_has_type env val ?u8" by simp
+  qed
+  \<comment> \<open>the model writes the elements\<close>
+  have G: "\<exists>mem'. fill_model enc w mem [MV_Ptr (MP_Addr b off)] = Some (w, mem', None)
+              \<and> frame_kept {(p, nat n)} {} mem mem' \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+              \<and> mem_read mem' (MP_Addr b off) (?P + 8) = Some bs
+              \<and> (n \<noteq> 0 \<longrightarrow> mem_read mem' p (nat n) = Some ?zs)"
+  proof (cases "n = 0")
+    case True
+    have "fill_model enc w mem [MV_Ptr (MP_Addr b off)] = Some (w, mem, None)"
+      unfolding fill_model_def using rd dp ds True by simp
+    then show ?thesis using frame_kept_refl[of "{(p, nat n)}" "{}" mem] wf rd True by blast
+  next
+    case False
+    from D(3) have n0: "0 \<le> n" by (simp add: sizes sizes_valid_def)
+    have c0: "sizes_count sizes \<noteq> 0" unfolding sizes cnt using False n0 by simp
+    from nonempty[OF c0] obtain data where "mem_read mem p (nat n) = Some data"
+      unfolding data_region_ok_def sizes cnt by auto
+    from mem_read_Some_block[OF this] obtain pb po dpb where pe: "p = MP_Addr pb po"
+      and lkp: "fmlookup (MM_Blocks mem) pb = Some dpb" and bndp: "po + nat n \<le> length dpb"
+      by auto
+    define m2 where "m2 = mem \<lparr> MM_Blocks := fmupd pb (take po dpb @ ?zs @ drop (po + nat n) dpb) (MM_Blocks mem) \<rparr>"
+    have wr: "mem_write mem (MP_Addr pb po) ?zs = Some m2"
+      unfolding m2_def using lkp bndp by (simp add: mem_write_def)
+    have M: "fill_model enc w mem [MV_Ptr (MP_Addr b off)] = Some (w, m2, None)"
+      unfolding fill_model_def using rd dp ds False wr by (simp add: pe)
+    have rdz: "mem_read m2 p (nat n) = Some ?zs"
+      using mem_read_mem_write[OF wr] by (simp add: pe)
+    have ag: "ranges_agree mem m2 {(MP_Addr b off, ?P + 8)}"
+      by (rule ranges_agree_write[OF wr]) (use dd in \<open>simp add: pe\<close>)
+    have rdd: "mem_read m2 (MP_Addr b off) (?P + 8) = Some bs"
+      by (rule ranges_agree_read[OF ag _ rd]) simp
+    have fk: "frame_kept {(p, nat n)} {} mem m2"
+      unfolding frame_kept_def
+    proof (intro conjI allI impI)
+      fix c dc assume lc: "fmlookup (MM_Blocks mem) c = Some dc"
+      show "\<exists>data'. fmlookup (MM_Blocks m2) c = Some data' \<and> length data' = length dc
+              \<and> (\<forall>k < length dc.
+                    (\<forall>(q, n') \<in> {(p, nat n)}. \<forall>ofs. q = MP_Addr c ofs \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n'))
+                    \<longrightarrow> data' ! k = dc ! k)"
+      proof (cases "c = pb")
+        case True
+        with lc lkp have dc: "dc = dpb" by simp
+        show ?thesis unfolding True dc m2_def pe using bndp by (auto simp: nth_append)
+      next
+        case False
+        then show ?thesis using lc by (simp add: m2_def)
+      qed
+    next
+      fix c assume "fmlookup (MM_Blocks mem) c = None"
+      then show "fmlookup (MM_Blocks m2) c = None" using lkp by (auto simp: m2_def)
+    qed
+    show ?thesis using M fk mem_wf_write[OF wf wr] rdd rdz False by (auto simp: m2_def)
+  qed
+  then obtain mem' where M: "fill_model enc w mem [MV_Ptr (MP_Addr b off)] = Some (w, mem', None)"
+    and fk: "frame_kept {(p, nat n)} {} mem mem'" and nx: "MM_Next mem \<le> MM_Next mem'" and wf': "mem_wf mem'"
+    and rdd: "mem_read mem' (MP_Addr b off) (?P + 8) = Some bs"
+    and rdz: "n \<noteq> 0 \<longrightarrow> mem_read mem' p (nat n) = Some ?zs"
+    by blast
+  \<comment> \<open>the new array is represented by the same descriptor\<close>
+  have rep': "rep_val env enc hmap mem' ?aty (CV_Array al [n] es) bs"
+  proof (rule rep_val_Desc_I[OF nf, where p = p])
+    show "sizes_match_dims [n] [CoreDim_Unknown]" by simp
+    show "fmdom es = fset_of_list (all_indices [n])" using D(2) by (simp add: es_def sizes)
+    show "sizes_valid [n]" using D(3) by (simp add: sizes)
+    show "sizes_count [n] < u64_max" using D(4) by (simp add: sizes)
+    show "gsz env enc ?u8 * sizes_count [n] < u64_max" using D(5) by (simp add: sizes)
+    show "length bs = desc_size ?P (length [CoreDim_Unknown])" by (rule D(6))
+    show "desc_dims_ok enc [n] bs" using D(7) by (simp add: sizes)
+    show "take ?P bs = encode_ptr enc p" by (rule D(8))
+    show "sizes_count [n] = 0 \<Longrightarrow> p = MP_Null" using empty by (simp add: sizes)
+    assume "sizes_count [n] \<noteq> 0"
+    then have nn: "n \<noteq> 0" unfolding cnt by auto
+    have dro: "data_region_ok mem' (allocatable_dims [CoreDim_Unknown]) p (gsz env enc ?u8 * sizes_count [n]) ?zs"
+      unfolding data_region_ok_def cnt using rdz nn by (simp add: allocatable_dims_def)
+    have "rep_val env enc hmap mem' ?u8 val (slice (elem_offset (gsz env enc ?u8) [n] idx) (gsz env enc ?u8) ?zs)"
+      if lk: "fmlookup es idx = Some val" for idx val
+    proof -
+      from esl[OF lk] have val: "val = CV_FiniteInt Unsigned IntBits_8 0" and ib: "index_in_bounds [n] idx" by simp_all
+      have "slice (elem_offset 1 [n] idx) 1 ?zs = replicate 1 (MB_Byte 0)"
+        by (rule slice_replicate) (use elem_offset_bound[OF ib, of 1] in \<open>simp add: cnt\<close>)
+      then show ?thesis unfolding val using encode_val_zero[OF venc, of Unsigned IntBits_8] by simp
+    qed
+    with dro show "\<exists>data. data_region_ok mem' (allocatable_dims [CoreDim_Unknown]) p (gsz env enc ?u8 * sizes_count [n]) data
+            \<and> (\<forall>idx val. fmlookup es idx = Some val \<longrightarrow>
+                 rep_val env enc hmap mem' ?u8 val (slice (elem_offset (gsz env enc ?u8) [n] idx) (gsz env enc ?u8) data))"
+      by blast
+  qed
+  have res: "results_rep env enc hmap fill_info tys vs mem mem' retArgs argVals [CV_Array al [n] es] (CV_Record []) None"
+  proof (rule results_rep_one_unit[OF rp rk, where bs = bs])
+    show "mem_read mem' (ref_ptr fill_info argVals 0) (gsz env enc (ref_ty fill_info tys 0)) = Some bs"
+      unfolding rq0 rt0 sz by (rule rdd)
+    show "rep_val env enc hmap mem' (ref_ty fill_info tys 0) (CV_Array al [n] es) bs"
+      unfolding rt0 by (rule rep')
+    show "val_owned env enc mem' (ref_ty fill_info tys 0) (CV_Array al [n] es) bs"
+      unfolding rt0 by (rule oX[OF esty])
+    show "piece_reach env enc mem' (ref_ty fill_info tys 0) (CV_Array al [n] es) bs
+            \<subseteq> snd (ptr_piece env enc mem (ref_ty fill_info tys 0) (ref_val fill_info vs 0) (ref_ptr fill_info argVals 0))
+              \<union> {MM_Next mem ..}"
+      unfolding rt0 pX[OF esty] by simp
+    show "mem_read mem (ref_ptr fill_info argVals 0) (gsz env enc (ref_ty fill_info tys 0)) = Some bs"
+      unfolding rq0 rt0 by (rule rd0)
+  qed
+  show "case fill_core w tys vs of
+          (w', refUpds, ret) \<Rightarrow>
+            \<exists>mem' r. fill_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+                       = Some (w', mem', r)
+               \<and> frame_kept (pieces_R (call_pieces env enc fill_info tys vs mem retArgs argVals))
+                            (pieces_X (call_pieces env enc fill_info tys vs mem retArgs argVals)) mem mem'
+               \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+               \<and> results_rep env enc hmap fill_info tys vs mem mem' retArgs argVals refUpds ret r"
+    unfolding E prod.case pcs_def[symmetric] args R X
+    using M fk nx wf' res by blast
+qed
+
+end
