@@ -1726,6 +1726,54 @@ array: T[*]`). The fix is to compute the kinds from
 `FI_TmArgs`/`FI_ReturnType` before substitution, as the generator does
 (`param_by_ptr`, `ret_kind` in `CodeGenEnv.thy`).
 
+*A known defect (risk 21):* the frame condition is at the granularity of
+blocks for a `ref` parameter of an incomplete array type. The region of
+such a parameter is the descriptor, which the extern may not change, and
+the set `X` of blocks about which `mem_agrees_outside` says nothing is
+what the `ref` arguments reach, which at a descriptor type includes the
+block that the data pointer points into (`reach_blocks`, section 4). That
+block need not be the array's own. In `fill(r.buf)` with `type R = {buf:
+u8[4], n: i32}` and `extern function fill(ref bytes: u8[])` the generated
+call passes a descriptor temporary whose data pointer is the address of
+`r`, and the hypothesis lets a model change `r.n`; likewise the rest of a
+matrix one row of which was passed. The simulation cannot prove such a
+call: after it, the cell of `r` has to represent Core's value, in which
+`n` is what it was, and the statement invariant compares bytes and not
+blocks (section 12.4), because a const view of one part of a cell may be
+live next to a `ref` to another part. `get_random_seed(ref bytes: u8[])`
+of `packages/random` and `read_bytes` of `packages/io` have this shape.
+The condition has to be stated as the write set of a frame is (`wr_range`,
+`wr_reach`, section 12.4): for a `ref` parameter of a complete type, the
+bytes of its region and the blocks that its value reaches; for one of an
+incomplete array type, the bytes of the data and the blocks that the
+elements reach.
+
+*A known defect (risk 22):* a generic extern function whose result
+depends on its type arguments has no Core model. `'w ExternFunc`
+(`interpreter/InterpState.thy`) is a function of the world and of the
+argument values; the type arguments of the call are not passed to it
+(`call_body`). `extern_fun_well_typed`, a clause of `extern_fun_contract`,
+asks that the results have the instantiated types for every instantiation
+at which the argument values are typed; `extern_fun_contract` is a
+hypothesis of `codegen_correct` (section 8) and of the well-formedness of
+the interpreter's state that type soundness starts from
+(`MakeInterpStateCorrect.thy`). For `alloc_array<T>(ref array: T[*], dim:
+u64)` the arguments, an empty array and a number, are typed at every `T`,
+so the array that the function hands back has to be typed at every
+`T[*]`, and an array value holds its elements: it has none (checked in
+Isabelle for this signature; the lemma is not in the session). So no Core
+function that satisfies the contract makes an array of `dim` default
+elements, and with `extern_rep` no MiniC model that allocates as `Test.c`
+and `Array.c` do is related to one: the hypotheses of the theorem cannot
+hold of a module that declares `alloc_array` together with a model of it
+that behaves as the C function does, so a program that allocates is
+outside the theorem as it is stated.
+`free_array`, the `print_*` functions and a generic function whose
+results are built from its arguments are not affected. The repair is on
+the Core side (the instantiated type arguments passed to the
+`ExternFunc`, with `extern_fun_well_typed` and `extern_rep` stated for
+the instantiation that was passed); it is not decided.
+
 Because the Core `ExternFunc` is total and deterministic in `(w, vs)`,
 whether an allocation succeeds is decided by `w`: `E` returns `false` (and
 unchanged refs) in exactly the worlds where the allocation "fails", and the
@@ -2125,6 +2173,18 @@ numbers are referred to from elsewhere and do not change.
     Core ever allows it, `lower_function` can rename the parameter as
     `local_name` renames a local, at the cost of the C prototype's
     parameter names.
+21. **Block granularity of the extern frame condition** (section 6.2).
+    Known defect: for a `ref` parameter of an incomplete array type,
+    `extern_rep` lets the model change the whole block that the data
+    pointer points into, which may hold other parts of a cell of the
+    caller (`fill(r.buf)`). To be fixed by stating the condition over
+    byte ranges, as the write set of a frame is stated.
+22. **Generic extern functions on the Core side** (section 6.2). Known
+    defect: an `ExternFunc` is not given the type arguments of the call,
+    so no Core function that satisfies `extern_fun_contract` behaves as
+    `alloc_array<T>` does, and a program that allocates is outside
+    `codegen_correct` as stated. The repair changes the interpreter and
+    is not decided.
 
 
 ## 10. Rules of Core that the generator relies on, and deferred items
@@ -2298,8 +2358,10 @@ Deferred:
   lvalue has a complete type, looking under any array cast. Nothing needed
   it (section 12.7).
 - `extern_rep` should classify parameters and results by the declared
-  types (risk 19), and no allocating extern model has been shown to
-  satisfy it (section 6.2).
+  types (risk 19) and state its frame condition over byte ranges (risk
+  21); no allocating extern model has been shown to satisfy it, and none
+  can be until an `ExternFunc` is given the type arguments (risk 22;
+  section 6.2).
 - Running generated MiniC programs in the Haskell driver, as a second
   oracle next to the C output, needs code equations for the interpreter
   without `Suc` on the left-hand side: `CodeExport.thy` uses
@@ -2615,7 +2677,7 @@ work is in five parts:
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
 | 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
 | 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form for the two call statements, `call_stmt_sim` (section 12.4), is proved for every function that has a body too: `call_stmt_step` (section 12.10); the two statements are proved from it (section 12.8), so that `stmt_step` is about every statement |
-| 6d | extern calls, with the fix of `extern_rep` (risk 19) | not started |
+| 6d | extern calls, with the fix of `extern_rep` (risks 19, 21 and 22) | not started |
 | 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
 
 What 6a proves is the theorem `term_step` (`SimTermStep.thy`):
@@ -3667,7 +3729,12 @@ call with `ptr_regions_disjoint`, which is strict for a region of no
 bytes; a by-value argument of an empty fixed array type has to be exempt
 there as it is in the sharing clause (section 12.4, clause 4), or the
 hypothesis cannot be discharged for it (section 12.10, "A place of no
-bytes").
+bytes"). Its frame condition has to be at the granularity of the caller's
+pieces (risk 21), and its Core side has to be able to model an allocation
+(risk 22). Nothing in the relation connects the `ExternFunc` that the
+interpreter's state has for an extern function with the model that the
+MiniC context has for it: `funs_rel` says only that there is one, so the
+hypothesis of the theorem has to enter the relation or the locale.
 
 *Tying the knot* (stage 6e). The induction on the fuel uses `term_step`,
 `stmt_step` and the call part of the step, for both call claims:
@@ -4608,9 +4675,13 @@ Four facts about one owned cell and paths into it carry the argument:
   (`cv_targets_ok`, `cv_keep`).
 
 And `call_res_ok` says that the returned aggregate reaches only new
-blocks, which holds for a Core callee (the result is not allocated, at a
-complete type) and needs another argument for an extern function whose
-return type is incomplete.
+blocks, which holds because the result is not allocated, at a complete
+type. The same is true of the result of an extern function: `call_body`
+makes the same check of it (`value_position`, R4), and the return type of
+every function that is not ghost is complete
+(`tyenv_fun_return_types_complete`, a clause of `tyenv_well_formed`;
+`call_ret_complete` does not ask for a body), so stage 6d needs no other
+argument.
 
 **A place of no bytes: a by-value argument of an empty fixed array
 type.** `step_place` takes a cast of a descriptor to a fixed type with no
