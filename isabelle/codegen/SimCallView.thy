@@ -462,11 +462,6 @@ proof -
   with path_loc_reach[OF venc rep pl gv] show ?thesis by blast
 qed
 
-(* A path that ends with a step that is no cast has no cast in its normal
-   form. *)
-lemma norm_path_snoc: "\<not> is_cast s \<Longrightarrow> norm_path (p @ [s]) = strip_casts p @ [s]"
-  by (induction p) (simp_all add: strip_casts_filter)
-
 (* Casts change neither the elements of an array nor its sizes. *)
 lemma casts_step_get:
   "\<forall>x \<in> set cs. is_cast x \<Longrightarrow> get_value_at_path vk cs = Inr v \<Longrightarrow> \<not> is_cast s \<Longrightarrow> step_get v s = step_get vk s"
@@ -625,73 +620,6 @@ next
     show ?thesis unfolding v s CoreTy_Array using False ptr szs ib rde lk ty1 l1 by simp
   qed
 qed (use ps in simp_all)
-
-(* A path without casts has one place. *)
-lemma cf_place_unique:
-  assumes rd: "mem_read mem q0 (gsz genv enc ty) = Some bs" and rep: "rep_val genv enc hmap mem ty v bs"
-    and nc: "no_cast path" and gv: "get_value_at_path v path = Inr v1"
-    and p1: "place_of G genv enc mem ty q0 path q" and p2: "place_of G' genv enc mem ty q0 path q'"
-  shows "q' = q"
-  using place_path_loc[OF rd rep nc gv p1] place_path_loc[OF rd rep nc gv p2] by auto
-
-(* A component of a location in a mutable cell: a step that is no cast, from
-   any place of the location, leads to the one place of the path without
-   casts. *)
-lemma loc_child:
-  fixes st :: "'w InterpState" and ms :: "'w MState"
-  assumes fr: "frame_rel cg fm st ms" and mut: "a \<in> FM_Mut fm"
-    and po: "place_of G genv enc (MS_Mem ms) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
-    and tp: "type_at_path genv (FM_Typing fm ! a) p = Some ty"
-    and gv: "get_value_at_path (IS_Store st ! a) p = Inr v"
-    and rd: "mem_read (MS_Mem ms) q (gsz genv enc ty) = Some bs"
-    and ps: "path_step genv enc (MS_Mem ms) ty bs s = Some (ty1, bs1, l)" and sg: "step_get v s = Some v1"
-    and nc: "\<not> is_cast s"
-  shows "place_of UNIV genv enc (MS_Mem ms) (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a))
-           (strip_casts p @ [s]) (loc_ptr q l)"
-    and "type_at_path genv (FM_Typing fm ! a) (strip_casts p @ [s]) = Some ty1"
-    and "get_value_at_path (IS_Store st ! a) (strip_casts p @ [s]) = Inr v1"
-    and "gnode (MS_Mem ms) ty1 (loc_ptr q l) v1 bs1"
-    and "wr_reach (MS_Mem ms) ty1 v1 bs1 \<subseteq> wr_reach (MS_Mem ms) ty v bs"
-proof -
-  let ?T = "FM_Typing fm ! a" and ?rp = "region_ptr (FM_Regions fm ! a)" and ?v0 = "IS_Store st ! a"
-  let ?M = "MS_Mem ms"
-  from gnode_cell[OF fr mut] obtain bsc where n0: "gnode ?M ?T ?rp ?v0 bsc" by blast
-  note rdc = gnodeD(1)[OF n0] and repc = gnodeD(2)[OF n0]
-  from gnode_walk[OF n0 po gv] tp obtain bs0 where nd0: "gnode ?M ty q v bs0" by auto
-  have "bs0 = bs" using gnodeD(1)[OF nd0] rd by simp
-  note nd = nd0[unfolded this]
-  have t1: "type_at_path genv ty [s] = Some ty1" using path_step_type[OF ps, of "[]"] by simp
-  obtain bq oq where q: "q = MP_Addr bq oq" using rd by (cases q) (auto simp: mem_read_def)
-  have pin: "ptr_in UNIV (loc_ptr q l)"
-  proof (cases l)
-    case (PL_Here o1)
-    then show ?thesis unfolding q by simp
-  next
-    case (PL_Mem p')
-    from path_step_Mem_read[OF ps[unfolded PL_Mem]] show ?thesis
-      unfolding PL_Mem by (cases p') (auto simp: mem_read_def)
-  qed
-  have notcast: "\<not> (\<exists>elemTy dims dims'. ty = CoreTy_Array elemTy dims \<and> s = LVPath_ArrayCast dims')"
-    using nc by auto
-  have sp: "step_place UNIV genv enc ?M ty q s (loc_ptr q l)"
-    unfolding step_place_other[OF notcast] using rd ps pin q by auto
-  from gnode_step[OF nd sp t1 sg] obtain bs1x where n1: "gnode ?M ty1 (loc_ptr q l) v1 bs1x"
-    and w1: "wr_reach ?M ty1 v1 bs1x \<subseteq> wr_reach ?M ty v bs" by blast
-  from step_pathD[OF nd sp t1 sg nc gnodeD(1)[OF n1]] ps have "bs1x = bs1" by auto
-  note n1' = n1[unfolded this] and w1' = w1[unfolded this]
-  have po1: "place_of UNIV genv enc ?M ?T ?rp (p @ [s]) (loc_ptr q l)"
-    unfolding place_of_snoc using place_of_mono[OF po subset_UNIV] tp sp t1 by blast
-  have "get_value_at_path v [s] = Inr v1" unfolding get_value_at_path_Cons using sg by simp
-  from get_value_at_path_appendI[OF gv this] have gv1: "get_value_at_path ?v0 (p @ [s]) = Inr v1" .
-  have tp1: "type_at_path genv ?T (p @ [s]) = Some ty1" by (simp add: type_at_path_append tp t1)
-  note N = norm_path_snoc[OF nc, of p]
-  show "place_of UNIV genv enc ?M ?T ?rp (strip_casts p @ [s]) (loc_ptr q l)"
-    using place_of_norm[OF repc rdc po1 gv1] unfolding N .
-  show "type_at_path genv ?T (strip_casts p @ [s]) = Some ty1" using type_at_norm_path[OF tp1] unfolding N .
-  show "get_value_at_path ?v0 (strip_casts p @ [s]) = Inr v1" using get_at_norm_path[OF gv1] unfolding N .
-  show "gnode ?M ty1 (loc_ptr q l) v1 bs1" by (rule n1')
-  show "wr_reach ?M ty1 v1 bs1 \<subseteq> wr_reach ?M ty v bs" by (rule w1')
-qed
 
 (* The type after casts: an array type with the same element type, whose
    dimensions the last cast gives (type_at_path checks their kind). *)
