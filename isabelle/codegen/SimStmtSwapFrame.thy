@@ -91,7 +91,7 @@ section \<open>Two writes inside a write set: the memory, and the protected cell
    from the ranges of R, which is in no block of X and reaches none, is as
    it was after a write inside R or in a block of X. *)
 lemma prot_write_gen:
-  assumes p1': "\<forall>rg \<in> R. ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
+  assumes p1': "\<forall>rg \<in> R. placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
     and p2': "\<forall>rg \<in> R. \<forall>rg' \<in> cell_ranges mem ty v r. ptr_regions_disjoint rg' rg"
     and p3: "fst r \<notin> X" and p4: "cell_reach genv enc mem ty v r \<inter> X = {}"
     and cr: "cell_rep genv enc hmap mem ty v r"
@@ -101,15 +101,25 @@ lemma prot_write_gen:
     and "cell_reach genv enc mem' ty v r = cell_reach genv enc mem ty v r"
     and "cell_ranges mem' ty v r = cell_ranges mem ty v r"
 proof -
-  note p1 = p1'[rule_format] and p2 = p2'[rule_format]
+  note p2 = p2'[rule_format]
   have "cell_rep genv enc hmap mem' ty v r \<and> cell_reach genv enc mem' ty v r = cell_reach genv enc mem ty v r
         \<and> cell_ranges mem' ty v r = cell_ranges mem ty v r"
-  proof (cases "new = []")
+  proof (cases "new = [] \<or> placeless ty")
     case True
-    have "mem' = mem" by (rule write_empty[OF wr[unfolded True]])
-    with cr show ?thesis by simp
+    then show ?thesis
+    proof
+      assume ne: "new = []"
+      have "mem' = mem" by (rule write_empty[OF wr[unfolded ne]])
+      with cr show ?thesis by simp
+    next
+      assume pl: "placeless ty"
+      show ?thesis using placeless_write[OF pl cr wr] by (intro conjI)
+    qed
   next
-    case False
+    case F0: False
+    then have False: "new \<noteq> []" and npl: "\<not> placeless ty" by simp_all
+    have p1: "ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg" if "rg \<in> R" for rg
+      using p1'[rule_format, OF that] npl by simp
     from cell_rep_bytes[OF cr] obtain bs where
       rd: "mem_read mem (region_ptr r) (gsz genv enc ty) = Some bs"
       and rep: "rep_val genv enc hmap mem ty v bs" by blast
@@ -174,7 +184,7 @@ lemma prot_two_writes:
          \<and> cell_reach genv enc mem2 ty v r = cell_reach genv enc (MS_Mem ms) ty v r
          \<and> cell_ranges mem2 ty v r = cell_ranges (MS_Mem ms) ty v r"
 proof -
-  from pr have p1: "\<forall>rg \<in> frame_R fm st ms. ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
+  from pr have p1: "\<forall>rg \<in> frame_R fm st ms. placeless ty \<or> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
     and p2: "\<forall>rg \<in> frame_R fm st ms. \<forall>rg' \<in> cell_ranges (MS_Mem ms) ty v r. ptr_regions_disjoint rg' rg"
     and p3: "fst r \<notin> frame_X fm st ms"
     and p4: "cell_reach genv enc (MS_Mem ms) ty v r \<inter> frame_X fm st ms = {}"
@@ -287,6 +297,7 @@ proof -
     tp1: "type_at_path genv (FM_Typing fm ! a) p0 = Some ty1"
     and gp: "get_value_at_path (IS_Store st ! a) p0 = Inr v1"
     and rd1: "mem_read (MS_Mem ms) q00 (gsz genv enc ty1) = Some bs1"
+    and rep1: "rep_val genv enc hmap (MS_Mem ms) ty1 v1 bs1"
     and pc: "piece fm st ms (WT_Target a p0 q00) = Some (wr_range ty1 q00 bs1, wr_reach (MS_Mem ms) ty1 v1 bs1)"
     by (elim exE conjE)
   have tag: "WT_Target a p0 q00 \<in> wr_tags fm st" using t by simp
@@ -294,12 +305,19 @@ proof -
              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
   proof (intro allI impI)
     fix b0 off0 assume c1: "is_complete_type ty1" and q00: "q00 = MP_Addr b0 off0"
-    have pc': "piece fm st ms (WT_Target a p0 q00)
-               = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
-      using pc c1 by (simp add: wr_range_def wr_reach_def q00)
-    from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
-    have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
-    with frame_X_I[OF tag pc'] show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1" by auto
+    show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1"
+    proof (cases "empty_array ty1")
+      case True
+      from empty_array_rep(2)[OF rep1 True, of "MS_Mem ms"] show ?thesis by simp
+    next
+      case nem: False
+      have pc': "piece fm st ms (WT_Target a p0 q00)
+                 = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
+        using pc c1 nem by (simp add: wr_range_def wr_reach_def q00)
+      from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
+      have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
+      with frame_X_I[OF tag pc'] show ?thesis by auto
+    qed
   qed
   have nbc': "\<forall>bc offc. region_ptr (FM_Regions fm ! a) = MP_Addr bc offc
                 \<longrightarrow> bc \<notin> reach_blocks genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) bsc"
@@ -485,6 +503,7 @@ proof -
     tp1: "type_at_path genv (FM_Typing fm ! adr) p0 = Some ty1"
     and gp: "get_value_at_path (IS_Store st ! adr) p0 = Inr v1"
     and rd1: "mem_read (MS_Mem ms) q00 (gsz genv enc ty1) = Some bs1"
+    and rep1: "rep_val genv enc hmap (MS_Mem ms) ty1 v1 bs1"
     and pc: "piece fm st ms (WT_Target adr p0 q00) = Some (wr_range ty1 q00 bs1, wr_reach (MS_Mem ms) ty1 v1 bs1)"
     by (elim exE conjE)
   have tag: "WT_Target adr p0 q00 \<in> wr_tags fm st" using t by simp
@@ -492,12 +511,19 @@ proof -
              \<longrightarrow> (\<forall>b0 off0. q00 = MP_Addr b0 off0 \<longrightarrow> b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
   proof (intro allI impI)
     fix b0 off0 assume c1: "is_complete_type ty1" and q00: "q00 = MP_Addr b0 off0"
-    have pc': "piece fm st ms (WT_Target adr p0 q00)
-               = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
-      using pc c1 by (simp add: wr_range_def wr_reach_def q00)
-    from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
-    have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
-    with frame_X_I[OF tag pc'] show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1" by auto
+    show "b0 \<notin> reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1"
+    proof (cases "empty_array ty1")
+      case True
+      from empty_array_rep(2)[OF rep1 True, of "MS_Mem ms"] show ?thesis by simp
+    next
+      case nem: False
+      have pc': "piece fm st ms (WT_Target adr p0 q00)
+                 = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
+        using pc c1 nem by (simp add: wr_range_def wr_reach_def q00)
+      from si_pieces[OF si, unfolded pieces_ok_def, THEN conjunct1, rule_format, OF tag pc']
+      have "\<not> ptr_in (frame_X fm st ms) (MP_Addr b0 off0)" by simp
+      with frame_X_I[OF tag pc'] show ?thesis by auto
+    qed
   qed
   have nbc': "\<forall>bc offc. region_ptr (FM_Regions fm ! adr) = MP_Addr bc offc
                 \<longrightarrow> bc \<notin> reach_blocks genv enc (MS_Mem ms) (FM_Typing fm ! adr) (IS_Store st ! adr) bsc"
@@ -544,9 +570,15 @@ proof -
           \<or> (\<exists>off0. q00 = MP_Addr b off0 \<and> off0 \<le> off \<and> off + gsz genv enc ty' \<le> off0 + gsz genv enc ty1)"
       unfolding leno by simp
     from mem_read_Some_block[OF rd1] obtain b00 off00 where q00: "q00 = MP_Addr b00 off00" by blast
+    have nem: "\<not> empty_array ty1"
+    proof
+      assume em: "empty_array ty1"
+      from w empty_array_rep(2)[OF rep1 em, of "MS_Mem ms"] empty_array_gsz[OF em, of genv enc] ne
+      show False by auto
+    qed
     have pc': "piece fm st ms (WT_Target adr p0 q00)
                = Some ((MP_Addr b00 off00, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms) ty1 v1 bs1)"
-      using pc c(1) by (simp add: wr_range_def wr_reach_def q00)
+      using pc c(1) nem by (simp add: wr_range_def wr_reach_def q00)
     show ?thesis using pc' w unfolding q00 by blast
   next
     case (v elemTy dimsN blk od data)
@@ -1636,15 +1668,27 @@ proof -
       "piece fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>) (WT_Target a pa q1) = Some (rg, X2)" by blast
     then show ?thesis by (auto simp: piece_def split: option.splits sum.splits)
   qed
+  have keep2: "\<exists>v. get_value_at_path (?s2 ! a) pa = Inr v" if k: "(a, pa) \<in> FM_Keep fm" for a pa
+  proof -
+    from keep_okD(2)[OF si_keep[OF si] k] obtain v0 where g0: "get_value_at_path (IS_Store st ! a) pa = Inr v0" ..
+    have wl1': "FM_StoreBase fm \<le> a1 \<or> (\<exists>p0 q0 rest. (a1, p0, q0) \<in> FM_Wr fm \<and> p1 = p0 @ rest)"
+      using wl1 fm_ownD(1)[of a1 fm st] by blast
+    have wl2': "FM_StoreBase fm \<le> a2 \<or> (\<exists>p0 q0 rest. (a2, p0, q0) \<in> FM_Wr fm \<and> p2 = p0 @ rest)"
+      using wl2 fm_ownD(1)[of a2 fm st] by blast
+    from keep_write[OF si_keep[OF si] k wl1' ad1 u1 g0]
+    obtain v1 where g1: "get_value_at_path ((IS_Store st)[a1 := u] ! a) pa = Inr v1" ..
+    have ad2': "a2 < length ((IS_Store st)[a1 := u])" using ad2 by simp
+    show ?thesis by (rule keep_write[OF si_keep[OF si] k wl2' ad2' u2 g1])
+  qed
   show "frame_rel cg fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>)"
-    by (rule frame_change(1)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule frame_change(1)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
   show "stmt_inv cg fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>)"
-    by (rule frame_change(2)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule frame_change(2)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
   show "ext_frame (frame_R fm st ms) (frame_X fm st ms) ms (ms \<lparr> MS_Mem := mem2 \<rparr>)" by (rule tw(4))
   show "wr_le ms (frame_R fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>))
                  (frame_X fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>))
                  (frame_R fm st ms) (frame_X fm st ms)"
-    by (rule frame_change(3)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule frame_change(3)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
 qed
 
 

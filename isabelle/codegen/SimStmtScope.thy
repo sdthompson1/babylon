@@ -30,6 +30,9 @@ lemma fm_cut_fields [simp]:
   "FM_Bound (fm_cut fm n) = take n (FM_Bound fm)"
   by (simp_all add: fm_cut_def)
 
+lemma fm_cut_keep [simp]: "FM_Keep (fm_cut fm n) = FM_Keep fm"
+  by (simp add: fm_cut_def)
+
 (* fm_kept, clause by clause. *)
 lemma se_fm_keptD:
   assumes "fm_kept fm fm' n"
@@ -42,6 +45,7 @@ lemma se_fm_keptD:
     and fmk_bound: "\<And>a. a < n \<Longrightarrow> FM_Bound fm' ! a = FM_Bound fm ! a"
     and fmk_alias: "\<And>a. a < n \<Longrightarrow> FM_Alias fm' a = FM_Alias fm a"
     and fmk_mut: "\<And>a. a < n \<Longrightarrow> (a \<in> FM_Mut fm' \<longleftrightarrow> a \<in> FM_Mut fm)"
+    and fmk_keep: "FM_Keep fm' = FM_Keep fm"
   using assms unfolding fm_kept_def by blast+
 
 (* aux_rel, targets_ok and pieces_ok, clause by clause. *)
@@ -681,11 +685,15 @@ proof -
   have mode: "IS_Ghost str = NotGhost" using fr_mode[OF fr] by (simp add: sx_str)
   have tc: "typesubst_complete (IS_TyArgs str)" using fr_tyargs_complete[OF fr] by (simp add: sx_str)
   have tm: "\<forall>ty \<in> fmran' (IS_TyArgs str). math_free ty" using fr_tyargs_math_free[OF fr] by (simp add: sx_str)
+  have funs: "funs_rel str" by (rule funs_rel_cong[OF fr_funs[OF fr']]) (simp add: str)
+  have gv: "gvars_ok fmc ms2"
+    by (rule gvars_ok_cong[OF fr_gvars[OF fr]]) (simp_all add: ef_globals[OF ef2] sx_fmc fmk_gregion[OF fk])
+  have hf: "FM_Heap fmc \<subseteq> FM_Foot fmc" using fr_heap_foot[OF fr'] by (simp add: sx_fmc)
   show ?thesis
     unfolding frame_rel_def
     using fr_wf[OF fr] fr_tables[OF fr] fr_notghost_fun[OF fr] sx_matches mode tc tm world wf2
       sx_cells_rep sx_globals_rep sx_foot_ok sx_mut_owned sx_vars[OF ar_vars[OF sx_aux2]]
-      sx_sizes[OF ar_sizes[OF sx_aux2]] fr_ret[OF fr] sx_heap_ok sx_alias_ok
+      sx_sizes[OF ar_sizes[OF sx_aux2]] fr_ret[OF fr] sx_heap_ok sx_alias_ok funs gv hf
     by - (intro conjI; assumption)
 qed
 
@@ -942,7 +950,7 @@ proof (intro allI impI)
       show "fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
             \<and> loc_root fm loc = loc_root fmc loc"
         using lk vl0 sx_loc_root[OF vl0] by simp
-    qed
+    qed (simp_all add: sx_str)
     show "\<exists>r. FM_Ret fmc = Some r \<and> var_holds (FM_Foot fmc) ms3 ret_param CTy_CharPtr (MV_Ptr (region_ptr r))"
       if "CG_Ret cg = RK_Buf"
       unfolding sx_fmc fmk_ret[OF fk]
@@ -972,8 +980,8 @@ lemma sx_ret_ty: "ity st' (TE_ReturnType (CG_TyEnv cg')) = ity str (TE_ReturnTyp
 
 lemma sx_ret_buf: "ret_buf_ok cg fmc str ms2"
 proof (rule ret_buf_okI)
-  show "\<forall>r. FM_Ret fmc = Some r \<longrightarrow> fst r < FM_Base fmc"
-    using ret_buf_ok_base[OF si_ret[OF si']] by (simp add: sx_fmc)
+  show "\<forall>r. FM_Ret fmc = Some r \<longrightarrow> fst r < FM_Base fmc \<and> fst r \<notin> FM_Foot fmc"
+    using ret_buf_ok_out[OF si_ret[OF si']] by (simp add: sx_fmc)
 next
   assume "CG_Ret cg = RK_Buf"
   then have rkb: "CG_Ret cg' = RK_Buf" using rk by simp
@@ -994,6 +1002,45 @@ next
     using r' rb' rh' rf' ok' by (intro exI[of _ r] conjI)
 qed
 
+(* The kept paths are in cells older than the frame, which the exit keeps. *)
+lemma sx_keep: "keep_ok fmc str"
+proof (rule keep_ok_cong[OF si_keep[OF si']])
+  show "FM_Keep fmc = FM_Keep fm'" by (simp add: fmc)
+  show "FM_Wr fmc = FM_Wr fm'" by (simp add: sx_fmc)
+  show "FM_StoreBase fmc = FM_StoreBase fm'" by (simp add: sx_fmc)
+  fix a assume "a < FM_StoreBase fm'"
+  then have "a < n" using si_store_base[OF si] unfolding fmk_store_base[OF fk] ndef by simp
+  then show "IS_Store str ! a = IS_Store st' ! a" by (rule sx_store)
+qed
+
+(* The pointers of the variables of the entry: they held the same pointers
+   all along, and the write set after the exit is inside that of the entry
+   up to new blocks. *)
+lemma sx_ro:
+  assumes "var_loc st x = Some loc"
+  shows "ro_loc fmc loc = ro_loc fm loc"
+proof (cases loc)
+  case (CL_Cell a path)
+  have a: "a < n" unfolding ndef by (rule var_loc_cell_bound[OF fr_matches[OF fr] assms[unfolded CL_Cell]])
+  show ?thesis unfolding CL_Cell using a fk[unfolded fm_kept_def] by (simp add: sx_fmc)
+next
+  case (CL_Global g)
+  show ?thesis unfolding CL_Global by simp
+qed
+
+lemma sx_apart: "ptrs_apart cg fmc str ms2"
+proof (rule ptrs_apart_step[where N = "{}" and RR = "ret_range cg fm st", OF si_apart[OF si] ar_ptrs[OF sx_aux2] ef2 _
+          fr_foot[OF fr, unfolded foot_ok_def, THEN conjunct1] wr_le_mono[OF wl sx_R_sub sx_X_sub] sx_foot sx_str(4)])
+  fix p k b off assume "(p, k) \<in> ret_range cg fm st" and "p = MP_Addr b off"
+  then show "b \<notin> FM_Foot fm" by (rule ret_range_out[OF si_ret[OF si]])
+next
+  fix x rep loc assume lk: "fmlookup (CG_Vars cg) x = Some rep" and vl: "var_loc str x = Some loc"
+  have vl0: "var_loc st x = Some loc" using vl unfolding sx_var_loc .
+  show "fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
+        \<and> loc_root fm loc = loc_root fmc loc \<and> ro_loc fm loc = ro_loc fmc loc"
+    using lk vl0 sx_loc_root[OF vl0] sx_ro[OF vl0] by simp
+qed simp_all
+
 lemma sx_stmt_inv: "stmt_inv cg fmc str ms2"
 proof -
   have base: "FM_Base fmc \<le> MM_Next (MS_Mem ms2)" using sx_base sx_next by (simp add: sx_fmc nx2)
@@ -1003,7 +1050,8 @@ proof -
     unfolding stk2 sx_fmc nx2 using sx_stack sx_next by fastforce
   show ?thesis
     unfolding stmt_inv_def
-    using sx_env_wr sx_targets_ok sx_pieces_ok sx_share_ok sx_aux_stable sx_ret_buf base sb stack
+    using sx_env_wr sx_targets_ok sx_pieces_ok sx_share_ok sx_aux_stable sx_ret_buf base sb stack sx_keep
+      sx_apart
     by (intro conjI)
 qed
 

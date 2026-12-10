@@ -1,5 +1,5 @@
 theory SimStmtRel
-  imports SimClaims CorePathFacts
+  imports SimAnchor CorePathFacts
 begin
 
 (* ========================================================================== *)
@@ -431,6 +431,37 @@ proof (rule ranges_agreeI)
     by simp
 qed
 
+(* The same when a range of no bytes need not be disjoint from anything: of
+   such a range, only its block is kept. *)
+lemma ext_frame_ranges_agree0:
+  assumes ef: "ext_frame R X ms ms'"
+    and nX: "\<And>p n b off. (p, n) \<in> Rs \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> X"
+    and dj: "\<And>rg rg'. rg \<in> Rs \<Longrightarrow> rg' \<in> R \<Longrightarrow> snd rg = 0 \<or> ptr_regions_disjoint rg rg'"
+  shows "ranges_agree (MS_Mem ms) (MS_Mem ms') Rs"
+proof (rule ranges_agreeI)
+  fix b off n data assume rin: "(MP_Addr b off, n) \<in> Rs" and lk: "fmlookup (MM_Blocks (MS_Mem ms)) b = Some data"
+  have bX: "b \<notin> X" by (rule nX[OF rin refl])
+  from frame_kept_live[OF ef_kept[OF ef] lk bX] obtain data' where lk': "fmlookup (MM_Blocks (MS_Mem ms')) b = Some data'"
+    and len: "length data' = length data"
+    and eq: "\<forall>k < length data. (\<forall>ofs n. (MP_Addr b ofs, n) \<in> R \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n))
+                \<longrightarrow> data' ! k = data ! k"
+    by (elim exE conjE)
+  have "data' ! k = data ! k" if k: "off \<le> k" "k < off + n" "k < length data" for k
+  proof -
+    have "\<forall>ofs n'. (MP_Addr b ofs, n') \<in> R \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n')"
+    proof (intro allI impI)
+      fix ofs n' assume "(MP_Addr b ofs, n') \<in> R"
+      from dj[OF rin this] have "n = 0 \<or> off + n \<le> ofs \<or> ofs + n' \<le> off"
+        by (auto simp: ptr_regions_disjoint_def)
+      with k show "\<not> (ofs \<le> k \<and> k < ofs + n')" by auto
+    qed
+    with eq k(3) show ?thesis by simp
+  qed
+  with lk' len show "\<exists>d'. fmlookup (MM_Blocks (MS_Mem ms')) b = Some d' \<and> length d' = length data
+                  \<and> (\<forall>k. off \<le> k \<longrightarrow> k < off + n \<longrightarrow> k < length data \<longrightarrow> d' ! k = data ! k)"
+    by simp
+qed
+
 lemma ext_frame_blocks_agree:
   assumes ef: "ext_frame R X ms ms'" and below: "S \<subseteq> {..<MM_Next (MS_Mem ms)}" and SX: "S \<inter> X = {}"
     and nR: "\<And>p n b off. (p, n) \<in> R \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> S"
@@ -482,14 +513,14 @@ lemma sizes_rel_cong:
   unfolding sizes_rel_def asz_def assms ..
 
 lemma ptrs_rel_cong:
-  assumes "\<And>x. var_loc st' x = var_loc st x"
+  assumes "\<And>x. var_loc st' x = var_loc st x" and "IS_TyArgs st' = IS_TyArgs st"
   shows "ptrs_rel cg fm st' ms0 ms = ptrs_rel cg fm st ms0 ms"
   unfolding ptrs_rel_def assms ..
 
 lemma aux_rel_cong:
   assumes "\<And>x. var_loc st' x = var_loc st x" and "IS_TyArgs st' = IS_TyArgs st"
   shows "aux_rel cg fm st' ms0 ms = aux_rel cg fm st ms0 ms"
-  unfolding aux_rel_def vars_rel_cong[OF assms] sizes_rel_cong[OF assms(2)] ptrs_rel_cong[OF assms(1)] ..
+  unfolding aux_rel_def vars_rel_cong[OF assms] sizes_rel_cong[OF assms(2)] ptrs_rel_cong[OF assms] ..
 
 (* The clauses of aux_rel. *)
 lemma aux_relD:
@@ -548,92 +579,6 @@ qed
 lemma var_holds_fun: "var_holds F ms n cty mv \<Longrightarrow> var_holds F' ms n cty' mv' \<Longrightarrow> mv' = mv"
   unfolding var_holds_def by auto
 
-(* Anchoring: in a larger footprint; in a memory that agrees on the
-   footprint; and relative to another memory in which the pointer is
-   anchored as well. *)
-lemma anchored_mono:
-  assumes a: "anchored F mem0 mem ty q" and sub: "F \<subseteq> F'"
-  shows "anchored F' mem0 mem ty q"
-proof (cases "is_complete_type ty")
-  case True
-  show ?thesis
-    by (rule anchored_completeI[OF ptr_in_mono[OF anchored_completeD(1)[OF a True] sub] True
-                                   anchored_completeD(2)[OF a True]])
-next
-  case False
-  from a False obtain elemTy dims bs where t: "ty = CoreTy_Array elemTy dims" and c: "is_complete_type elemTy"
-    and pin: "ptr_in F q"
-    and r0: "mem_read mem0 q (gsz genv enc ty) = Some bs" and r1: "mem_read mem q (gsz genv enc ty) = Some bs"
-    and dp0: "\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
-                ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
-    by (rule anchored_descE)
-  note dp = dp0[rule_format]
-  show ?thesis
-  proof (rule anchored_descI[OF ptr_in_mono[OF pin sub] False t c r0 r1])
-    fix p assume "desc_ptr enc bs = Some p" and "p \<noteq> MP_Null"
-    from dp[OF this] show "ptr_in F' p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
-      using ptr_in_mono[OF _ sub] by blast
-  qed
-qed
-
-lemma anchored_agree:
-  assumes an: "anchored F mem0 mem ty q" and ag: "mem_agree F mem mem'"
-  shows "anchored F mem0 mem' ty q"
-proof -
-  have q: "ptr_in F q" by (rule anchored_ptr_in[OF an])
-  have rd: "mem_read mem' p n = mem_read mem p n" if "ptr_in F p" for p n
-    by (rule mem_read_agree_in[OF ag that])
-  show ?thesis
-  proof (cases "is_complete_type ty")
-    case True
-    have "mem_read mem' q (gsz genv enc ty) \<noteq> None" unfolding rd[OF q] by (rule anchored_completeD(2)[OF an True])
-    then show ?thesis by (rule anchored_completeI[OF q True])
-  next
-    case False
-    from an False obtain elemTy dims bs where t: "ty = CoreTy_Array elemTy dims" and c: "is_complete_type elemTy"
-      and pin: "ptr_in F q"
-      and r0: "mem_read mem0 q (gsz genv enc ty) = Some bs" and r1: "mem_read mem q (gsz genv enc ty) = Some bs"
-      and dp0: "\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
-                  ptr_in F p \<and> mem_read mem p (snd (wr_range ty q bs)) \<noteq> None"
-      by (rule anchored_descE)
-    note dp = dp0[rule_format]
-    have r1': "mem_read mem' q (gsz genv enc ty) = Some bs" unfolding rd[OF q] by (rule r1)
-    show ?thesis
-    proof (rule anchored_descI[OF q False t c r0 r1'])
-      fix p assume "desc_ptr enc bs = Some p" and "p \<noteq> MP_Null"
-      from dp[OF this] show "ptr_in F p \<and> mem_read mem' p (snd (wr_range ty q bs)) \<noteq> None"
-        using rd by simp
-    qed
-  qed
-qed
-
-lemma anchored_rebase:
-  assumes a1: "anchored F mem0 mem1 ty q" and a2: "anchored F mem0 mem2 ty q"
-  shows "anchored F mem1 mem2 ty q"
-proof (cases "is_complete_type ty")
-  case True
-  show ?thesis by (rule anchored_completeI[OF anchored_ptr_in[OF a2] True anchored_completeD(2)[OF a2 True]])
-next
-  case False
-  from a1 False obtain elemTy dims bs where t: "ty = CoreTy_Array elemTy dims" and c: "is_complete_type elemTy"
-    and pin: "ptr_in F q"
-    and b0: "mem_read mem0 q (gsz genv enc ty) = Some bs" and b1: "mem_read mem1 q (gsz genv enc ty) = Some bs"
-    and dp10: "\<forall>p. desc_ptr enc bs = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
-                ptr_in F p \<and> mem_read mem1 p (snd (wr_range ty q bs)) \<noteq> None"
-    by (rule anchored_descE)
-  note dp1 = dp10[rule_format]
-  from a2 False obtain elemTy2 dims2 bs2 where t2: "ty = CoreTy_Array elemTy2 dims2"
-    and c2: "is_complete_type elemTy2" and pin2: "ptr_in F q"
-    and b0': "mem_read mem0 q (gsz genv enc ty) = Some bs2" and b2: "mem_read mem2 q (gsz genv enc ty) = Some bs2"
-    and dp20: "\<forall>p. desc_ptr enc bs2 = Some p \<longrightarrow> p \<noteq> MP_Null \<longrightarrow>
-                ptr_in F p \<and> mem_read mem2 p (snd (wr_range ty q bs2)) \<noteq> None"
-    by (rule anchored_descE)
-  note dp2 = dp20[rule_format]
-  from b0 b0' have e: "bs2 = bs" by simp
-  show ?thesis
-    by (rule anchored_descI[OF pin False t c b1 b2[unfolded e]]) (rule dp2[unfolded e]; assumption)
-qed
-
 (* The two clauses of ptrs_rel. *)
 lemma ptrs_relD:
   assumes "ptrs_rel cg fm st ms ms'"
@@ -645,8 +590,17 @@ lemma ptrs_relD:
     and pr_buf: "\<And>x rep a loc r ty0 path. fmlookup (CG_Vars cg) x = Some rep \<Longrightarrow> rep_addr rep = Some a
            \<Longrightarrow> (\<And>n. rep \<noteq> VR_Ptr n) \<Longrightarrow> var_loc st x = Some loc \<Longrightarrow> loc_root fm loc = (r, ty0, path)
            \<Longrightarrow> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty0 (region_ptr r)"
+    and pr_lazy: "\<And>x ll n. fmlookup (CG_Vars cg) x = Some (VR_Lazy ll) \<Longrightarrow> ll_base ll = VR_Ptr n
+           \<Longrightarrow> \<exists>q. var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+                  \<and> var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)
+                  \<and> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') (ity st (ll_base_ty ll)) q"
 proof -
   note A = assms[unfolded ptrs_rel_def]
+  show "\<And>x ll n. fmlookup (CG_Vars cg) x = Some (VR_Lazy ll) \<Longrightarrow> ll_base ll = VR_Ptr n
+           \<Longrightarrow> \<exists>q. var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+                  \<and> var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)
+                  \<and> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') (ity st (ll_base_ty ll)) q"
+    by (rule A[THEN conjunct2, THEN conjunct2, rule_format])
   show "\<And>x n loc r ty0 path ty. fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<Longrightarrow> var_loc st x = Some loc
            \<Longrightarrow> loc_root fm loc = (r, ty0, path) \<Longrightarrow> type_at_path genv ty0 path = Some ty
            \<Longrightarrow> \<exists>q. var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
@@ -658,7 +612,7 @@ proof -
     and np: "\<And>n. rep \<noteq> VR_Ptr n" and vl: "var_loc st x = Some loc" and lr: "loc_root fm loc = (r, ty0, path)"
   have e: "\<exists>a. rep_addr rep = Some a" using ra by blast
   show "anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty0 (region_ptr r)"
-    by (rule A[THEN conjunct2, rule_format, OF lk e np vl lr])
+    by (rule A[THEN conjunct2, THEN conjunct1, rule_format, OF lk e np vl lr])
 qed
 
 lemma ptrs_relI:
@@ -670,9 +624,20 @@ lemma ptrs_relI:
     and "\<And>x rep a loc r ty0 path. fmlookup (CG_Vars cg) x = Some rep \<Longrightarrow> rep_addr rep = Some a
            \<Longrightarrow> (\<And>n. rep \<noteq> VR_Ptr n) \<Longrightarrow> var_loc st x = Some loc \<Longrightarrow> loc_root fm loc = (r, ty0, path)
            \<Longrightarrow> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty0 (region_ptr r)"
+    and "\<And>x ll n. fmlookup (CG_Vars cg) x = Some (VR_Lazy ll) \<Longrightarrow> ll_base ll = VR_Ptr n
+           \<Longrightarrow> \<exists>q. var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+                  \<and> var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)
+                  \<and> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') (ity st (ll_base_ty ll)) q"
   shows "ptrs_rel cg fm st ms ms'"
   unfolding ptrs_rel_def
 proof (intro conjI allI impI)
+  fix x ll n
+  assume "fmlookup (CG_Vars cg) x = Some (VR_Lazy ll)" "ll_base ll = VR_Ptr n"
+  then show "\<exists>q. var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+                  \<and> var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q)
+                  \<and> anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') (ity st (ll_base_ty ll)) q"
+    by (rule assms(3))
+next
   fix x n loc r ty0 path ty
   assume "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" "var_loc st x = Some loc"
     "loc_root fm loc = (r, ty0, path)" "type_at_path genv ty0 path = Some ty"
@@ -712,6 +677,17 @@ next
     "var_loc st x = Some loc" "loc_root fm loc = (r, ty0, path)"
   show "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms2) ty0 (region_ptr r)"
     by (rule anchored_agree[OF pr_buf[OF pr h] keeps_agree[OF k]])
+next
+  fix x ll n
+  assume h: "fmlookup (CG_Vars cg) x = Some (VR_Lazy ll)" "ll_base ll = VR_Ptr n"
+  from pr_lazy[OF pr h] obtain q where
+    v0: "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)"
+    and v1: "var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)"
+    and an: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms1) (ity st (ll_base_ty ll)) q" by blast
+  show "\<exists>q. var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)
+            \<and> var_holds (FM_Foot fm) ms2 n CTy_CharPtr (MV_Ptr q)
+            \<and> anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms2) (ity st (ll_base_ty ll)) q"
+    using v0 var_holds_keeps[OF v1 k] anchored_agree[OF an keeps_agree[OF k]] by blast
 qed
 
 lemma ptrs_rel_rebase:
@@ -740,6 +716,23 @@ next
     "var_loc st x = Some loc" "loc_root fm loc = (r, ty0, path)"
   show "anchored (FM_Foot fm) (MS_Mem ms1) (MS_Mem ms2) ty0 (region_ptr r)"
     by (rule anchored_rebase[OF pr_buf[OF p1 h] pr_buf[OF p2 h]])
+next
+  fix x ll n
+  assume h: "fmlookup (CG_Vars cg) x = Some (VR_Lazy ll)" "ll_base ll = VR_Ptr n"
+  let ?ty = "ity st (ll_base_ty ll)"
+  from pr_lazy[OF p1 h] obtain q where
+    v0: "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)"
+    and v1: "var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)"
+    and a1: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms1) ?ty q" by blast
+  from pr_lazy[OF p2 h] obtain q' where
+    v0': "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q')"
+    and v2: "var_holds (FM_Foot fm) ms2 n CTy_CharPtr (MV_Ptr q')"
+    and a2: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms2) ?ty q'" by blast
+  have qq: "q' = q" using var_holds_fun[OF v0 v0'] by simp
+  show "\<exists>q. var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)
+            \<and> var_holds (FM_Foot fm) ms2 n CTy_CharPtr (MV_Ptr q)
+            \<and> anchored (FM_Foot fm) (MS_Mem ms1) (MS_Mem ms2) ?ty q"
+    using v1 v2 anchored_rebase[OF a1 a2[unfolded qq]] unfolding qq by blast
 qed
 
 (* The same for another environment, frame map and Core state: every
@@ -752,6 +745,8 @@ lemma ptrs_rel_transfer:
                \<Longrightarrow> var_loc st' x = Some loc \<Longrightarrow>
                fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
                \<and> loc_root fm loc = loc_root fm' loc"
+    and trl: "\<And>x ll. fmlookup (CG_Vars cg') x = Some (VR_Lazy ll) \<Longrightarrow> fmlookup (CG_Vars cg) x = Some (VR_Lazy ll)"
+    and ta: "IS_TyArgs st' = IS_TyArgs st"
   shows "ptrs_rel cg' fm' st' ms0 ms1"
 proof (rule ptrs_relI)
   fix x n loc r ty0 path ty
@@ -777,6 +772,17 @@ next
   show "anchored (FM_Foot fm') (MS_Mem ms0) (MS_Mem ms1) ty0 (region_ptr r)"
     by (rule anchored_mono[OF pr_buf[OF pr T[THEN conjunct1] ra np T[THEN conjunct2, THEN conjunct1]
                                         lr[folded T[THEN conjunct2, THEN conjunct2]]] F])
+next
+  fix x ll n
+  assume lk: "fmlookup (CG_Vars cg') x = Some (VR_Lazy ll)" and b: "ll_base ll = VR_Ptr n"
+  from pr_lazy[OF pr trl[OF lk] b] obtain q where
+    v0: "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)"
+    and v1: "var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)"
+    and an: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms1) (ity st (ll_base_ty ll)) q" by blast
+  show "\<exists>q. var_holds (FM_Foot fm') ms0 n CTy_CharPtr (MV_Ptr q)
+            \<and> var_holds (FM_Foot fm') ms1 n CTy_CharPtr (MV_Ptr q)
+            \<and> anchored (FM_Foot fm') (MS_Mem ms0) (MS_Mem ms1) (ity st' (ll_base_ty ll)) q"
+    unfolding ta using var_holds_mono[OF v0 F] var_holds_mono[OF v1 F] anchored_mono[OF an F] by blast
 qed
 
 (* The variables and the size parameters in a state that keeps the
@@ -906,6 +912,41 @@ lemma fm_ownD:
   assumes "a \<in> fm_own fm st"
   shows "FM_StoreBase fm \<le> a" and "a < length (IS_Store st)" and "a \<in> FM_Mut fm"
   using assms unfolding fm_own_def by blast+
+
+(* A kept path after one write of the frame: at a path that extends a
+   target, or in a cell of the frame's own. *)
+lemma keep_write:
+  fixes st :: "'w InterpState"
+  assumes ko: "keep_ok fm st" and k: "(a, p) \<in> FM_Keep fm"
+    and wl: "FM_StoreBase fm \<le> adr \<or> (\<exists>p0 q0 rest. (adr, p0, q0) \<in> FM_Wr fm \<and> path = p0 @ rest)"
+    and adr: "adr < length s"
+    and upd: "update_value_at_path (s ! adr) path x = Inr w"
+    and gv: "get_value_at_path (s ! a) p = Inr v"
+  shows "\<exists>v'. get_value_at_path (s[adr := w] ! a) p = Inr v'"
+proof (cases "a = adr")
+  case False
+  then show ?thesis using gv by simp
+next
+  case True
+  note K = keep_okD[OF ko k]
+  from wl K(1) True obtain p0 q0 rest where t: "(a, p0, q0) \<in> FM_Wr fm" and pa: "path = p0 @ rest" by auto
+  have "\<exists>v'. get_value_at_path w p = Inr v'"
+    using K(3)[OF t]
+  proof
+    assume "\<exists>r. p0 = p @ r"
+    then obtain r where p0: "p0 = p @ r" ..
+    have upd': "update_value_at_path (s ! adr) (p @ (r @ rest)) x = Inr w" using upd unfolding pa p0 by simp
+    from update_get_prefix[OF upd'] show ?thesis by blast
+  next
+    assume "\<not> lvalues_alias (a, p) (a, p0)"
+    then have na: "\<not> lvalues_alias (a, p0) (a, p)" using lvalues_alias_sym by blast
+    note ext = lvalues_alias_extend[OF na, of rest]
+    have "get_value_at_path w p = Inr v"
+      by (rule update_get_other[OF upd ext(1)[folded pa] ext(2)[folded pa] gv[unfolded True]])
+    then show ?thesis by blast
+  qed
+  then show ?thesis unfolding True using adr by simp
+qed
 
 (* aux_rel holds now. *)
 lemma si_aux_now: "stmt_inv cg fm st ms \<Longrightarrow> aux_rel cg fm st ms ms"
@@ -1055,7 +1096,7 @@ proof -
     have "b \<in> FM_Foot fm" if b: "fst rg = MP_Addr b off" for b off
     proof (cases "is_complete_type ty")
       case True
-      then have "fst rg = q" unfolding rg wr_range_def by simp
+      then have "fst rg = q" using b unfolding rg wr_range_def by (simp split: if_splits)
       with b tf(6) show ?thesis by simp
     next
       case False
@@ -1226,6 +1267,508 @@ proof (rule aux_relI)
     using ar_read[OF a1 that] ar_read[OF a2 that] by simp
 qed
 
+section \<open>A protected cell is frozen\<close>
+
+(* A const cell that has bytes of its own, and a global, are apart from the
+   write set (prot_ok, the sharing clause): the bytes of the cell and the
+   byte ranges that its representation reads are disjoint from the ranges of
+   the write set and in none of its blocks. So in every state that the frame
+   clause allows, they are what they were: the region of the cell is frozen
+   at the cell's type, whatever the type, and so it is anchored. This is
+   how ptrs_rel is established for a by-value aggregate parameter, whose
+   pointer variable holds the region of its const cell.
+
+   RR stands for the range of the return buffer (ret_range), which is in no
+   block of the footprint. *)
+lemma prot_in_frozen:
+  fixes ms :: "'w MState"
+  assumes po: "prot_in R X (MS_Mem ms) ty v r"
+    and va: "val_at F ms (region_ptr r) ty v"
+    and ef: "ext_frame (R \<union> RR) X ms ms'"
+    and rr: "\<And>p n b off. (p, n) \<in> RR \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> F"
+  shows "frozen F (MS_Mem ms) (MS_Mem ms') ty v (region_ptr r)"
+proof -
+  from va obtain bs where pin: "ptr_in F (region_ptr r)"
+    and rd: "mem_read (MS_Mem ms) (region_ptr r) (gsz genv enc ty) = Some bs"
+    and rep: "rep_val genv enc hmap (MS_Mem ms) ty v bs"
+    and rb: "reach_blocks genv enc (MS_Mem ms) ty v bs \<subseteq> F"
+    unfolding val_at_def by blast
+  let ?Rs = "insert (region_ptr r, gsz genv enc ty) (reach_ranges genv enc (MS_Mem ms) ty v bs)"
+  have rbytes: "region_bytes genv enc (MS_Mem ms) ty r = Some bs" unfolding region_bytes_def by (rule rd)
+  have cr: "cell_ranges (MS_Mem ms) ty v r = reach_ranges genv enc (MS_Mem ms) ty v bs"
+    unfolding cell_ranges_def rbytes by simp
+  have crb: "cell_reach genv enc (MS_Mem ms) ty v r = reach_blocks genv enc (MS_Mem ms) ty v bs"
+    unfolding cell_reach_def rbytes by simp
+  note P = po[unfolded prot_in_def cr crb]
+  note P1 = P[THEN conjunct1, rule_format] and P2 = P[THEN conjunct2, THEN conjunct1]
+    and P3 = P[THEN conjunct2, THEN conjunct2]
+  have inF: "b \<in> F" if "(MP_Addr b off, n) \<in> ?Rs" for b off n by (rule frozen_blocks[OF rb pin that])
+  have ag: "ranges_agree (MS_Mem ms) (MS_Mem ms') ?Rs"
+  proof (rule ext_frame_ranges_agree0[OF ef])
+    fix p n b off assume rin: "(p, n) \<in> ?Rs" and p: "p = MP_Addr b off"
+    from rin have "p = region_ptr r \<or> (p, n) \<in> reach_ranges genv enc (MS_Mem ms) ty v bs" by auto
+    then show "b \<notin> X"
+    proof
+      assume "p = region_ptr r"
+      then have "b = fst r" using p by (simp add: region_ptr_def)
+      with P2 show ?thesis by simp
+    next
+      assume "(p, n) \<in> reach_ranges genv enc (MS_Mem ms) ty v bs"
+      then have "b \<in> reach_blocks genv enc (MS_Mem ms) ty v bs" unfolding reach_ranges_blocks p by blast
+      with P3 show ?thesis by blast
+    qed
+  next
+    fix rg rg' assume rin: "rg \<in> ?Rs" and r': "rg' \<in> R \<union> RR"
+    from r' show "snd rg = 0 \<or> ptr_regions_disjoint rg rg'"
+    proof
+      assume fR: "rg' \<in> R"
+      from P1[OF fR] rin placeless_gsz[of ty genv enc] show ?thesis by auto
+    next
+      assume rR: "rg' \<in> RR"
+      obtain p n where rg: "rg = (p, n)" by (cases rg)
+      obtain p' n' where rg': "rg' = (p', n')" by (cases rg')
+      have "ptr_regions_disjoint rg rg'"
+      proof (cases p)
+        case MP_Null
+        then show ?thesis unfolding rg rg' ptr_regions_disjoint_def by simp
+      next
+        case A: (MP_Addr b off)
+        show ?thesis
+        proof (cases p')
+          case MP_Null
+          then show ?thesis unfolding rg rg' ptr_regions_disjoint_def A by simp
+        next
+          case A': (MP_Addr b' off')
+          have "b \<in> F" by (rule inF[OF rin[unfolded rg A]])
+          moreover have "b' \<notin> F" by (rule rr[OF rR[unfolded rg'] A'])
+          ultimately show ?thesis unfolding rg rg' ptr_regions_disjoint_def A A' by auto
+        qed
+      qed
+      then show ?thesis ..
+    qed
+  qed
+  show ?thesis by (rule frozenI[OF pin rd rep rb ag])
+qed
+
+lemma prot_frozen:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes po: "prot_ok fm st ms ty v r"
+    and va: "val_at F ms (region_ptr r) ty v"
+    and ef: "ext_frame (frame_R fm st ms \<union> RR) (frame_X fm st ms) ms ms'"
+    and rr: "\<And>p n b off. (p, n) \<in> RR \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> F"
+  shows "frozen F (MS_Mem ms) (MS_Mem ms') ty v (region_ptr r)"
+  by (rule prot_in_frozen[OF po[unfolded prot_ok_in] va ef]) (rule rr; assumption)
+
+lemma prot_anchored:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes po: "prot_ok fm st ms ty v r"
+    and va: "val_at F ms (region_ptr r) ty v"
+    and ef: "ext_frame (frame_R fm st ms \<union> RR) (frame_X fm st ms) ms ms'"
+    and rr: "\<And>p n b off. (p, n) \<in> RR \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> F"
+  shows "anchored F (MS_Mem ms) (MS_Mem ms') ty (region_ptr r)"
+  by (rule frozen_anchored, rule prot_frozen[OF po va ef]) (rule rr; assumption)
+
+
+section \<open>The pointers of the variables are apart from the write set\<close>
+
+lemma prot_in_mono:
+  "prot_in R X mem ty v r \<Longrightarrow> R' \<subseteq> R \<Longrightarrow> X' \<subseteq> X \<Longrightarrow> prot_in R' X' mem ty v r"
+  unfolding prot_in_def by blast
+
+lemma ptr_apart_mono:
+  fixes ms :: "'w MState"
+  assumes "ptr_apart F R X ms ro ty q" and "F \<subseteq> F'" and "R' \<subseteq> R" and "X' \<subseteq> X"
+  shows "ptr_apart F' R' X' ms ro ty q"
+proof -
+  note A = assms(1)[unfolded ptr_apart_def]
+  show ?thesis
+    unfolding ptr_apart_def
+  proof (intro conjI impI)
+    assume ro
+    with A obtain b off v where q: "q = MP_Addr b off" and va: "val_at F ms q ty v"
+      and pi: "prot_in R X (MS_Mem ms) ty v (b, off)" by blast
+    show "\<exists>b off v. q = MP_Addr b off \<and> val_at F' ms q ty v \<and> prot_in R' X' (MS_Mem ms) ty v (b, off)"
+      using q val_at_mono[OF va assms(2)] prot_in_mono[OF pi assms(3,4)] by blast
+  next
+    assume nc: "\<not> is_complete_type ty"
+    with A have d: "\<forall>rg \<in> R. ptr_regions_disjoint (q, gsz genv enc ty) rg" and nx: "\<not> ptr_in X q" by blast+
+    show "\<forall>rg \<in> R'. ptr_regions_disjoint (q, gsz genv enc ty) rg" using d assms(3) by blast
+    show "\<not> ptr_in X' q" using nx ptr_in_mono[OF _ assms(4)] by blast
+  qed
+qed
+
+(* A range in a block below MM_Next is disjoint from a range in a block at
+   or above it. *)
+lemma old_new_disjoint:
+  assumes "\<And>b off. fst rg = MP_Addr b off \<Longrightarrow> b < N" and "ptr_in {N..} (fst rg')"
+  shows "ptr_regions_disjoint rg rg'"
+proof (cases "fst rg")
+  case MP_Null
+  then show ?thesis unfolding ptr_regions_disjoint_def by simp
+next
+  case (MP_Addr b off)
+  from assms(2) obtain b' off' where r': "fst rg' = MP_Addr b' off'" and b': "N \<le> b'"
+    by (cases "fst rg'") auto
+  from assms(1)[OF MP_Addr] b' show ?thesis unfolding ptr_regions_disjoint_def MP_Addr r' by simp
+qed
+
+(* The pointer is as apart after a step of the frame: a state that the
+   frame clause allows, and a write set that has grown by new blocks only.
+   A protected place is frozen (prot_in_frozen), so it holds the same value
+   with the same ranges. *)
+lemma ptr_apart_later:
+  fixes ms ms' :: "'w MState"
+  assumes pa: "ptr_apart F R X ms ro ty q" and pin: "ptr_in F q"
+    and ef: "ext_frame (R \<union> RR) X ms ms'"
+    and rr: "\<And>p n b off. (p, n) \<in> RR \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> F"
+    and Fb: "F \<subseteq> {..<MM_Next (MS_Mem ms)}"
+    and le: "wr_le ms R' X' R X"
+    and F': "F \<subseteq> F'"
+  shows "ptr_apart F' R' X' ms' ro ty q"
+proof -
+  let ?N = "MM_Next (MS_Mem ms)"
+  note A = pa[unfolded ptr_apart_def]
+  have X': "X' \<subseteq> X \<union> {?N..}" and R': "\<And>rg. rg \<in> R' \<Longrightarrow> rg \<in> R \<or> ptr_in {?N..} (fst rg)"
+    using le unfolding wr_le_def by blast+
+  from pin obtain b off where q: "q = MP_Addr b off" and bF: "b \<in> F" by (rule ptr_in_AddrE)
+  have bN: "b < ?N" using bF Fb by blast
+  show ?thesis
+    unfolding ptr_apart_def
+  proof (intro conjI impI)
+    assume ro
+    with A obtain b1 off1 v where q1: "q = MP_Addr b1 off1" and va: "val_at F ms q ty v"
+      and pi: "prot_in R X (MS_Mem ms) ty v (b1, off1)" by blast
+    from q q1 have bb: "b1 = b" "off1 = off" by simp_all
+    have rp: "region_ptr (b, off) = q" unfolding region_ptr_def q by simp
+    have fz: "frozen F (MS_Mem ms) (MS_Mem ms') ty v q"
+      by (rule prot_in_frozen[OF pi[unfolded bb] va[folded rp] ef, unfolded rp]) (rule rr; assumption)
+    from fz obtain bs where rd0: "mem_read (MS_Mem ms) q (gsz genv enc ty) = Some bs"
+      and rd1: "mem_read (MS_Mem ms') q (gsz genv enc ty) = Some bs"
+      and rep0: "rep_val genv enc hmap (MS_Mem ms) ty v bs" and rep1: "rep_val genv enc hmap (MS_Mem ms') ty v bs"
+      and rb: "reach_blocks genv enc (MS_Mem ms) ty v bs \<subseteq> F"
+      and ag: "ranges_agree (MS_Mem ms) (MS_Mem ms')
+                 (insert (q, gsz genv enc ty) (reach_ranges genv enc (MS_Mem ms) ty v bs))"
+      and rre: "reach_ranges genv enc (MS_Mem ms') ty v bs = reach_ranges genv enc (MS_Mem ms) ty v bs"
+      and rbe: "reach_blocks genv enc (MS_Mem ms') ty v bs = reach_blocks genv enc (MS_Mem ms) ty v bs"
+      by (rule frozenE)
+    have va': "val_at F' ms' q ty v"
+      by (rule val_atI[OF ptr_in_mono[OF pin F'] rd1 rep1]) (use rb F' rbe in blast)
+    have cr0: "cell_ranges (MS_Mem ms) ty v (b, off) = reach_ranges genv enc (MS_Mem ms) ty v bs"
+      unfolding cell_ranges_def region_bytes_def rp rd0 by simp
+    have cr1: "cell_ranges (MS_Mem ms') ty v (b, off) = reach_ranges genv enc (MS_Mem ms) ty v bs"
+      unfolding cell_ranges_def region_bytes_def rp rd1 using rre by simp
+    have cb0: "cell_reach genv enc (MS_Mem ms) ty v (b, off) = reach_blocks genv enc (MS_Mem ms) ty v bs"
+      unfolding cell_reach_def region_bytes_def rp rd0 by simp
+    have cb1: "cell_reach genv enc (MS_Mem ms') ty v (b, off) = reach_blocks genv enc (MS_Mem ms) ty v bs"
+      unfolding cell_reach_def region_bytes_def rp rd1 using rbe by simp
+    note P = pi[unfolded bb prot_in_def cr0 cb0 rp]
+    have old: "b0 < ?N" if "(MP_Addr b0 off0, n0) \<in> reach_ranges genv enc (MS_Mem ms) ty v bs" for b0 off0 n0
+    proof -
+      from that have "b0 \<in> reach_blocks genv enc (MS_Mem ms) ty v bs" unfolding reach_ranges_blocks by blast
+      with rb Fb show ?thesis by blast
+    qed
+    have pi': "prot_in R' X' (MS_Mem ms') ty v (b, off)"
+      unfolding prot_in_def cr1 cb1 rp
+    proof (intro conjI ballI)
+      fix rg assume rg: "rg \<in> R'"
+      show "placeless ty \<or> ptr_regions_disjoint (q, gsz genv enc ty) rg"
+        using R'[OF rg]
+      proof
+        assume "rg \<in> R" then show ?thesis using P by blast
+      next
+        assume "ptr_in {?N..} (fst rg)"
+        then have "ptr_regions_disjoint (q, gsz genv enc ty) rg"
+          by (rule old_new_disjoint[rotated]) (use bN q in simp)
+        then show ?thesis ..
+      qed
+    next
+      fix rg rg' assume rg: "rg \<in> R'" and rg': "rg' \<in> reach_ranges genv enc (MS_Mem ms) ty v bs"
+      show "ptr_regions_disjoint rg' rg"
+        using R'[OF rg]
+      proof
+        assume "rg \<in> R" then show ?thesis using P rg' by blast
+      next
+        assume n: "ptr_in {?N..} (fst rg)"
+        show ?thesis
+        proof (rule old_new_disjoint[OF _ n])
+          fix b0 off0 assume "fst rg' = MP_Addr b0 off0"
+          then have "(MP_Addr b0 off0, snd rg') \<in> reach_ranges genv enc (MS_Mem ms) ty v bs"
+            using rg' by (metis prod.collapse)
+          then show "b0 < ?N" by (rule old)
+        qed
+      qed
+    next
+      show "fst (b, off) \<notin> X'" using P X' bN by auto
+      show "reach_blocks genv enc (MS_Mem ms) ty v bs \<inter> X' = {}" using P X' rb Fb by fastforce
+    qed
+    show "\<exists>b off v. q = MP_Addr b off \<and> val_at F' ms' q ty v \<and> prot_in R' X' (MS_Mem ms') ty v (b, off)"
+      using q va' pi' by blast
+  next
+    assume nc: "\<not> is_complete_type ty"
+    with A have d: "\<forall>rg \<in> R. ptr_regions_disjoint (q, gsz genv enc ty) rg" and nx: "\<not> ptr_in X q" by blast+
+    show "\<forall>rg \<in> R'. ptr_regions_disjoint (q, gsz genv enc ty) rg"
+    proof
+      fix rg assume rg: "rg \<in> R'"
+      show "ptr_regions_disjoint (q, gsz genv enc ty) rg"
+        using R'[OF rg]
+      proof
+        assume "rg \<in> R" then show ?thesis using d by blast
+      next
+        assume "ptr_in {?N..} (fst rg)"
+        then show ?thesis by (rule old_new_disjoint[rotated]) (use bN q in simp)
+      qed
+    qed
+    show "\<not> ptr_in X' q" using nx X' bN unfolding q by auto
+  qed
+qed
+
+(* The clauses of ptrs_apart. *)
+lemma ptrs_apartD:
+  assumes "ptrs_apart cg fm st ms"
+  shows pa_ptr: "\<And>x n loc r ty0 path ty q. fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<Longrightarrow> var_loc st x = Some loc
+           \<Longrightarrow> loc_root fm loc = (r, ty0, path) \<Longrightarrow> type_at_path genv ty0 path = Some ty
+           \<Longrightarrow> var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+           \<Longrightarrow> ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc) ty q"
+    and pa_lazy: "\<And>x ll n loc q. fmlookup (CG_Vars cg) x = Some (VR_Lazy ll) \<Longrightarrow> ll_base ll = VR_Ptr n
+           \<Longrightarrow> var_loc st x = Some loc \<Longrightarrow> var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+           \<Longrightarrow> ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc)
+                         (ity st (ll_base_ty ll)) q"
+proof -
+  note A = assms[unfolded ptrs_apart_def]
+  show "\<And>x n loc r ty0 path ty q. fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<Longrightarrow> var_loc st x = Some loc
+           \<Longrightarrow> loc_root fm loc = (r, ty0, path) \<Longrightarrow> type_at_path genv ty0 path = Some ty
+           \<Longrightarrow> var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+           \<Longrightarrow> ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc) ty q"
+    by (rule A[THEN conjunct1, rule_format])
+  show "\<And>x ll n loc q. fmlookup (CG_Vars cg) x = Some (VR_Lazy ll) \<Longrightarrow> ll_base ll = VR_Ptr n
+           \<Longrightarrow> var_loc st x = Some loc \<Longrightarrow> var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+           \<Longrightarrow> ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc)
+                         (ity st (ll_base_ty ll)) q"
+    by (rule A[THEN conjunct2, rule_format])
+qed
+
+lemma ptrs_apartI:
+  assumes "\<And>x n loc r ty0 path ty q. fmlookup (CG_Vars cg) x = Some (VR_Ptr n) \<Longrightarrow> var_loc st x = Some loc
+           \<Longrightarrow> loc_root fm loc = (r, ty0, path) \<Longrightarrow> type_at_path genv ty0 path = Some ty
+           \<Longrightarrow> var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+           \<Longrightarrow> ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc) ty q"
+    and "\<And>x ll n loc q. fmlookup (CG_Vars cg) x = Some (VR_Lazy ll) \<Longrightarrow> ll_base ll = VR_Ptr n
+           \<Longrightarrow> var_loc st x = Some loc \<Longrightarrow> var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)
+           \<Longrightarrow> ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc)
+                         (ity st (ll_base_ty ll)) q"
+  shows "ptrs_apart cg fm st ms"
+  unfolding ptrs_apart_def
+proof (intro conjI allI impI)
+  fix x n loc r ty0 path ty q
+  assume "fmlookup (CG_Vars cg) x = Some (VR_Ptr n)" "var_loc st x = Some loc"
+    "loc_root fm loc = (r, ty0, path)" "type_at_path genv ty0 path = Some ty"
+    "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)"
+  then show "ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc) ty q"
+    by (rule assms(1))
+next
+  fix x ll n loc q
+  assume "fmlookup (CG_Vars cg) x = Some (VR_Lazy ll)" "ll_base ll = VR_Ptr n" "var_loc st x = Some loc"
+    "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q)"
+  then show "ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc)
+               (ity st (ll_base_ty ll)) q"
+    by (rule assms(2))
+qed
+
+(* The clause after a step of the frame, for another environment, frame map
+   and Core state. A pointer variable outside the set N is one of the old
+   environment, at the same location with the same root; it holds the
+   pointer it held (ptrs_rel), which is as apart as it was (ptr_apart_later).
+   The variables of N (the ones that the step declared) are the caller's. *)
+lemma ptrs_apart_step:
+  fixes st st' :: "'w InterpState" and ms ms' :: "'w MState"
+  assumes pa: "ptrs_apart cg fm st ms" and pr: "ptrs_rel cg fm st ms ms'"
+    and ef: "ext_frame (frame_R fm st ms \<union> RR) (frame_X fm st ms) ms ms'"
+    and rr: "\<And>p n b off. (p, n) \<in> RR \<Longrightarrow> p = MP_Addr b off \<Longrightarrow> b \<notin> FM_Foot fm"
+    and Fb: "FM_Foot fm \<subseteq> {..<MM_Next (MS_Mem ms)}"
+    and le: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+    and F': "FM_Foot fm \<subseteq> FM_Foot fm'"
+    and ta: "IS_TyArgs st' = IS_TyArgs st"
+    and tr: "\<And>x rep loc. x \<notin> N \<Longrightarrow> fmlookup (CG_Vars cg') x = Some rep \<Longrightarrow> var_loc st' x = Some loc \<Longrightarrow>
+               fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
+               \<and> loc_root fm loc = loc_root fm' loc \<and> ro_loc fm loc = ro_loc fm' loc"
+    and newp: "\<And>x n loc r ty0 path ty q. x \<in> N \<Longrightarrow> fmlookup (CG_Vars cg') x = Some (VR_Ptr n)
+               \<Longrightarrow> var_loc st' x = Some loc \<Longrightarrow> loc_root fm' loc = (r, ty0, path)
+               \<Longrightarrow> type_at_path genv ty0 path = Some ty
+               \<Longrightarrow> var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
+               \<Longrightarrow> ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' loc) ty q"
+    and newl: "\<And>x ll n loc q. x \<in> N \<Longrightarrow> fmlookup (CG_Vars cg') x = Some (VR_Lazy ll) \<Longrightarrow> ll_base ll = VR_Ptr n
+               \<Longrightarrow> var_loc st' x = Some loc \<Longrightarrow> var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
+               \<Longrightarrow> ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' loc)
+                             (ity st' (ll_base_ty ll)) q"
+  shows "ptrs_apart cg' fm' st' ms'"
+proof (rule ptrs_apartI)
+  fix x n loc r ty0 path ty q
+  assume lk: "fmlookup (CG_Vars cg') x = Some (VR_Ptr n)" and vl: "var_loc st' x = Some loc"
+    and lr: "loc_root fm' loc = (r, ty0, path)" and tp: "type_at_path genv ty0 path = Some ty"
+    and vh: "var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)"
+  show "ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' loc) ty q"
+  proof (cases "x \<in> N")
+    case True
+    show ?thesis by (rule newp[OF True lk vl lr tp vh])
+  next
+    case False
+    note T = tr[OF False lk vl]
+    note lk0 = T[THEN conjunct1] and vl0 = T[THEN conjunct2, THEN conjunct1]
+      and lr0 = lr[folded T[THEN conjunct2, THEN conjunct2, THEN conjunct1]]
+      and ro0 = T[THEN conjunct2, THEN conjunct2, THEN conjunct2]
+    from pr_ptr[OF pr lk0 vl0 lr0 tp] obtain q0 where
+      v0: "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q0)"
+      and v1: "var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q0)"
+      and an: "anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') ty q0" by blast
+    from var_holds_fun[OF v1 vh] have qq: "q = q0" by simp
+    note old = pa_ptr[OF pa lk0 vl0 lr0 tp v0]
+    show ?thesis
+      unfolding qq ro0[symmetric]
+      by (rule ptr_apart_later[OF old anchored_ptr_in[OF an] ef _ Fb le F']) (rule rr; assumption)
+  qed
+next
+  fix x ll n loc q
+  assume lk: "fmlookup (CG_Vars cg') x = Some (VR_Lazy ll)" and b: "ll_base ll = VR_Ptr n"
+    and vl: "var_loc st' x = Some loc"
+    and vh: "var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)"
+  show "ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' loc)
+          (ity st' (ll_base_ty ll)) q"
+  proof (cases "x \<in> N")
+    case True
+    show ?thesis by (rule newl[OF True lk b vl vh])
+  next
+    case False
+    note T = tr[OF False lk vl]
+    note lk0 = T[THEN conjunct1] and vl0 = T[THEN conjunct2, THEN conjunct1]
+      and ro0 = T[THEN conjunct2, THEN conjunct2, THEN conjunct2]
+    from pr_lazy[OF pr lk0 b] obtain q0 where
+      v0: "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q0)"
+      and v1: "var_holds (FM_Foot fm) ms' n CTy_CharPtr (MV_Ptr q0)"
+      and an: "anchored (FM_Foot fm) (MS_Mem ms) (MS_Mem ms') (ity st (ll_base_ty ll)) q0" by blast
+    from var_holds_fun[OF v1 vh] have qq: "q = q0" by simp
+    note old = pa_lazy[OF pa lk0 b vl0 v0]
+    show ?thesis
+      unfolding qq ro0[symmetric] ta
+      by (rule ptr_apart_later[OF old anchored_ptr_in[OF an] ef _ Fb le F']) (rule rr; assumption)
+  qed
+qed
+
+(* The same when the step is a declaration: the statements wrote only blocks
+   that they allocated (mext). *)
+lemma ptrs_apart_mext_step:
+  fixes st st' :: "'w InterpState" and ms ms' :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms" and mx: "mext ms ms'"
+    and le: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+    and F': "FM_Foot fm \<subseteq> FM_Foot fm'"
+    and ta: "IS_TyArgs st' = IS_TyArgs st"
+    and tr: "\<And>x rep loc. x \<notin> N \<Longrightarrow> fmlookup (CG_Vars cg') x = Some rep \<Longrightarrow> var_loc st' x = Some loc \<Longrightarrow>
+               fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
+               \<and> loc_root fm loc = loc_root fm' loc \<and> ro_loc fm loc = ro_loc fm' loc"
+    and newp: "\<And>x n loc r ty0 path ty q. x \<in> N \<Longrightarrow> fmlookup (CG_Vars cg') x = Some (VR_Ptr n)
+               \<Longrightarrow> var_loc st' x = Some loc \<Longrightarrow> loc_root fm' loc = (r, ty0, path)
+               \<Longrightarrow> type_at_path genv ty0 path = Some ty
+               \<Longrightarrow> var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
+               \<Longrightarrow> ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' loc) ty q"
+    and newl: "\<And>x ll n loc q. x \<in> N \<Longrightarrow> fmlookup (CG_Vars cg') x = Some (VR_Lazy ll) \<Longrightarrow> ll_base ll = VR_Ptr n
+               \<Longrightarrow> var_loc st' x = Some loc \<Longrightarrow> var_holds (FM_Foot fm') ms' n CTy_CharPtr (MV_Ptr q)
+               \<Longrightarrow> ptr_apart (FM_Foot fm') (frame_R fm' st' ms') (frame_X fm' st' ms') ms' (ro_loc fm' loc)
+                             (ity st' (ll_base_ty ll)) q"
+  shows "ptrs_apart cg' fm' st' ms'"
+proof -
+  note wf = fr_mem_wf[OF fr]
+  have ef0: "ext_frame (frame_R fm st ms \<union> ret_range cg fm st) (frame_X fm st ms) ms ms'"
+    by (rule ext_frame_mono[OF mext_ext_frame[OF mx wf]]) simp_all
+  have ef00: "ext_frame (frame_R fm st ms \<union> {}) (frame_X fm st ms) ms ms'"
+    by (rule ext_frame_mono[OF mext_ext_frame[OF mx wf]]) simp_all
+  have ar0: "aux_rel cg fm st ms ms'"
+    by (rule si_aux[OF si, unfolded aux_stable_def, rule_format, OF ef0])
+  show ?thesis
+    by (rule ptrs_apart_step[where N = N and RR = "{}", OF si_apart[OF si] ar_ptrs[OF ar0] ef00 _
+               fr_foot[OF fr, unfolded foot_ok_def, THEN conjunct1] le F' ta tr newp newl])
+       (simp; assumption)+
+qed
+
+(* The third clause of ptrs_rel for a variable of an older environment. *)
+lemma pr_lazy_mono:
+  fixes st st' :: "'w InterpState"
+  assumes pr: "ptrs_rel cg fm st ms0 ms1" and lk: "fmlookup (CG_Vars cg) x = Some (VR_Lazy ll)"
+    and b: "ll_base ll = VR_Ptr n" and F: "FM_Foot fm \<subseteq> F'" and ta: "IS_TyArgs st' = IS_TyArgs st"
+  shows "\<exists>q. var_holds F' ms0 n CTy_CharPtr (MV_Ptr q) \<and> var_holds F' ms1 n CTy_CharPtr (MV_Ptr q)
+             \<and> anchored F' (MS_Mem ms0) (MS_Mem ms1) (ity st' (ll_base_ty ll)) q"
+proof -
+  from pr_lazy[OF pr lk b] obtain q where
+    v0: "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)"
+    and v1: "var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)"
+    and an: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms1) (ity st (ll_base_ty ll)) q" by blast
+  show ?thesis
+    unfolding ta using var_holds_mono[OF v0 F] var_holds_mono[OF v1 F] anchored_mono[OF an F] by blast
+qed
+
+(* The pointer variable n at the root of the tree ll of a new lazy
+   reference is that of the base variable y of its lvalue (freeze_lvalue):
+   y is lazy with the same root, or y is the pointer variable n itself and
+   the type of its location is the type of the root node. So what the
+   invariant says of the base of the new tree is what it says of y. *)
+definition lazy_base_of :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> string \<Rightarrow> LazyLv \<Rightarrow> string \<Rightarrow> bool" where
+  "lazy_base_of cg fm st y ll n \<longleftrightarrow>
+     (\<exists>lly. fmlookup (CG_Vars cg) y = Some (VR_Lazy lly) \<and> ll_base lly = VR_Ptr n
+            \<and> ll_base_ty lly = ll_base_ty ll)
+     \<or> (fmlookup (CG_Vars cg) y = Some (VR_Ptr n)
+        \<and> (\<exists>loc r ty0 path. var_loc st y = Some loc \<and> loc_root fm loc = (r, ty0, path)
+               \<and> type_at_path genv ty0 path = Some (ity st (ll_base_ty ll))))"
+
+lemma lazy_base_ptrs:
+  fixes st :: "'w InterpState"
+  assumes pr: "ptrs_rel cg fm st ms0 ms1" and lb: "lazy_base_of cg fm st y ll n" and F: "FM_Foot fm \<subseteq> F'"
+  shows "\<exists>q. var_holds F' ms0 n CTy_CharPtr (MV_Ptr q) \<and> var_holds F' ms1 n CTy_CharPtr (MV_Ptr q)
+             \<and> anchored F' (MS_Mem ms0) (MS_Mem ms1) (ity st (ll_base_ty ll)) q"
+  using lb unfolding lazy_base_of_def
+proof (elim disjE exE conjE)
+  fix lly assume lk: "fmlookup (CG_Vars cg) y = Some (VR_Lazy lly)" and b: "ll_base lly = VR_Ptr n"
+    and te: "ll_base_ty lly = ll_base_ty ll"
+  show ?thesis using pr_lazy_mono[OF pr lk b F refl] unfolding te .
+next
+  fix loc r ty0 path
+  assume lk: "fmlookup (CG_Vars cg) y = Some (VR_Ptr n)" and vl: "var_loc st y = Some loc"
+    and lr: "loc_root fm loc = (r, ty0, path)"
+    and tp: "type_at_path genv ty0 path = Some (ity st (ll_base_ty ll))"
+  from pr_ptr[OF pr lk vl lr tp] obtain q where
+    v0: "var_holds (FM_Foot fm) ms0 n CTy_CharPtr (MV_Ptr q)"
+    and v1: "var_holds (FM_Foot fm) ms1 n CTy_CharPtr (MV_Ptr q)"
+    and an: "anchored (FM_Foot fm) (MS_Mem ms0) (MS_Mem ms1) (ity st (ll_base_ty ll)) q" by blast
+  show ?thesis using var_holds_mono[OF v0 F] var_holds_mono[OF v1 F] anchored_mono[OF an F] by blast
+qed
+
+lemma lazy_base_apart:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes si: "stmt_inv cg fm st ms"
+    and lb: "lazy_base_of cg fm st y ll n" and vl: "var_loc st y = Some loc"
+    and F: "FM_Foot fm \<subseteq> F'" and vh: "var_holds F' ms n CTy_CharPtr (MV_Ptr q)"
+  shows "ptr_apart F' (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc) (ity st (ll_base_ty ll)) q"
+proof -
+  note pr = ar_ptrs[OF si_aux_now[OF si]] and pa = si_apart[OF si]
+  have "ptr_apart (FM_Foot fm) (frame_R fm st ms) (frame_X fm st ms) ms (ro_loc fm loc) (ity st (ll_base_ty ll)) q"
+    using lb unfolding lazy_base_of_def
+  proof (elim disjE exE conjE)
+    fix lly assume lk: "fmlookup (CG_Vars cg) y = Some (VR_Lazy lly)" and b: "ll_base lly = VR_Ptr n"
+      and te: "ll_base_ty lly = ll_base_ty ll"
+    from pr_lazy[OF pr lk b] obtain q0 where v0: "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q0)" by blast
+    from var_holds_fun[OF v0 vh] have qq: "q = q0" by simp
+    show ?thesis using pa_lazy[OF pa lk b vl v0] unfolding te qq .
+  next
+    fix loc' r ty0 path
+    assume lk: "fmlookup (CG_Vars cg) y = Some (VR_Ptr n)" and vl': "var_loc st y = Some loc'"
+      and lr: "loc_root fm loc' = (r, ty0, path)"
+      and tp: "type_at_path genv ty0 path = Some (ity st (ll_base_ty ll))"
+    from vl vl' have ll: "loc' = loc" by simp
+    from pr_ptr[OF pr lk vl lr[unfolded ll] tp] obtain q0 where
+      v0: "var_holds (FM_Foot fm) ms n CTy_CharPtr (MV_Ptr q0)" by blast
+    from var_holds_fun[OF v0 vh] have qq: "q = q0" by simp
+    show ?thesis using pa_ptr[OF pa lk vl lr[unfolded ll] tp v0] unfolding qq .
+  qed
+  then show ?thesis by (rule ptr_apart_mono[OF _ F subset_refl subset_refl])
+qed
+
 (* And the invariant holds after them. *)
 lemma stmt_inv_mext:
   assumes fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms" and mx: "mext ms ms'"
@@ -1306,7 +1849,7 @@ proof -
   (* The return buffer. *)
   have retb: "ret_buf_ok cg fm st ms'"
   proof (rule ret_buf_okI)
-    show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm" by (rule ret_buf_ok_base[OF si_ret[OF si]])
+    show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm \<and> fst r \<notin> FM_Foot fm" by (rule ret_buf_ok_out[OF si_ret[OF si]])
   next
     assume rk: "CG_Ret cg = RK_Buf"
     let ?n = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
@@ -1323,9 +1866,13 @@ proof -
       using r rb rh rf ok' by (intro exI[of _ r] conjI)
   qed
   have base: "FM_Base fm \<le> MM_Next (MS_Mem ms')" using si_base[OF si] nx by simp
+  (* The pointers of the variables. *)
+  have apart: "ptrs_apart cg fm st ms'"
+    by (rule ptrs_apart_mext_step[where N = "{}", OF fr si mx]) (simp_all add: Req Xeq)
   show ?thesis
     unfolding stmt_inv_def
-    using si_env[OF si] si_targets[OF si] pieces share aux retb base si_store_base[OF si] stack
+    using si_env[OF si] si_targets[OF si] pieces share aux retb base si_store_base[OF si] stack si_keep[OF si]
+      apart
     by (intro conjI)
 qed
 
@@ -1339,6 +1886,17 @@ lemma frame_wr_stack [simp]:
   "frame_R fm st (ms \<lparr> MS_Stack := stk \<rparr>) = frame_R fm st ms"
   "frame_X fm st (ms \<lparr> MS_Stack := stk \<rparr>) = frame_X fm st ms"
   by (simp_all add: frame_R_def frame_X_def)
+
+(* The clause does not read the stack list. *)
+lemma ptrs_apart_stack [simp]: "ptrs_apart cg fm st (ms \<lparr> MS_Stack := stk \<rparr>) = ptrs_apart cg fm st ms"
+proof -
+  have vh: "var_holds F (ms \<lparr> MS_Stack := stk \<rparr>) n cty mv = var_holds F ms n cty mv" for F n cty mv
+    by (simp add: var_holds_def)
+  have va: "val_at F (ms \<lparr> MS_Stack := stk \<rparr>) q ty v = val_at F ms q ty v" for F q ty v
+    by (simp add: val_at_def)
+  show ?thesis by (simp add: ptrs_apart_def ptr_apart_def vh va)
+qed
+
 
 lemma stmt_inv_stack:
   assumes "stmt_inv cg fm st ms"
@@ -1378,7 +1936,8 @@ proof -
   qed
   show ?thesis
     unfolding stmt_inv_def
-    using si_env[OF si] si_targets[OF si] pieces share aux retb si_base[OF si] si_store_base[OF si]
+    using si_env[OF si] si_targets[OF si] pieces share aux retb si_base[OF si] si_store_base[OF si] si_keep[OF si]
+      si_apart[OF si]
     by (intro conjI) simp_all
 qed
 
@@ -1418,7 +1977,9 @@ proof -
     unfolding aux_stable_def ar ret_range_nested ..
   have rb: "ret_buf_ok (cg_nested cg) fm st ms = ret_buf_ok cg fm st ms"
     by (simp add: ret_buf_ok_def cg_nested_def)
-  show ?thesis unfolding stmt_inv_def st rb ..
+  have pa: "ptrs_apart (cg_nested cg) fm st ms = ptrs_apart cg fm st ms"
+    by (simp add: ptrs_apart_def cg_nested_def)
+  show ?thesis unfolding stmt_inv_def st rb pa ..
 qed
 
 (* What the frame's variables say, in a state that the frame clause allows:

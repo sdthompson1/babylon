@@ -79,7 +79,7 @@ lemma fm_push_simps [simp]:
   "FM_GRegion (fm_push fm ty r bnd) = FM_GRegion fm" "FM_Fun (fm_push fm ty r bnd) = FM_Fun fm"
   "FM_Heap (fm_push fm ty r bnd) = FM_Heap fm" "FM_Base (fm_push fm ty r bnd) = FM_Base fm"
   "FM_StoreBase (fm_push fm ty r bnd) = FM_StoreBase fm" "FM_Ret (fm_push fm ty r bnd) = FM_Ret fm"
-  "FM_Wr (fm_push fm ty r bnd) = FM_Wr fm"
+  "FM_Wr (fm_push fm ty r bnd) = FM_Wr fm" "FM_Keep (fm_push fm ty r bnd) = FM_Keep fm"
   by (simp_all add: fm_push_def)
 
 
@@ -124,6 +124,7 @@ lemma frame_rel_push:
     and M: "M = FM_Mut fm \<or> (M = insert (length (IS_Store st)) (FM_Mut fm) \<and> is_complete_type ty'
                  \<and> fst r \<notin> FM_Foot fm \<and> cell_reach genv enc (MS_Mem ms) ty' v1 r = {}
                  \<and> val_owned genv enc (MS_Mem ms) ty' v1 (the (region_bytes genv enc (MS_Mem ms) ty' r)))"
+    and stF: "IS_Functions st' = IS_Functions st"
   shows "frame_rel cg' ((fm_push fm ty' r bnd) \<lparr> FM_Foot := F, FM_Mut := M \<rparr>) st' ms"
 proof -
   define fm' where "fm' = (fm_push fm ty' r bnd) \<lparr> FM_Foot := F, FM_Mut := M \<rparr>"
@@ -533,10 +534,13 @@ proof -
     show "asz st' T \<le> fun_bound P m (FM_Fun fm') T" unfolding fmFun asz' by (rule bd)
   qed
 
+  have funs': "funs_rel st'" by (rule funs_rel_cong[OF fr_funs[OF fr] stF])
+  have gvars': "gvars_ok fm' ms" by (rule gvars_ok_cong[OF fr_gvars[OF fr] refl fmG])
+  have hf': "FM_Heap fm' \<subseteq> FM_Foot fm'" unfolding fmH fmF using fr_heap_foot[OF fr] sub by blast
   have "frame_rel cg' fm' st' ms"
     unfolding frame_rel_def
     using wf' tables' notghost' matches'' mode' complete' math_free' world' fr_mem_wf[OF fr]
-      store' globals' foot' owned' vars' sizes' ret' heap' alias'
+      store' globals' foot' owned' vars' sizes' ret' heap' alias' funs' gvars' hf'
     by (intro conjI)
   then show ?thesis unfolding fm'_def .
 qed
@@ -592,6 +596,7 @@ proof -
                  \<and> fst r \<notin> FM_Foot fm \<and> cell_reach genv enc (MS_Mem ms) (ity st ty1) v1 r = {}
                  \<and> val_owned genv enc (MS_Mem ms) (ity st ty1) v1
                       (the (region_bytes genv enc (MS_Mem ms) (ity st ty1) r)))" by simp
+    show "IS_Functions ?st' = IS_Functions st" by (simp add: Let_def)
   qed
   moreover have "(fm_push fm (ity st ty1) r (MM_Next (MS_Mem ms))) \<lparr> FM_Foot := F, FM_Mut := FM_Mut fm \<rparr>
                  = (fm_push fm (ity st ty1) r (MM_Next (MS_Mem ms))) \<lparr> FM_Foot := F \<rparr>"
@@ -604,6 +609,9 @@ lemma asz_bind_const [simp]: "asz (bind_const_local x v st) = asz st"
 
 lemma szok_bind_const [simp]: "szok (bind_const_local x v st) = szok st"
   unfolding szok_def asz_bind_const ..
+
+lemma callok_bind_const [simp]: "callok (bind_const_local x v st) = callok st"
+  unfolding callok_def asz_bind_const ..
 
 
 end

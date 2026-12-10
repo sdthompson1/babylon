@@ -201,7 +201,7 @@ proof (rule term_simI)
     and fr': "frame_rel ?cg' fm' ?st1 ms2"
     by (elim exE conjE)
   \<comment> \<open>the body\<close>
-  have sz2: "term_szok ?cg' ?st1 t2" unfolding env' szok_bind_const by (rule conjunct2[OF szs])
+  have sz2: "term_szok ?cg' ?st1 t2" unfolding env' szok_bind_const callok_bind_const by (rule conjunct2[OF szs])
   from term_simD[OF IH2 low2 fr' nm2 ty2' sz2 ev2] obtain ms3 where
     run2: "runs ctx ms2 S2 ms3 MO_Normal" and ext23: "mext ms2 ms3" and nm3: "names_ok ms3 s'"
     and r2: "res_ok (FM_Foot fm' \<union> new_blocks ms2 ms3) ?st1 ms3 e2 ty v"

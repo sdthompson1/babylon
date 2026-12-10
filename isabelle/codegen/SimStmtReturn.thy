@@ -113,7 +113,7 @@ proof -
   (* The return buffer: a write keeps the length of its block. *)
   have retb: "ret_buf_ok cg fm st ?ms2"
   proof (rule ret_buf_okI)
-    show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm" by (rule ret_buf_ok_base[OF si_ret[OF si]])
+    show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm \<and> fst r \<notin> FM_Foot fm" by (rule ret_buf_ok_out[OF si_ret[OF si]])
   next
     have ok': "ptr_range_ok (MS_Mem ?ms2) (region_ptr r) ?n"
       using ptr_range_ok_write[OF wr ok] by simp
@@ -122,9 +122,20 @@ proof -
       using r rb rh rf ok' by (intro exI[of _ r] conjI)
   qed
   have base: "FM_Base fm \<le> MM_Next (MS_Mem ?ms2)" using si_base[OF si] by (simp add: nx)
+  (* The pointers of the variables: the return buffer is outside the footprint. *)
+  have ar0: "aux_rel cg fm st ms ?ms2"
+    by (rule si_aux[OF si, unfolded aux_stable_def, rule_format, OF ef0])
+  have apart: "ptrs_apart cg fm st ?ms2"
+  proof (rule ptrs_apart_step[where N = "{}" and RR = "ret_range cg fm st" and cg = cg and fm = fm and st = st
+               and ms = ms,
+               OF si_apart[OF si] ar_ptrs[OF ar0] ef0 _ fr_foot[OF fr, unfolded foot_ok_def, THEN conjunct1]])
+    fix p k b off assume "(p, k) \<in> ret_range cg fm st" and "p = MP_Addr b off"
+    then show "b \<notin> FM_Foot fm" by (rule ret_range_out[OF si_ret[OF si]])
+  qed (simp_all add: Req Xeq)
   show "stmt_inv cg fm st ?ms2"
     unfolding stmt_inv_def
-    using si_env[OF si] si_targets[OF si] pieces share aux retb base si_store_base[OF si] stack
+    using si_env[OF si] si_targets[OF si] pieces share aux retb base si_store_base[OF si] stack si_keep[OF si]
+      apart
     by (intro conjI)
 qed
 
@@ -147,7 +158,7 @@ proof (rule stmt_simI)
   from ct have tt: "core_term_type ?env NotGhost t = Some ?rty" by (auto split: if_splits)
   from ex obtain v where ev: "interp_term d k st t = Inr v" and res: "res = Return st v"
     by (auto split: sum.splits)
-  from sz have tsz: "term_szok cg st t" unfolding stmt_szok_def term_all_def by simp
+  from sz have tsz: "term_szok cg st t" unfolding stmt_szok_def term_all_def term_tys_all_def by simp
   note rkd = fr_ret[OF fr]
   (* After the statements of the term: a MS_Return that changes nothing. *)
   have post_same: "stmt_post cg s2 fm st ms (S1 @ [MS_Return oe]) (Return st v)"

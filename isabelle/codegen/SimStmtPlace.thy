@@ -8,10 +8,15 @@ begin
 (* ========================================================================== *)
 
 (* What the store through a writable location (SimStmtStore.thy) and a call
-   with ref arguments (stage 6c) need of a location and its place: that a
-   writable lvalue resolves into the frame's write set, that a write inside
-   the write set leaves a protected cell alone (the sharing clause), and
-   that the value at a place inside an owned value is owned. *)
+   with ref arguments (SimStmtCall.thy, SimCallEnterInv.thy) need of a
+   location and its place: that a writable lvalue resolves to a location
+   that the frame can write (one of its own cells, or a path that extends
+   the path of a target), that a write inside the write set leaves a
+   protected cell alone (the sharing clause), and that the value at a place
+   inside an owned value is owned. That such a location is inside the write
+   set is proved where it is used: for the bytes of a store in
+   SimStmtStore.thy (fstore_ri), for the ref arguments of a call in
+   SimCallEnterInv.thy (ce_wr_inside). *)
 
 context codegen_sim
 begin
@@ -82,73 +87,6 @@ next
   show ?case by (rule Cons.IH[OF type_at_step_complete[OF Cons.prems(1) t1 ns] t2 nr])
 qed
 
-(* Ownership goes down a path. *)
-lemma val_owned_path_loc:
-  "rep_val genv enc hmap mem ty v bs \<Longrightarrow> val_owned genv enc mem ty v bs
-   \<Longrightarrow> path_loc genv enc mem ty bs path = Some (ty', bs', l) \<Longrightarrow> get_value_at_path v path = Inr v'
-   \<Longrightarrow> val_owned genv enc mem ty' v' bs'"
-proof (induction path arbitrary: ty v bs l)
-  case Nil
-  then show ?case by simp
-next
-  case (Cons s rest)
-  from path_loc_ConsD[OF Cons.prems(3)] obtain ty1 bs1 l1 l' where
-    ps: "path_step genv enc mem ty bs s = Some (ty1, bs1, l1)"
-    and pl: "path_loc genv enc mem ty1 bs1 rest = Some (ty', bs', l')" by blast
-  from Cons.prems(4)[unfolded get_value_at_path_Cons] obtain v1 where
-    sg: "step_get v s = Some v1" and gv: "get_value_at_path v1 rest = Inr v'" by blast
-  show ?case
-    by (rule Cons.IH[OF path_step_rep[OF venc Cons.prems(1) ps sg]
-                        val_owned_step[OF venc Cons.prems(1,2) ps sg] pl gv])
-qed
-
-(* Where the location of a path is, relative to the place q1 of the value:
-   inside its bytes, or in a block that the value reaches. The bytes there
-   are those of path_loc, and they represent the value at the path. *)
-lemma path_loc_sub:
-  assumes rd: "mem_read mem q1 (gsz genv enc ty1) = Some bs1"
-    and rep: "rep_val genv enc hmap mem ty1 v1 bs1"
-    and pl: "path_loc genv enc mem ty1 bs1 rest = Some (ty, bs0, l)"
-    and gv: "get_value_at_path v1 rest = Inr v"
-    and q1: "q1 = MP_Addr b1 off1"
-  shows "mem_read mem (loc_ptr q1 l) (gsz genv enc ty) = Some bs0"
-    and "rep_val genv enc hmap mem ty v bs0"
-    and "reach_blocks genv enc mem ty v bs0 \<subseteq> reach_blocks genv enc mem ty1 v1 bs1"
-    and "\<exists>b off. loc_ptr q1 l = MP_Addr b off
-           \<and> ((b = b1 \<and> off1 \<le> off \<and> off + gsz genv enc ty \<le> off1 + gsz genv enc ty1)
-              \<or> b \<in> reach_blocks genv enc mem ty1 v1 bs1)"
-proof -
-  have len: "length bs1 = gsz genv enc ty1" by (rule rep_val_length[OF venc rep])
-  show "rep_val genv enc hmap mem ty v bs0" by (rule path_loc_rep[OF venc rep pl gv])
-  show "reach_blocks genv enc mem ty v bs0 \<subseteq> reach_blocks genv enc mem ty1 v1 bs1"
-    by (rule path_loc_reach[OF venc rep pl gv])
-  show "mem_read mem (loc_ptr q1 l) (gsz genv enc ty) = Some bs0"
-  proof (cases l)
-    case (PL_Here o2)
-    from path_loc_Here[OF venc rep pl[unfolded PL_Here] gv]
-    have b0: "bs0 = slice o2 (gsz genv enc ty) bs1" and le: "o2 + gsz genv enc ty \<le> length bs1" by blast+
-    from le len have le': "o2 + gsz genv enc ty \<le> gsz genv enc ty1" by simp
-    from mem_read_sub[OF rd le'] show ?thesis using PL_Here b0 by simp
-  next
-    case (PL_Mem q')
-    from path_loc_Mem_read[OF venc rep pl[unfolded PL_Mem] gv] show ?thesis using PL_Mem by simp
-  qed
-  show "\<exists>b off. loc_ptr q1 l = MP_Addr b off
-           \<and> ((b = b1 \<and> off1 \<le> off \<and> off + gsz genv enc ty \<le> off1 + gsz genv enc ty1)
-              \<or> b \<in> reach_blocks genv enc mem ty1 v1 bs1)"
-  proof (cases l)
-    case (PL_Here o2)
-    from path_loc_Here[OF venc rep pl[unfolded PL_Here] gv]
-    have le: "o2 + gsz genv enc ty \<le> length bs1" by blast
-    show ?thesis using PL_Here q1 le len by simp
-  next
-    case (PL_Mem q')
-    from path_loc_Mem_reach[OF venc rep pl[unfolded PL_Mem] gv] obtain blk ofs where
-      "q' = MP_Addr blk ofs" and "blk \<in> reach_blocks genv enc mem ty1 v1 bs1" by blast
-    then show ?thesis using PL_Mem by simp
-  qed
-qed
-
 (* A place of a valid path without array casts is the pointer of the path's
    location. *)
 lemma place_path_loc:
@@ -161,69 +99,6 @@ proof -
   from path_loc_defined[OF venc rep gv nc] obtain ty bs0 l where
     pl: "path_loc genv enc mem ty1 bs1 rest = Some (ty, bs0, l)" by blast
   from place_of_path_loc[OF venc rep rd po gv pl] pl show ?thesis by blast
-qed
-
-(* The same for a place: what is at a place of a path in a value. *)
-lemma place_sub:
-  assumes rd: "mem_read mem q1 (gsz genv enc ty1) = Some bs1"
-    and rep: "rep_val genv enc hmap mem ty1 v1 bs1"
-    and nc: "no_cast rest" and gv: "get_value_at_path v1 rest = Inr v"
-    and po: "place_of G genv enc mem ty1 q1 rest q"
-    and q1: "q1 = MP_Addr b1 off1"
-    and tp: "type_at_path genv ty1 rest = Some ty"
-    and rdq: "mem_read mem q (gsz genv enc ty) = Some bs"
-  shows "rep_val genv enc hmap mem ty v bs"
-    and "reach_blocks genv enc mem ty v bs \<subseteq> reach_blocks genv enc mem ty1 v1 bs1"
-    and "\<exists>b off. q = MP_Addr b off
-           \<and> ((b = b1 \<and> off1 \<le> off \<and> off + gsz genv enc ty \<le> off1 + gsz genv enc ty1)
-              \<or> b \<in> reach_blocks genv enc mem ty1 v1 bs1)"
-proof -
-  from place_path_loc[OF rd rep nc gv po] obtain ty0 bs0 l where
-    pl: "path_loc genv enc mem ty1 bs1 rest = Some (ty0, bs0, l)" and q: "q = loc_ptr q1 l" by blast
-  from path_loc_type[OF pl] tp have ty0: "ty0 = ty" by simp
-  note s = path_loc_sub[OF rd rep pl[unfolded ty0] gv q1]
-  from s(1) rdq q have bs0: "bs0 = bs" by simp
-  show "rep_val genv enc hmap mem ty v bs" using s(2) bs0 by simp
-  show "reach_blocks genv enc mem ty v bs \<subseteq> reach_blocks genv enc mem ty1 v1 bs1" using s(3) bs0 by simp
-  show "\<exists>b off. q = MP_Addr b off
-           \<and> ((b = b1 \<and> off1 \<le> off \<and> off + gsz genv enc ty \<le> off1 + gsz genv enc ty1)
-              \<or> b \<in> reach_blocks genv enc mem ty1 v1 bs1)" using s(4) q by simp
-qed
-
-(* A place of the path p @ rest in a value, when q0 is a place of p: the
-   value at p is at q0, and the place is the pointer of the location of
-   rest in it. *)
-lemma place_split:
-  assumes rd: "mem_read mem qc (gsz genv enc tyc) = Some bsc"
-    and rep: "rep_val genv enc hmap mem tyc vc bsc"
-    and nc: "no_cast (p @ rest)"
-    and gv: "get_value_at_path vc (p @ rest) = Inr v"
-    and po: "place_of G genv enc mem tyc qc (p @ rest) q"
-    and pop: "place_of G' genv enc mem tyc qc p q0"
-  shows "\<exists>ty1 v1 bs1 ty bs0 l2.
-           type_at_path genv tyc p = Some ty1 \<and> get_value_at_path vc p = Inr v1
-           \<and> mem_read mem q0 (gsz genv enc ty1) = Some bs1 \<and> rep_val genv enc hmap mem ty1 v1 bs1
-           \<and> reach_blocks genv enc mem ty1 v1 bs1 \<subseteq> reach_blocks genv enc mem tyc vc bsc
-           \<and> (val_owned genv enc mem tyc vc bsc \<longrightarrow> val_owned genv enc mem ty1 v1 bs1)
-           \<and> get_value_at_path v1 rest = Inr v
-           \<and> path_loc genv enc mem ty1 bs1 rest = Some (ty, bs0, l2) \<and> q = loc_ptr q0 l2"
-proof -
-  from nc have ncp: "no_cast p" by (simp add: no_cast_append)
-  from gv obtain v1 where gp: "get_value_at_path vc p = Inr v1" and gr: "get_value_at_path v1 rest = Inr v"
-    by (auto simp: get_value_at_path_append split: sum.splits)
-  from place_path_loc[OF rd rep nc gv po] obtain ty bs0 l where
-    pl: "path_loc genv enc mem tyc bsc (p @ rest) = Some (ty, bs0, l)" and q: "q = loc_ptr qc l" by blast
-  from pl[unfolded path_loc_append] obtain ty1 bs1 l1 l2 where
-    pl1: "path_loc genv enc mem tyc bsc p = Some (ty1, bs1, l1)"
-    and pl2: "path_loc genv enc mem ty1 bs1 rest = Some (ty, bs0, l2)"
-    and l: "l = loc_compose l1 l2" by blast
-  have q0: "q0 = loc_ptr qc l1" by (rule place_of_path_loc[OF venc rep rd pop gp pl1])
-  from mem_read_Some_block[OF rd] obtain bc offc where qc: "qc = MP_Addr bc offc" by blast
-  note s = path_loc_sub[OF rd rep pl1 gp qc]
-  have "q = loc_ptr q0 l2" unfolding q l q0 by (rule loc_ptr_compose)
-  moreover have "val_owned genv enc mem tyc vc bsc \<longrightarrow> val_owned genv enc mem ty1 v1 bs1"
-    using val_owned_path_loc[OF rep _ pl1 gp] by blast
-  ultimately show ?thesis using path_loc_type[OF pl1] gp s(1,2,3) gr pl2 q0 by blast
 qed
 
 (* A write that is apart from a value at q (its bytes as a range, and the
@@ -315,103 +190,6 @@ proof -
   from place_of_sound[OF venc repc rdc po gv] show ?thesis by blast
 qed
 
-(* Such a location is covered by the frame's write set. (Proved here for a
-   path without array casts.) *)
-lemma frame_covers:
-  assumes fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms"
-    and adr: "adr < length (IS_Store st)"
-    and wl: "adr \<in> fm_own fm st \<or> (\<exists>p q0 rest. (adr, p, q0) \<in> FM_Wr fm \<and> path = p @ rest)"
-    and nc: "no_cast path"
-  shows "loc_covered fm st ms adr path (frame_R fm st ms) (frame_X fm st ms)"
-  unfolding loc_covered_def
-proof (intro allI impI)
-  fix ms1 :: "'w MState" and q ty v bs
-  assume mx: "mext ms ms1" and lp: "lv_place UNIV fm ms1 adr path q"
-    and tp: "type_at_path genv (cell_ty fm adr) (cell_pfx fm adr @ path) = Some ty"
-    and gv: "get_value_at_path (IS_Store st ! adr) path = Inr v"
-    and rdq: "mem_read (MS_Mem ms1) q (gsz genv enc ty) = Some bs"
-  have fr1: "frame_rel cg fm st ms1" by (rule frame_rel_mext[OF fr mx])
-  have si1: "stmt_inv cg fm st ms1" by (rule stmt_inv_mext[OF fr si mx])
-  note wrs = frame_wr_mext[OF fr si mx]
-  have mut: "adr \<in> FM_Mut fm" using wl fm_ownD(3) target_facts(3)[OF fr si] by blast
-  note plain = mut_plain[OF fr_owned[OF fr] mut]
-  note cT = mut_complete[OF fr_owned[OF fr] mut]
-  let ?T = "FM_Typing fm ! adr" and ?r = "FM_Regions fm ! adr"
-  from tp have tp': "type_at_path genv ?T path = Some ty" by (simp add: cell_parts_plain[OF plain])
-  have cty: "is_complete_type ty" by (rule type_at_path_complete[OF cT tp' nc])
-  from lp have po: "place_of UNIV genv enc (MS_Mem ms1) ?T (region_ptr ?r) path q"
-    by (simp add: lv_place_plain[OF plain])
-  from cell_rep_bytes[OF cells_rep_cell[OF fr_cells[OF fr1] adr plain]] obtain bsc where
-    rdc: "mem_read (MS_Mem ms1) (region_ptr ?r) (gsz genv enc ?T) = Some bsc"
-    and repc: "rep_val genv enc hmap (MS_Mem ms1) ?T (IS_Store st ! adr) bsc" by blast
-  have rp: "region_ptr ?r = MP_Addr (fst ?r) (snd ?r)" by (simp add: region_ptr_def)
-  have wrange: "wr_range ty q bs = (q, gsz genv enc ty)" using cty by (simp add: wr_range_def)
-  have wreach: "wr_reach (MS_Mem ms1) ty v bs = reach_blocks genv enc (MS_Mem ms1) ty v bs"
-    using cty by (simp add: wr_reach_def)
-  have "range_in (q, gsz genv enc ty) (frame_R fm st ms1) (frame_X fm st ms1)
-        \<and> reach_blocks genv enc (MS_Mem ms1) ty v bs \<subseteq> frame_X fm st ms1"
-    using wl
-  proof
-    (* The frame's own cell: the place is inside the cell's region or in a
-       block that the cell reaches. *)
-    assume own: "adr \<in> fm_own fm st"
-    note s = place_sub[OF rdc repc nc gv po rp tp' rdq]
-    have tag: "WT_Cell adr \<in> wr_tags fm st" using own by simp
-    have R: "(MP_Addr (fst ?r) (snd ?r), gsz genv enc ?T) \<in> frame_R fm st ms1"
-      using frame_R_I[OF tag piece_cell, of ms1] by (simp add: cell_range_def rp)
-    have cr: "cell_reach genv enc (MS_Mem ms1) ?T (IS_Store st ! adr) ?r
-              = reach_blocks genv enc (MS_Mem ms1) ?T (IS_Store st ! adr) bsc"
-      using rdc by (simp add: cell_reach_def region_bytes_def)
-    have X: "reach_blocks genv enc (MS_Mem ms1) ?T (IS_Store st ! adr) bsc \<subseteq> frame_X fm st ms1"
-      using frame_X_I[OF tag piece_cell, of ms1] cr by simp
-    from s(3) obtain b off where q: "q = MP_Addr b off"
-      and w: "(b = fst ?r \<and> snd ?r \<le> off \<and> off + gsz genv enc ty \<le> snd ?r + gsz genv enc ?T)
-              \<or> b \<in> reach_blocks genv enc (MS_Mem ms1) ?T (IS_Store st ! adr) bsc" by blast
-    show ?thesis using range_inI[OF q w R X] s(2) X by blast
-  next
-    (* A path that extends a target's: the place is inside the target's
-       range or in a block that the value at the target reaches. *)
-    assume "\<exists>p q0 rest. (adr, p, q0) \<in> FM_Wr fm \<and> path = p @ rest"
-    then obtain p q0 rest where t: "(adr, p, q0) \<in> FM_Wr fm" and pa: "path = p @ rest" by blast
-    note pop = target_facts(7)[OF fr1 si1 t]
-    from target_facts(8)[OF fr1 si1 t] obtain ty1 v1 bs1 where
-      tp1: "type_at_path genv ?T p = Some ty1"
-      and gp: "get_value_at_path (IS_Store st ! adr) p = Inr v1"
-      and rd1: "mem_read (MS_Mem ms1) q0 (gsz genv enc ty1) = Some bs1"
-      and pc: "piece fm st ms1 (WT_Target adr p q0) = Some (wr_range ty1 q0 bs1, wr_reach (MS_Mem ms1) ty1 v1 bs1)"
-      by (elim exE conjE)
-    from nc pa have ncp: "no_cast p" by (simp add: no_cast_append)
-    have c1: "is_complete_type ty1" by (rule type_at_path_complete[OF cT tp1 ncp])
-    from place_split[OF rdc repc nc[unfolded pa] gv[unfolded pa] po[unfolded pa] pop]
-    obtain ty1' v1' bs1' ty0 bs0 l2 where
-      "type_at_path genv ?T p = Some ty1'" and "get_value_at_path (IS_Store st ! adr) p = Inr v1'"
-      and "mem_read (MS_Mem ms1) q0 (gsz genv enc ty1') = Some bs1'"
-      and rep1': "rep_val genv enc hmap (MS_Mem ms1) ty1' v1' bs1'"
-      and gr': "get_value_at_path v1' rest = Inr v"
-      and pl2': "path_loc genv enc (MS_Mem ms1) ty1' bs1' rest = Some (ty0, bs0, l2)"
-      and q: "q = loc_ptr q0 l2" by (elim exE conjE)
-    with tp1 gp rd1 have e: "ty1' = ty1" "v1' = v1" "bs1' = bs1" by simp_all
-    note rep1 = rep1'[unfolded e] and gr = gr'[unfolded e] and pl2 = pl2'[unfolded e]
-    from path_loc_type[OF pl2] tp' tp1 have ty0: "ty0 = ty"
-      by (simp add: pa type_at_path_append)
-    from mem_read_Some_block[OF rd1] obtain b0 off0 where q0: "q0 = MP_Addr b0 off0" by blast
-    note s = path_loc_sub[OF rd1 rep1 pl2[unfolded ty0] gr q0]
-    from s(1) rdq q have bs0: "bs0 = bs" by simp
-    have tag: "WT_Target adr p q0 \<in> wr_tags fm st" using t by simp
-    from pc c1 have pc': "piece fm st ms1 (WT_Target adr p q0)
-                          = Some ((MP_Addr b0 off0, gsz genv enc ty1), reach_blocks genv enc (MS_Mem ms1) ty1 v1 bs1)"
-      by (simp add: wr_range_def wr_reach_def q0)
-    note R = frame_R_I[OF tag pc'] and X = frame_X_I[OF tag pc']
-    from s(4) q obtain b off where qa: "q = MP_Addr b off"
-      and w: "(b = b0 \<and> off0 \<le> off \<and> off + gsz genv enc ty \<le> off0 + gsz genv enc ty1)
-              \<or> b \<in> reach_blocks genv enc (MS_Mem ms1) ty1 v1 bs1" by auto
-    show ?thesis using range_inI[OF qa w R X] s(3) X bs0 by blast
-  qed
-  then show "range_in (wr_range ty q bs) (frame_R fm st ms) (frame_X fm st ms \<union> new_blocks ms ms1)
-             \<and> wr_reach (MS_Mem ms1) ty v bs \<subseteq> frame_X fm st ms \<union> new_blocks ms ms1"
-    unfolding wrange wreach wrs range_in_def by auto
-qed
-
 
 section \<open>Sharing: a write under a const cell\<close>
 
@@ -420,6 +198,36 @@ section \<open>Sharing: a write under a const cell\<close>
    representation, and what it reaches and reads as they were. The cell may
    be a view (a descriptor whose data pointer points into a block that the
    write set has ranges in): the ranges are compared as bytes. *)
+(* A cell with no bytes of an empty fixed array type is as it was after any
+   write: it has no bytes and its representation reads nothing. *)
+lemma placeless_write:
+  assumes pl: "placeless ty" and cr: "cell_rep genv enc hmap mem ty v r"
+    and wr: "mem_write mem p new = Some m'"
+  shows "cell_rep genv enc hmap m' ty v r"
+    and "cell_reach genv enc m' ty v r = cell_reach genv enc mem ty v r"
+    and "cell_ranges m' ty v r = cell_ranges mem ty v r"
+proof -
+  note em = placelessD(2)[OF pl]
+  from cell_rep_bytes[OF cr] obtain bs where
+    rd: "mem_read mem (region_ptr r) (gsz genv enc ty) = Some bs"
+    and rep: "rep_val genv enc hmap mem ty v bs" by blast
+  have g: "gsz genv enc ty = 0" by (rule placeless_gsz[OF pl])
+  have bs: "bs = []" by (rule empty_array_rep(1)[OF rep em])
+  have rd': "mem_read m' (region_ptr r) (gsz genv enc ty) = Some bs"
+    using rd wr unfolding g bs
+    by (auto simp: mem_write_def mem_read_def split: MPtr.splits option.splits if_splits)
+  have rb: "region_bytes genv enc mem ty r = Some bs" unfolding region_bytes_def by (rule rd)
+  have rb': "region_bytes genv enc m' ty r = Some bs" unfolding region_bytes_def by (rule rd')
+  show "cell_rep genv enc hmap m' ty v r"
+    unfolding cell_rep_def rb' using empty_array_rep(4)[OF rep em, of m'] by simp
+  show "cell_reach genv enc m' ty v r = cell_reach genv enc mem ty v r"
+    unfolding cell_reach_def rb rb'
+    using empty_array_rep(2)[OF rep em, of m'] empty_array_rep(2)[OF rep em, of mem] by simp
+  show "cell_ranges m' ty v r = cell_ranges mem ty v r"
+    unfolding cell_ranges_def rb rb'
+    using empty_array_ranges[OF rep em, of m'] empty_array_ranges[OF rep em, of mem] by simp
+qed
+
 lemma prot_write:
   fixes ms :: "'w MState"
   assumes pr: "prot_ok fm st ms ty v r"
@@ -430,6 +238,14 @@ lemma prot_write:
     and "cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r"
     and "cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r"
 proof -
+  have "cell_rep genv enc hmap m' ty v r
+        \<and> cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r
+        \<and> cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r"
+  proof (cases "placeless ty")
+  case True
+  show ?thesis using placeless_write[OF True cr wr] by (intro conjI)
+next
+  case npl: False
   from cell_rep_bytes[OF cr] obtain bs where
     rd: "mem_read (MS_Mem ms) (region_ptr r) (gsz genv enc ty) = Some bs"
     and rep: "rep_val genv enc hmap (MS_Mem ms) ty v bs" by blast
@@ -437,7 +253,7 @@ proof -
     using rd by (simp add: cell_ranges_def region_bytes_def)
   have crc: "cell_reach genv enc (MS_Mem ms) ty v r = reach_blocks genv enc (MS_Mem ms) ty v bs"
     using rd by (simp add: cell_reach_def region_bytes_def)
-  from pr have p1: "\<And>rg. rg \<in> frame_R fm st ms \<Longrightarrow> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
+  from pr npl have p1: "\<And>rg. rg \<in> frame_R fm st ms \<Longrightarrow> ptr_regions_disjoint (region_ptr r, gsz genv enc ty) rg"
     and p2: "\<And>rg rg'. rg \<in> frame_R fm st ms \<Longrightarrow> rg' \<in> reach_ranges genv enc (MS_Mem ms) ty v bs
                 \<Longrightarrow> ptr_regions_disjoint rg' rg"
     and p3: "fst r \<notin> frame_X fm st ms"
@@ -474,12 +290,17 @@ proof -
     show ?thesis by (rule ptr_regions_disjoint_sub[OF p2[OF rg pn] le])
   qed
   note w' = rep_val_ranges_write[OF venc rd rep wr dj dj']
-  show "cell_rep genv enc hmap m' ty v r"
+  have c1: "cell_rep genv enc hmap m' ty v r"
     unfolding cell_rep_def region_bytes_def using w'(1,2) by blast
-  show "cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r"
+  have c2: "cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r"
     unfolding crc using w'(1,4) by (simp add: cell_reach_def region_bytes_def)
-  show "cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r"
+  have c3: "cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r"
     unfolding crg using w'(1,3) by (simp add: cell_ranges_def region_bytes_def)
+  show ?thesis using c1 c2 c3 by (intro conjI)
+  qed
+  then show "cell_rep genv enc hmap m' ty v r"
+    and "cell_reach genv enc m' ty v r = cell_reach genv enc (MS_Mem ms) ty v r"
+    and "cell_ranges m' ty v r = cell_ranges (MS_Mem ms) ty v r" by blast+
 qed
 
 
@@ -500,6 +321,18 @@ next
   from mem_write_block_length_any[OF wr[unfolded p0] lk] obtain data' where
     "fmlookup (MM_Blocks mem') b1 = Some data'" and "length data' = length data" by blast
   with le show ?thesis unfolding MP_Addr by (simp add: ptr_range_ok_def)
+qed
+
+(* What can be read can be read after a write. *)
+lemma write_read_ex:
+  assumes wr: "mem_write mem (MP_Addr b off) new = Some mem'" and rd: "mem_read mem q n = Some bs"
+  shows "\<exists>bs'. mem_read mem' q n = Some bs'"
+proof -
+  from mem_read_Some_block[OF rd] obtain b1 off1 dd where q: "q = MP_Addr b1 off1"
+    and lk: "fmlookup (MM_Blocks mem) b1 = Some dd" and le: "off1 + n \<le> length dd" by blast
+  from mem_write_block_length_any[OF wr lk] obtain dd' where "fmlookup (MM_Blocks mem') b1 = Some dd'"
+    and "length dd' = length dd" by blast
+  with le show ?thesis unfolding q by (simp add: mem_read_def)
 qed
 
 (* The bytes of a mutable cell: they represent its value, which owns what

@@ -1,5 +1,5 @@
 theory SimStmtStep
-  imports SimStmtReturn SimStmtWhile SimStmtMatch SimStmtSwap SimStmtRef SimStmtList
+  imports SimStmtReturn SimStmtWhile SimStmtMatch SimStmtSwap SimStmtRef SimStmtList SimStmtCall
 begin
 
 (* ========================================================================== *)
@@ -8,15 +8,15 @@ begin
 (* ========================================================================== *)
 
 (* The statement part of the induction step of the simulation: if the
-   claims hold at every fuel below n, the claim about statement lists holds
-   at n, and the claim about statements holds at n for every statement
-   that is not a call statement (CoreStmt_VarDeclCall, CoreStmt_AssignCall:
-   stage 6c). Stage 6e ties the knot by one induction on the fuel, with the
-   term part (term_step, SimTermStep.thy) and the call part.
+   claims hold at every fuel below n, the claim about statement lists and
+   the claim about statements hold at n. Stage 6e ties the knot by one
+   induction on the fuel, with the term part (term_step, SimTermStep.thy)
+   and the call part (call_step, SimCallClaim.thy).
 
-   interp_statement (Suc k) evaluates its terms at fuel k, so the term
-   claims are needed below n only; the call claim is not needed at all (a
-   call inside a term is the business of term_step). *)
+   interp_statement (Suc k) evaluates its terms and runs its call at fuel
+   k, so the term claims and the call claim are needed below n only. The
+   call claim is the statement form (call_stmt_sim), for the two call
+   statements; a call inside a term is the business of term_step. *)
 
 context codegen_sim
 begin
@@ -54,10 +54,8 @@ theorem stmt_step:
     and LV: "\<And>j tm. j < n \<Longrightarrow> lvalue_sim j tm"
     and ST: "\<And>j stmt. j < n \<Longrightarrow> stmt_sim j stmt"
     and SS: "\<And>j stmts. j < n \<Longrightarrow> stmts_sim j stmts"
-  shows "stmts_sim n stmts"
-    and "(\<And>g x ty castOpt f tys args. stmt \<noteq> CoreStmt_VarDeclCall g x ty castOpt f tys args)
-         \<Longrightarrow> (\<And>g lv castOpt f tys args. stmt \<noteq> CoreStmt_AssignCall g lv castOpt f tys args)
-         \<Longrightarrow> stmt_sim n stmt"
+    and CS: "\<And>j f tys args. j < n \<Longrightarrow> call_stmt_sim j f tys args"
+  shows "stmts_sim n stmts" and "stmt_sim n stmt"
 proof -
   show "stmts_sim n stmts"
   proof (cases n)
@@ -76,8 +74,6 @@ proof -
     qed
   qed
 next
-  assume nc1: "\<And>g x ty castOpt f tys args. stmt \<noteq> CoreStmt_VarDeclCall g x ty castOpt f tys args"
-    and nc2: "\<And>g lv castOpt f tys args. stmt \<noteq> CoreStmt_AssignCall g lv castOpt f tys args"
   show "stmt_sim n stmt"
   proof (cases n)
     case 0
@@ -100,7 +96,7 @@ next
       qed
     next
       case (CoreStmt_VarDeclCall g x ty castOpt f tys args)
-      with nc1 show ?thesis by blast
+      show ?thesis unfolding Suc CoreStmt_VarDeclCall by (rule stmt_sim_VarDeclCall[OF CS[OF k]])
     next
       case (CoreStmt_Fix x ty)
       show ?thesis unfolding CoreStmt_Fix by (rule stmt_sim_Fix)
@@ -115,7 +111,7 @@ next
       show ?thesis unfolding Suc CoreStmt_Assign by (rule stmt_sim_Assign[OF T[OF k] LV[OF k]])
     next
       case (CoreStmt_AssignCall g lv castOpt f tys args)
-      with nc2 show ?thesis by blast
+      show ?thesis unfolding Suc CoreStmt_AssignCall by (rule stmt_sim_AssignCall[OF CS[OF k] LV[OF k]])
     next
       case (CoreStmt_Swap g lv1 lv2)
       show ?thesis unfolding Suc CoreStmt_Swap by (rule stmt_sim_Swap[OF LV[OF k] LV[OF k]])

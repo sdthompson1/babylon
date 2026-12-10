@@ -239,18 +239,6 @@ proof -
   show "val_owned genv enc mem' ty v bs = val_owned genv enc mem ty v bs" by (rule val_owned_agree[OF ag])
 qed
 
-(* What can be read can be read after a write. *)
-lemma write_read_ex:
-  assumes wr: "mem_write mem (MP_Addr b off) new = Some mem'" and rd: "mem_read mem q n = Some bs"
-  shows "\<exists>bs'. mem_read mem' q n = Some bs'"
-proof -
-  from mem_read_Some_block[OF rd] obtain b1 off1 dd where q: "q = MP_Addr b1 off1"
-    and lk: "fmlookup (MM_Blocks mem) b1 = Some dd" and le: "off1 + n \<le> length dd" by blast
-  from mem_write_block_length_any[OF wr lk] obtain dd' where "fmlookup (MM_Blocks mem') b1 = Some dd'"
-    and "length dd' = length dd" by blast
-  with le show ?thesis unfolding q by (simp add: mem_read_def)
-qed
-
 
 section \<open>A part that is updated, and then a write apart from it\<close>
 
@@ -1497,7 +1485,18 @@ proof -
         qed
         then show ?thesis using node_solid[OF solid_complete[OF c1] own] by simp
       qed
-      have rg: "wr_range ty1 q00 bs1 = (q00, gsz genv enc ty1)" using c1 by (simp add: wr_range_def)
+      have nem: "\<not> empty_array ty1"
+      proof
+        assume em: "empty_array ty1"
+        then obtain elemTy dims where arr: "ty1 = CoreTy_Array elemTy dims" and fx: "dims_all_fixed dims"
+          and z: "dims_count dims = 0" unfolding empty_array_def by blast
+        from rep1[unfolded arr] obtain al sizes elems where v1e: "v1 = CV_Array al sizes elems"
+          by (cases v1) simp_all
+        have sz: "sizes = dims_sizes dims" by (rule rep_val_FixedArray_E(1)[OF rep1[unfolded arr v1e] fx])
+        have cnt: "sizes_count sizes = 0" unfolding sz using z by simp
+        from Z[OF arr dims_all_fixed_not_allocatable[OF fx] v1e cnt] nZ show False by simp
+      qed
+      have rg: "wr_range ty1 q00 bs1 = (q00, gsz genv enc ty1)" by (rule wr_range_complete[OF c1 nem])
       have rr: "wr_reach mem0 ty1 v1 bs1 = reach_blocks genv enc mem0 ty1 v1 bs1" using c1 by (simp add: wr_reach_def)
       have "is_complete_type ty1
             \<and> wr_range ty1 q00 bs1 = (q00, gsz genv enc ty1)

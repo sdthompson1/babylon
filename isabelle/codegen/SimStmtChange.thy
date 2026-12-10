@@ -54,6 +54,7 @@ context
     and pdisj: "\<And>t1 t2 rg1 X1 rg2 X2. t1 \<in> wr_tags fm st \<Longrightarrow> t2 \<in> wr_tags fm st \<Longrightarrow> t1 \<noteq> t2 \<Longrightarrow>
                  piece fm st2 ms2 t1 = Some (rg1, X1) \<Longrightarrow> piece fm st2 ms2 t2 = Some (rg2, X2) \<Longrightarrow> X1 \<inter> X2 = {}"
     and tgt2: "\<And>a pa q1. (a, pa, q1) \<in> FM_Wr fm \<Longrightarrow> \<exists>v. get_value_at_path (s2 ! a) pa = Inr v"
+    and keep2: "\<And>a pa. (a, pa) \<in> FM_Keep fm \<Longrightarrow> \<exists>v. get_value_at_path (s2 ! a) pa = Inr v"
 begin
 
 lemma fch2:
@@ -409,7 +410,8 @@ proof -
     unfolding frame_rel_def
     using fr_wf[OF fr] fr_tables[OF fr] fr_notghost_fun[OF fr] sm mode tyc tymf world wf fch_cells_rep
       fch_globals_rep fch_foot fch_mut_owned fch_vars fch_sizes fr_ret[OF fr] fch_heap fch_alias
-    by (intro conjI)
+      funs_rel_cong[OF fr_funs[OF fr], of st2] gvars_ok_cong[OF fr_gvars[OF fr], of ms2 fm] fr_heap_foot[OF fr]
+    by (intro conjI) (simp_all add: st2 ms2)
 qed
 
 subsection \<open>The pieces after the change\<close>
@@ -595,7 +597,7 @@ qed
 
 lemma fch_ret: "ret_buf_ok cg fm st2 ms2"
 proof (rule ret_buf_okI)
-  show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm" by (rule ret_buf_ok_base[OF si_ret[OF si]])
+  show "\<forall>r. FM_Ret fm = Some r \<longrightarrow> fst r < FM_Base fm \<and> fst r \<notin> FM_Foot fm" by (rule ret_buf_ok_out[OF si_ret[OF si]])
 next
   assume rk: "CG_Ret cg = RK_Buf"
   let ?n = "gsz genv enc (ity st (TE_ReturnType (CG_TyEnv cg)))"
@@ -611,6 +613,28 @@ next
     unfolding fch2_tyargs using r rb rh rf ok' by (intro exI[of _ r] conjI)
 qed
 
+lemma fch_keep: "keep_ok fm st2"
+  unfolding keep_ok_def
+proof (intro ballI, clarify)
+  fix a p assume k: "(a, p) \<in> FM_Keep fm"
+  note K = keep_okD[OF si_keep[OF si] k]
+  show "a < FM_StoreBase fm \<and> (\<exists>v. get_value_at_path (IS_Store st2 ! a) p = Inr v)
+        \<and> (\<forall>pt q. (a, pt, q) \<in> FM_Wr fm \<longrightarrow> (\<exists>rest. pt = p @ rest) \<or> \<not> lvalues_alias (a, p) (a, pt))"
+    using K(1) K(3) keep2[OF k] by (simp add: fch2_store)
+qed
+
+lemma fch_apart: "ptrs_apart cg fm st2 ms2"
+proof (rule ptrs_apart_step[where N = "{}" and RR = "{}", OF si_apart[OF si] ar_ptrs[OF fch_aux0] _ _
+          fr_foot[OF fr, unfolded foot_ok_def, THEN conjunct1] fch_wr_le subset_refl fch2_tyargs])
+  show "ext_frame (frame_R fm st ms \<union> {}) (frame_X fm st ms) ms ms2" using ef by simp
+next
+  fix x rep loc
+  assume "fmlookup (CG_Vars cg) x = Some rep" and "var_loc st2 x = Some loc"
+  then show "fmlookup (CG_Vars cg) x = Some rep \<and> var_loc st x = Some loc
+             \<and> loc_root fm loc = loc_root fm loc \<and> ro_loc fm loc = ro_loc fm loc"
+    by (simp add: st2)
+qed simp_all
+
 lemma fch_stmt_inv: "stmt_inv cg fm st2 ms2"
 proof -
   have base: "FM_Base fm \<le> MM_Next (MS_Mem ms2)" using si_base[OF si] by (simp add: fch2_mem fch_next)
@@ -619,7 +643,8 @@ proof -
     using si_stack[OF si] by (simp add: fch2_mem fch2_stack fch_next)
   show ?thesis
     unfolding stmt_inv_def
-    using fch_env fch_targets fch_pieces fch_share fch_aux fch_ret base sbase stack by (intro conjI)
+    using fch_env fch_targets fch_pieces fch_share fch_aux fch_ret base sbase stack fch_keep fch_apart
+    by (intro conjI)
 qed
 
 end
@@ -656,6 +681,7 @@ lemma frame_change:
                  piece fm (st \<lparr> IS_Store := s2 \<rparr>) (ms \<lparr> MS_Mem := m' \<rparr>) t1 = Some (rg1, X1) \<Longrightarrow>
                  piece fm (st \<lparr> IS_Store := s2 \<rparr>) (ms \<lparr> MS_Mem := m' \<rparr>) t2 = Some (rg2, X2) \<Longrightarrow> X1 \<inter> X2 = {}"
     and tgt2: "\<And>a pa q1. (a, pa, q1) \<in> FM_Wr fm \<Longrightarrow> \<exists>v. get_value_at_path (s2 ! a) pa = Inr v"
+    and keep2: "\<And>a pa. (a, pa) \<in> FM_Keep fm \<Longrightarrow> \<exists>v. get_value_at_path (s2 ! a) pa = Inr v"
   shows "frame_rel cg fm (st \<lparr> IS_Store := s2 \<rparr>) (ms \<lparr> MS_Mem := m' \<rparr>)"
     and "stmt_inv cg fm (st \<lparr> IS_Store := s2 \<rparr>) (ms \<lparr> MS_Mem := m' \<rparr>)"
     and "wr_le ms (frame_R fm (st \<lparr> IS_Store := s2 \<rparr>) (ms \<lparr> MS_Mem := m' \<rparr>))
@@ -663,13 +689,13 @@ lemma frame_change:
                   (frame_R fm st ms) (frame_X fm st ms)"
 proof -
   show "frame_rel cg fm (st \<lparr> IS_Store := s2 \<rparr>) (ms \<lparr> MS_Mem := m' \<rparr>)"
-    by (rule fch_frame_rel[OF fr si refl len2 nm2 refl next2 wf2 rok ef sm mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule fch_frame_rel[OF fr si refl len2 nm2 refl next2 wf2 rok ef sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
   show "stmt_inv cg fm (st \<lparr> IS_Store := s2 \<rparr>) (ms \<lparr> MS_Mem := m' \<rparr>)"
-    by (rule fch_stmt_inv[OF fr si refl len2 nm2 refl next2 wf2 rok ef sm mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule fch_stmt_inv[OF fr si refl len2 nm2 refl next2 wf2 rok ef sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
   show "wr_le ms (frame_R fm (st \<lparr> IS_Store := s2 \<rparr>) (ms \<lparr> MS_Mem := m' \<rparr>))
                   (frame_X fm (st \<lparr> IS_Store := s2 \<rparr>) (ms \<lparr> MS_Mem := m' \<rparr>))
                   (frame_R fm st ms) (frame_X fm st ms)"
-    by (rule fch_wr_le[OF fr si refl len2 nm2 refl next2 wf2 rok ef sm mut2 mdisj prot2 piece2 pdisj tgt2])
+    by (rule fch_wr_le[OF fr si refl len2 nm2 refl next2 wf2 rok ef sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
 qed
 
 end
