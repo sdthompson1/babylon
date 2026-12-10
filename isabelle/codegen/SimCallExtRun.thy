@@ -1,5 +1,5 @@
 theory SimCallExtRun
-  imports SimCallExtArgs
+  imports SimCallExtArgs RepValLive
 begin
 
 (* ========================================================================== *)
@@ -19,17 +19,598 @@ begin
      that apply_ref_updates gives and a frame map with the heap blocks
      after the call (xs_after, by frame_change_heap). *)
 
-context ext_entry
-begin
+section \<open>The updates of the ref arguments, in Core\<close>
+
+lemma apply_ref_updates_store:
+  "apply_ref_updates s locs us = Inr s' \<Longrightarrow> s' = s \<lparr> IS_Store := IS_Store s' \<rparr>"
+proof (induction locs arbitrary: s us)
+  case Nil
+  then show ?case by (cases us) simp_all
+next
+  case (Cons l locs)
+  obtain addr path where l: "l = (addr, path)" by (cases l)
+  from Cons.prems obtain u us' where us: "us = u # us'" unfolding l by (cases us) simp_all
+  from Cons.prems[unfolded l us] obtain w where
+    rec: "apply_ref_updates (s \<lparr> IS_Store := (IS_Store s)[addr := w] \<rparr>) locs us' = Inr s'"
+    by (auto simp: Let_def split: sum.splits)
+  from Cons.IH[OF rec] show ?case by simp
+qed
+
+(* A path that every updated location extends, or does not alias, or that is
+   in another cell, is valid after the updates. *)
+lemma apply_ref_updates_valid:
+  "apply_ref_updates s locs us = Inr s' \<Longrightarrow> get_value_at_path (IS_Store s ! a) pa = Inr v0
+   \<Longrightarrow> \<forall>l \<in> set locs. fst l \<noteq> a \<or> (\<exists>rest. snd l = pa @ rest) \<or> \<not> lvalues_alias (a, pa) (a, snd l)
+   \<Longrightarrow> \<exists>v. get_value_at_path (IS_Store s' ! a) pa = Inr v"
+proof (induction locs arbitrary: s us v0)
+  case Nil
+  then show ?case by (cases us) auto
+next
+  case (Cons l locs)
+  obtain addr path where l: "l = (addr, path)" by (cases l)
+  from Cons.prems(1) obtain u us' where us: "us = u # us'" unfolding l by (cases us) simp_all
+  from Cons.prems(1)[unfolded l us] obtain w where
+    upd: "update_value_at_path (IS_Store s ! addr) path u = Inr w"
+    and rec: "apply_ref_updates (s \<lparr> IS_Store := (IS_Store s)[addr := w] \<rparr>) locs us' = Inr s'"
+    by (auto simp: Let_def split: sum.splits)
+  have "\<exists>v1. get_value_at_path ((IS_Store s)[addr := w] ! a) pa = Inr v1"
+  proof (cases "addr = a \<and> a < length (IS_Store s)")
+    case False
+    then show ?thesis using Cons.prems(2) by (cases "addr = a") (simp_all add: list_update_beyond)
+  next
+    case True
+    from Cons.prems(3) True have "(\<exists>rest. path = pa @ rest) \<or> \<not> lvalues_alias (a, pa) (a, path)"
+      unfolding l by auto
+    then have "\<exists>v1. get_value_at_path w pa = Inr v1"
+    proof
+      assume "\<exists>rest. path = pa @ rest"
+      then obtain rest where pe: "path = pa @ rest" ..
+      from update_get_prefix[OF upd[unfolded pe]] show ?thesis by blast
+    next
+      assume na: "\<not> lvalues_alias (a, pa) (a, path)"
+      then have n1: "\<not> path_prefix (strip_casts path) (strip_casts pa)"
+        and n2: "\<not> path_prefix (strip_casts pa) (strip_casts path)" by (simp_all add: lvalues_alias_def)
+      have g: "get_value_at_path (IS_Store s ! addr) pa = Inr v0" using Cons.prems(2) True by simp
+      have "get_value_at_path w pa = Inr v0" by (rule update_get_other[OF upd n1 n2 g])
+      then show ?thesis by blast
+    qed
+    then show ?thesis using True by simp
+  qed
+  then obtain v1 where g1: "get_value_at_path (IS_Store (s \<lparr> IS_Store := (IS_Store s)[addr := w] \<rparr>) ! a) pa = Inr v1"
+    by auto
+  have rest: "\<forall>l \<in> set locs. fst l \<noteq> a \<or> (\<exists>rest. snd l = pa @ rest) \<or> \<not> lvalues_alias (a, pa) (a, snd l)"
+    using Cons.prems(3) by simp
+  show ?case by (rule Cons.IH[OF rec g1 rest])
+qed
+
+(* A location that does not alias a path does not alias it when it is
+   extended. *)
+lemma not_alias_extend:
+  assumes "\<not> lvalues_alias (a, pa) (a, p0)"
+  shows "\<not> lvalues_alias (a, pa) (a, p0 @ rest)"
+proof -
+  from assms have "\<not> lvalues_alias (a, p0) (a, pa)" using lvalues_alias_sym by blast
+  from lvalues_alias_extend[OF this, of rest] show ?thesis by (simp add: lvalues_alias_def)
+qed
+
 
 section \<open>The caller's state after the model ran\<close>
 
-(* TO BE PROVED (deliverable 8, the main part). The memory mem' that the
-   model hands back, with what extern_rep says of it, and the state st' that
-   apply_ref_updates gives: the caller's relation and invariant hold for a
-   frame map fm2 (frame_change_heap, SimExtChange.thy), with the frame
-   clause from the state msE (ms1 with the bytes that the model left in the
-   return buffer). *)
+(* The setting: the entry (ext_entry), the results of the Core function, the
+   state st' that the updates of the ref arguments give, and the memory mem'
+   that the model handed back, with what extern_rep says of it. *)
+locale ext_exit = ext_entry +
+  fixes E and w' and us and v and st' and mem' and r
+  assumes Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
+    and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
+    and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
+    and sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
+    and fk: "frame_kept (pieces_R cs.xpcs) (pieces_X cs.xpcs) (MS_Mem ms1) mem'"
+    and nx: "MM_Next (MS_Mem ms1) \<le> MM_Next mem'" and wf': "mem_wf mem'"
+    and res: "results_rep genv enc hmap info (map (ity st) tys) vs (MS_Mem ms1) mem' rvals avals us v r"
+begin
+
+subsection \<open>The states\<close>
+
+(* The memory of the call with the return buffer as the model left it: the
+   caller's relation and invariant hold in it as in ms1 (ce_caller_inv), and
+   from it the model's memory is one that the caller's frame clause allows. *)
+definition xmemE :: MMem where
+  "xmemE = (case R of
+              None \<Rightarrow> MS_Mem ms1
+            | Some rr \<Rightarrow> (case fmlookup (MM_Blocks mem') (fst rr) of
+                            None \<Rightarrow> MS_Mem ms1
+                          | Some data \<Rightarrow> (MS_Mem ms1) \<lparr> MM_Blocks := fmupd (fst rr) data (MM_Blocks (MS_Mem ms1)) \<rparr>))"
+
+abbreviation "xmsE \<equiv> ms1 \<lparr> MS_Mem := xmemE \<rparr>"
+abbreviation "xms2 \<equiv> ms1 \<lparr> MS_World := w', MS_Mem := mem' \<rparr>"
+
+(* The heap blocks after the call: those that no piece of the call reached,
+   and what the updates reach. *)
+definition xnew :: "nat \<Rightarrow> nat set" where
+  "xnew n = snd (ptr_piece genv enc mem' (ref_ty info (map (ity st) tys) n) (us ! n) (ref_ptr info avals n))"
+
+definition xH2 :: "nat set" where
+  "xH2 = (FM_Heap fm - pieces_X cs.xpcs) \<union> (\<Union>n < length (ref_params info). xnew n)"
+
+lemma xx_st': "st' = st \<lparr> IS_Store := IS_Store st', IS_World := w' \<rparr>"
+  by (rule trans[OF apply_ref_updates_store[OF aru]]) simp
+
+lemma xx_len: "length (IS_Store st') = length (IS_Store st)"
+  using apply_ref_updates_frame[OF aru] by simp
+
+(* The return buffer: an old block outside F1, live after the call. *)
+lemma xx_buf:
+  assumes Rr: "R = Some rr"
+  shows "fst rr < MM_Next (MS_Mem ms1)" and "fst rr \<notin> F1" and "fst rr \<notin> frame_X fm st ms1"
+    and "\<exists>data. fmlookup (MM_Blocks mem') (fst rr) = Some data"
+proof -
+  from Rr rnone have rk: "ret_kind (FI_ReturnType info) = RK_Buf" by auto
+  from rbuf[rule_format, OF rk] Rr obtain b where rr: "rr = (b, 0)" and b1: "b < MM_Next (MS_Mem ms1)"
+    and bF: "b \<notin> F1"
+    and pr: "ptr_range_ok (MS_Mem ms1) (MP_Addr b 0) (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info))))"
+    by auto
+  show "fst rr < MM_Next (MS_Mem ms1)" and "fst rr \<notin> F1" using b1 bF rr by simp_all
+  show "fst rr \<notin> frame_X fm st ms1" using frame_X_foot[OF fr si] F1 bF rr by auto
+  from pr obtain data where l1: "fmlookup (MM_Blocks (MS_Mem ms1)) b = Some data"
+    by (auto simp: ptr_range_ok_def split: option.splits)
+  have bX: "b \<notin> pieces_X cs.xpcs" using xe_X ce_X_old F1 bF by blast
+  from frame_kept_live[OF fk l1 bX] show "\<exists>data. fmlookup (MM_Blocks mem') (fst rr) = Some data"
+    unfolding rr by auto
+qed
+
+lemma xx_E:
+  shows xx_nxE: "MM_Next xmemE = MM_Next (MS_Mem ms1)"
+    and xx_sameE: "\<forall>b. (\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr) \<longrightarrow>
+                     fmlookup (MM_Blocks xmemE) b = fmlookup (MM_Blocks (MS_Mem ms1)) b"
+    and xx_bufE: "\<forall>rr. R = Some rr \<longrightarrow> fmlookup (MM_Blocks xmemE) (fst rr) = fmlookup (MM_Blocks mem') (fst rr)"
+    and xx_wfE: "mem_wf xmemE"
+proof -
+  show "MM_Next xmemE = MM_Next (MS_Mem ms1)"
+    unfolding xmemE_def by (simp split: option.splits)
+  show "\<forall>b. (\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr) \<longrightarrow>
+            fmlookup (MM_Blocks xmemE) b = fmlookup (MM_Blocks (MS_Mem ms1)) b"
+    unfolding xmemE_def by (auto split: option.splits)
+  show "\<forall>rr. R = Some rr \<longrightarrow> fmlookup (MM_Blocks xmemE) (fst rr) = fmlookup (MM_Blocks mem') (fst rr)"
+  proof (intro allI impI)
+    fix rr assume Rr: "R = Some rr"
+    from xx_buf(4)[OF Rr] obtain data where "fmlookup (MM_Blocks mem') (fst rr) = Some data" by blast
+    then show "fmlookup (MM_Blocks xmemE) (fst rr) = fmlookup (MM_Blocks mem') (fst rr)"
+      unfolding xmemE_def by (simp add: Rr)
+  qed
+  show "mem_wf xmemE"
+  proof (cases R)
+    case None
+    then show ?thesis unfolding xmemE_def using fr_mem_wf[OF fr] by simp
+  next
+    case (Some rr)
+    from xx_buf(1)[OF Some] fr_mem_wf[OF fr] show ?thesis
+      unfolding xmemE_def mem_wf_def by (auto simp: Some split: option.splits)
+  qed
+qed
+
+lemma xx_liveE: "\<forall>b. fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<longrightarrow> fmlookup (MM_Blocks xmemE) b \<noteq> None"
+proof (intro allI impI)
+  fix b assume lv: "fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None"
+  show "fmlookup (MM_Blocks xmemE) b \<noteq> None"
+  proof (cases "\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr")
+    case True
+    with xx_sameE lv show ?thesis by simp
+  next
+    case False
+    then obtain rr where Rr: "R = Some rr" and b: "b = fst rr" by blast
+    from xx_buf(4)[OF Rr] xx_bufE Rr show ?thesis unfolding b by auto
+  qed
+qed
+
+(* The caller's relation and invariant with the buffer as the model left
+   it. *)
+lemma xx_caller:
+  shows xx_frE: "frame_rel cg fm st xmsE" and xx_siE: "stmt_inv cg fm st xmsE"
+    and xx_RE: "frame_R fm st xmsE = frame_R fm st ms1" and xx_XE: "frame_X fm st xmsE = frame_X fm st ms1"
+proof -
+  have sameE: "\<forall>b. (\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr) \<longrightarrow>
+                 fmlookup (MM_Blocks (MS_Mem xmsE)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b"
+    using xx_sameE by simp
+  note ci = ce_caller_inv[where msE = xmsE, OF _ _ _ _ _ _ sameE]
+  show "frame_rel cg fm st xmsE" by (rule ci(1)) (simp_all add: xx_nxE xx_wfE)
+  show "stmt_inv cg fm st xmsE" by (rule ci(2)) (simp_all add: xx_nxE xx_wfE)
+  show "frame_R fm st xmsE = frame_R fm st ms1" by (rule ci(3)) (simp_all add: xx_nxE xx_wfE)
+  show "frame_X fm st xmsE = frame_X fm st ms1" by (rule ci(4)) (simp_all add: xx_nxE xx_wfE)
+qed
+
+
+subsection \<open>The frame clause\<close>
+
+(* What the model left alone, in terms of the caller's write set: the pieces
+   of the call are inside it (ce_R_inside, ce_X_sub). *)
+lemma xx_kept: "frame_kept (frame_R fm st ms1) (frame_X fm st ms1) xmemE mem'"
+  unfolding frame_kept_def
+proof (intro conjI allI impI)
+  fix b data assume lk: "fmlookup (MM_Blocks xmemE) b = Some data" and bX: "b \<notin> frame_X fm st ms1"
+  show "\<exists>data'. fmlookup (MM_Blocks mem') b = Some data' \<and> length data' = length data
+          \<and> (\<forall>n < length data.
+                (\<forall>(p, len) \<in> frame_R fm st ms1. \<forall>ofs. p = MP_Addr b ofs \<longrightarrow> \<not> (ofs \<le> n \<and> n < ofs + len))
+                \<longrightarrow> data' ! n = data ! n)"
+  proof (cases "\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr")
+    case False
+    then obtain rr where Rr: "R = Some rr" and b: "b = fst rr" by blast
+    from xx_bufE Rr lk have "fmlookup (MM_Blocks mem') b = Some data" unfolding b by simp
+    then show ?thesis by simp
+  next
+    case nb: True
+    with xx_sameE lk have l1: "fmlookup (MM_Blocks (MS_Mem ms1)) b = Some data" by simp
+    have bX': "b \<notin> pieces_X cs.xpcs" using xe_X ce_X_sub bX by blast
+    from frame_kept_live[OF fk l1 bX'] obtain data' where l': "fmlookup (MM_Blocks mem') b = Some data'"
+      and len: "length data' = length data"
+      and eqs: "\<forall>n < length data.
+                  (\<forall>ofs len. (MP_Addr b ofs, len) \<in> pieces_R cs.xpcs \<longrightarrow> \<not> (ofs \<le> n \<and> n < ofs + len))
+                  \<longrightarrow> data' ! n = data ! n"
+      by blast
+    have "data' ! n = data ! n"
+      if n: "n < length data"
+        and out: "\<forall>(p, len) \<in> frame_R fm st ms1. \<forall>ofs. p = MP_Addr b ofs \<longrightarrow> \<not> (ofs \<le> n \<and> n < ofs + len)" for n
+    proof (rule eqs[rule_format, OF n])
+      fix ofs len assume rin: "(MP_Addr b ofs, len) \<in> pieces_R cs.xpcs"
+      from xe_R[OF rin] nb have "(MP_Addr b ofs, len) \<in> frame_R fmn stn ms0" by auto
+      from ce_R_inside[OF this] obtain rg0 where r0: "rg0 \<in> frame_R fm st ms1"
+        and ins: "inside (MP_Addr b ofs, len) rg0 (frame_X fm st ms1)" by blast
+      from ins[unfolded inside_def, rule_format, of b ofs] bX obtain off1 where
+        f0: "fst rg0 = MP_Addr b off1" and le1: "off1 \<le> ofs" and le2: "ofs + len \<le> off1 + snd rg0" by auto
+      have "(MP_Addr b off1, snd rg0) \<in> frame_R fm st ms1" using r0 f0 by (metis prod.collapse)
+      with out have "\<not> (off1 \<le> n \<and> n < off1 + snd rg0)" by blast
+      with le1 le2 show "\<not> (ofs \<le> n \<and> n < ofs + len)" by auto
+    qed
+    with l' len show ?thesis by blast
+  qed
+next
+  fix b assume b: "b < MM_Next xmemE" and dead: "fmlookup (MM_Blocks xmemE) b = None"
+  have nb: "\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr"
+  proof (intro allI impI notI)
+    fix rr assume Rr: "R = Some rr" and "b = fst rr"
+    with xx_bufE xx_buf(4)[OF Rr] dead show False by auto
+  qed
+  with xx_sameE dead have "fmlookup (MM_Blocks (MS_Mem ms1)) b = None" by simp
+  with fk b[unfolded xx_nxE] show "fmlookup (MM_Blocks mem') b = None" unfolding frame_kept_def by blast
+qed
+
+lemma xx_ef: "ext_frame (frame_R fm st ms1) (frame_X fm st ms1) xmsE xms2"
+  unfolding ext_frame_def
+proof (intro conjI)
+  show "MS_Globals xms2 = MS_Globals xmsE" by simp
+  show "vars_le xmsE xms2" unfolding vars_le_def MiniCSemantics.lookup_var_def by (auto split: option.splits)
+  show "MM_Next (MS_Mem xmsE) \<le> MM_Next (MS_Mem xms2)" using nx xx_nxE by simp
+  show "frame_kept (frame_R fm st ms1) (frame_X fm st ms1) (MS_Mem xmsE) (MS_Mem xms2)" using xx_kept by simp
+  show "\<exists>new. MS_Stack xms2 = new @ MS_Stack xmsE \<and> distinct new
+          \<and> (\<forall>b \<in> set new. MM_Next (MS_Mem xmsE) \<le> b \<and> b < MM_Next (MS_Mem xms2)
+                \<and> fmlookup (MM_Blocks (MS_Mem xms2)) b \<noteq> None)"
+    by (rule exI[of _ "[]"]) simp
+  show "mem_wf (MS_Mem xmsE) \<longrightarrow> mem_wf (MS_Mem xms2)" using wf' by simp
+qed
+
+
+subsection \<open>The locations that are updated\<close>
+
+lemma xx_loc:
+  assumes "l \<in> set (map (\<lambda>i. projr (rrs ! i)) (ref_params info))"
+  shows "fst l \<in> FM_Mut fm"
+    and "fst l \<in> fm_own fm st \<or> (\<exists>p0 q0 rest. (fst l, p0, q0) \<in> FM_Wr fm \<and> snd l = p0 @ rest)"
+proof -
+  from assms obtain i where i: "i \<in> set (ref_params info)" and l: "l = projr (rrs ! i)" by auto
+  from i have iN: "i < length (FI_TmArgs info)" and ir: "fst (snd (FI_TmArgs info ! i)) = Ref"
+    by (simp_all add: ref_params_mem)
+  from xe_ref[OF iN ir] obtain a p where rk: "rrs ! i = Inr (a, p)"
+    and lv: "interp_lvalue d k True st (args ! i) = Inr (a, p)" and am: "a \<in> FM_Mut fm" by blast
+  have le: "l = (a, p)" unfolding l rk by simp
+  show "fst l \<in> FM_Mut fm" unfolding le using am by simp
+  show "fst l \<in> fm_own fm st \<or> (\<exists>p0 q0 rest. (fst l, p0, q0) \<in> FM_Wr fm \<and> snd l = p0 @ rest)"
+    unfolding le using lvalue_writable(1)[OF fr si lv] by simp
+qed
+
+lemma xx_nm:
+  assumes "c \<notin> FM_Mut fm"
+  shows "IS_Store st' ! c = IS_Store st ! c"
+proof -
+  have "c \<notin> fst ` set (map (\<lambda>i. projr (rrs ! i)) (ref_params info))" using xx_loc(1) assms by blast
+  with apply_ref_updates_frame[OF aru] show ?thesis by simp
+qed
+
+(* The targets and the kept paths of the caller are valid after the
+   updates. *)
+lemma xx_tgt:
+  assumes t: "(a, pa, q1) \<in> FM_Wr fm"
+  shows "\<exists>v. get_value_at_path (IS_Store st' ! a) pa = Inr v"
+proof -
+  note TF = target_facts[OF fr si t]
+  from TF(8) obtain v0 where g0: "get_value_at_path (IS_Store (st \<lparr> IS_World := w' \<rparr>) ! a) pa = Inr v0" by auto
+  note TO = si_targets[OF si, unfolded targets_ok_def, THEN conjunct2, rule_format]
+  show ?thesis
+  proof (rule apply_ref_updates_valid[OF aru g0], intro ballI)
+    fix l assume l: "l \<in> set (map (\<lambda>i. projr (rrs ! i)) (ref_params info))"
+    from xx_loc(2)[OF l] show "fst l \<noteq> a \<or> (\<exists>rest. snd l = pa @ rest) \<or> \<not> lvalues_alias (a, pa) (a, snd l)"
+    proof
+      assume "fst l \<in> fm_own fm st"
+      with fm_ownD(1)[of "fst l" fm st] TF(1) show ?thesis by auto
+    next
+      assume "\<exists>p0 q0 rest. (fst l, p0, q0) \<in> FM_Wr fm \<and> snd l = p0 @ rest"
+      then obtain p0 q0 rest where t0: "(fst l, p0, q0) \<in> FM_Wr fm" and le: "snd l = p0 @ rest" by blast
+      show ?thesis
+      proof (cases "fst l = a")
+        case False
+        then show ?thesis by blast
+      next
+        case True
+        show ?thesis
+        proof (cases "(pa, q1) = (p0, q0)")
+          case e: True
+          then show ?thesis using le by blast
+        next
+          case ne: False
+          have "\<not> lvalues_alias (a, pa) (a, p0)" by (rule TO[OF t t0[unfolded True] ne])
+          from not_alias_extend[OF this] show ?thesis unfolding le by blast
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma xx_keep:
+  assumes kp: "(a, pa) \<in> FM_Keep fm"
+  shows "\<exists>v. get_value_at_path (IS_Store st' ! a) pa = Inr v"
+proof -
+  note K = keep_okD[OF si_keep[OF si] kp]
+  from K(2) obtain v0 where g0: "get_value_at_path (IS_Store (st \<lparr> IS_World := w' \<rparr>) ! a) pa = Inr v0" by auto
+  show ?thesis
+  proof (rule apply_ref_updates_valid[OF aru g0], intro ballI)
+    fix l assume l: "l \<in> set (map (\<lambda>i. projr (rrs ! i)) (ref_params info))"
+    from xx_loc(2)[OF l] show "fst l \<noteq> a \<or> (\<exists>rest. snd l = pa @ rest) \<or> \<not> lvalues_alias (a, pa) (a, snd l)"
+    proof
+      assume "fst l \<in> fm_own fm st"
+      with fm_ownD(1)[of "fst l" fm st] K(1) show ?thesis by auto
+    next
+      assume "\<exists>p0 q0 rest. (fst l, p0, q0) \<in> FM_Wr fm \<and> snd l = p0 @ rest"
+      then obtain p0 q0 rest where t0: "(fst l, p0, q0) \<in> FM_Wr fm" and le: "snd l = p0 @ rest" by blast
+      show ?thesis
+      proof (cases "fst l = a")
+        case False
+        then show ?thesis by blast
+      next
+        case True
+        from K(3)[OF t0[unfolded True]] show ?thesis
+        proof
+          assume "\<exists>r. p0 = pa @ r"
+          then obtain r0 where "p0 = pa @ r0" ..
+          then have "snd l = pa @ (r0 @ rest)" using le by simp
+          then show ?thesis by blast
+        next
+          assume "\<not> lvalues_alias (a, pa) (a, p0)"
+          from not_alias_extend[OF this] show ?thesis unfolding le by blast
+        qed
+      qed
+    qed
+  qed
+qed
+
+
+subsection \<open>What is protected\<close>
+
+(* A protected cell is as it was in every state that the frame clause
+   allows (prot_in_frozen). *)
+lemma xx_prot:
+  assumes pr: "prot_ok fm st xmsE ty0 v0 r0" and cr: "cell_rep genv enc hmap (MS_Mem xmsE) ty0 v0 r0"
+  shows "cell_rep genv enc hmap mem' ty0 v0 r0
+       \<and> cell_reach genv enc mem' ty0 v0 r0 = cell_reach genv enc (MS_Mem xmsE) ty0 v0 r0
+       \<and> cell_ranges mem' ty0 v0 r0 = cell_ranges (MS_Mem xmsE) ty0 v0 r0"
+proof -
+  from cr obtain bs where rd: "mem_read (MS_Mem xmsE) (region_ptr r0) (gsz genv enc ty0) = Some bs"
+    and rep: "rep_val genv enc hmap (MS_Mem xmsE) ty0 v0 bs" by (rule cell_rep_bytes)
+  have pin: "ptr_in UNIV (region_ptr r0)" by (cases r0) (simp add: region_ptr_def)
+  have va: "val_at UNIV xmsE (region_ptr r0) ty0 v0" unfolding val_at_def using pin rd rep by blast
+  have ef: "ext_frame (frame_R fm st xmsE \<union> {}) (frame_X fm st xmsE) xmsE xms2"
+    using xx_ef unfolding xx_RE xx_XE by simp
+  have fz: "frozen UNIV (MS_Mem xmsE) (MS_Mem xms2) ty0 v0 (region_ptr r0)"
+    by (rule prot_in_frozen[OF pr[unfolded prot_ok_in] va ef]) simp
+  from fz obtain bs' where rd0: "mem_read (MS_Mem xmsE) (region_ptr r0) (gsz genv enc ty0) = Some bs'"
+    and rd': "mem_read (MS_Mem xms2) (region_ptr r0) (gsz genv enc ty0) = Some bs'"
+    and rep': "rep_val genv enc hmap (MS_Mem xms2) ty0 v0 bs'"
+    and rr: "reach_ranges genv enc (MS_Mem xms2) ty0 v0 bs' = reach_ranges genv enc (MS_Mem xmsE) ty0 v0 bs'"
+    and rb: "reach_blocks genv enc (MS_Mem xms2) ty0 v0 bs' = reach_blocks genv enc (MS_Mem xmsE) ty0 v0 bs'"
+    by (rule frozenE)
+  have be: "bs' = bs" using rd rd0 by simp
+  have rdm: "mem_read mem' (region_ptr r0) (gsz genv enc ty0) = Some bs" using rd' be by simp
+  have "cell_rep genv enc hmap mem' ty0 v0 r0"
+    unfolding cell_rep_def region_bytes_def using rdm rep' be by simp
+  moreover have "cell_reach genv enc mem' ty0 v0 r0 = cell_reach genv enc (MS_Mem xmsE) ty0 v0 r0"
+    unfolding cell_reach_def region_bytes_def using rdm rd rb be by simp
+  moreover have "cell_ranges mem' ty0 v0 r0 = cell_ranges (MS_Mem xmsE) ty0 v0 r0"
+    unfolding cell_ranges_def region_bytes_def using rdm rd rr be by simp
+  ultimately show ?thesis by blast
+qed
+
+
+subsection \<open>The heap blocks\<close>
+
+lemma xx_new:
+  assumes n: "n < length (ref_params info)"
+  shows "xnew n \<subseteq> pieces_X cs.xpcs \<union> {MM_Next (MS_Mem ms1) ..}" and "xnew n \<subseteq> {..<MM_Next mem'}"
+proof -
+  let ?ty = "ref_ty info (map (ity st) tys) n"
+  from res[unfolded results_rep_def, THEN conjunct2, THEN conjunct1, rule_format, OF n] obtain bs where
+    rd: "mem_read mem' (ref_ptr info avals n) (gsz genv enc ?ty) = Some bs"
+    and rep: "rep_val genv enc hmap mem' ?ty (us ! n) bs"
+    and sub: "piece_reach genv enc mem' ?ty (us ! n) bs
+              \<subseteq> pieces_X (call_pieces genv enc info (map (ity st) tys) vs (MS_Mem ms1) rvals avals)
+                \<union> {MM_Next (MS_Mem ms1) ..}"
+    by blast
+  have xn: "xnew n = piece_reach genv enc mem' ?ty (us ! n) bs" unfolding xnew_def ptr_piece_def rd by simp
+  show "xnew n \<subseteq> pieces_X cs.xpcs \<union> {MM_Next (MS_Mem ms1) ..}" unfolding xn cs.xpcs_def by (rule sub)
+  have "piece_reach genv enc mem' ?ty (us ! n) bs \<subseteq> reach_blocks genv enc mem' ?ty (us ! n) bs"
+    unfolding piece_reach_def by auto
+  with rep_val_reach_below[OF venc rep wf'] show "xnew n \<subseteq> {..<MM_Next mem'}" unfolding xn by blast
+qed
+
+lemma xx_X_heap: "pieces_X cs.xpcs \<subseteq> frame_X fm st ms1"
+  using xe_X ce_X_sub by blast
+
+lemma xx_hsub: "xH2 \<subseteq> FM_Heap fm \<union> {MM_Next (MS_Mem xmsE) ..< MM_Next mem'}"
+proof
+  fix b assume "b \<in> xH2"
+  then consider "b \<in> FM_Heap fm" | n where "n < length (ref_params info)" "b \<in> xnew n"
+    unfolding xH2_def by auto
+  then show "b \<in> FM_Heap fm \<union> {MM_Next (MS_Mem xmsE) ..< MM_Next mem'}"
+  proof cases
+    case 1
+    then show ?thesis by simp
+  next
+    case (2 n)
+    from xx_new[OF 2(1)] 2(2) have "b \<in> pieces_X cs.xpcs \<or> MM_Next (MS_Mem ms1) \<le> b" and "b < MM_Next mem'"
+      by auto
+    with xx_X_heap frame_X_heap[OF si] show ?thesis by (auto simp: xx_nxE)
+  qed
+qed
+
+lemma xx_hkeep: "FM_Heap fm - frame_X fm st xmsE \<subseteq> xH2"
+  unfolding xH2_def xx_XE using xx_X_heap by blast
+
+
+subsection \<open>The mutable cells and the pieces\<close>
+
+(* TO BE PROVED (deliverable 8, the main part): the four hypotheses of
+   frame_change_heap that are about the cells that the updates change.
+   They follow from one lemma about a node (a mutable cell, or the node of a
+   target of the caller) with the locations of the ref arguments below it
+   as leaves: see agent-notes/PROGRESS.md for the plan. *)
+lemma xx_mut:
+  assumes "c \<in> FM_Mut fm"
+  shows "cell_rep genv enc hmap mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)
+       \<and> cell_owned genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)
+       \<and> cell_reach genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c) \<subseteq> xH2
+       \<and> cell_reach genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)
+           \<subseteq> (\<Union>c' \<in> FM_Mut fm. cell_reach genv enc (MS_Mem xmsE) (FM_Typing fm ! c') (IS_Store st ! c')
+                                     (FM_Regions fm ! c'))
+             \<union> {MM_Next (MS_Mem xmsE)..}"
+  sorry
+
+lemma xx_mdisj:
+  assumes "c \<in> FM_Mut fm" and "c' \<in> FM_Mut fm" and "c \<noteq> c'"
+  shows "cell_reach genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)
+       \<inter> cell_reach genv enc mem' (FM_Typing fm ! c') (IS_Store st' ! c') (FM_Regions fm ! c') = {}"
+  sorry
+
+lemma xx_piece:
+  assumes "t \<in> wr_tags fm st"
+    and "piece fm (st \<lparr> IS_Store := IS_Store st', IS_World := w' \<rparr>) (xmsE \<lparr> MS_Mem := mem', MS_World := w' \<rparr>) t
+         = Some (rg, X2)"
+  shows "(\<exists>X. piece fm st xmsE t = Some (rg, X)) \<and> X2 \<subseteq> xH2
+         \<and> X2 \<subseteq> frame_X fm st xmsE \<union> {MM_Next (MS_Mem xmsE)..}"
+  sorry
+
+lemma xx_pdisj:
+  assumes "t1 \<in> wr_tags fm st" and "t2 \<in> wr_tags fm st" and "t1 \<noteq> t2"
+    and "piece fm (st \<lparr> IS_Store := IS_Store st', IS_World := w' \<rparr>) (xmsE \<lparr> MS_Mem := mem', MS_World := w' \<rparr>) t1
+         = Some (rg1, X1)"
+    and "piece fm (st \<lparr> IS_Store := IS_Store st', IS_World := w' \<rparr>) (xmsE \<lparr> MS_Mem := mem', MS_World := w' \<rparr>) t2
+         = Some (rg2, X2)"
+  shows "X1 \<inter> X2 = {}"
+  sorry
+
+
+subsection \<open>The claim\<close>
+
+lemma xx_ret:
+  "case ret_kind (FI_ReturnType info) of
+     RK_Scalar cty \<Rightarrow> (\<exists>mv. r = Some mv \<and> scalar_val hmap v = Some mv \<and> val_has_ty mv cty)
+   | RK_Unit \<Rightarrow> r = None
+   | RK_Buf \<Rightarrow> r = None
+       \<and> (\<exists>rr bs mem0. R = Some rr
+             \<and> mem_read mem' (region_ptr rr) (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info)))) = Some bs
+             \<and> rep_val genv enc hmap mem0 (ity st (apply_subst subst (FI_ReturnType info))) v bs)"
+proof (cases "ret_kind (FI_ReturnType info)")
+  case (RK_Scalar cty)
+  from res RK_Scalar obtain mv where r: "r = Some mv" and svm: "scalar_val hmap v = Some mv"
+    unfolding results_rep_def by auto
+  have sc: "scalar_ty (FI_ReturnType info) = Some cty"
+    using RK_Scalar by (auto simp: ret_kind_def split: option.splits if_splits)
+  from scalar_val_typed_subst[OF scalar_ty_apply_subst[OF sc] vt[unfolded subst], where hmap = hmap] svm
+  have "val_has_ty mv cty" by auto
+  with r svm show ?thesis unfolding RK_Scalar by simp
+next
+  case RK_Unit
+  with res show ?thesis unfolding results_rep_def by simp
+next
+  case RK_Buf
+  from res RK_Buf obtain p bs where r: "r = None" and rvp: "rvals = [MV_Ptr p]"
+    and rd: "mem_read mem' p (gsz genv enc (inst_ret_type info (map (ity st) tys))) = Some bs"
+    and rep: "rep_val genv enc hmap mem' (inst_ret_type info (map (ity st) tys)) v bs"
+    unfolding results_rep_def by auto
+  from rbuf RK_Buf obtain b where rvb: "rvals = [MV_Ptr (MP_Addr b 0)]" and Rb: "R = Some (b, 0)" by blast
+  have p: "p = MP_Addr b 0" using rvp rvb by simp
+  show ?thesis unfolding RK_Buf using r Rb rd rep unfolding cs.xs_iret p by (auto simp: region_ptr_def)
+qed
+
+theorem xx_after:
+  "\<exists>fm2 msE. call_out cg fm st st' R (ret_kind (FI_ReturnType info))
+      (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE xms2 fm2 r"
+proof -
+  let ?fm2 = "fm \<lparr> FM_Foot := FM_Foot fm \<union> xH2, FM_Heap := xH2 \<rparr>"
+  let ?st2 = "st \<lparr> IS_Store := IS_Store st', IS_World := w' \<rparr>"
+  let ?ms2 = "xmsE \<lparr> MS_Mem := mem', MS_World := w' \<rparr>"
+  have ms2: "?ms2 = xms2" by simp
+  have next2: "MM_Next (MS_Mem xmsE) \<le> MM_Next mem'" using nx xx_nxE by simp
+  have ef: "ext_frame (frame_R fm st xmsE) (frame_X fm st xmsE) xmsE ?ms2"
+    unfolding xx_RE xx_XE ms2 by (rule xx_ef)
+  have sm: "state_matches_env ?st2 (CG_TyEnv cg) (FM_Typing fm)" using sm' xx_st' by simp
+  have fr2': "frame_rel cg ?fm2 ?st2 ?ms2"
+    by (rule frame_change_heap(1)[OF xx_frE xx_siE xx_len xx_nm next2 wf' ef sm xx_hsub xx_hkeep xx_mut xx_mdisj
+          xx_prot xx_piece xx_pdisj xx_tgt xx_keep])
+  have si2': "stmt_inv cg ?fm2 ?st2 ?ms2"
+    by (rule frame_change_heap(2)[OF xx_frE xx_siE xx_len xx_nm next2 wf' ef sm xx_hsub xx_hkeep xx_mut xx_mdisj
+          xx_prot xx_piece xx_pdisj xx_tgt xx_keep])
+  have wl2': "wr_le xmsE (frame_R ?fm2 ?st2 ?ms2) (frame_X ?fm2 ?st2 ?ms2) (frame_R fm st xmsE) (frame_X fm st xmsE)"
+    by (rule frame_change_heap(3)[OF xx_frE xx_siE xx_len xx_nm next2 wf' ef sm xx_hsub xx_hkeep xx_mut xx_mdisj
+          xx_prot xx_piece xx_pdisj xx_tgt xx_keep])
+  have fk2: "fm_kept fm ?fm2 (length (IS_Store st))"
+    by (rule frame_change_heap(4)[OF xx_frE xx_siE xx_len xx_nm next2 wf' ef sm xx_hsub xx_hkeep xx_mut xx_mdisj
+          xx_prot xx_piece xx_pdisj xx_tgt xx_keep])
+  note st2 = xx_st'[symmetric]
+  have fr2: "frame_rel cg ?fm2 st' xms2" using fr2'[unfolded ms2] unfolding st2 .
+  have si2: "stmt_inv cg ?fm2 st' xms2" using si2'[unfolded ms2] unfolding st2 .
+  have wl2: "wr_le ms1 (frame_R ?fm2 st' xms2) (frame_X ?fm2 st' xms2) (frame_R fm st ms1) (frame_X fm st ms1)"
+    using wl2'[unfolded ms2 xx_RE xx_XE] unfolding st2 wr_le_def by (simp add: xx_nxE)
+  have hp2: "FM_Heap ?fm2 \<subseteq> FM_Heap fm \<union> new_blocks ms1 xms2"
+    using xx_hsub by (simp add: new_blocks_def xx_nxE)
+  have foot2: "FM_Foot ?fm2 \<subseteq> FM_Foot fm \<union> {MM_Next (MS_Mem ms1)..}"
+    using xx_hsub fr_heap_foot[OF fr] by (auto simp: xx_nxE)
+  have wd: "IS_World st' = MS_World xms2" by (subst xx_st') simp
+  have sameE: "\<forall>b. (\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr) \<longrightarrow>
+                 fmlookup (MM_Blocks (MS_Mem xmsE)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b"
+    using xx_sameE by simp
+  have liveE: "\<forall>b. fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<longrightarrow> fmlookup (MM_Blocks (MS_Mem xmsE)) b \<noteq> None"
+    using xx_liveE by simp
+  have ret2: "case ret_kind (FI_ReturnType info) of
+            RK_Scalar cty \<Rightarrow> (\<exists>mv. r = Some mv \<and> scalar_val hmap v = Some mv \<and> val_has_ty mv cty)
+          | RK_Unit \<Rightarrow> r = None
+          | RK_Buf \<Rightarrow> r = None
+              \<and> (\<exists>rr bs mem0. R = Some rr
+                    \<and> mem_read (MS_Mem xms2) (region_ptr rr)
+                          (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info)))) = Some bs
+                    \<and> rep_val genv enc hmap mem0 (ity st (apply_subst subst (FI_ReturnType info))) v bs)"
+    using xx_ret by (cases "ret_kind (FI_ReturnType info)") simp_all
+  have "call_out cg fm st st' R (ret_kind (FI_ReturnType info))
+          (ity st (apply_subst subst (FI_ReturnType info))) v ms1 xmsE xms2 ?fm2 r"
+    unfolding call_out_def
+    apply (intro conjI)
+    using nx wf' wd xx_nxE xx_wfE sameE liveE fr2 si2 xx_ef fk2 hp2 wl2 foot2 ret2
+    by simp_all
+  then show ?thesis by blast
+qed
+
+end
+
+
+context ext_entry
+begin
+
 lemma xs_after:
   assumes Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
@@ -41,8 +622,8 @@ lemma xs_after:
   shows "\<exists>fm2 msE. call_out cg fm st st' R (ret_kind (FI_ReturnType info))
              (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE
              (ms1 \<lparr> MS_World := w', MS_Mem := mem' \<rparr>) fm2 r"
-  sorry
-
+  by (rule ext_exit.xx_after[OF ext_exit.intro[OF ext_entry_axioms ext_exit_axioms.intro[where E = E, OF Er aru vt sm' fk nx
+        wf' res]]])
 
 end
 
