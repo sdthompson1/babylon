@@ -989,6 +989,290 @@ proof -
 qed
 
 
+
+section \<open>The piece of a location with casts, after the node has changed\<close>
+
+(* The node K is of a complete type, in mem; a location (a target of a
+   frame) is at the end of a walk of casts cs from it, at q, of type ty. In
+   mem' the node is represented by wK. If the location is a view, its
+   descriptor has the bytes that it had; and if the node is an array T[*]
+   that the location sees through a type that is not allocatable, the
+   descriptor of the node has the bytes that it had. Then the piece of the
+   location has the range that it had, and reaches no more than the node
+   does in mem' (apart from the block B of the data of a T[*] node, which
+   is not of the piece). *)
+lemma casts_piece:
+  assumes own: "own_at mem tyK qK vK bsK" and ct: "is_complete_type tyK"
+    and cs: "\<forall>s \<in> set cs. is_cast s"
+    and po: "place_of G genv enc mem tyK qK cs q" and tp: "type_at_path genv tyK cs = Some ty"
+    and gv: "get_value_at_path vK cs = Inr va" and rd: "mem_read mem q (gsz genv enc ty) = Some bs"
+    and new: "leaf_new mem' tyK qK wK Y" and gw: "get_value_at_path wK cs = Inr wa"
+    and rd': "mem_read mem' q (gsz genv enc ty) = Some bs'" and inc: "\<not> is_complete_type ty \<longrightarrow> bs' = bs"
+    and dk: "\<not> inplace tyK \<longrightarrow> (\<forall>e dims. ty = CoreTy_Array e dims \<longrightarrow> \<not> allocatable_dims dims)
+               \<longrightarrow> mem_read mem' qK (gsz genv enc tyK) = Some bsK"
+  shows "piece_range genv enc ty q bs' = piece_range genv enc ty q bs
+       \<and> (\<exists>B. piece_reach genv enc mem' ty wa bs' \<subseteq> Y - B
+            \<and> piece_reach genv enc mem ty va bs = reach_blocks genv enc mem tyK vK bsK - B)"
+proof -
+  note o = own_atD[OF own]
+  let ?RK = "reach_blocks genv enc mem tyK vK bsK"
+  let ?X' = "piece_reach genv enc mem' ty wa bs'"
+  let ?X = "piece_reach genv enc mem ty va bs"
+  from new[unfolded leaf_new_def] obtain bsK' where rdK': "mem_read mem' qK (gsz genv enc tyK) = Some bsK'"
+    and repK': "rep_val genv enc hmap mem' tyK wK bsK'" and owK': "val_owned genv enc mem' tyK wK bsK'"
+    and reK': "reach_blocks genv enc mem' tyK wK bsK' \<subseteq> Y" by blast
+  from mem_read_Some_block[OF o(1)] obtain bq oq where qKe: "qK = MP_Addr bq oq" by blast
+  show ?thesis
+  proof (cases "cs = []")
+    case True
+    from po tp gv gw True have eq: "q = qK" "ty = tyK" "va = vK" "wa = wK" by simp_all
+    have b1: "bs = bsK" and b2: "bs' = bsK'" using rd rd' o(1) rdK' unfolding eq by simp_all
+    have "piece_range genv enc ty q bs' = piece_range genv enc ty q bs" unfolding eq piece_range_def using ct by simp
+    moreover have "?X' \<subseteq> Y - {}" unfolding eq b2 piece_reach_def using ct reK' by simp
+    moreover have "?X = ?RK - {}" unfolding eq b1 piece_reach_def using ct by simp
+    ultimately show ?thesis by blast
+  next
+    case ne: False
+    have "\<exists>e dimsK dims al sizes elems al'. tyK = CoreTy_Array e dimsK \<and> ty = CoreTy_Array e dims
+            \<and> vK = CV_Array al sizes elems \<and> va = CV_Array al' sizes elems
+            \<and> sizes_match_dims sizes dimsK \<and> sizes_match_dims sizes dims
+            \<and> ((q = qK \<and> dims_all_fixed dims = dims_all_fixed dimsK \<and> allocatable_dims dims = allocatable_dims dimsK
+                  \<and> (dims_all_fixed dims \<longrightarrow> sizes_count sizes \<noteq> 0))
+               \<or> (sizes_count sizes \<noteq> 0 \<and> dims_all_fixed dimsK \<and> \<not> dims_all_fixed dims \<and> \<not> allocatable_dims dims
+                    \<and> desc_ptr enc bs = Some qK)
+               \<or> (sizes_count sizes \<noteq> 0 \<and> \<not> dims_all_fixed dimsK \<and> \<not> allocatable_dims dims
+                    \<and> (\<exists>blk od. desc_ptr enc bsK = Some (MP_Addr blk od)
+                          \<and> (if dims_all_fixed dims then q = MP_Addr blk od
+                              else desc_ptr enc bs = Some (MP_Addr blk od))))
+               \<or> (sizes_count sizes = 0 \<and> \<not> allocatable_dims dims \<and> elems = fmempty))"
+      by (rule casts_shape[OF own ct cs ne po tp gv rd])
+    then obtain e dimsK dims al sizes elems al' where
+      tyK: "tyK = CoreTy_Array e dimsK" and ty: "ty = CoreTy_Array e dims"
+      and vK: "vK = CV_Array al sizes elems" and va: "va = CV_Array al' sizes elems"
+      and mK: "sizes_match_dims sizes dimsK" and mT: "sizes_match_dims sizes dims"
+      and K: "(q = qK \<and> dims_all_fixed dims = dims_all_fixed dimsK \<and> allocatable_dims dims = allocatable_dims dimsK
+                  \<and> (dims_all_fixed dims \<longrightarrow> sizes_count sizes \<noteq> 0))
+               \<or> (sizes_count sizes \<noteq> 0 \<and> dims_all_fixed dimsK \<and> \<not> dims_all_fixed dims \<and> \<not> allocatable_dims dims
+                    \<and> desc_ptr enc bs = Some qK)
+               \<or> (sizes_count sizes \<noteq> 0 \<and> \<not> dims_all_fixed dimsK \<and> \<not> allocatable_dims dims
+                    \<and> (\<exists>blk od. desc_ptr enc bsK = Some (MP_Addr blk od)
+                          \<and> (if dims_all_fixed dims then q = MP_Addr blk od
+                              else desc_ptr enc bs = Some (MP_Addr blk od))))
+               \<or> (sizes_count sizes = 0 \<and> \<not> allocatable_dims dims \<and> elems = fmempty)"
+      by (elim exE conjE)
+    from casts_type[OF cs ne tp] have wk: "array_dims_well_kinded dims" unfolding tyK ty by auto
+    from casts_array[OF cs ne gw] obtain aw sizesW elemsW aw' where wK: "wK = CV_Array aw sizesW elemsW"
+      and wa: "wa = CV_Array aw' sizesW elemsW" by blast
+    have cte: "is_complete_type e" using ct unfolding tyK by simp
+    note repK = o(2)[unfolded tyK vK]
+    from place_of_sound[OF venc o(2) o(1) po gv] tp rd have rep: "rep_val genv enc hmap mem ty va bs" by auto
+    from repK'[unfolded tyK wK] have mW: "sizes_match_dims sizesW dimsK"
+      and domW: "fmdom elemsW = fset_of_list (all_indices sizesW)" by (auto elim: rep_val_Array_E)
+    have fxc: "is_complete_type ty" if "dims_all_fixed dims"
+      unfolding ty using cte pu_fixed_no_unknown[OF that] by simp
+    have vinc: "\<not> is_complete_type ty" if "\<not> dims_all_fixed dims" and "\<not> allocatable_dims dims"
+      unfolding ty using pu_no_unknown_fixed[of dims] that by auto
+    have gfix: "gsz genv enc ty = gsz genv enc e * sizes_count sizes" if "dims_all_fixed dims"
+      unfolding ty using that sizes_match_dims_fixed[OF mT that] by simp
+    have gfixK: "gsz genv enc tyK = gsz genv enc e * sizes_count sizes" if "dims_all_fixed dimsK"
+      unfolding tyK using that sizes_match_dims_fixed[OF mK that] by simp
+    have feK: "flag_eq va vK" unfolding flag_eq_def va vK by blast
+    have feW: "flag_eq wa wK" unfolding flag_eq_def wa wK by blast
+    \<comment> \<open>the sizes of the node are the sizes that it had\<close>
+    have szW: "sizesW = sizes" if "dims_all_fixed dimsK \<or> bsK' = bsK"
+    proof (cases "dims_all_fixed dimsK")
+      case True
+      from sizes_match_dims_fixed[OF mW True] sizes_match_dims_fixed[OF mK True] show ?thesis by simp
+    next
+      case False
+      with that have be: "bsK' = bsK" by simp
+      from desc_sizes_rep[OF repK'[unfolded tyK wK be] False] desc_sizes_rep[OF repK False] show ?thesis by simp
+    qed
+    have ninp: "\<not> inplace tyK" if "\<not> dims_all_fixed dimsK" unfolding inplace_def tyK using that by simp
+    have kept: "bsK' = bsK" if "\<not> dims_all_fixed dimsK" and "\<not> allocatable_dims dims"
+    proof -
+      have "\<forall>e' dims'. ty = CoreTy_Array e' dims' \<longrightarrow> \<not> allocatable_dims dims'" unfolding ty using that(2) by simp
+      from dk[rule_format, OF ninp[OF that(1)] this[rule_format]] rdK' show ?thesis by simp
+    qed
+    from K consider
+        (same) "q = qK" "dims_all_fixed dims = dims_all_fixed dimsK" "allocatable_dims dims = allocatable_dims dimsK"
+               "dims_all_fixed dims \<longrightarrow> sizes_count sizes \<noteq> 0"
+      | (view) "sizes_count sizes \<noteq> 0" "dims_all_fixed dimsK" "\<not> dims_all_fixed dims" "\<not> allocatable_dims dims"
+               "desc_ptr enc bs = Some qK"
+      | (data) blk od where "sizes_count sizes \<noteq> 0" "\<not> dims_all_fixed dimsK" "\<not> allocatable_dims dims"
+               "desc_ptr enc bsK = Some (MP_Addr blk od)"
+               "if dims_all_fixed dims then q = MP_Addr blk od else desc_ptr enc bs = Some (MP_Addr blk od)"
+      | (empty) "sizes_count sizes = 0" "\<not> allocatable_dims dims" "elems = fmempty"
+      by (elim disjE conjE exE) blast+
+    then show ?thesis
+    proof cases
+      case same
+      note qe = same(1)
+      have c: "is_complete_type ty"
+      proof (cases "dims_all_fixed dims")
+        case True
+        then show ?thesis by (rule fxc)
+      next
+        case nf: False
+        then have nfK: "\<not> dims_all_fixed dimsK" using same(2) by simp
+        from ct[unfolded tyK] have "list_all (\<lambda>d. d \<noteq> CoreDim_Unknown) dimsK" by simp
+        with pu_no_unknown_fixed[OF this] nfK have "allocatable_dims dimsK" by blast
+        then have alc: "allocatable_dims dims" using same(3) by simp
+        show ?thesis unfolding ty using cte alloc_dims_complete[OF wk alc] by simp
+      qed
+      have ge: "gsz genv enc ty = gsz genv enc tyK"
+      proof (cases "dims_all_fixed dims")
+        case True
+        then have "dims_all_fixed dimsK" using same(2) by simp
+        from gfix[OF True] gfixK[OF this] show ?thesis by simp
+      next
+        case False
+        then have "\<not> dims_all_fixed dimsK" using same(2) by simp
+        with False show ?thesis
+          unfolding ty tyK using RepVal.sizes_match_dims_length[OF mT] RepVal.sizes_match_dims_length[OF mK] by simp
+      qed
+      have b1: "bs = bsK" and b2: "bs' = bsK'" using rd rd' o(1) rdK' unfolding qe ge by simp_all
+      have r1: "reach_blocks genv enc mem' ty wa bsK' = reach_blocks genv enc mem' tyK wK bsK'"
+        unfolding ty tyK wa wK using same(2) by simp
+      have r0: "reach_blocks genv enc mem ty va bsK = ?RK" unfolding ty tyK va vK using same(2) by simp
+      have "piece_range genv enc ty q bs' = piece_range genv enc ty q bs" unfolding piece_range_def using c by simp
+      moreover have "?X' \<subseteq> Y - {}" unfolding b2 piece_reach_def if_P[OF c] r1 using reK' by simp
+      moreover have "?X = ?RK - {}" unfolding b1 piece_reach_def if_P[OF c] r0 by simp
+      ultimately show ?thesis by blast
+    next
+      case view
+      note nz = view(1) and fK = view(2) and nf = view(3) and na = view(4) and dp = view(5)
+      note ic = vinc[OF nf na]
+      have be: "bs' = bs" using inc ic by simp
+      note sw = szW[OF disjI1[OF fK]]
+      have dec: "decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr bq oq)" using dp unfolding desc_ptr_def qKe .
+      have rdN': "mem_read mem' (MP_Addr bq oq) (gsz genv enc e * sizes_count sizes) = Some bsK'"
+        using rdK' unfolding qKe gfixK[OF fK] .
+      have rdN: "mem_read mem (MP_Addr bq oq) (gsz genv enc e * sizes_count sizes) = Some bsK"
+        using o(1) unfolding qKe gfixK[OF fK] .
+      have re': "reach_blocks genv enc mem' ty wa bs = insert bq (reach_blocks genv enc mem' tyK wK bsK')"
+        unfolding ty wa tyK wK sw by (rule reach_desc_fixed[OF nf fK dec rdN'])
+      have re: "reach_blocks genv enc mem ty va bs = insert bq ?RK"
+        unfolding ty va tyK vK by (rule reach_desc_fixed[OF nf fK dec rdN])
+      have nb: "bq \<notin> ?RK" by (rule o(4)[OF qKe])
+      have "piece_range genv enc ty q bs' = piece_range genv enc ty q bs" unfolding be ..
+      moreover have "?X' \<subseteq> Y - {}" unfolding be piece_reach_def if_not_P[OF ic] re' using reK' dp[unfolded qKe] by auto
+      moreover have "?X = ?RK - {}" unfolding piece_reach_def if_not_P[OF ic] re using nb dp[unfolded qKe] by auto
+      ultimately show ?thesis by blast
+    next
+      case (data blk od)
+      note nz = data(1) and nfK = data(2) and na = data(3) and dpK = data(4) and iff = data(5)
+      note kb = kept[OF nfK na]
+      note sw = szW[OF disjI2[OF kb]]
+      define dimsF where "dimsF = (if dims_all_fixed dims then dims else map CoreDim_Fixed sizes)"
+      have fxF: "dims_all_fixed dimsF" unfolding dimsF_def using pu_fixed_of_sizes by simp
+      have mF: "sizes_match_dims sizes dimsF" unfolding dimsF_def using mT pu_match_of_sizes by simp
+      have gF: "gsz genv enc (CoreTy_Array e dimsF) = gsz genv enc e * sizes_count sizes"
+        using fxF sizes_match_dims_fixed[OF mF fxF] by simp
+      have "\<exists>blk od data. desc_ptr enc bsK = Some (MP_Addr blk od)
+              \<and> own_at mem (CoreTy_Array e dimsF) (MP_Addr blk od) (CV_Array al' sizes elems) data
+              \<and> reach_blocks genv enc mem (CoreTy_Array e dimsK) (CV_Array al sizes elems) bsK
+                  = insert blk (reach_blocks genv enc mem (CoreTy_Array e dimsF) (CV_Array al' sizes elems) data)"
+        by (rule own_at_desc_data[OF o(1)[unfolded tyK] repK o(3)[unfolded tyK vK] nfK nz fxF mF])
+      then obtain blk1 od1 dataD where dp1: "desc_ptr enc bsK = Some (MP_Addr blk1 od1)"
+        and ownD0: "own_at mem (CoreTy_Array e dimsF) (MP_Addr blk1 od1) (CV_Array al' sizes elems) dataD"
+        and reD0: "reach_blocks genv enc mem (CoreTy_Array e dimsK) (CV_Array al sizes elems) bsK
+                  = insert blk1 (reach_blocks genv enc mem (CoreTy_Array e dimsF) (CV_Array al' sizes elems) dataD)"
+        by (elim exE conjE)
+      have e1: "blk1 = blk" "od1 = od" using dpK dp1 by simp_all
+      note ownD = ownD0[unfolded e1] and reD = reD0[unfolded e1, folded tyK vK]
+      note oD = own_atD[OF ownD]
+      let ?RD = "reach_blocks genv enc mem (CoreTy_Array e dimsF) (CV_Array al' sizes elems) dataD"
+      have nbD: "blk \<notin> ?RD" by (rule oD(4)[OF refl])
+      have "\<exists>blk od data. desc_ptr enc bsK = Some (MP_Addr blk od)
+              \<and> own_at mem' (CoreTy_Array e dimsF) (MP_Addr blk od) (CV_Array aw' sizes elemsW) data
+              \<and> reach_blocks genv enc mem' (CoreTy_Array e dimsK) (CV_Array aw sizes elemsW) bsK
+                  = insert blk (reach_blocks genv enc mem' (CoreTy_Array e dimsF) (CV_Array aw' sizes elemsW) data)"
+        by (rule own_at_desc_data[OF rdK'[unfolded tyK kb] repK'[unfolded tyK wK kb sw] owK'[unfolded tyK wK kb sw]
+              nfK nz fxF mF])
+      then obtain blk2 od2 dataW where dp2: "desc_ptr enc bsK = Some (MP_Addr blk2 od2)"
+        and ownW0: "own_at mem' (CoreTy_Array e dimsF) (MP_Addr blk2 od2) (CV_Array aw' sizes elemsW) dataW"
+        and reW0: "reach_blocks genv enc mem' (CoreTy_Array e dimsK) (CV_Array aw sizes elemsW) bsK
+                  = insert blk2 (reach_blocks genv enc mem' (CoreTy_Array e dimsF) (CV_Array aw' sizes elemsW) dataW)"
+        by (elim exE conjE)
+      have e2: "blk2 = blk" "od2 = od" using dpK dp2 by simp_all
+      note ownW = ownW0[unfolded e2] and reW = reW0[unfolded e2]
+      note oW = own_atD[OF ownW]
+      let ?RW = "reach_blocks genv enc mem' (CoreTy_Array e dimsF) (CV_Array aw' sizes elemsW) dataW"
+      have nbW: "blk \<notin> ?RW" by (rule oW(4)[OF refl])
+      have RWY: "?RW \<subseteq> Y - {blk}" using reK'[unfolded tyK wK kb sw reW] nbW by blast
+      have RDK: "?RD = ?RK - {blk}" unfolding reD using nbD by blast
+      show ?thesis
+      proof (cases "dims_all_fixed dims")
+        case fx: True
+        with iff have qe: "q = MP_Addr blk od" by simp
+        have dF: "dimsF = dims" unfolding dimsF_def using fx by simp
+        note c = fxc[OF fx]
+        have b1: "bs = dataD" using rd oD(1) unfolding qe ty dF by simp
+        have b2: "bs' = dataW" using rd' oW(1) unfolding qe ty dF by simp
+        have x': "?X' = ?RW" unfolding piece_reach_def if_P[OF c] b2 unfolding ty wa sw dF ..
+        have x: "?X = ?RD" unfolding piece_reach_def if_P[OF c] b1 unfolding ty va dF ..
+        have pr: "piece_range genv enc ty q bs' = piece_range genv enc ty q bs" unfolding piece_range_def using c by simp
+        have "?X' \<subseteq> Y - {blk} \<and> ?X = ?RK - {blk}" unfolding x' x using RWY RDK by (intro conjI)
+        with pr show ?thesis by blast
+      next
+        case nf: False
+        with iff have dpb: "desc_ptr enc bs = Some (MP_Addr blk od)" by simp
+        note ic = vinc[OF nf na]
+        have be: "bs' = bs" using inc ic by simp
+        have dec: "decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk od)" using dpb unfolding desc_ptr_def .
+        have re': "reach_blocks genv enc mem' ty wa bs = insert blk ?RW"
+          unfolding ty wa sw by (rule reach_desc_fixed[OF nf fxF dec oW(1)[unfolded gF]])
+        have re: "reach_blocks genv enc mem ty va bs = insert blk ?RD"
+          unfolding ty va by (rule reach_desc_fixed[OF nf fxF dec oD(1)[unfolded gF]])
+        have x': "?X' = ?RW" unfolding be piece_reach_def if_not_P[OF ic] re' using dpb nbW by simp
+        have x: "?X = ?RD" unfolding piece_reach_def if_not_P[OF ic] re using dpb nbD by simp
+        have pr: "piece_range genv enc ty q bs' = piece_range genv enc ty q bs" unfolding be ..
+        have "?X' \<subseteq> Y - {blk} \<and> ?X = ?RK - {blk}" unfolding x' x using RWY RDK by (intro conjI)
+        with pr show ?thesis by blast
+      qed
+    next
+      case empty
+      note z = empty(1) and na = empty(2) and el = empty(3)
+      have rK: "?RK = {}"
+      proof (cases "dims_all_fixed dimsK")
+        case True
+        then show ?thesis unfolding tyK vK el by simp
+      next
+        case False
+        from repK False obtain p where tk: "take (enc_ptr_size enc) bsK = encode_ptr enc p"
+          and pz: "sizes_count sizes = 0 \<longrightarrow> p = MP_Null" by (auto elim: rep_val_Desc_E)
+        from pz z have pn: "p = MP_Null" by simp
+        have "decode_ptr enc (take (enc_ptr_size enc) bsK) = Some MP_Null"
+          unfolding tk pn by (rule decode_ptr_encode_ptr[OF venc])
+        with False show ?thesis unfolding tyK vK by simp
+      qed
+      have sw: "sizesW = sizes"
+      proof (cases "dims_all_fixed dimsK")
+        case True
+        then show ?thesis by (rule szW[OF disjI1])
+      next
+        case False
+        show ?thesis by (rule szW[OF disjI2[OF kept[OF False na]]])
+      qed
+      have elW: "elemsW = fmempty" by (rule fmap_ext) (simp add: no_elems_of_count_0[OF domW[unfolded sw] z])
+      have x: "?X = {}" unfolding ty va el by (rule piece_reach_no_elems[OF na])
+      have x': "?X' = {}" unfolding ty wa elW by (rule piece_reach_no_elems[OF na])
+      have "piece_range genv enc ty q bs' = piece_range genv enc ty q bs"
+      proof (cases "dims_all_fixed dims")
+        case True
+        from fxc[OF True] show ?thesis unfolding piece_range_def by simp
+      next
+        case False
+        from inc vinc[OF False na] show ?thesis by simp
+      qed
+      moreover have "?X' \<subseteq> Y - {} \<and> ?X = ?RK - {}" unfolding x x' rK by simp
+      ultimately show ?thesis by blast
+    qed
+  qed
+qed
+
+
 end
 
 end
