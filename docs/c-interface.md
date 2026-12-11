@@ -211,6 +211,9 @@ next 8 bytes are the number of elements in the first dimension (as a
 second dimension, and so on. The total size of the descriptor is `P +
 8*n` where P is the pointer size and n is the number of dimensions.
 
+For empty arrays (i.e. arrays with zero elements) the first P bytes
+are instead set to the NULL pointer (i.e. all-zero bytes).
+
 The only difference between allocatable and incomplete arrays is that
 for an allocatable array, it is permissible to modify the descriptor
 (for example, reallocating the array by changing the pointer to point
@@ -317,10 +320,10 @@ given `char *` address). Note that this pointer need not necessarily
 be aligned, even if values of that scalar type would normally be
 aligned. Finally, for aggregate types (whether `ref` or not), the C
 parameter is a `char *` pointing to the in-memory representation of
-the aggregate (as described above). (For arguments *not* marked `ref`,
-the C code should treat this in-memory representation as read-only,
-and not attempt to modify it. For `ref` arguments, modifying is fine,
-and expected.)
+the aggregate (as described above). (For arguments __not__ marked
+`ref`, the C code should treat this in-memory representation as
+read-only, and not attempt to modify it. For `ref` arguments,
+modifying is fine, and expected.)
 
 For the return value: If the Babylon function doesn't declare a return
 type, or if it returns the unit type `{}` (the empty record), then the
@@ -332,8 +335,12 @@ extra parameter (coming first in the list) of type `char *`. The C
 function is expected to write its return value into the address
 pointed to by this extra parameter.
 
-Any pre or post conditions of the `extern` declaration are simply
-ignored when determining the form of the C prototype.
+Of course, any writes done by the C code (to the `return` buffer area
+if applicable, or to any `ref` parameters) must respect the data
+formats described above (in the "Data Formats" section).
+
+Finally, any pre or post conditions of the `extern` declaration are
+simply ignored when determining the form of the C prototype.
 
 Here are some examples:
 
@@ -404,6 +411,106 @@ also check that the function's postconditions imply
 declaration is processed. This check is required so that the Babylon
 language convention -- that values returned from functions are never
 allocated -- is maintained.)
+
+If the Babylon function is not marked `impure` then there are some
+extra restrictions: the C function must not perform any I/O, it must
+not read or modify any global state (such as global variables, a
+random number generator, a clock, files, etc.), and its output (its
+return value and any values written back to `ref` arguments) must be a
+pure function of the input arguments only (i.e. the same inputs should
+always produce the same outputs). Functions that break any of those
+rules should be marked `impure`. Note that (as with pre and post
+conditions) the Babylon verifier will not check the impurity rules, so
+it is up to the programmer to ensure that functions are marked
+`impure` when needed.
+
+
+## Writing to arrays
+
+If the Babylon program receives a `ref` argument containing an
+allocatable array, then it may write to the array's descriptor. For
+example, it could:
+ - Free the array: free the pointer in the descriptor, overwrite it
+   with NULL, and set the size(s) in the descriptor to zero.
+ - Allocate the array: overwrite an existing NULL pointer in the
+   descriptor with a pointer to a freshly allocated memory block, and
+   set the size(s) in the descriptor to correspond to the size of that
+   block.
+ - Change the array elements (without any change to the descriptor).
+ - Any combination of the above.
+
+Recall that the pointer in the descriptor should be set to NULL when
+the array has zero elements, and non-NULL otherwise. (This rule was
+also stated above under "Allocatable and incomplete arrays". Note that
+`malloc` or `calloc` might not return NULL when a zero size is passed,
+so be careful of this.) In the non-NULL case, the pointer should be a
+valid pointer to allocated heap memory (either allocated with `malloc`
+or `calloc`, or with a custom allocation scheme if applicable -- see
+also the last paragraph of "Allocatable and incomplete arrays" above).
+
+For refs to __incomplete__ arrays (`T[]`), the array's descriptor must
+be treated as read-only. The C code can write to the array elements
+themselves, but it must leave the descriptor unchanged.
+
+If the return buffer has an allocatable array type (`T[*]`) then the
+only permissible thing is for the C program to write an empty array
+descriptor there (i.e. pointer set to NULL, and all sizes set to 0).
+This is because returning an allocated value is not permitted in
+Babylon.
+
+
+## Aliasing rules
+
+In this section, we will define the memory "reachable" from an
+argument (of a C function called from Babylon) as follows.
+
+For `char *` arguments, the memory reachable from the argument is
+simply the memory block pointed to by the `char *`, together with any
+additional memory blocks found by following pointers in array
+descriptors.
+
+For example, on a 64-bit system, if an argument has Babylon type
+`{i32, u8[*]}`, it is represented in C by a `char *` pointing to 20
+bytes: 4 bytes for the `i32`, and 16 bytes for the array descriptor
+(itself consisting of 8 bytes for the pointer and 8 bytes for the
+number of elements). The memory "reachable" from this argument would
+be both the 20 byte block itself, and also the memory buffer holding
+the `u8` array elements (i.e. the block pointed to by the first 8
+bytes of the descriptor).
+
+Note that the definition is recursive: for example, in a type like
+`(i32[*])[*]` (an allocatable array of allocatable arrays), two levels
+of descriptors would need to be followed to find all the "reachable"
+memory blocks from this argument. (In general, any number of levels
+might need to be followed.)
+
+For arguments not represented by `char *` (e.g. a plain `i32`
+argument, not passed by `ref`), we say that no memory is reachable
+from that argument.
+
+With that definition in hand, we can now state the aliasing rules:
+ - The memory reachable from two different `ref` arguments never
+   overlaps.
+ - The memory reachable from a `ref` argument never overlaps any
+   non-`ref` argument.
+ - Memory blocks reachable by two different non-`ref` arguments
+   __may__ overlap.
+ - The memory reachable from the return buffer never overlaps any
+   other argument.
+
+The Babylon side guarantees that these aliasing rules will always hold
+on entry to the C function. The C side, in turn, must guarantee that
+they remain true on exit from the function. For example, if C
+overwrites the pointers in allocatable array descriptors, then it must
+make sure that the new pointers do not overlap or alias in a way that
+would break the above rules.
+
+As an example, a function that implements `extern func foo(ref a:
+i32[*], ref b: i32[*])` would not be allowed to copy the pointer from
+`b`'s array descriptor and put it into `a`'s descriptor (and then
+return), because this would cause `a` and `b` to share contents, which
+is illegal. It could, however, swap the pointers in the two
+descriptors; this wouldn't cause any aliasing issues.
 
 
 ## Generic Functions
