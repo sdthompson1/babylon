@@ -1,5 +1,5 @@
 theory SimCallExtRun
-  imports SimCallExtArgs RepValLive
+  imports SimCallExtArgs RepValLive SimLeaves
 begin
 
 (* ========================================================================== *)
@@ -597,17 +597,149 @@ lemma xx_new_disj:
 
 subsection \<open>The mutable cells and the pieces\<close>
 
-(* TO BE PROVED (deliverable 8, the main part): a mutable cell after the
-   call. It represents the value that the updates of the ref arguments in it
-   give, owns what it reaches, and reaches what it reached apart from the old
-   values of those arguments, and what their updates reach. This is the node
-   lemma for a cell (agent-notes/PROGRESS.md has the plan). *)
+(* The memory of the call, with the buffer as the model left it, against the
+   memory that the model handed back. *)
+lemma xx_fkE: "frame_kept (pieces_R cs.xpcs) (pieces_X cs.xpcs) xmemE mem'"
+proof (rule frame_keptI)
+  fix b data assume lk: "fmlookup (MM_Blocks xmemE) b = Some data" and bX: "b \<notin> pieces_X cs.xpcs"
+  show "\<exists>data'. fmlookup (MM_Blocks mem') b = Some data' \<and> length data' = length data
+          \<and> (\<forall>k < length data.
+                (\<forall>ofs n. (MP_Addr b ofs, n) \<in> pieces_R cs.xpcs \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n))
+                \<longrightarrow> data' ! k = data ! k)"
+  proof (cases "\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr")
+    case False
+    then obtain rr where Rr: "R = Some rr" and b: "b = fst rr" by blast
+    from xx_bufE Rr lk have "fmlookup (MM_Blocks mem') b = Some data" unfolding b by simp
+    then show ?thesis by simp
+  next
+    case True
+    with xx_sameE lk have l1: "fmlookup (MM_Blocks (MS_Mem ms1)) b = Some data" by simp
+    from frame_kept_live[OF fk l1 bX] show ?thesis .
+  qed
+next
+  fix b assume b: "b < MM_Next xmemE" and dead: "fmlookup (MM_Blocks xmemE) b = None"
+  have nb: "\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr"
+  proof (intro allI impI notI)
+    fix rr assume Rr: "R = Some rr" and "b = fst rr"
+    with xx_bufE xx_buf(4)[OF Rr] dead show False by auto
+  qed
+  with xx_sameE dead have "fmlookup (MM_Blocks (MS_Mem ms1)) b = None" by simp
+  with fk b[unfolded xx_nxE] show "fmlookup (MM_Blocks mem') b = None" unfolding frame_kept_def by blast
+qed
+
+(* A mutable cell is a node (own_at, SimPlaceUpdate.thy). *)
+lemma xx_cell_node:
+  assumes c: "c \<in> FM_Mut fm"
+  shows "\<exists>bsc. own_at xmemE (FM_Typing fm ! c) (region_ptr (FM_Regions fm ! c)) (IS_Store st ! c) bsc
+           \<and> xcr c = reach_blocks genv enc xmemE (FM_Typing fm ! c) (IS_Store st ! c) bsc
+           \<and> is_complete_type (FM_Typing fm ! c)"
+proof -
+  from gnode_cell[OF xx_frE c] obtain bsc where
+    nd: "gnode xmemE (FM_Typing fm ! c) (region_ptr (FM_Regions fm ! c)) (IS_Store st ! c) bsc"
+    and cr: "xcr c = reach_blocks genv enc xmemE (FM_Typing fm ! c) (IS_Store st ! c) bsc" by auto
+  have ct: "is_complete_type (FM_Typing fm ! c)" by (rule mut_complete[OF fr_owned[OF xx_frE] c])
+  have "own_at xmemE (FM_Typing fm ! c) (region_ptr (FM_Regions fm ! c)) (IS_Store st ! c) bsc"
+    by (rule own_atI[OF gnodeD(1)[OF nd] gnodeD(2)[OF nd] gnodeD(3)[OF nd]]) (rule gnodeD(5)[OF nd ct])
+  with cr ct show ?thesis by blast
+qed
+
+(* TO BE PROVED (deliverable 8): the ref arguments whose location is in the
+   cell c, as leaves below the cell (leaves_update, SimLeaves.thy). The path
+   of a leaf is the path of the location without its casts, and the leaf is
+   the value there: for an argument of a view type, the array that is
+   viewed (agent-notes/PROGRESS.md, "What is left", has the cases). *)
+lemma xx_leaves:
+  assumes c: "c \<in> FM_Mut fm"
+    and own: "own_at xmemE (FM_Typing fm ! c) (region_ptr (FM_Regions fm ! c)) (IS_Store st ! c) bsc"
+  shows "\<exists>ls. (\<forall>lf \<in> set ls. leaf_ok xmemE mem' F1 (FM_Typing fm ! c) (region_ptr (FM_Regions fm ! c))
+                                 (IS_Store st ! c) lf)
+            \<and> leaves_apart ls \<and> upds (IS_Store st ! c) ls = Some (IS_Store st' ! c)
+            \<and> node_frame xmemE (pieces_R cs.xpcs) (pieces_X cs.xpcs) (FM_Typing fm ! c)
+                 (region_ptr (FM_Regions fm ! c)) (IS_Store st ! c) bsc ls
+            \<and> old_rest xmemE (FM_Typing fm ! c) (IS_Store st ! c) bsc ls \<union> \<Union> (ML_Reach ` set ls)
+                \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
+  sorry
+
+(* A mutable cell after the call. It represents the value that the updates
+   of the ref arguments in it give, owns what it reaches, and reaches what
+   it reached apart from the old values of those arguments, and what their
+   updates reach: leaves_update at the cell. *)
 lemma xx_cell:
-  assumes "c \<in> FM_Mut fm"
+  assumes c: "c \<in> FM_Mut fm"
   shows "cell_rep genv enc hmap mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)"
     and "cell_owned genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)"
     and "xcr' c \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
-  sorry
+proof -
+  let ?T = "FM_Typing fm ! c" and ?r = "FM_Regions fm ! c"
+  from xx_cell_node[OF c] obtain bsc where own: "own_at xmemE ?T (region_ptr ?r) (IS_Store st ! c) bsc"
+    and cr: "xcr c = reach_blocks genv enc xmemE ?T (IS_Store st ! c) bsc"
+    and ct: "is_complete_type ?T" by blast
+  \<comment> \<open>the block of the cell is old, and in no piece of the call\<close>
+  have rp: "region_ptr ?r = MP_Addr (fst ?r) (snd ?r)" by (simp add: region_ptr_def)
+  have nold: "fst ?r \<notin> xcr c" using own_atD(4)[OF own rp] cr by simp
+  have npx: "fst ?r \<notin> pieces_X cs.xpcs"
+  proof
+    assume "fst ?r \<in> pieces_X cs.xpcs"
+    then obtain l where l: "l < length (ref_params info)" and xo: "fst ?r \<in> xold l" unfolding xx_X_old by auto
+    note O = xx_old_in[OF l]
+    from subsetD[OF O(2) xo] have in1: "fst ?r \<in> xcr (fst (xloc l))" .
+    show False
+    proof (cases "fst (xloc l) = c")
+      case True
+      with in1 nold show False by simp
+    next
+      case False
+      then have ne: "c \<noteq> fst (xloc l)" by simp
+      from fr_owned[OF xx_frE, unfolded mut_owned_def, THEN conjunct2, rule_format, OF c O(1) ne] in1
+      show False by blast
+    qed
+  qed
+  have live: "fst ?r < MM_Next (MS_Mem ms1)"
+  proof -
+    from mem_read_Some_block[OF own_atD(1)[OF own]] rp obtain data where
+      "fmlookup (MM_Blocks xmemE) (fst ?r) = Some data" by auto
+    with xx_wfE have "fst ?r < MM_Next xmemE" unfolding mem_wf_def by (metis fmdom'I)
+    then show ?thesis by (simp add: xx_nxE)
+  qed
+  have nnew: "fst ?r \<notin> xnew n" if n: "n < length (ref_params info)" for n
+    using subsetD[OF xx_new(1)[OF n], of "fst ?r"] npx live by auto
+  from xx_leaves[OF c own] obtain ls where
+    lo: "\<forall>lf \<in> set ls. leaf_ok xmemE mem' F1 ?T (region_ptr ?r) (IS_Store st ! c) lf"
+    and ap: "leaves_apart ls" and up: "upds (IS_Store st ! c) ls = Some (IS_Store st' ! c)"
+    and nf: "node_frame xmemE (pieces_R cs.xpcs) (pieces_X cs.xpcs) ?T (region_ptr ?r) (IS_Store st ! c) bsc ls"
+    and sub: "old_rest xmemE ?T (IS_Store st ! c) bsc ls \<union> \<Union> (ML_Reach ` set ls)
+                \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
+    by (elim exE conjE)
+  from leaves_update[OF xx_fkE own ct lo ap up nf, unfolded leaf_new_def] obtain bs' where
+    rd: "mem_read mem' (region_ptr ?r) (gsz genv enc ?T) = Some bs'"
+    and rep: "rep_val genv enc hmap mem' ?T (IS_Store st' ! c) bs'"
+    and ow: "val_owned genv enc mem' ?T (IS_Store st' ! c) bs'"
+    and re: "reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'
+             \<subseteq> old_rest xmemE ?T (IS_Store st ! c) bsc ls \<union> \<Union> (ML_Reach ` set ls)" by blast
+  show "cell_rep genv enc hmap mem' ?T (IS_Store st' ! c) ?r"
+    unfolding cell_rep_def region_bytes_def using rd rep by simp
+  have nb': "fst ?r \<notin> reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'"
+  proof
+    assume "fst ?r \<in> reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'"
+    with re sub have "fst ?r \<in> xcr c \<or> (\<exists>n \<in> xin c. fst ?r \<in> xnew n)" by blast
+    then show False
+    proof
+      assume "fst ?r \<in> xcr c"
+      with nold show False by simp
+    next
+      assume "\<exists>n \<in> xin c. fst ?r \<in> xnew n"
+      then obtain n where "n \<in> xin c" and x: "fst ?r \<in> xnew n" by blast
+      then have "n < length (ref_params info)" unfolding xin_def by simp
+      from nnew[OF this] x show False by simp
+    qed
+  qed
+  show "cell_owned genv enc mem' ?T (IS_Store st' ! c) ?r"
+    unfolding cell_owned_def region_bytes_def using rd ow nb' by simp
+  have x': "xcr' c = reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'"
+    unfolding cell_reach_def region_bytes_def using rd by simp
+  show "xcr' c \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
+    unfolding x' using re sub by blast
+qed
 
 lemma xx_cell_cases:
   assumes c: "c \<in> FM_Mut fm" and x: "x \<in> xcr' c"
