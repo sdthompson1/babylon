@@ -275,6 +275,415 @@ proof -
   show "set (map fst (MP_Globals prog)) \<subseteq> fset fun_used" unfolding gl U using gn by blast
 qed
 
+end
+
+
+section \<open>The setting of the initialisation\<close>
+
+(* The globals are allocated: G is the global environment and M0 the
+   memory that alloc_globals gives. The initialisation runs in states that
+   differ in the memory only (gstate), and it never changes the size of a
+   block or which blocks are live (shaped). *)
+locale ginit = codegen_sim m cnames mainName prog enc P hmap d ctx
+  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext" +
+  fixes w :: 'w and G :: MEnv and M0 :: MMem
+  assumes galloc: "alloc_globals enc w empty_mem fmempty (MP_Globals prog) = Some (M0, G)"
+begin
+
+abbreviation GL :: "(string \<times> MGlobal) list" where "GL \<equiv> MP_Globals prog"
+
+definition gstate :: "MMem \<Rightarrow> 'w MState" where
+  "gstate mem = \<lparr> MS_Mem = mem, MS_Globals = G, MS_Locals = fmempty, MS_Stack = [], MS_World = w \<rparr>"
+
+lemma gstate_simps [simp]:
+  "MS_Mem (gstate mem) = mem" "MS_Globals (gstate mem) = G" "MS_Locals (gstate mem) = fmempty"
+  "MS_Stack (gstate mem) = []" "MS_World (gstate mem) = w"
+  by (simp_all add: gstate_def)
+
+lemma gstate_mem_upd [simp]: "gstate mem \<lparr> MS_Mem := mem' \<rparr> = gstate mem'"
+  by (simp add: gstate_def)
+
+lemma lookup_gstate [simp]: "MiniCSemantics.lookup_var (gstate mem) x = fmlookup G x"
+  by (simp add: MiniCSemantics.lookup_var_def)
+
+(* The block of a global, by name. *)
+definition gblk :: "string \<Rightarrow> nat" where
+  "gblk n = (case fmlookup G n of Some mv \<Rightarrow> var_block mv | None \<Rightarrow> 0)"
+
+lemma galloc_facts:
+  shows M0_next: "MM_Next M0 = length GL" and M0_wf: "mem_wf M0"
+    and G_dom: "fmdom G = fset_of_list (map fst GL)"
+    and G_at: "\<And>i. i < length GL \<Longrightarrow> global_at enc w M0 G (GL ! i) i"
+proof -
+  have sz: "\<forall>x e. (x, MG_Buf e) \<in> set GL \<longrightarrow> (\<exists>n. eval_size enc (closed_state w) e = Some n \<and> n \<noteq> 0)"
+    using globals_sizes by blast
+  from alloc_globals_ok[OF sz globals_names(1), of empty_mem fmempty]
+  have a: "MM_Next M0 = MM_Next empty_mem + length GL \<and> fmdom G = fmdom fmempty |\<union>| fset_of_list (map fst GL)
+           \<and> (\<forall>i < length GL. global_at enc w M0 G (GL ! i) (MM_Next empty_mem + i))
+           \<and> (mem_wf empty_mem \<longrightarrow> mem_wf M0)"
+    unfolding galloc by simp
+  show "MM_Next M0 = length GL" using a by (simp add: empty_mem_def)
+  show "mem_wf M0" using a mem_wf_empty by blast
+  show "fmdom G = fset_of_list (map fst GL)" using a by simp
+  show "\<And>i. i < length GL \<Longrightarrow> global_at enc w M0 G (GL ! i) i" using a by (simp add: empty_mem_def)
+qed
+
+lemma gblk_nth: "i < length GL \<Longrightarrow> gblk (fst (GL ! i)) = i"
+  using G_at[of i] unfolding global_at_def gblk_def by (auto split: MGlobal.splits)
+
+lemma gblk_inj: "inj_on gblk (fst ` set GL)"
+proof (rule inj_onI)
+  fix x y assume "x \<in> fst ` set GL" and "y \<in> fst ` set GL" and e: "gblk x = gblk y"
+  then obtain i j where i: "i < length GL" "x = fst (GL ! i)" and j: "j < length GL" "y = fst (GL ! j)"
+    by (auto simp: in_set_conv_nth)
+  from e have "i = j" unfolding i(2) j(2) gblk_nth[OF i(1)] gblk_nth[OF j(1)] .
+  then show "x = y" using i j by simp
+qed
+
+(* A global of the program, by name and declaration. *)
+lemma global_at_gblk:
+  assumes "(n, mg) \<in> set GL"
+  shows "global_at enc w M0 G (n, mg) (gblk n)"
+proof -
+  from assms obtain i where i: "i < length GL" and e: "GL ! i = (n, mg)" by (auto simp: in_set_conv_nth)
+  have "gblk n = i" using gblk_nth[OF i] e by simp
+  then show ?thesis using G_at[OF i] e by simp
+qed
+
+
+section \<open>Memories of the shape of M0\<close>
+
+definition shaped :: "MMem \<Rightarrow> bool" where
+  "shaped mem \<longleftrightarrow> MM_Next mem = MM_Next M0
+     \<and> (\<forall>b. map_option length (fmlookup (MM_Blocks mem) b) = map_option length (fmlookup (MM_Blocks M0) b))"
+
+lemma shaped_M0 [simp]: "shaped M0" by (simp add: shaped_def)
+
+lemma shaped_len:
+  assumes "shaped mem" and "shaped mem'" and "fmlookup (MM_Blocks mem) b = Some bs"
+  obtains bs' where "fmlookup (MM_Blocks mem') b = Some bs'" and "length bs' = length bs"
+proof -
+  have "map_option length (fmlookup (MM_Blocks mem') b) = Some (length bs)"
+    using assms unfolding shaped_def by (metis option.simps(9))
+  then show thesis using that by (cases "fmlookup (MM_Blocks mem') b") auto
+qed
+
+lemma shaped_wf: "shaped mem \<Longrightarrow> mem_wf mem"
+proof -
+  assume s: "shaped mem"
+  show "mem_wf mem"
+    unfolding mem_wf_def
+  proof (intro allI impI)
+    fix b bs assume lk: "fmlookup (MM_Blocks mem) b = Some bs"
+    from shaped_len[OF s shaped_M0 lk] obtain bs' where "fmlookup (MM_Blocks M0) b = Some bs'" by blast
+    then show "b < MM_Next mem" using M0_wf s unfolding mem_wf_def shaped_def by auto
+  qed
+qed
+
+(* A write keeps the shape. *)
+lemma shaped_write:
+  assumes "shaped mem" and "mem_write mem (MP_Addr b off) new = Some mem'"
+  shows "shaped mem'"
+proof -
+  from assms(2) obtain bs where lk: "fmlookup (MM_Blocks mem) b = Some bs" and le: "off + length new \<le> length bs"
+    by (auto simp: mem_write_def split: option.splits if_splits)
+  have same: "fmlookup (MM_Blocks mem') b = Some (take off bs @ new @ drop (off + length new) bs)"
+    using mem_write_lookup_same[OF assms(2)] lk by simp
+  have "map_option length (fmlookup (MM_Blocks mem') b') = map_option length (fmlookup (MM_Blocks mem) b')" for b'
+  proof (cases "b' = b")
+    case True
+    show ?thesis unfolding True same lk using le by simp
+  next
+    case False
+    show ?thesis unfolding mem_write_lookup_other[OF assms(2) False] ..
+  qed
+  then show ?thesis using assms(1) mem_write_next[OF assms(2)] unfolding shaped_def by simp
+qed
+
+(* The pointer expression e denotes the address (b, off), in every memory of
+   the shape. *)
+definition base_at :: "MExpr \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" where
+  "base_at e b off \<longleftrightarrow> (\<forall>mem. shaped mem \<longrightarrow> eval_expr enc (gstate mem) e = Some (MV_Ptr (MP_Addr b off)))"
+
+(* k bytes from the start of block b are inside it. *)
+definition inblock :: "nat \<Rightarrow> nat \<Rightarrow> bool" where
+  "inblock b k \<longleftrightarrow> (\<exists>bs. fmlookup (MM_Blocks M0) b = Some bs \<and> k \<le> length bs)"
+
+lemma inblock_mono: "inblock b k \<Longrightarrow> k' \<le> k \<Longrightarrow> inblock b k'"
+  unfolding inblock_def by auto
+
+lemma inblock_shaped:
+  assumes "inblock b k" and "shaped mem"
+  obtains bs where "fmlookup (MM_Blocks mem) b = Some bs" and "k \<le> length bs"
+proof -
+  from assms(1) obtain bs0 where lk0: "fmlookup (MM_Blocks M0) b = Some bs0" and k: "k \<le> length bs0"
+    unfolding inblock_def by blast
+  from shaped_len[OF shaped_M0 assms(2) lk0] obtain bs where "fmlookup (MM_Blocks mem) b = Some bs"
+    and "length bs = length bs0" by blast
+  then show thesis using that k by simp
+qed
+
+lemma base_at_AddrOf:
+  assumes "fmlookup G n \<noteq> None"
+  shows "base_at (ME_AddrOf n) (gblk n) 0"
+  using assms unfolding base_at_def gblk_def by auto
+
+(* An offset whose expression has the same value in every state. *)
+lemma base_at_ptr_add:
+  assumes ba: "base_at e b off" and k: "\<And>ms :: 'w MState. eval_expr enc ms ke = Some (MV_U64 (int k))"
+    and ib: "inblock b (off + k)"
+  shows "base_at (ptr_add e ke) b (off + k)"
+  unfolding base_at_def
+proof (intro allI impI)
+  fix mem assume sh: "shaped mem"
+  from inblock_shaped[OF ib sh] obtain bs where lk: "fmlookup (MM_Blocks mem) b = Some bs"
+    and le: "off + k \<le> length bs" by blast
+  have ev: "eval_expr enc (gstate mem) e = Some (MV_Ptr (MP_Addr b off))" using ba sh unfolding base_at_def by blast
+  show "eval_expr enc (gstate mem) (ptr_add e ke) = Some (MV_Ptr (MP_Addr b (off + k)))"
+  proof (cases "ke = u64_lit 0")
+    case True
+    have "k = 0" using k[of "gstate mem"] unfolding True by (simp split: if_splits)
+    then show ?thesis unfolding ptr_add_def if_P[OF True] using ev by simp
+  next
+    case False
+    have "MiniCMemory.ptr_add mem (MP_Addr b off) (int k) = Some (MP_Addr b (off + k))"
+      unfolding MiniCMemory.ptr_add_def using lk le by (simp add: nat_add_distrib)
+    then show ?thesis unfolding ptr_add_def if_not_P[OF False] using ev k[of "gstate mem"] by simp
+  qed
+qed
+
+
+section \<open>Changes of the memory\<close>
+
+(* mem' has the shape, and differs from mem only in the bytes of W (block
+   and offset) and in the blocks of B. *)
+definition upd_in :: "MMem \<Rightarrow> MMem \<Rightarrow> (nat \<times> nat) set \<Rightarrow> nat set \<Rightarrow> bool" where
+  "upd_in mem mem' W B \<longleftrightarrow> shaped mem'
+     \<and> (\<forall>b bs bs' i. b \<notin> B \<longrightarrow> fmlookup (MM_Blocks mem) b = Some bs \<longrightarrow> fmlookup (MM_Blocks mem') b = Some bs'
+           \<longrightarrow> i < length bs \<longrightarrow> (b, i) \<notin> W \<longrightarrow> bs' ! i = bs ! i)"
+
+lemma upd_in_shaped: "upd_in mem mem' W B \<Longrightarrow> shaped mem'"
+  unfolding upd_in_def by blast
+
+lemma upd_in_refl: "shaped mem \<Longrightarrow> upd_in mem mem W B"
+  unfolding upd_in_def by simp
+
+lemma upd_in_mono: "upd_in mem mem' W B \<Longrightarrow> W \<subseteq> W' \<Longrightarrow> B \<subseteq> B' \<Longrightarrow> upd_in mem mem' W' B'"
+  unfolding upd_in_def by blast
+
+lemma upd_in_trans:
+  assumes a: "upd_in mem mem1 W B" and b: "upd_in mem1 mem2 W' B'" and sh: "shaped mem"
+  shows "upd_in mem mem2 (W \<union> W') (B \<union> B')"
+  unfolding upd_in_def
+proof (intro conjI allI impI)
+  show "shaped mem2" by (rule upd_in_shaped[OF b])
+next
+  fix b0 bs bs2 i
+  assume nb: "b0 \<notin> B \<union> B'" and lk: "fmlookup (MM_Blocks mem) b0 = Some bs"
+    and lk2: "fmlookup (MM_Blocks mem2) b0 = Some bs2" and i: "i < length bs" and nw: "(b0, i) \<notin> W \<union> W'"
+  from shaped_len[OF sh upd_in_shaped[OF a] lk] obtain bs1 where lk1: "fmlookup (MM_Blocks mem1) b0 = Some bs1"
+    and len1: "length bs1 = length bs" by blast
+  have "bs1 ! i = bs ! i" using a nb lk lk1 i nw unfolding upd_in_def by blast
+  moreover have "bs2 ! i = bs1 ! i" using b nb lk1 lk2 i nw len1 unfolding upd_in_def by auto
+  ultimately show "bs2 ! i = bs ! i" by simp
+qed
+
+(* A block that is not touched is the same. *)
+lemma upd_in_block:
+  assumes u: "upd_in mem mem' W B" and sh: "shaped mem" and nb: "b \<notin> B" and nw: "\<And>i. (b, i) \<notin> W"
+  shows "fmlookup (MM_Blocks mem') b = fmlookup (MM_Blocks mem) b"
+proof (cases "fmlookup (MM_Blocks mem) b")
+  case None
+  have "map_option length (fmlookup (MM_Blocks mem') b) = map_option length (fmlookup (MM_Blocks mem) b)"
+    using sh upd_in_shaped[OF u] unfolding shaped_def by simp
+  then show ?thesis unfolding None by simp
+next
+  case (Some bs)
+  from shaped_len[OF sh upd_in_shaped[OF u] Some] obtain bs' where lk': "fmlookup (MM_Blocks mem') b = Some bs'"
+    and len: "length bs' = length bs" by blast
+  have "bs' = bs"
+  proof (rule nth_equalityI[OF len])
+    fix i assume "i < length bs'"
+    then show "bs' ! i = bs ! i" using u nb Some lk' nw len unfolding upd_in_def by auto
+  qed
+  then show ?thesis unfolding Some lk' by simp
+qed
+
+(* A range that is not touched reads the same. *)
+lemma upd_in_read:
+  assumes u: "upd_in mem mem' W B" and sh: "shaped mem" and nb: "b \<notin> B"
+    and nw: "\<And>i. off \<le> i \<Longrightarrow> i < off + n \<Longrightarrow> (b, i) \<notin> W"
+  shows "mem_read mem' (MP_Addr b off) n = mem_read mem (MP_Addr b off) n"
+proof (cases "fmlookup (MM_Blocks mem) b")
+  case None
+  have "map_option length (fmlookup (MM_Blocks mem') b) = map_option length (fmlookup (MM_Blocks mem) b)"
+    using sh upd_in_shaped[OF u] unfolding shaped_def by simp
+  then have "fmlookup (MM_Blocks mem') b = None" unfolding None by simp
+  then show ?thesis using None by (simp add: mem_read_def)
+next
+  case (Some bs)
+  from shaped_len[OF sh upd_in_shaped[OF u] Some] obtain bs' where lk': "fmlookup (MM_Blocks mem') b = Some bs'"
+    and len: "length bs' = length bs" by blast
+  show ?thesis
+  proof (cases "off + n \<le> length bs")
+    case False
+    then show ?thesis using Some lk' len by (simp add: mem_read_def)
+  next
+    case True
+    have "take n (drop off bs') = take n (drop off bs)"
+    proof (rule nth_equalityI)
+      show "length (take n (drop off bs')) = length (take n (drop off bs))" using len by simp
+    next
+      fix i assume "i < length (take n (drop off bs'))"
+      then have i: "i < n" by simp
+      have "bs' ! (off + i) = bs ! (off + i)"
+        using u nb Some lk' nw[of "off + i"] i True unfolding upd_in_def by auto
+      then show "take n (drop off bs') ! i = take n (drop off bs) ! i" using i True len by simp
+    qed
+    then show ?thesis using Some lk' len True by (simp add: mem_read_def)
+  qed
+qed
+
+(* The n bytes at (b, off) are zero (and inside the block). *)
+definition zero_on :: "MMem \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" where
+  "zero_on mem b off n \<longleftrightarrow> mem_read mem (MP_Addr b off) n = Some (replicate n (MB_Byte 0))"
+
+lemma zero_on_sub:
+  assumes "zero_on mem b off n" and "k + n' \<le> n"
+  shows "zero_on mem b (off + k) n'"
+proof -
+  have "mem_read mem (ptr_off (MP_Addr b off) k) n' = Some (slice k n' (replicate n (MB_Byte 0)))"
+    by (rule mem_read_sub[OF assms(1)[unfolded zero_on_def] assms(2)])
+  moreover have "slice k n' (replicate n (MB_Byte 0)) = replicate n' (MB_Byte 0)"
+    using assms(2) by (simp add: slice_def)
+  ultimately show ?thesis unfolding zero_on_def by simp
+qed
+
+lemma zero_on_upd:
+  assumes "zero_on mem b off n" and "upd_in mem mem' W B" and "shaped mem" and "b \<notin> B"
+    and "\<And>i. off \<le> i \<Longrightarrow> i < off + n \<Longrightarrow> (b, i) \<notin> W"
+  shows "zero_on mem' b off n"
+proof -
+  have e: "mem_read mem' (MP_Addr b off) n = mem_read mem (MP_Addr b off) n"
+    by (rule upd_in_read[OF assms(2,3,4)]) (rule assms(5))
+  show ?thesis using assms(1) unfolding zero_on_def e .
+qed
+
+(* The data buffers of gs are as the allocation left them. *)
+definition fresh_bufs :: "MMem \<Rightarrow> (string \<times> MGlobal) list \<Rightarrow> bool" where
+  "fresh_bufs mem gs \<longleftrightarrow> (\<forall>n \<in> fst ` set gs. fmlookup (MM_Blocks mem) (gblk n) = fmlookup (MM_Blocks M0) (gblk n))"
+
+lemma fresh_bufs_M0 [simp]: "fresh_bufs M0 gs" by (simp add: fresh_bufs_def)
+
+lemma fresh_bufs_subset: "fresh_bufs mem gs \<Longrightarrow> set gs' \<subseteq> set gs \<Longrightarrow> fresh_bufs mem gs'"
+  unfolding fresh_bufs_def by auto
+
+lemma fresh_bufs_upd:
+  assumes "fresh_bufs mem gs" and "upd_in mem mem' W B" and "shaped mem"
+    and "gblk ` fst ` set gs \<inter> B = {}" and "\<And>n i. n \<in> fst ` set gs \<Longrightarrow> (gblk n, i) \<notin> W"
+  shows "fresh_bufs mem' gs"
+  unfolding fresh_bufs_def
+proof
+  fix n assume n: "n \<in> fst ` set gs"
+  have "fmlookup (MM_Blocks mem') (gblk n) = fmlookup (MM_Blocks mem) (gblk n)"
+    by (rule upd_in_block[OF assms(2,3)]) (use n assms(4,5) in auto)
+  then show "fmlookup (MM_Blocks mem') (gblk n) = fmlookup (MM_Blocks M0) (gblk n)"
+    using assms(1) n unfolding fresh_bufs_def by simp
+qed
+
+(* The value v is represented at (b, off), and reaches only blocks of Bv. *)
+definition rep_in :: "MMem \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat set \<Rightarrow> bool" where
+  "rep_in mem ty v b off Bv \<longleftrightarrow>
+     (\<exists>bs. mem_read mem (MP_Addr b off) (gsz genv enc ty) = Some bs
+           \<and> rep_val genv enc hmap mem ty v bs \<and> reach_blocks genv enc mem ty v bs \<subseteq> Bv)"
+
+lemma rep_in_upd:
+  assumes r: "rep_in mem ty v b off Bv" and u: "upd_in mem mem' W B" and sh: "shaped mem"
+    and nb: "b \<notin> B" and nw: "\<And>i. off \<le> i \<Longrightarrow> i < off + gsz genv enc ty \<Longrightarrow> (b, i) \<notin> W"
+    and bv: "Bv \<inter> B = {}" and bw: "\<And>b' i. b' \<in> Bv \<Longrightarrow> (b', i) \<notin> W"
+  shows "rep_in mem' ty v b off Bv"
+proof -
+  from r obtain bs where rd: "mem_read mem (MP_Addr b off) (gsz genv enc ty) = Some bs"
+    and rv: "rep_val genv enc hmap mem ty v bs" and rb: "reach_blocks genv enc mem ty v bs \<subseteq> Bv"
+    unfolding rep_in_def by blast
+  have e: "mem_read mem' (MP_Addr b off) (gsz genv enc ty) = mem_read mem (MP_Addr b off) (gsz genv enc ty)"
+    by (rule upd_in_read[OF u sh nb]) (rule nw)
+  have rd': "mem_read mem' (MP_Addr b off) (gsz genv enc ty) = Some bs"
+    unfolding e by (rule rd)
+  have ag: "blocks_agree mem mem' (reach_blocks genv enc mem ty v bs)"
+    unfolding blocks_agree_def
+  proof
+    fix b' assume "b' \<in> reach_blocks genv enc mem ty v bs"
+    then have b': "b' \<in> Bv" using rb by blast
+    show "fmlookup (MM_Blocks mem') b' = fmlookup (MM_Blocks mem) b'"
+      by (rule upd_in_block[OF u sh]) (use b' bv bw in auto)
+  qed
+  have rv': "rep_val genv enc hmap mem' ty v bs" by (rule rep_val_frame[OF venc rv ag])
+  have rb': "reach_blocks genv enc mem' ty v bs \<subseteq> Bv" unfolding reach_blocks_agree[OF ag] by (rule rb)
+  show ?thesis unfolding rep_in_def using rd' rv' rb' by blast
+qed
+
+lemma rep_in_mono: "rep_in mem ty v b off Bv \<Longrightarrow> Bv \<subseteq> Bv' \<Longrightarrow> rep_in mem ty v b off Bv'"
+  unfolding rep_in_def by blast
+
+
+section \<open>One store\<close>
+
+(* A store of a value at an address inside a block: it runs, and changes
+   the bytes of the value's width at the address only. *)
+lemma store_run:
+  assumes sh: "shaped mem" and ba: "base_at pe b off"
+    and ev: "eval_expr enc (gstate mem) e = Some mv" and ty: "val_has_ty mv cty"
+    and ib: "inblock b (off + ty_width enc cty)"
+  shows "\<exists>mem'. runs ctx (gstate mem) [MS_Store cty pe e] (gstate mem') MO_Normal
+           \<and> mem_write mem (MP_Addr b off) (encode_val enc mv) = Some mem'
+           \<and> upd_in mem mem' ({b} \<times> {off ..< off + ty_width enc cty}) {}"
+proof -
+  have len: "length (encode_val enc mv) = ty_width enc cty" by (rule length_encode_val[OF venc ty])
+  from inblock_shaped[OF ib sh] obtain bs where lk: "fmlookup (MM_Blocks mem) b = Some bs"
+    and le: "off + ty_width enc cty \<le> length bs" by blast
+  let ?new = "take off bs @ encode_val enc mv @ drop (off + ty_width enc cty) bs"
+  let ?mem' = "mem \<lparr> MM_Blocks := fmupd b ?new (MM_Blocks mem) \<rparr>"
+  have w: "mem_write mem (MP_Addr b off) (encode_val enc mv) = Some ?mem'"
+    unfolding mem_write_def using lk le len by simp
+  have st: "mem_store enc mem cty (MP_Addr b off) mv = Some ?mem'" by (simp add: mem_store_def ty w)
+  have ep: "eval_ptr enc (gstate mem) pe = Some (MP_Addr b off)"
+    using ba sh unfolding base_at_def eval_ptr_def by simp
+  have "runs1 ctx (gstate mem) (MS_Store cty pe e) (gstate mem \<lparr> MS_Mem := ?mem' \<rparr>) MO_Normal"
+    by (rule runs1_Store[where p = "MP_Addr b off" and v = mv]) (simp_all add: ctx_enc ep ev st)
+  then have run: "runs ctx (gstate mem) [MS_Store cty pe e] (gstate ?mem') MO_Normal"
+    using runs_single by simp
+  have sh': "shaped ?mem'" by (rule shaped_write[OF sh w])
+  have u: "upd_in mem ?mem' ({b} \<times> {off ..< off + ty_width enc cty}) {}"
+    unfolding upd_in_def
+  proof (intro conjI allI impI)
+    show "shaped ?mem'" by (rule sh')
+  next
+    fix b0 bs0 bs' i
+    assume lk0: "fmlookup (MM_Blocks mem) b0 = Some bs0" and lk': "fmlookup (MM_Blocks ?mem') b0 = Some bs'"
+      and i: "i < length bs0" and nw: "(b0, i) \<notin> {b} \<times> {off ..< off + ty_width enc cty}"
+    show "bs' ! i = bs0 ! i"
+    proof (cases "b0 = b")
+      case False
+      then show ?thesis using lk0 lk' by simp
+    next
+      case True
+      have bs0: "bs0 = bs" using lk0 lk True by simp
+      have bs': "bs' = ?new" using lk' True by simp
+      from nw True have out: "i < off \<or> off + ty_width enc cty \<le> i" by auto
+      show ?thesis unfolding bs' bs0 using out i le len bs0
+        by (auto simp: nth_append)
+    qed
+  qed
+  show ?thesis using run w u by blast
+qed
+
+end
+
+
+context codegen_sim
+begin
+
 (* The state after global initialisation. G is the global environment that
    alloc_globals builds and ms0 the state after the stores; the generated
    main is main_fun mainName init. Nothing else about how ms0 was made is
