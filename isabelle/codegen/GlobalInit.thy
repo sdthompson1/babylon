@@ -67,6 +67,172 @@ next
 qed
 
 
+section \<open>The data buffers of a global value\<close>
+
+(* The size of a buffer declaration: not zero, at least the size, the same
+   in every state when the size is. *)
+lemma eval_size_buf_size:
+  assumes ve: "valid_encoding enc"
+    and ev: "\<And>ms :: 'w MState. eval_expr enc ms e = Some (MV_U64 (int n))" and lt: "n < u64_max"
+  shows "\<exists>k. k \<noteq> 0 \<and> n \<le> k \<and> (\<forall>ms :: 'w MState. eval_size enc ms (buf_size e) = Some k)"
+proof (cases "expr_positive e")
+  case True
+  have pos: "0 < int n" by (rule expr_positive_eval[OF ve True ev[of undefined]])
+  have "eval_size enc ms (buf_size e) = Some n" for ms :: "'w MState"
+    unfolding buf_size_def if_P[OF True] eval_size_def eval_int_def ev by simp
+  then show ?thesis using pos by auto
+next
+  case False
+  have "eval_size enc ms (buf_size e) = Some (max 1 n)" for ms :: "'w MState"
+  proof -
+    have one: "eval_expr enc ms (u64_lit 1) = Some (MV_U64 (int 1))"
+      by (rule eval_u64_lit_Some) (simp add: u64_max_def)
+    have evm: "eval_expr enc ms (e_max (u64_lit 1) e) = Some (MV_U64 (int (max 1 n)))"
+      by (rule eval_e_max[OF one ev _ lt]) (simp add: u64_max_def)
+    show ?thesis unfolding buf_size_def if_not_P[OF False] eval_size_def eval_int_def evm by simp
+  qed
+  then show ?thesis by (intro exI[of _ "max 1 n"]) auto
+qed
+
+(* The data buffers of a global value: each is a buffer whose size
+   expression has a value that is not zero, the same in every state. The
+   check of init_value at the pointer-size bound is what makes the product
+   of the element size and the element count fit at the pointer size of
+   the encoding. *)
+lemma init_value_bufs_gen:
+  fixes enc :: MEncoding
+  assumes ve: "valid_encoding enc"
+  shows "init_value env P g ty v base st = Inr ((gs, S), st') \<Longrightarrow> value_has_type env v ty
+   \<Longrightarrow> enc_ptr_size enc \<le> P
+   \<Longrightarrow> \<forall>(n, mg) \<in> set gs. \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
+proof (induction env P g ty v base arbitrary: st gs S st' rule: init_value.induct)
+  case (3 env P g ty fvs base)
+  obtain fldTys where ty: "ty = CoreTy_Record fldTys" using 3(3) by (cases ty) auto
+  let ?f = "\<lambda>(f, v). cg_bind (cg_lift g ''unknown field in a global value'' (map_of fldTys f))
+                       (\<lambda>fty. init_value env P g fty v (ptr_add base (field_off env fldTys f)))"
+  from 3(2) obtain rs where lm: "cg_mapM ?f fvs st = Inr (rs, st')" and gs: "gs = concat (map fst rs)"
+    unfolding init_value.simps ty by (auto simp: cg_return_def elim!: cg_bind_InrE)
+  have "\<forall>r \<in> set rs. \<forall>(n, mg) \<in> set (fst r). \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
+  proof (rule cg_mapM_all[OF lm])
+    fix x r st1 st2
+    assume x: "x \<in> set fvs" and fx: "?f x st1 = Inr (r, st2)"
+    obtain f v where xfv: "x = (f, v)" by (cases x)
+    obtain fty where mo: "map_of fldTys f = Some fty" and vt: "value_has_type env v fty"
+      using value_has_type_Record[OF 3(3)[unfolded ty] x[unfolded xfv]] by blast
+    have fx': "cg_bind (cg_lift g ''unknown field in a global value'' (map_of fldTys f))
+                 (\<lambda>fty. init_value env P g fty v (ptr_add base (field_off env fldTys f))) st1 = Inr (r, st2)"
+      using fx unfolding xfv by simp
+    from fx' obtain fty' st1' where cl: "cg_lift g ''unknown field in a global value'' (map_of fldTys f) st1 = Inr (fty', st1')"
+      and iv: "init_value env P g fty' v (ptr_add base (field_off env fldTys f)) st1' = Inr (r, st2)"
+      by (rule cg_bind_InrE)
+    have fty': "fty' = fty" and st1': "st1' = st1" using cl mo by (simp_all add: cg_lift_Inr)
+    obtain gs' S' where r: "r = (gs', S')" by (cases r)
+    show "\<forall>(n, mg) \<in> set (fst r). \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
+      using 3(1)[OF ty x xfv[symmetric] cl iv[unfolded st1' r] vt[folded fty'] 3(4)] unfolding r by simp
+  qed
+  then show ?case unfolding gs by auto
+next
+  case (4 env P g ty c p base)
+  obtain dtName args where ty: "ty = CoreTy_Datatype dtName args" using 4(3) by (cases ty) auto
+  obtain tyvars payloadTy where lk: "fmlookup (TE_DataCtors env) c = Some (dtName, tyvars, payloadTy)"
+    and vt: "value_has_type env p (apply_subst (fmap_of_list (zip tyvars args)) payloadTy)"
+    using 4(3) unfolding ty by (auto split: option.splits)
+  let ?pty = "apply_subst (fmap_of_list (zip tyvars args)) payloadTy"
+  from 4(2) have chk: "size_fits env 0 (\<lambda>_. 0) ?pty"
+    unfolding init_value.simps ty lk by (auto simp: cg_fail_def split: if_splits)
+  from 4(2) obtain S' where iv: "init_value env P g ?pty p (ptr_add base (tag_off env dtName)) st = Inr ((gs, S'), st')"
+    unfolding init_value.simps ty lk using chk by (auto simp: cg_return_def elim!: cg_bind_InrE)
+  show ?case by (rule 4(1)[OF ty lk refl refl _ iv vt 4(4)]) (use chk in simp)
+next
+  case (5 env P g ty al sizes elems base)
+  obtain elemTy dims where ty: "ty = CoreTy_Array elemTy dims" using 5(3) by (cases ty) auto
+  have closed: "type_tyvars elemTy = {}" and vts: "\<And>idx v. fmlookup elems idx = Some v \<Longrightarrow> value_has_type env v elemTy"
+    and fms: "fmap_matches_sizes sizes elems"
+    using 5(3) unfolding ty by auto
+  let ?esz = "size_of env elemTy"
+  let ?ns = "map (\<lambda>n. u64_lit (nat n)) sizes"
+  let ?off = "\<lambda>idx. elem_offset_expr ?esz ?ns (map (\<lambda>i. u64_lit (nat i)) idx)"
+  let ?ef = "\<lambda>data idx. (case fmlookup elems idx of
+                 Some v \<Rightarrow> init_value env P g elemTy v (ptr_add data (?off idx))
+               | None \<Rightarrow> cg_fail (CGE_Internal g ''missing array element in a global value''))"
+  let ?initElems = "\<lambda>data. cg_mapM (?ef data) (all_indices sizes)"
+  let ?dimStores = "map (\<lambda>k. MS_Store CTy_U64 (ptr_add base (dim_off k)) (u64_lit (nat (sizes ! k)))) [0..<length sizes]"
+  let ?chk = "size_fits env 0 (\<lambda>_. 0) elemTy \<and> sizes_count sizes < u64_max
+              \<and> type_size env 0 (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max"
+  let ?Q = "\<lambda>(n :: string, mg). \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
+  have unf: "init_value env P g ty (CV_Array al sizes elems) base =
+      (if dims_all_fixed dims then cg_bind (?initElems base) (\<lambda>rs. cg_return (concat (map fst rs), concat (map snd rs)))
+       else if \<not> ?chk then cg_fail (CGE_Internal g ''global array value too large'')
+       else if allocatable_dims dims \<and> sizes_count sizes \<noteq> 0 then cg_fail (CGE_GlobalAllocated g)
+       else if sizes_count sizes = 0 then cg_return ([], ?dimStores)
+       else if \<not> (size_fits env P (\<lambda>_. 0) elemTy \<and> type_size env P (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max)
+            then cg_fail (CGE_GlobalTooLarge g)
+       else cg_bind (fresh_name g (g @ [dollar] @ ''data'')) (\<lambda>data.
+            cg_bind (?initElems (ME_AddrOf data)) (\<lambda>rs.
+            cg_return ((data, MG_Buf (buf_size (e_mul ?esz (u64_lit (sizes_count sizes))))) # concat (map fst rs),
+                       MS_Store CTy_CharPtr base (ME_AddrOf data) # ?dimStores @ concat (map snd rs)))))"
+    unfolding init_value.simps ty by (simp only: Let_def CoreType.case)
+  have elems: "\<And>data rs st1 st2. ?initElems data st1 = Inr (rs, st2) \<Longrightarrow> \<forall>r \<in> set rs. \<forall>x \<in> set (fst r). ?Q x"
+  proof -
+    fix data rs st1 st2
+    assume ie: "?initElems data st1 = Inr (rs, st2)"
+    show "\<forall>r \<in> set rs. \<forall>x \<in> set (fst r). ?Q x"
+    proof (rule cg_mapM_all[OF ie])
+      fix idx r st3 st4
+      assume idx: "idx \<in> set (all_indices sizes)" and fr: "?ef data idx st3 = Inr (r, st4)"
+      obtain v where lk: "fmlookup elems idx = Some v" using fmap_matches_sizes_lookup[OF fms idx] by blast
+      have iv: "init_value env P g elemTy v (ptr_add data (?off idx)) st3 = Inr (r, st4)" using fr lk by simp
+      obtain gs' S' where r: "r = (gs', S')" by (cases r)
+      show "\<forall>x \<in> set (fst r). ?Q x"
+        using 5(1)[OF ty refl refl idx lk iv[unfolded r] vts[OF lk] 5(4)] unfolding r by simp
+    qed
+  qed
+  show ?case
+  proof (cases "dims_all_fixed dims")
+    case True
+    from 5(2)[unfolded unf] obtain rs where ie: "?initElems base st = Inr (rs, st')" and gs: "gs = concat (map fst rs)"
+      using True by (auto simp: cg_return_def elim!: cg_bind_InrE)
+    show ?thesis unfolding gs using elems[OF ie] by auto
+  next
+    case False
+    have chk: "?chk" using 5(2)[unfolded unf] False by (auto simp: cg_fail_def split: if_splits)
+    show ?thesis
+    proof (cases "sizes_count sizes = 0")
+      case True
+      have "gs = []" using 5(2)[unfolded unf] False chk True by (auto simp: cg_return_def)
+      then show ?thesis by simp
+    next
+      case nz: False
+      have na: "\<not> allocatable_dims dims" using 5(2)[unfolded unf] False chk nz by (auto simp: cg_fail_def split: if_splits)
+      have pc: "size_fits env P (\<lambda>_. 0) elemTy \<and> type_size env P (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max"
+        using 5(2)[unfolded unf] False chk nz na by (auto simp: cg_fail_def split: if_splits)
+      from 5(2)[unfolded unf] obtain data st1 rs where fr: "fresh_name g (g @ [dollar] @ ''data'') st = Inr (data, st1)"
+        and ie: "?initElems (ME_AddrOf data) st1 = Inr (rs, st')"
+        and gs: "gs = (data, MG_Buf (buf_size (e_mul ?esz (u64_lit (sizes_count sizes))))) # concat (map fst rs)"
+        using False chk nz na pc by (auto simp: cg_return_def elim!: cg_bind_InrE)
+      (* the data buffer *)
+      have sf: "size_fits env (enc_ptr_size enc) (\<lambda>_. 0) elemTy"
+        by (rule size_fits_anti_mono[where sz' = "\<lambda>_. 0", OF _ 5(4)]) (use pc in simp_all)
+      have le: "type_size env (enc_ptr_size enc) (\<lambda>_. 0) elemTy \<le> type_size env P (\<lambda>_. 0) elemTy"
+        by (rule type_size_mono[OF _ 5(4)]) simp
+      have bound: "type_size env (enc_ptr_size enc) (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max"
+        using pc mult_le_mono1[OF le, of "sizes_count sizes"] by linarith
+      have evs: "eval_expr enc ms ?esz = Some (MV_U64 (int (type_size env (enc_ptr_size enc) (\<lambda>_. 0) elemTy)))"
+        for ms :: "'w MState"
+        unfolding size_of_def by (rule size_expr_eval[OF ve sf tv_eval_ground[OF closed]])
+      have evc: "eval_expr enc ms (u64_lit (sizes_count sizes)) = Some (MV_U64 (int (sizes_count sizes)))"
+        for ms :: "'w MState" by (rule eval_u64_lit_Some) (use chk in blast)
+      have evm: "eval_expr enc ms (e_mul ?esz (u64_lit (sizes_count sizes)))
+                 = Some (MV_U64 (int (type_size env (enc_ptr_size enc) (\<lambda>_. 0) elemTy * sizes_count sizes)))"
+        for ms :: "'w MState" by (rule eval_e_mul[OF evs evc bound])
+      from eval_size_buf_size[OF ve evm bound]
+      have hd: "?Q (data, MG_Buf (buf_size (e_mul ?esz (u64_lit (sizes_count sizes)))))" by auto
+      show ?thesis unfolding gs using hd elems[OF ie] by auto
+    qed
+  qed
+qed (auto simp: cg_fail_def cg_return_def split: if_splits)
+
+
 (* One initialisation: the value II_Val of type II_Ty is stored at offset
    II_Off of block II_Blk by the statements II_Stmts, which use the data
    buffers II_Bufs. (The parts of what init_value did for one value.) *)
@@ -255,14 +421,11 @@ proof -
   show thesis by (rule that[OF ml lgm _ init U]) (simp add: prog globals)
 qed
 
-(* The data buffers of a global value: each is a buffer whose size
-   expression has a value that is not zero, the same in every state. (The
-   check of init_value at the pointer-size bound is what makes the product
-   of the element size and the element count fit.) *)
+(* The data buffers of a global value of the module (init_value_bufs_gen). *)
 lemma init_value_bufs:
   "init_value genv P g ty v base s = Inr ((gs, S), s') \<Longrightarrow> value_has_type genv v ty
    \<Longrightarrow> \<forall>(n, mg) \<in> set gs. \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
-  sorry
+  by (rule init_value_bufs_gen[OF venc _ _ ptr_le])
 
 (* Every buffer among the globals of the program has such a size. *)
 lemma globals_sizes:
