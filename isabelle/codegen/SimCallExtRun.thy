@@ -843,46 +843,833 @@ proof -
   with cr ct show ?thesis by blast
 qed
 
-(* TO BE PROVED (deliverable 8): the ref arguments whose location is in the
-   cell c, as leaves below the cell (leaves_update, SimLeaves.thy). The path
-   of a leaf is the path of the location without its casts, and the leaf is
-   the value there: for an argument of a view type, the array that is
-   viewed (agent-notes/PROGRESS.md, "What is left", has the cases). *)
-lemma xx_leaves:
+(* A range of the call is the return buffer, outside F1, or the range of the
+   piece of a ref argument. *)
+lemma xx_R_cases:
+  assumes "(MP_Addr b ofs, ln) \<in> pieces_R cs.xpcs"
+  obtains (buf) "b \<notin> F1" | (arg) l where "l < length (ref_params info)" and "fst (xpiece l) = (MP_Addr b ofs, ln)"
+proof -
+  from assms[unfolded xe_pcs pieces_R_def] consider
+     (b1) av where "av \<in> set rvals"
+        "(MP_Addr b ofs, ln) = (arg_ptr av, gsz genv enc (ity st (apply_subst subst (FI_ReturnType info))))"
+   | (r1) l where "l < length (ref_params info)" "(MP_Addr b ofs, ln) = fst (xpiece l)"
+    by auto
+  then show thesis
+  proof cases
+    case (b1 av)
+    have rk: "ret_kind (FI_ReturnType info) = RK_Buf"
+    proof (rule ccontr)
+      assume "ret_kind (FI_ReturnType info) \<noteq> RK_Buf"
+      from ret_params_other[OF this] lr b1(1) show False by simp
+    qed
+    from rbuf rk obtain b0 where "rvals = [MV_Ptr (MP_Addr b0 0)]" "b0 \<notin> F1" by blast
+    with b1 have "b \<notin> F1" by simp
+    then show thesis by (rule buf)
+  next
+    case (r1 l)
+    show thesis by (rule arg[OF r1(1) r1(2)[symmetric]])
+  qed
+qed
+
+(* The range of the piece of a ref argument is in no block of the call. *)
+lemma xx_pin:
+  assumes n: "n < length (ref_params info)"
+  shows "\<not> ptr_in (pieces_X cs.xpcs) (fst (fst (xpiece n)))"
+proof -
+  have i: "length rvals + n < length cs.xpcs" unfolding xe_pcs using n by simp
+  have e: "cs.xpcs ! (length rvals + n) = xpiece n" unfolding xe_pcs using n by (simp add: nth_append)
+  from xe_pieces_apart[unfolded pieces_apart_def, THEN conjunct1, rule_format, OF i] show ?thesis unfolding e .
+qed
+
+(* A location in a mutable cell: the node at its path without casts
+   (loc_subnode, SimLeafLoc.thy), as a location of the caller. *)
+lemma xx_subnode:
   assumes c: "c \<in> FM_Mut fm"
-    and own: "own_at xmemE (FM_Typing fm ! c) (region_ptr (FM_Regions fm ! c)) (IS_Store st ! c) bsc"
-  shows "\<exists>ls. (\<forall>lf \<in> set ls. leaf_ok xmemE mem' F1 (FM_Typing fm ! c) (region_ptr (FM_Regions fm ! c))
-                                 (IS_Store st ! c) lf)
-            \<and> leaves_apart ls \<and> upds (IS_Store st ! c) ls = Some (IS_Store st' ! c)
-            \<and> node_frame xmemE (pieces_R cs.xpcs) (pieces_X cs.xpcs) (FM_Typing fm ! c)
-                 (region_ptr (FM_Regions fm ! c)) (IS_Store st ! c) bsc ls
-            \<and> old_rest xmemE (FM_Typing fm ! c) (IS_Store st ! c) bsc ls \<union> \<Union> (ML_Reach ` set ls)
-                \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
-  sorry
+    and po: "place_of F1 genv enc xmemE (FM_Typing fm ! c) (region_ptr (FM_Regions fm ! c)) p q"
+    and tp: "type_at_path genv (FM_Typing fm ! c) p = Some ty"
+    and gv: "get_value_at_path (IS_Store st ! c) p = Inr va"
+  shows "\<exists>cs0 qS tyS vS bsS. norm_path p = strip_casts p @ cs0 \<and> (\<forall>s \<in> set cs0. is_cast s)
+           \<and> place_of F1 genv enc xmemE (FM_Typing fm ! c) (region_ptr (FM_Regions fm ! c)) (strip_casts p) qS
+           \<and> type_at_path genv (FM_Typing fm ! c) (strip_casts p) = Some tyS
+           \<and> get_value_at_path (IS_Store st ! c) (strip_casts p) = Inr vS
+           \<and> own_at xmemE tyS qS vS bsS \<and> is_complete_type tyS
+           \<and> place_of F1 genv enc xmemE tyS qS cs0 q \<and> type_at_path genv tyS cs0 = Some ty
+           \<and> get_value_at_path vS cs0 = Inr va
+           \<and> reach_blocks genv enc xmemE tyS vS bsS \<subseteq> xcr c
+           \<and> (\<forall>b off. qS = MP_Addr b off \<longrightarrow> gsz genv enc tyS \<noteq> 0 \<longrightarrow> b \<in> F1)
+           \<and> lv_place F1 fm xmsE c (strip_casts p) qS
+           \<and> piece fm st xmsE (WT_Target c (strip_casts p) qS)
+               = Some (wr_range tyS qS bsS, reach_blocks genv enc xmemE tyS vS bsS)"
+proof -
+  let ?T = "FM_Typing fm ! c" and ?rg = "FM_Regions fm ! c"
+  from xx_cell_node[OF c] obtain bsc where own: "own_at xmemE ?T (region_ptr ?rg) (IS_Store st ! c) bsc"
+    and cr: "xcr c = reach_blocks genv enc xmemE ?T (IS_Store st ! c) bsc"
+    and ct: "is_complete_type ?T" by blast
+  from loc_subnode[OF own ct po tp gv] obtain cs0 qS tyS vS bsS where
+    np: "norm_path p = strip_casts p @ cs0" and cs0: "\<forall>s \<in> set cs0. is_cast s"
+    and p1: "place_of F1 genv enc xmemE ?T (region_ptr ?rg) (strip_casts p) qS"
+    and t1: "type_at_path genv ?T (strip_casts p) = Some tyS"
+    and g1: "get_value_at_path (IS_Store st ! c) (strip_casts p) = Inr vS"
+    and ownS: "own_at xmemE tyS qS vS bsS" and ctS: "is_complete_type tyS"
+    and p2: "place_of F1 genv enc xmemE tyS qS cs0 q" and t2: "type_at_path genv tyS cs0 = Some ty"
+    and g2: "get_value_at_path vS cs0 = Inr va"
+    and sub: "reach_blocks genv enc xmemE tyS vS bsS \<subseteq> reach_blocks genv enc xmemE ?T (IS_Store st ! c) bsc"
+    and ins: "\<forall>b off. qS = MP_Addr b off \<longrightarrow> gsz genv enc tyS = 0
+                 \<or> b \<in> reach_blocks genv enc xmemE ?T (IS_Store st ! c) bsc
+                 \<or> (\<exists>off0. region_ptr ?rg = MP_Addr b off0 \<and> off0 \<le> off
+                       \<and> off + gsz genv enc tyS \<le> off0 + gsz genv enc ?T)"
+    by (elim exE conjE)
+  note oS = own_atD[OF ownS]
+  have sub': "reach_blocks genv enc xmemE tyS vS bsS \<subseteq> xcr c" using sub unfolding cr .
+  have al: "FM_Alias fm c = None" by (rule mut_plain[OF fr_owned[OF fr] c])
+  have rf: "fst ?rg \<in> FM_Foot fm"
+    using fr_foot[OF fr, unfolded foot_ok_def, THEN conjunct2, THEN conjunct1, rule_format, OF ce_mut_lt[OF c] al]
+    by simp
+  have crF: "xcr c \<subseteq> F1" using xx_cr_old(1)[OF c] fr_heap_foot[OF fr] F1 by blast
+  have inF: "\<forall>b off. qS = MP_Addr b off \<longrightarrow> gsz genv enc tyS \<noteq> 0 \<longrightarrow> b \<in> F1"
+  proof (intro allI impI)
+    fix b off assume q: "qS = MP_Addr b off" and nz: "gsz genv enc tyS \<noteq> 0"
+    from ins[rule_format, OF q] nz have "b \<in> xcr c \<or> b = fst ?rg" unfolding cr region_ptr_def by auto
+    with crF rf F1 show "b \<in> F1" by blast
+  qed
+  have lpS: "lv_place F1 fm xmsE c (strip_casts p) qS" using p1 by (simp add: lv_place_plain[OF al])
+  have "piece fm st xmsE (WT_Target c (strip_casts p) qS) = Some (wr_range tyS qS bsS, wr_reach xmemE tyS vS bsS)"
+    unfolding piece_def by (simp add: t1 g1 oS(1))
+  moreover have "wr_reach xmemE tyS vS bsS = reach_blocks genv enc xmemE tyS vS bsS"
+    unfolding wr_reach_def using ctS by simp
+  ultimately have pcS: "piece fm st xmsE (WT_Target c (strip_casts p) qS)
+               = Some (wr_range tyS qS bsS, reach_blocks genv enc xmemE tyS vS bsS)" by simp
+  show ?thesis
+    by (rule exI[of _ cs0], rule exI[of _ qS], rule exI[of _ tyS], rule exI[of _ vS], rule exI[of _ bsS])
+       (intro conjI np cs0 p1 t1 g1 ownS ctS p2 t2 g2 sub' inF lpS pcS)
+qed
+
+end
+
+
+section \<open>A node of the caller and the ref arguments below it\<close>
+
+(* A node K of a mutable cell a, at a path kp without casts: the cell itself,
+   or the node below a target of the caller. Every ref argument of the call
+   whose location is in the cell is below the node or apart from it. The
+   arguments below it are leaves of the node (casts_leaf, SimLeafLoc.thy),
+   and leaves_update gives the node after the call. *)
+locale ext_root = ext_exit +
+  fixes a kp qK tyK vK bsK
+  assumes am: "a \<in> FM_Mut fm"
+    and nck: "no_cast kp"
+    and pk: "place_of F1 genv enc xmemE (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) kp qK"
+    and tk: "type_at_path genv (FM_Typing fm ! a) kp = Some tyK"
+    and gk: "get_value_at_path (IS_Store st ! a) kp = Inr vK"
+    and ownK: "own_at xmemE tyK qK vK bsK"
+    and ctK: "is_complete_type tyK"
+    and subK: "reach_blocks genv enc xmemE tyK vK bsK \<subseteq> xcr a"
+    and KF1: "\<forall>b off. qK = MP_Addr b off \<longrightarrow> gsz genv enc tyK \<noteq> 0 \<longrightarrow> b \<in> F1"
+    and rootD: "\<forall>b off. qK = MP_Addr b off \<longrightarrow> b \<notin> pieces_X cs.xpcs"
+    and spl: "\<forall>n < length (ref_params info). fst (xloc n) = a
+                \<longrightarrow> \<not> path_prefix kp (strip_casts (snd (xloc n)))
+                \<longrightarrow> \<not> path_prefix (strip_casts (snd (xloc n))) kp"
+begin
+
+abbreviation "xv0 \<equiv> IS_Store st ! a"
+abbreviation "xRK \<equiv> reach_blocks genv enc xmemE tyK vK bsK"
+
+(* The ref arguments below the node. *)
+definition xbel :: "nat set" where
+  "xbel = {n. n < length (ref_params info) \<and> fst (xloc n) = a \<and> path_prefix kp (strip_casts (snd (xloc n)))}"
+
+lemma xr_K_old: "xRK \<subseteq> {..<MM_Next (MS_Mem ms1)}" and xr_K_F1: "xRK \<subseteq> F1"
+  using subK xx_cr_old[OF am] fr_heap_foot[OF fr] F1 by blast+
+
+lemma xr_lpK: "lv_place F1 fm xmsE a kp qK"
+  using pk by (simp add: lv_place_plain[OF mut_plain[OF fr_owned[OF fr] am]])
+
+lemma xr_pcK: "piece fm st xmsE (WT_Target a kp qK) = Some (wr_range tyK qK bsK, xRK)"
+proof -
+  have "piece fm st xmsE (WT_Target a kp qK) = Some (wr_range tyK qK bsK, wr_reach xmemE tyK vK bsK)"
+    unfolding piece_def by (simp add: tk gk own_atD(1)[OF ownK])
+  moreover have "wr_reach xmemE tyK vK bsK = xRK" unfolding wr_reach_def using ctK by simp
+  ultimately show ?thesis by simp
+qed
+
+(* A ref argument that is not below the node does not alias it. *)
+lemma xr_not_below:
+  assumes l: "l < length (ref_params info)" and nb: "l \<notin> xbel"
+  shows "fst (xloc l) \<noteq> a \<or> \<not> lvalues_alias (a, kp) (a, snd (xloc l))"
+proof (cases "fst (xloc l) = a")
+  case True
+  with l nb have n1: "\<not> path_prefix kp (strip_casts (snd (xloc l)))" unfolding xbel_def by simp
+  from spl[rule_format, OF l True n1] n1 show ?thesis
+    by (simp add: lvalues_alias_def no_cast_strip[OF nck])
+qed simp
+
+(* The node at the path without casts of an argument below the node. *)
+lemma xr_sub:
+  assumes n: "n \<in> xbel"
+  shows "\<exists>p q bs cs0 qS tyS vS bsS. xloc n = (a, p) \<and> q = ref_ptr info avals n
+      \<and> mem_read xmemE q (gsz genv enc (xty n)) = Some bs
+      \<and> mem_read (MS_Mem ms1) q (gsz genv enc (xty n)) = Some bs
+      \<and> xpiece n = (wr_range (xty n) q bs, wr_reach xmemE (xty n) (ref_val info vs n) bs)
+      \<and> norm_path p = strip_casts p @ cs0 \<and> (\<forall>s \<in> set cs0. is_cast s)
+      \<and> strip_casts p = kp @ drop (length kp) (strip_casts p)
+      \<and> get_value_at_path xv0 (strip_casts p) = Inr vS
+      \<and> own_at xmemE tyS qS vS bsS \<and> is_complete_type tyS
+      \<and> place_of F1 genv enc xmemE tyS qS cs0 q \<and> type_at_path genv tyS cs0 = Some (xty n)
+      \<and> get_value_at_path vS cs0 = Inr (ref_val info vs n)
+      \<and> place_of F1 genv enc xmemE tyK qK (drop (length kp) (strip_casts p)) qS
+      \<and> type_at_path genv tyK (drop (length kp) (strip_casts p)) = Some tyS
+      \<and> get_value_at_path vK (drop (length kp) (strip_casts p)) = Inr vS
+      \<and> reach_blocks genv enc xmemE tyS vS bsS \<subseteq> xRK
+      \<and> (\<forall>b off. qS = MP_Addr b off \<longrightarrow> gsz genv enc tyS \<noteq> 0 \<longrightarrow> b \<in> F1)
+      \<and> lv_place F1 fm xmsE a (strip_casts p) qS
+      \<and> piece fm st xmsE (WT_Target a (strip_casts p) qS)
+          = Some (wr_range tyS qS bsS, reach_blocks genv enc xmemE tyS vS bsS)"
+proof -
+  let ?T = "FM_Typing fm ! a" and ?rg = "FM_Regions fm ! a"
+  from n have nN: "n < length (ref_params info)" and ca: "fst (xloc n) = a"
+    and pre: "path_prefix kp (strip_casts (snd (xloc n)))" unfolding xbel_def by simp_all
+  from xx_arg[OF nN] obtain a2 p q bs where xl: "xloc n = (a2, p)" and am2: "a2 \<in> FM_Mut fm"
+    and alt2: "a2 < length (IS_Store st)" and qe: "q = ref_ptr info avals n"
+    and po2: "place_of F1 genv enc xmemE (FM_Typing fm ! a2) (region_ptr (FM_Regions fm ! a2)) p q"
+    and tp2: "type_at_path genv (FM_Typing fm ! a2) p = Some (xty n)"
+    and gv2: "get_value_at_path (IS_Store st ! a2) p = Inr (ref_val info vs n)"
+    and rdE: "mem_read xmemE q (gsz genv enc (xty n)) = Some bs"
+    and rd1: "mem_read (MS_Mem ms1) q (gsz genv enc (xty n)) = Some bs"
+    and xp: "xpiece n = (wr_range (xty n) q bs, wr_reach xmemE (xty n) (ref_val info vs n) bs)"
+    by (elim exE conjE)
+  have ae: "a2 = a" using ca xl by simp
+  note xl' = xl[unfolded ae] and po = po2[unfolded ae] and tp = tp2[unfolded ae] and gv = gv2[unfolded ae]
+  have "\<exists>cs0 qS tyS vS bsS. norm_path p = strip_casts p @ cs0 \<and> (\<forall>s \<in> set cs0. is_cast s)
+           \<and> place_of F1 genv enc xmemE ?T (region_ptr ?rg) (strip_casts p) qS
+           \<and> type_at_path genv ?T (strip_casts p) = Some tyS
+           \<and> get_value_at_path xv0 (strip_casts p) = Inr vS
+           \<and> own_at xmemE tyS qS vS bsS \<and> is_complete_type tyS
+           \<and> place_of F1 genv enc xmemE tyS qS cs0 q \<and> type_at_path genv tyS cs0 = Some (xty n)
+           \<and> get_value_at_path vS cs0 = Inr (ref_val info vs n)
+           \<and> reach_blocks genv enc xmemE tyS vS bsS \<subseteq> xcr a
+           \<and> (\<forall>b off. qS = MP_Addr b off \<longrightarrow> gsz genv enc tyS \<noteq> 0 \<longrightarrow> b \<in> F1)
+           \<and> lv_place F1 fm xmsE a (strip_casts p) qS
+           \<and> piece fm st xmsE (WT_Target a (strip_casts p) qS)
+               = Some (wr_range tyS qS bsS, reach_blocks genv enc xmemE tyS vS bsS)"
+    by (rule xx_subnode[OF am po tp gv])
+  then obtain cs0 qS tyS vS bsS where
+    np: "norm_path p = strip_casts p @ cs0" and cs0: "\<forall>s \<in> set cs0. is_cast s"
+    and p1: "place_of F1 genv enc xmemE ?T (region_ptr ?rg) (strip_casts p) qS"
+    and t1: "type_at_path genv ?T (strip_casts p) = Some tyS"
+    and g1: "get_value_at_path xv0 (strip_casts p) = Inr vS"
+    and ownS: "own_at xmemE tyS qS vS bsS" and ctS: "is_complete_type tyS"
+    and p2: "place_of F1 genv enc xmemE tyS qS cs0 q" and t2: "type_at_path genv tyS cs0 = Some (xty n)"
+    and g2: "get_value_at_path vS cs0 = Inr (ref_val info vs n)"
+    and subc: "reach_blocks genv enc xmemE tyS vS bsS \<subseteq> xcr a"
+    and inF: "\<forall>b off. qS = MP_Addr b off \<longrightarrow> gsz genv enc tyS \<noteq> 0 \<longrightarrow> b \<in> F1"
+    and lpS: "lv_place F1 fm xmsE a (strip_casts p) qS"
+    and pcS: "piece fm st xmsE (WT_Target a (strip_casts p) qS)
+               = Some (wr_range tyS qS bsS, reach_blocks genv enc xmemE tyS vS bsS)"
+    by (elim exE conjE)
+  define rr where "rr = drop (length kp) (strip_casts p)"
+  have e: "strip_casts p = kp @ rr"
+    using pre unfolding xl' path_prefix_def rr_def by (metis append_take_drop_id snd_conv)
+  from xx_cell_node[OF am] obtain bsc where ownC: "own_at xmemE ?T (region_ptr ?rg) xv0 bsc" by blast
+  note oC = own_atD[OF ownC] and oS = own_atD[OF ownS]
+  note pb = place_of_below[OF oC(2) oC(1) nck pk tk gk p1[unfolded e] t1[unfolded e] g1[unfolded e]]
+  from mem_read_Some_block[OF oS(1)] obtain b off where qS: "qS = MP_Addr b off" by blast
+  note nd = node_solid[OF solid_complete[OF ctK] ownK]
+  from node_leaf[OF nd pb(1)[unfolded qS] pb(2) ctS pb(3)] obtain bso where
+    rdo: "mem_read xmemE (MP_Addr b off) (gsz genv enc tyS) = Some bso"
+    and subo: "reach_blocks genv enc xmemE tyS vS bso \<subseteq> xRK" by blast
+  have "bso = bsS" using rdo oS(1) unfolding qS by simp
+  with subo have subS: "reach_blocks genv enc xmemE tyS vS bsS \<subseteq> xRK" by simp
+  show ?thesis
+    by (rule exI[of _ p], rule exI[of _ q], rule exI[of _ bs], rule exI[of _ cs0], rule exI[of _ qS],
+        rule exI[of _ tyS], rule exI[of _ vS], rule exI[of _ bsS])
+       (intro conjI xl' qe rdE rd1 xp np cs0 e[unfolded rr_def] g1 ownS ctS p2 t2 g2 pb(1)[unfolded rr_def]
+              pb(2)[unfolded rr_def] pb(3)[unfolded rr_def] subS inF lpS pcS)
+qed
+
+(* What is said of the leaf of an argument below the node: none, when the
+   update puts back the value that was there (an array without elements,
+   seen through casts); or a leaf of the node at the path of the location
+   without its casts. *)
+definition xlf :: "nat \<Rightarrow> MLeaf option \<Rightarrow> bool" where
+  "xlf n lo \<longleftrightarrow>
+     (lo = None \<longrightarrow> (\<exists>vS. get_value_at_path xv0 (strip_casts (snd (xloc n))) = Inr vS
+                        \<and> leaf_val xv0 (snd (xloc n)) (us ! n) vS)
+                   \<and> snd (fst (xpiece n)) = 0 \<and> xold n = {} \<and> xnew n = {})
+     \<and> (\<forall>lf. lo = Some lf \<longrightarrow>
+          ML_Path lf = drop (length kp) (strip_casts (snd (xloc n)))
+          \<and> leaf_val xv0 (snd (xloc n)) (us ! n) (ML_New lf)
+          \<and> leaf_ok xmemE mem' F1 tyK qK vK lf
+          \<and> (\<exists>B. ML_Old lf = B \<union> xold n \<and> ML_Reach lf = B \<union> xnew n \<and> B \<subseteq> xRK \<and> B \<inter> pieces_X cs.xpcs = {})
+          \<and> ML_Old lf \<subseteq> xRK
+          \<and> (\<forall>b j. in_range (fst (fst (xpiece n))) (snd (fst (xpiece n))) b j
+                \<longrightarrow> in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b j \<or> b \<in> ML_Old lf)
+          \<and> (ML_Path lf = [] \<longrightarrow> inplace tyK \<or> (\<exists>e dims. xty n = CoreTy_Array e dims \<and> allocatable_dims dims)
+                                 \<or> mem_read mem' qK (gsz genv enc tyK) = Some bsK)
+          \<and> (\<exists>qS rgS XS. lv_place F1 fm xmsE a (strip_casts (snd (xloc n))) qS
+                \<and> piece fm st xmsE (WT_Target a (strip_casts (snd (xloc n))) qS) = Some (rgS, XS)
+                \<and> ML_Old lf \<subseteq> XS))"
+
+lemma xlfN:
+  assumes "xlf n None"
+  shows "\<exists>vS. get_value_at_path xv0 (strip_casts (snd (xloc n))) = Inr vS \<and> leaf_val xv0 (snd (xloc n)) (us ! n) vS"
+    and "snd (fst (xpiece n)) = 0" and "xold n = {}" and "xnew n = {}"
+proof -
+  note P = assms[unfolded xlf_def, THEN conjunct1, rule_format, OF refl]
+  show "\<exists>vS. get_value_at_path xv0 (strip_casts (snd (xloc n))) = Inr vS \<and> leaf_val xv0 (snd (xloc n)) (us ! n) vS"
+    by (rule P[THEN conjunct1])
+  show "snd (fst (xpiece n)) = 0" by (rule P[THEN conjunct2, THEN conjunct1])
+  show "xold n = {}" by (rule P[THEN conjunct2, THEN conjunct2, THEN conjunct1])
+  show "xnew n = {}" by (rule P[THEN conjunct2, THEN conjunct2, THEN conjunct2])
+qed
+
+lemma xlfS:
+  assumes "xlf n (Some lf)"
+  shows "ML_Path lf = drop (length kp) (strip_casts (snd (xloc n)))"
+    and "leaf_val xv0 (snd (xloc n)) (us ! n) (ML_New lf)"
+    and "leaf_ok xmemE mem' F1 tyK qK vK lf"
+    and "\<exists>B. ML_Old lf = B \<union> xold n \<and> ML_Reach lf = B \<union> xnew n \<and> B \<subseteq> xRK \<and> B \<inter> pieces_X cs.xpcs = {}"
+    and "ML_Old lf \<subseteq> xRK"
+    and "\<forall>b j. in_range (fst (fst (xpiece n))) (snd (fst (xpiece n))) b j
+                \<longrightarrow> in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b j \<or> b \<in> ML_Old lf"
+    and "ML_Path lf = [] \<longrightarrow> inplace tyK \<or> (\<exists>e dims. xty n = CoreTy_Array e dims \<and> allocatable_dims dims)
+                                 \<or> mem_read mem' qK (gsz genv enc tyK) = Some bsK"
+    and "\<exists>qS rgS XS. lv_place F1 fm xmsE a (strip_casts (snd (xloc n))) qS
+                \<and> piece fm st xmsE (WT_Target a (strip_casts (snd (xloc n))) qS) = Some (rgS, XS)
+                \<and> ML_Old lf \<subseteq> XS"
+proof -
+  note P = assms[unfolded xlf_def, THEN conjunct2, rule_format, OF refl]
+  note P2 = P[THEN conjunct2] note P3 = P2[THEN conjunct2] note P4 = P3[THEN conjunct2]
+  note P5 = P4[THEN conjunct2] note P6 = P5[THEN conjunct2] note P7 = P6[THEN conjunct2]
+  show "ML_Path lf = drop (length kp) (strip_casts (snd (xloc n)))" by (rule P[THEN conjunct1])
+  show "leaf_val xv0 (snd (xloc n)) (us ! n) (ML_New lf)" by (rule P2[THEN conjunct1])
+  show "leaf_ok xmemE mem' F1 tyK qK vK lf" by (rule P3[THEN conjunct1])
+  show "\<exists>B. ML_Old lf = B \<union> xold n \<and> ML_Reach lf = B \<union> xnew n \<and> B \<subseteq> xRK \<and> B \<inter> pieces_X cs.xpcs = {}"
+    by (rule P4[THEN conjunct1])
+  show "ML_Old lf \<subseteq> xRK" by (rule P5[THEN conjunct1])
+  show "\<forall>b j. in_range (fst (fst (xpiece n))) (snd (fst (xpiece n))) b j
+                \<longrightarrow> in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b j \<or> b \<in> ML_Old lf" by (rule P6[THEN conjunct1])
+  show "ML_Path lf = [] \<longrightarrow> inplace tyK \<or> (\<exists>e dims. xty n = CoreTy_Array e dims \<and> allocatable_dims dims)
+                                 \<or> mem_read mem' qK (gsz genv enc tyK) = Some bsK" by (rule P7[THEN conjunct1])
+  show "\<exists>qS rgS XS. lv_place F1 fm xmsE a (strip_casts (snd (xloc n))) qS
+                \<and> piece fm st xmsE (WT_Target a (strip_casts (snd (xloc n))) qS) = Some (rgS, XS)
+                \<and> ML_Old lf \<subseteq> XS" by (rule P7[THEN conjunct2])
+qed
+
+(* Every argument below the node has its leaf, or none. *)
+lemma xr_leaf:
+  assumes n: "n \<in> xbel"
+  shows "\<exists>lo. xlf n lo"
+proof -
+  from n have nN: "n < length (ref_params info)" unfolding xbel_def by simp
+  from xr_sub[OF n] obtain p q bs cs0 qS tyS vS bsS where xl: "xloc n = (a, p)" and qe: "q = ref_ptr info avals n"
+    and rdE: "mem_read xmemE q (gsz genv enc (xty n)) = Some bs"
+    and rd1: "mem_read (MS_Mem ms1) q (gsz genv enc (xty n)) = Some bs"
+    and xp: "xpiece n = (wr_range (xty n) q bs, wr_reach xmemE (xty n) (ref_val info vs n) bs)"
+    and np: "norm_path p = strip_casts p @ cs0" and cs0: "\<forall>s \<in> set cs0. is_cast s"
+    and e: "strip_casts p = kp @ drop (length kp) (strip_casts p)"
+    and g1: "get_value_at_path xv0 (strip_casts p) = Inr vS"
+    and ownS: "own_at xmemE tyS qS vS bsS" and ctS: "is_complete_type tyS"
+    and p2: "place_of F1 genv enc xmemE tyS qS cs0 q" and t2: "type_at_path genv tyS cs0 = Some (xty n)"
+    and g2: "get_value_at_path vS cs0 = Inr (ref_val info vs n)"
+    and pK: "place_of F1 genv enc xmemE tyK qK (drop (length kp) (strip_casts p)) qS"
+    and tK: "type_at_path genv tyK (drop (length kp) (strip_casts p)) = Some tyS"
+    and gK: "get_value_at_path vK (drop (length kp) (strip_casts p)) = Inr vS"
+    and subS: "reach_blocks genv enc xmemE tyS vS bsS \<subseteq> xRK"
+    and inF: "\<forall>b off. qS = MP_Addr b off \<longrightarrow> gsz genv enc tyS \<noteq> 0 \<longrightarrow> b \<in> F1"
+    and lpS: "lv_place F1 fm xmsE a (strip_casts p) qS"
+    and pcS: "piece fm st xmsE (WT_Target a (strip_casts p) qS)
+          = Some (wr_range tyS qS bsS, reach_blocks genv enc xmemE tyS vS bsS)"
+    by (elim exE conjE)
+  let ?rr = "drop (length kp) (strip_casts p)"
+  let ?RS = "reach_blocks genv enc xmemE tyS vS bsS"
+  let ?va = "ref_val info vs n"
+  note oS = own_atD[OF ownS]
+  from mem_read_Some_block[OF oS(1)] obtain bq oq where qSe: "qS = MP_Addr bq oq" by blast
+  have pe: "snd (xloc n) = p" unfolding xl by simp
+  have rgn: "fst (xpiece n) = piece_range genv enc (xty n) q bs" unfolding xp by simp
+  have xo: "xold n = piece_reach genv enc xmemE (xty n) ?va bs" unfolding xold_def xp by simp
+  \<comment> \<open>what the hypothesis says of the argument after the call\<close>
+  from xx_res[OF nN] obtain bs' where rd': "mem_read mem' q (gsz genv enc (xty n)) = Some bs'"
+    and rep': "rep_val genv enc hmap mem' (xty n) (us ! n) bs'"
+    and ow': "val_owned genv enc mem' (xty n) (us ! n) bs'"
+    and xn: "xnew n = piece_reach genv enc mem' (xty n) (us ! n) bs'"
+    and inc0: "\<not> is_complete_type (xty n) \<longrightarrow> mem_read (MS_Mem ms1) q (gsz genv enc (xty n)) = Some bs'"
+    unfolding qe by (elim exE conjE)
+  have inc: "\<not> is_complete_type (xty n) \<longrightarrow> bs' = bs" using inc0 rd1 by auto
+  have nx: "piece_reach genv enc mem' (xty n) (us ! n) bs' \<subseteq> pieces_X cs.xpcs \<union> {MM_Next xmemE ..}"
+    using xx_new(1)[OF nN] unfolding xn xx_nxE .
+  \<comment> \<open>the update, as an update of the node at the path without casts\<close>
+  from xx_leaf_val[OF nN] obtain u0 where lv: "leaf_val xv0 p (us ! n) u0" unfolding xl by auto
+  from lv[unfolded leaf_val_def] obtain cs1 vS1 where np1: "norm_path p = strip_casts p @ cs1"
+    and g11: "get_value_at_path xv0 (strip_casts p) = Inr vS1"
+    and up1: "update_value_at_path vS1 cs1 (us ! n) = Inr u0" by blast
+  have "cs1 = cs0" "vS1 = vS" using np np1 g1 g11 by simp_all
+  note up = up1[unfolded this]
+  \<comment> \<open>the piece of the node, and the pieces of the other arguments\<close>
+  have nd: "gnode xmemE tyS qS vS bsS" unfolding gnode_def using oS ctS by blast
+  from gnode_walk[OF nd p2 g2] obtain ty2 bs2 where t22: "type_at_path genv tyS cs0 = Some ty2"
+    and nd2: "gnode xmemE ty2 q ?va bs2"
+    and w2: "wr_reach xmemE ty2 ?va bs2 \<subseteq> wr_reach xmemE tyS vS bsS" by blast
+  have te2: "ty2 = xty n" using t2 t22 by simp
+  have be2: "bs2 = bs" using gnodeD(1)[OF nd2] rdE unfolding te2 by simp
+  have wS: "wr_reach xmemE tyS vS bsS = ?RS" unfolding wr_reach_def using ctS by simp
+  have oldS: "xold n \<subseteq> ?RS" using w2 unfolding te2 be2 wS xo .
+  have other: "fst (xloc l) \<noteq> a \<or> \<not> lvalues_alias (a, strip_casts p) (a, snd (xloc l))"
+    if l: "l < length (ref_params info)" and ne: "l \<noteq> n" for l
+    using xx_loc_ne[OF nN l ne[symmetric]] unfolding xl by (auto simp: lvalues_alias_def)
+  have cl: "\<forall>b j. dirty (pieces_R cs.xpcs) b j \<longrightarrow> in_range qS (gsz genv enc tyS) b j
+              \<longrightarrow> in_range (fst (piece_range genv enc (xty n) q bs)) (snd (piece_range genv enc (xty n) q bs)) b j"
+  proof (intro allI impI)
+    fix b j assume dk: "dirty (pieces_R cs.xpcs) b j" and ir: "in_range qS (gsz genv enc tyS) b j"
+    from dk obtain ofs ln where rin: "(MP_Addr b ofs, ln) \<in> pieces_R cs.xpcs" and j1: "ofs \<le> j" and j2: "j < ofs + ln"
+      unfolding dirty_def by blast
+    from ir have bb: "bq = b" and k1: "oq \<le> j" and k2: "j < oq + gsz genv enc tyS" unfolding qSe by simp_all
+    have gz: "gsz genv enc tyS \<noteq> 0" using k1 k2 by simp
+    from rin show "in_range (fst (piece_range genv enc (xty n) q bs)) (snd (piece_range genv enc (xty n) q bs)) b j"
+    proof (cases rule: xx_R_cases)
+      case buf
+      with inF[rule_format, OF qSe gz] bb show ?thesis by simp
+    next
+      case (arg l)
+      show ?thesis
+      proof (cases "l = n")
+        case True
+        with arg(2) rgn j1 j2 show ?thesis by simp
+      next
+        case False
+        have nem: "\<not> empty_array tyS" using gz empty_array_gsz[of tyS genv enc] by auto
+        from xx_apart(1)[OF am lpS pcS arg(1) other[OF arg(1) False]]
+        have "ptr_regions_disjoint (qS, gsz genv enc tyS) (MP_Addr b ofs, ln)"
+          unfolding wr_range_complete[OF ctS nem] arg(2) .
+        with bb k1 k2 j1 j2 show ?thesis unfolding qSe ptr_regions_disjoint_def by simp
+      qed
+    qed
+  qed
+  have bSX: "\<forall>b off. qS = MP_Addr b off \<longrightarrow> \<not> inplace tyS \<longrightarrow> b \<notin> pieces_X cs.xpcs"
+  proof (intro allI impI notI)
+    fix b off assume q: "qS = MP_Addr b off" and ni: "\<not> inplace tyS" and bx: "b \<in> pieces_X cs.xpcs"
+    from bx obtain l where l: "l < length (ref_params info)" and xol: "b \<in> xold l" unfolding xx_X_old by auto
+    have nem: "\<not> empty_array tyS" using ni unfolding inplace_def empty_array_def by blast
+    show False
+    proof (cases "l = n")
+      case True
+      with xol oldS oS(4)[OF q] show False by blast
+    next
+      case False
+      from xx_apart(3)[OF am lpS pcS l other[OF l False]] xol show False
+        unfolding wr_range_complete[OF ctS nem] q by simp
+    qed
+  qed
+  have pin: "\<not> ptr_in (pieces_X cs.xpcs) (fst (piece_range genv enc (xty n) q bs))"
+    using xx_pin[OF nN] unfolding rgn .
+  have "(u0 = vS \<and> snd (piece_range genv enc (xty n) q bs) = 0 \<and> piece_reach genv enc xmemE (xty n) ?va bs = {}
+            \<and> piece_reach genv enc mem' (xty n) (us ! n) bs' = {})
+       \<or> (\<exists>B. leaf_new mem' tyS qS u0 (B \<union> piece_reach genv enc mem' (xty n) (us ! n) bs')
+            \<and> B \<union> piece_reach genv enc xmemE (xty n) ?va bs \<subseteq> ?RS
+            \<and> B \<inter> pieces_X cs.xpcs = {}
+            \<and> (B = {} \<longrightarrow> (inplace tyS \<or> (\<exists>e dims. xty n = CoreTy_Array e dims \<and> allocatable_dims dims))
+                 \<and> (snd (piece_range genv enc (xty n) q bs) = 0
+                     \<or> piece_range genv enc (xty n) q bs = (qS, gsz genv enc tyS)))
+            \<and> (B \<noteq> {} \<longrightarrow> \<not> inplace tyS \<and> mem_read mem' qS (gsz genv enc tyS) = Some bsS
+                 \<and> (\<exists>blk od. B = {blk} \<and> fst (piece_range genv enc (xty n) q bs) = MP_Addr blk od)))"
+    by (rule casts_leaf[OF xx_fkE xx_wfE ownS ctS cs0 p2 t2 g2 rdE rd' rep' ow' inc nx up cl bSX pin])
+  then show ?thesis
+  proof (elim disjE conjE exE)
+    assume a1: "u0 = vS" and a2: "snd (piece_range genv enc (xty n) q bs) = 0"
+      and a3: "piece_reach genv enc xmemE (xty n) ?va bs = {}"
+      and a4: "piece_reach genv enc mem' (xty n) (us ! n) bs' = {}"
+    have "xlf n None" unfolding xlf_def pe using g1 lv[unfolded a1] a2 a3 a4 unfolding rgn xo xn by simp
+    then show ?thesis ..
+  next
+    fix B
+    assume ln: "leaf_new mem' tyS qS u0 (B \<union> piece_reach genv enc mem' (xty n) (us ! n) bs')"
+      and sub: "B \<union> piece_reach genv enc xmemE (xty n) ?va bs \<subseteq> ?RS"
+      and BX: "B \<inter> pieces_X cs.xpcs = {}"
+      and B0: "B = {} \<longrightarrow> (inplace tyS \<or> (\<exists>e dims. xty n = CoreTy_Array e dims \<and> allocatable_dims dims))
+                 \<and> (snd (piece_range genv enc (xty n) q bs) = 0
+                     \<or> piece_range genv enc (xty n) q bs = (qS, gsz genv enc tyS))"
+      and B1: "B \<noteq> {} \<longrightarrow> \<not> inplace tyS \<and> mem_read mem' qS (gsz genv enc tyS) = Some bsS
+                 \<and> (\<exists>blk od. B = {blk} \<and> fst (piece_range genv enc (xty n) q bs) = MP_Addr blk od)"
+    note sub' = sub[folded xo] and ln' = ln[folded xn]
+    define lf where "lf = \<lparr> ML_Path = ?rr, ML_Ty = tyS, ML_Ptr = qS, ML_New = u0, ML_Old = B \<union> xold n,
+                            ML_Reach = B \<union> xnew n \<rparr>"
+    have f[simp]: "ML_Path lf = ?rr" "ML_Ty lf = tyS" "ML_Ptr lf = qS" "ML_New lf = u0"
+      "ML_Old lf = B \<union> xold n" "ML_Reach lf = B \<union> xnew n" unfolding lf_def by simp_all
+    have ncr: "no_cast ?rr" using no_cast_strip_casts[of p] e no_cast_append by metis
+    have L3: "leaf_ok xmemE mem' F1 tyK qK vK lf"
+      unfolding leaf_ok_def[OF xx_fkE] f using ncr pK tK gK oS(1) sub' ln' by blast
+    have L4: "\<exists>B'. ML_Old lf = B' \<union> xold n \<and> ML_Reach lf = B' \<union> xnew n \<and> B' \<subseteq> xRK \<and> B' \<inter> pieces_X cs.xpcs = {}"
+      using sub' subS BX by (intro exI[of _ B]) auto
+    have L5: "ML_Old lf \<subseteq> xRK" using sub' subS by auto
+    have L6: "\<forall>b j. in_range (fst (fst (xpiece n))) (snd (fst (xpiece n))) b j
+                \<longrightarrow> in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b j \<or> b \<in> ML_Old lf"
+    proof (intro allI impI)
+      fix b j assume ir: "in_range (fst (fst (xpiece n))) (snd (fst (xpiece n))) b j"
+      show "in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b j \<or> b \<in> ML_Old lf"
+      proof (cases "B = {}")
+        case True
+        with B0 have "snd (fst (xpiece n)) = 0 \<or> fst (xpiece n) = (qS, gsz genv enc tyS)" unfolding rgn by simp
+        with ir show ?thesis unfolding in_range_def by auto
+      next
+        case False
+        with B1 obtain blk od where Bb: "B = {blk}" and fp: "fst (fst (xpiece n)) = MP_Addr blk od" unfolding rgn by blast
+        from ir have "b = blk" unfolding fp by simp
+        then show ?thesis using Bb by simp
+      qed
+    qed
+    have L7: "ML_Path lf = [] \<longrightarrow> inplace tyK \<or> (\<exists>e dims. xty n = CoreTy_Array e dims \<and> allocatable_dims dims)
+                                 \<or> mem_read mem' qK (gsz genv enc tyK) = Some bsK"
+    proof
+      assume "ML_Path lf = []"
+      then have r0: "?rr = []" by simp
+      from pK tK gK have qq: "qS = qK" and tt: "tyS = tyK" unfolding r0 by simp_all
+      have bb: "bsS = bsK" using oS(1) own_atD(1)[OF ownK] unfolding qq tt by simp
+      show "inplace tyK \<or> (\<exists>e dims. xty n = CoreTy_Array e dims \<and> allocatable_dims dims)
+              \<or> mem_read mem' qK (gsz genv enc tyK) = Some bsK"
+      proof (cases "B = {}")
+        case True
+        with B0 show ?thesis unfolding tt by blast
+      next
+        case False
+        with B1 show ?thesis unfolding tt qq bb by blast
+      qed
+    qed
+    have L8: "\<exists>qS' rgS XS. lv_place F1 fm xmsE a (strip_casts p) qS'
+                \<and> piece fm st xmsE (WT_Target a (strip_casts p) qS') = Some (rgS, XS) \<and> ML_Old lf \<subseteq> XS"
+      using lpS pcS sub' unfolding f by blast
+    have "xlf n (Some lf)" unfolding xlf_def pe
+      using f(1) lv[folded f(4)] L3 L4 L5 L6 L7 L8 by simp
+    then show ?thesis ..
+  qed
+qed
+
+(* The node after the call: it is represented by the value that Core has
+   at its path; it reaches what it reached apart from the old values of the
+   arguments below it, and what their updates reach. And the descriptor of
+   an array T[*] has the bytes that it had, unless an argument is the array
+   itself at an allocatable type. *)
+theorem xr_new:
+  "\<exists>wK. get_value_at_path (IS_Store st' ! a) kp = Inr wK
+      \<and> leaf_new mem' tyK qK wK ((xRK - (\<Union>n \<in> xbel. xold n)) \<union> (\<Union>n \<in> xbel. xnew n))
+      \<and> (\<not> inplace tyK \<longrightarrow> (\<forall>n \<in> xbel. strip_casts (snd (xloc n)) = kp \<longrightarrow>
+                \<not> (\<exists>e dims. xty n = CoreTy_Array e dims \<and> allocatable_dims dims))
+           \<longrightarrow> mem_read mem' qK (gsz genv enc tyK) = Some bsK)"
+proof -
+  have "\<forall>n \<in> xbel. \<exists>lo. xlf n lo" using xr_leaf by blast
+  from bchoice[OF this] obtain lfo where LF: "\<forall>n \<in> xbel. xlf n (lfo n)" ..
+  define ns where "ns = filter (\<lambda>n. path_prefix kp (strip_casts (fst (xpu n))) \<and> lfo n \<noteq> None) (xns a)"
+  define ls where "ls = map (the \<circ> lfo) ns"
+  have alt: "a < length (IS_Store st)" by (rule ce_mut_lt[OF am])
+  have ns_bel: "n \<in> xbel" and ns_some: "lfo n \<noteq> None" if "n \<in> set ns" for n
+    using that unfolding ns_def xns_def xbel_def xpu_def by simp_all
+  have bel_ns: "n \<in> set ns" if "n \<in> xbel" and "lfo n \<noteq> None" for n
+    using that unfolding ns_def xns_def xbel_def xpu_def by simp
+  have belN: "n < length (ref_params info)" if "n \<in> xbel" for n using that unfolding xbel_def by simp
+  have LS: "\<exists>n. n \<in> xbel \<and> lfo n = Some lf" if "lf \<in> set ls" for lf
+  proof -
+    from that obtain n where n: "n \<in> set ns" and e: "lf = the (lfo n)" unfolding ls_def by auto
+    from ns_some[OF n] e have "lfo n = Some lf" by auto
+    with ns_bel[OF n] show ?thesis by blast
+  qed
+  have SL: "lf \<in> set ls" if "n \<in> xbel" and "lfo n = Some lf" for n lf
+  proof -
+    have "n \<in> set ns" by (rule bel_ns[OF that(1)]) (simp add: that(2))
+    then have "(the \<circ> lfo) n \<in> set ls" unfolding ls_def by simp
+    then show ?thesis using that(2) by simp
+  qed
+  have XLS: "xlf n (Some lf)" if "n \<in> xbel" and "lfo n = Some lf" for n lf
+    using LF[rule_format, OF that(1)] that(2) by simp
+  have XLN: "xlf n None" if "n \<in> xbel" and "lfo n = None" for n
+    using LF[rule_format, OF that(1)] that(2) by simp
+  \<comment> \<open>Core: the updates below the node are updates at the leaves\<close>
+  have "\<exists>wR. get_value_at_path (IS_Store st' ! a) kp = Inr wR
+           \<and> upds vK (map (the \<circ> lfo) (filter (\<lambda>n. path_prefix kp (strip_casts (fst (xpu n))) \<and> lfo n \<noteq> None) (xns a)))
+               = Some wR"
+  proof (rule rupds_root[OF nck xx_rupds[OF alt] xx_paths_apart gk])
+    show "\<forall>n \<in> set (xns a). \<not> path_prefix kp (strip_casts (fst (xpu n)))
+            \<longrightarrow> \<not> path_prefix (strip_casts (fst (xpu n))) kp"
+      using spl unfolding xns_def xpu_def by simp
+    show "\<forall>n \<in> set (xns a). path_prefix kp (strip_casts (fst (xpu n))) \<longrightarrow>
+          (\<forall>lf. lfo n = Some lf \<longrightarrow> ML_Path lf = drop (length kp) (strip_casts (fst (xpu n)))
+                                   \<and> leaf_val xv0 (fst (xpu n)) (snd (xpu n)) (ML_New lf))
+        \<and> (lfo n = None \<longrightarrow> (\<exists>vS. get_value_at_path xv0 (strip_casts (fst (xpu n))) = Inr vS
+                                  \<and> leaf_val xv0 (fst (xpu n)) (snd (xpu n)) vS))"
+    proof (intro ballI impI conjI allI)
+      fix n lf assume "n \<in> set (xns a)" and "path_prefix kp (strip_casts (fst (xpu n)))" and s: "lfo n = Some lf"
+      then have nb: "n \<in> xbel" unfolding xns_def xbel_def xpu_def by simp
+      show "ML_Path lf = drop (length kp) (strip_casts (fst (xpu n)))" unfolding xpu_def fst_conv
+        by (rule xlfS(1)[OF XLS[OF nb s]])
+      show "leaf_val xv0 (fst (xpu n)) (snd (xpu n)) (ML_New lf)" unfolding xpu_def fst_conv snd_conv
+        by (rule xlfS(2)[OF XLS[OF nb s]])
+    next
+      fix n assume "n \<in> set (xns a)" and "path_prefix kp (strip_casts (fst (xpu n)))" and s: "lfo n = None"
+      then have nb: "n \<in> xbel" unfolding xns_def xbel_def xpu_def by simp
+      show "\<exists>vS. get_value_at_path xv0 (strip_casts (fst (xpu n))) = Inr vS
+                 \<and> leaf_val xv0 (fst (xpu n)) (snd (xpu n)) vS" unfolding xpu_def fst_conv snd_conv
+        by (rule xlfN(1)[OF XLN[OF nb s]])
+    qed
+  qed
+  then obtain wR where gw: "get_value_at_path (IS_Store st' ! a) kp = Inr wR" and up: "upds vK ls = Some wR"
+    unfolding ls_def ns_def by blast
+  have lo: "\<forall>lf \<in> set ls. leaf_ok xmemE mem' F1 tyK qK vK lf"
+  proof
+    fix lf assume "lf \<in> set ls"
+    from LS[OF this] obtain n where nb: "n \<in> xbel" and s: "lfo n = Some lf" by blast
+    show "leaf_ok xmemE mem' F1 tyK qK vK lf" by (rule xlfS(3)[OF XLS[OF nb s]])
+  qed
+  \<comment> \<open>two leaves\<close>
+  have two: "\<not> path_prefix (ML_Path l1) (ML_Path l2) \<and> ML_Reach l1 \<inter> ML_Reach l2 = {}"
+    if n1: "n1 \<in> xbel" and n2: "n2 \<in> xbel" and s1: "lfo n1 = Some l1" and s2: "lfo n2 = Some l2" and ne: "n1 \<noteq> n2"
+    for n1 n2 l1 l2
+  proof -
+    note N1 = belN[OF n1] and N2 = belN[OF n2]
+    from n1 n2 have c1: "fst (xloc n1) = a" and c2: "fst (xloc n2) = a"
+      and pr1: "path_prefix kp (strip_casts (snd (xloc n1)))" and pr2: "path_prefix kp (strip_casts (snd (xloc n2)))"
+      unfolding xbel_def by simp_all
+    let ?s1 = "strip_casts (snd (xloc n1))" and ?s2 = "strip_casts (snd (xloc n2))"
+    have e1: "?s1 = kp @ ML_Path l1" unfolding xlfS(1)[OF XLS[OF n1 s1]]
+      using pr1 unfolding path_prefix_def by (metis append_take_drop_id)
+    have e2: "?s2 = kp @ ML_Path l2" unfolding xlfS(1)[OF XLS[OF n2 s2]]
+      using pr2 unfolding path_prefix_def by (metis append_take_drop_id)
+    from xx_loc_ne[OF N1 N2 ne] have na: "\<not> path_prefix ?s1 ?s2" and na2: "\<not> path_prefix ?s2 ?s1"
+      unfolding lvalues_alias_def c1 c2 by simp_all
+    have p: "\<not> path_prefix (ML_Path l1) (ML_Path l2)" using na unfolding e1 e2 path_prefix_def by simp
+    from xlfS(4)[OF XLS[OF n1 s1]] obtain B1 where o1: "ML_Old l1 = B1 \<union> xold n1" and r1: "ML_Reach l1 = B1 \<union> xnew n1"
+      and b1K: "B1 \<subseteq> xRK" and b1X: "B1 \<inter> pieces_X cs.xpcs = {}" by blast
+    from xlfS(4)[OF XLS[OF n2 s2]] obtain B2 where o2: "ML_Old l2 = B2 \<union> xold n2" and r2: "ML_Reach l2 = B2 \<union> xnew n2"
+      and b2K: "B2 \<subseteq> xRK" and b2X: "B2 \<inter> pieces_X cs.xpcs = {}" by blast
+    from xlfS(8)[OF XLS[OF n1 s1]] obtain q1 rg1 X1 where lp1: "lv_place F1 fm xmsE a ?s1 q1"
+      and pc1: "piece fm st xmsE (WT_Target a ?s1 q1) = Some (rg1, X1)" and ox1: "ML_Old l1 \<subseteq> X1" by blast
+    from xlfS(8)[OF XLS[OF n2 s2]] obtain q2 rg2 X2 where lp2: "lv_place F1 fm xmsE a ?s2 q2"
+      and pc2: "piece fm st xmsE (WT_Target a ?s2 q2) = Some (rg2, X2)" and ox2: "ML_Old l2 \<subseteq> X2" by blast
+    have nal: "\<not> lvalues_alias (a, ?s1) (a, ?s2)" using na na2 by (simp add: lvalues_alias_def)
+    from loc_pieces_apart(2)[OF xx_frE am lp1 lp2 nal pc1 pc2] have xx: "X1 \<inter> X2 = {}" .
+    have bb: "B1 \<inter> B2 = {}" using xx ox1 ox2 o1 o2 by blast
+    have nn: "xnew n1 \<inter> xnew n2 = {}" by (rule xx_new_disj[OF N1 N2 ne])
+    have bn: "B \<inter> xnew l = {}" if "B \<subseteq> xRK" and "B \<inter> pieces_X cs.xpcs = {}" and "l < length (ref_params info)" for B l
+      using that(1,2) xr_K_old xx_new(1)[OF that(3)] by fastforce
+    from bb nn bn[OF b1K b1X N2] bn[OF b2K b2X N1] have "ML_Reach l1 \<inter> ML_Reach l2 = {}" unfolding r1 r2 by blast
+    with p show ?thesis by blast
+  qed
+  have ap: "leaves_apart ls"
+  proof -
+    have d: "distinct ls" unfolding ls_def
+    proof (rule distinct_map[THEN iffD2], rule conjI)
+      show "distinct ns" unfolding ns_def xns_def by simp
+      show "inj_on (the \<circ> lfo) (set ns)"
+      proof (rule inj_onI)
+        fix n1 n2 assume a1: "n1 \<in> set ns" and a2: "n2 \<in> set ns" and e: "(the \<circ> lfo) n1 = (the \<circ> lfo) n2"
+        from ns_some[OF a1] obtain l1 where s1: "lfo n1 = Some l1" by auto
+        from ns_some[OF a2] obtain l2 where s2: "lfo n2 = Some l2" by auto
+        from e s1 s2 have le: "l2 = l1" by simp
+        show "n1 = n2"
+        proof (rule ccontr)
+          assume "n1 \<noteq> n2"
+          from two[OF ns_bel[OF a1] ns_bel[OF a2] s1 s2 this] show False unfolding le path_prefix_def by simp
+        qed
+      qed
+    qed
+    have t: "\<forall>l1 \<in> set ls. \<forall>l2 \<in> set ls. l1 \<noteq> l2 \<longrightarrow>
+               \<not> path_prefix (ML_Path l1) (ML_Path l2) \<and> ML_Reach l1 \<inter> ML_Reach l2 = {}"
+    proof (intro ballI impI)
+      fix l1 l2 assume a1: "l1 \<in> set ls" and a2: "l2 \<in> set ls" and ne: "l1 \<noteq> l2"
+      from LS[OF a1] obtain n1 where n1: "n1 \<in> xbel" and s1: "lfo n1 = Some l1" by blast
+      from LS[OF a2] obtain n2 where n2: "n2 \<in> xbel" and s2: "lfo n2 = Some l2" by blast
+      have "n1 \<noteq> n2" using ne s1 s2 by auto
+      from two[OF n1 n2 s1 s2 this]
+      show "\<not> path_prefix (ML_Path l1) (ML_Path l2) \<and> ML_Reach l1 \<inter> ML_Reach l2 = {}" .
+    qed
+    from d t show ?thesis unfolding leaves_apart_def by (rule conjI)
+  qed
+  \<comment> \<open>the node against the change of the memory\<close>
+  let ?OR = "old_rest xmemE tyK vK bsK ls"
+  have ore: "?OR = xRK - \<Union> (ML_Old ` set ls)" by (rule old_rest_def[OF xx_fkE])
+  have oldin: "xold n \<inter> ?OR = {}" if n: "n \<in> xbel" for n
+  proof (cases "lfo n")
+    case None
+    from xlfN(3)[OF XLN[OF n None]] show ?thesis by simp
+  next
+    case (Some lf)
+    from xlfS(4)[OF XLS[OF n Some]] have "xold n \<subseteq> ML_Old lf" by blast
+    with SL[OF n Some] show ?thesis unfolding ore by blast
+  qed
+  have n2': "pieces_X cs.xpcs \<inter> ?OR = {}"
+  proof (rule ccontr)
+    assume "pieces_X cs.xpcs \<inter> ?OR \<noteq> {}"
+    then obtain x l where l: "l < length (ref_params info)" and xo: "x \<in> xold l" and xr: "x \<in> ?OR"
+      unfolding xx_X_old by auto
+    show False
+    proof (cases "l \<in> xbel")
+      case True
+      from oldin[OF True] xo xr show False by blast
+    next
+      case False
+      from xx_apart(2)[OF am xr_lpK xr_pcK l xr_not_below[OF l False]] xo xr show False unfolding ore by blast
+    qed
+  qed
+  have bKn: "bK \<notin> xRK" if "qK = MP_Addr bK oK" for bK oK by (rule own_atD(4)[OF ownK that])
+  have n1': "\<forall>b j. dirty (pieces_R cs.xpcs) b j \<longrightarrow> in_range qK (gsz genv enc tyK) b j \<or> b \<in> ?OR
+              \<longrightarrow> (\<exists>lf \<in> set ls. in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b j)"
+  proof (intro allI impI)
+    fix b j assume dk: "dirty (pieces_R cs.xpcs) b j" and hyp: "in_range qK (gsz genv enc tyK) b j \<or> b \<in> ?OR"
+    from dk obtain ofs ln where rin: "(MP_Addr b ofs, ln) \<in> pieces_R cs.xpcs" and j1: "ofs \<le> j" and j2: "j < ofs + ln"
+      unfolding dirty_def by blast
+    have inF: "b \<in> F1"
+    proof (rule disjE[OF hyp])
+      assume ir: "in_range qK (gsz genv enc tyK) b j"
+      then obtain oK where qe: "qK = MP_Addr b oK" and "oK \<le> j" "j < oK + gsz genv enc tyK" unfolding in_range_def by blast
+      then have "gsz genv enc tyK \<noteq> 0" by simp
+      from KF1[rule_format, OF qe this] show ?thesis .
+    next
+      assume "b \<in> ?OR"
+      then show ?thesis using xr_K_F1 unfolding ore by blast
+    qed
+    from rin show "\<exists>lf \<in> set ls. in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b j"
+    proof (cases rule: xx_R_cases)
+      case buf
+      with inF show ?thesis by simp
+    next
+      case (arg l)
+      have irl: "in_range (fst (fst (xpiece l))) (snd (fst (xpiece l))) b j" unfolding arg(2) using j1 j2 by simp
+      show ?thesis
+      proof (cases "l \<in> xbel")
+        case False
+        note A = xx_apart[OF am xr_lpK xr_pcK arg(1) xr_not_below[OF arg(1) False]]
+        from A(4) have nbK: "b \<notin> xRK" unfolding arg(2) by simp
+        from hyp nbK have ir: "in_range qK (gsz genv enc tyK) b j" unfolding ore by blast
+        then obtain oK where qe: "qK = MP_Addr b oK" and k1: "oK \<le> j" and k2: "j < oK + gsz genv enc tyK"
+          unfolding in_range_def by blast
+        have nem: "\<not> empty_array tyK" using k1 k2 empty_array_gsz[of tyK genv enc] by auto
+        from A(1) have "ptr_regions_disjoint (qK, gsz genv enc tyK) (MP_Addr b ofs, ln)"
+          unfolding wr_range_complete[OF ctK nem] arg(2) .
+        with k1 k2 j1 j2 show ?thesis unfolding qe ptr_regions_disjoint_def by simp
+      next
+        case True
+        show ?thesis
+        proof (cases "lfo l")
+          case None
+          from xlfN(2)[OF XLN[OF True None]] arg(2) j1 j2 show ?thesis by simp
+        next
+          case (Some lf)
+          from xlfS(6)[OF XLS[OF True Some], rule_format, OF irl]
+          show ?thesis
+          proof
+            assume "in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b j"
+            with SL[OF True Some] show ?thesis by blast
+          next
+            assume bo: "b \<in> ML_Old lf"
+            with SL[OF True Some] have "b \<notin> ?OR" unfolding ore by blast
+            with hyp have ir: "in_range qK (gsz genv enc tyK) b j" by blast
+            then obtain oK where qe: "qK = MP_Addr b oK" unfolding in_range_def by blast
+            from bKn[OF qe] xlfS(5)[OF XLS[OF True Some]] bo show ?thesis by blast
+          qed
+        qed
+      qed
+    qed
+  qed
+  have n3': "\<forall>b ofs. qK = MP_Addr b ofs \<longrightarrow> b \<notin> pieces_X cs.xpcs" by (rule rootD)
+  have n4': "\<forall>lf \<in> set ls. ML_Reach lf \<inter> ?OR = {}"
+  proof
+    fix lf assume "lf \<in> set ls"
+    from LS[OF this] obtain n where nb: "n \<in> xbel" and s: "lfo n = Some lf" by blast
+    from xlfS(4)[OF XLS[OF nb s]] obtain B where o1: "ML_Old lf = B \<union> xold n" and r1: "ML_Reach lf = B \<union> xnew n" by blast
+    have "B \<inter> ?OR = {}" using o1 \<open>lf \<in> set ls\<close> unfolding ore by blast
+    moreover have "xnew n \<inter> ?OR = {}"
+      using xx_new(1)[OF belN[OF nb]] n2' xr_K_old unfolding ore by fastforce
+    ultimately show "ML_Reach lf \<inter> ?OR = {}" unfolding r1 by blast
+  qed
+  have nf: "node_frame xmemE (pieces_R cs.xpcs) (pieces_X cs.xpcs) tyK qK vK bsK ls"
+    unfolding node_frame_def[OF xx_fkE] by (intro conjI n1' n2' n3' n4')
+  note LN = leaves_update[OF xx_fkE ownK ctK lo ap up nf]
+  \<comment> \<open>what the node reaches\<close>
+  have sub: "?OR \<union> \<Union> (ML_Reach ` set ls) \<subseteq> (xRK - (\<Union>n \<in> xbel. xold n)) \<union> (\<Union>n \<in> xbel. xnew n)"
+  proof
+    fix x assume "x \<in> ?OR \<union> \<Union> (ML_Reach ` set ls)"
+    then show "x \<in> (xRK - (\<Union>n \<in> xbel. xold n)) \<union> (\<Union>n \<in> xbel. xnew n)"
+    proof
+      assume xr: "x \<in> ?OR"
+      then have "x \<in> xRK" unfolding ore by simp
+      moreover have "x \<notin> xold n" if "n \<in> xbel" for n using oldin[OF that] xr by blast
+      ultimately show ?thesis by blast
+    next
+      assume "x \<in> \<Union> (ML_Reach ` set ls)"
+      then obtain lf where lf: "lf \<in> set ls" and xl: "x \<in> ML_Reach lf" by blast
+      from LS[OF lf] obtain n where nb: "n \<in> xbel" and s: "lfo n = Some lf" by blast
+      from xlfS(4)[OF XLS[OF nb s]] obtain B where r1: "ML_Reach lf = B \<union> xnew n" and bK: "B \<subseteq> xRK"
+        and bX: "B \<inter> pieces_X cs.xpcs = {}" by blast
+      from xl[unfolded r1] show ?thesis
+      proof
+        assume xb: "x \<in> B"
+        have "x \<notin> xold l" if "l \<in> xbel" for l using bX xb belN[OF that] unfolding xx_X_old by blast
+        with xb bK show ?thesis by blast
+      next
+        assume "x \<in> xnew n"
+        with nb show ?thesis by blast
+      qed
+    qed
+  qed
+  \<comment> \<open>the descriptor of an array T[*]\<close>
+  have desc: "mem_read mem' qK (gsz genv enc tyK) = Some bsK"
+    if ni: "\<not> inplace tyK"
+      and hyp: "\<forall>n \<in> xbel. strip_casts (snd (xloc n)) = kp \<longrightarrow>
+                  \<not> (\<exists>e dims. xty n = CoreTy_Array e dims \<and> allocatable_dims dims)"
+  proof (cases "\<exists>lf \<in> set ls. ML_Path lf = []")
+    case True
+    then obtain lf where lf: "lf \<in> set ls" and p0: "ML_Path lf = []" by blast
+    from LS[OF lf] obtain n where nb: "n \<in> xbel" and s: "lfo n = Some lf" by blast
+    from nb have pr: "path_prefix kp (strip_casts (snd (xloc n)))" unfolding xbel_def by simp
+    have "strip_casts (snd (xloc n)) = kp"
+      using xlfS(1)[OF XLS[OF nb s]] p0 pr unfolding path_prefix_def by (metis append_take_drop_id append_Nil2)
+    from hyp[rule_format, OF nb this] xlfS(7)[OF XLS[OF nb s]] p0 ni show ?thesis by blast
+  next
+    case False
+    from ni obtain e dims where tyK: "tyK = CoreTy_Array e dims" and nfx: "\<not> dims_all_fixed dims"
+      unfolding inplace_def by blast
+    from own_atD(2)[OF ownK, unfolded tyK] obtain al sizes elems where vK: "vK = CV_Array al sizes elems"
+      by (cases vK) simp_all
+    have ho: "heads_ok ls" unfolding heads_ok_def
+    proof
+      fix lf assume lf: "lf \<in> set ls"
+      from False lf have ne: "ML_Path lf \<noteq> []" by blast
+      from lo[rule_format, OF lf, unfolded leaf_ok_def[OF xx_fkE]] have "no_cast (ML_Path lf)" by blast
+      with ne have "\<not> is_cast (hd (ML_Path lf))" unfolding no_cast_def by (auto simp: is_cast_iff)
+      with ne show "ML_Path lf \<noteq> [] \<and> \<not> is_cast (hd (ML_Path lf))" by simp
+    qed
+    show ?thesis unfolding tyK
+      by (rule desc_kept[OF xx_fkE ownK[unfolded tyK vK] nfx ctK[unfolded tyK] lo[unfolded tyK vK] ho
+            nf[unfolded tyK vK] ap up[unfolded vK]])
+  qed
+  from gw leaf_new_mono[OF LN sub] desc show ?thesis by blast
+qed
+
+end
+
+context ext_exit
+begin
 
 (* A mutable cell after the call. It represents the value that the updates
    of the ref arguments in it give, owns what it reaches, and reaches what
    it reached apart from the old values of those arguments, and what their
-   updates reach: leaves_update at the cell. *)
+   updates reach: xr_new at the cell. *)
 lemma xx_cell:
   assumes c: "c \<in> FM_Mut fm"
   shows "cell_rep genv enc hmap mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)"
     and "cell_owned genv enc mem' (FM_Typing fm ! c) (IS_Store st' ! c) (FM_Regions fm ! c)"
     and "xcr' c \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
 proof -
-  let ?T = "FM_Typing fm ! c" and ?r = "FM_Regions fm ! c"
-  from xx_cell_node[OF c] obtain bsc where own: "own_at xmemE ?T (region_ptr ?r) (IS_Store st ! c) bsc"
+  let ?T = "FM_Typing fm ! c" and ?rg = "FM_Regions fm ! c"
+  from xx_cell_node[OF c] obtain bsc where own: "own_at xmemE ?T (region_ptr ?rg) (IS_Store st ! c) bsc"
     and cr: "xcr c = reach_blocks genv enc xmemE ?T (IS_Store st ! c) bsc"
     and ct: "is_complete_type ?T" by blast
   \<comment> \<open>the block of the cell is old, and in no piece of the call\<close>
-  have rp: "region_ptr ?r = MP_Addr (fst ?r) (snd ?r)" by (simp add: region_ptr_def)
-  have nold: "fst ?r \<notin> xcr c" using own_atD(4)[OF own rp] cr by simp
-  have npx: "fst ?r \<notin> pieces_X cs.xpcs"
+  have rp: "region_ptr ?rg = MP_Addr (fst ?rg) (snd ?rg)" by (simp add: region_ptr_def)
+  have nold: "fst ?rg \<notin> xcr c" using own_atD(4)[OF own rp] cr by simp
+  have npx: "fst ?rg \<notin> pieces_X cs.xpcs"
   proof
-    assume "fst ?r \<in> pieces_X cs.xpcs"
-    then obtain l where l: "l < length (ref_params info)" and xo: "fst ?r \<in> xold l" unfolding xx_X_old by auto
+    assume "fst ?rg \<in> pieces_X cs.xpcs"
+    then obtain l where l: "l < length (ref_params info)" and xo: "fst ?rg \<in> xold l" unfolding xx_X_old by auto
     note O = xx_old_in[OF l]
-    from subsetD[OF O(2) xo] have in1: "fst ?r \<in> xcr (fst (xloc l))" .
+    from subsetD[OF O(2) xo] have in1: "fst ?rg \<in> xcr (fst (xloc l))" .
     show False
     proof (cases "fst (xloc l) = c")
       case True
@@ -894,51 +1681,74 @@ proof -
       show False by blast
     qed
   qed
-  have live: "fst ?r < MM_Next (MS_Mem ms1)"
+  have live: "fst ?rg < MM_Next (MS_Mem ms1)"
   proof -
     from mem_read_Some_block[OF own_atD(1)[OF own]] rp obtain data where
-      "fmlookup (MM_Blocks xmemE) (fst ?r) = Some data" by auto
-    with xx_wfE have "fst ?r < MM_Next xmemE" unfolding mem_wf_def by (metis fmdom'I)
+      "fmlookup (MM_Blocks xmemE) (fst ?rg) = Some data" by auto
+    with xx_wfE have "fst ?rg < MM_Next xmemE" unfolding mem_wf_def by (metis fmdom'I)
     then show ?thesis by (simp add: xx_nxE)
   qed
-  have nnew: "fst ?r \<notin> xnew n" if n: "n < length (ref_params info)" for n
-    using subsetD[OF xx_new(1)[OF n], of "fst ?r"] npx live by auto
-  from xx_leaves[OF c own] obtain ls where
-    lo: "\<forall>lf \<in> set ls. leaf_ok xmemE mem' F1 ?T (region_ptr ?r) (IS_Store st ! c) lf"
-    and ap: "leaves_apart ls" and up: "upds (IS_Store st ! c) ls = Some (IS_Store st' ! c)"
-    and nf: "node_frame xmemE (pieces_R cs.xpcs) (pieces_X cs.xpcs) ?T (region_ptr ?r) (IS_Store st ! c) bsc ls"
-    and sub: "old_rest xmemE ?T (IS_Store st ! c) bsc ls \<union> \<Union> (ML_Reach ` set ls)
-                \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
-    by (elim exE conjE)
-  from leaves_update[OF xx_fkE own ct lo ap up nf, unfolded leaf_new_def] obtain bs' where
-    rd: "mem_read mem' (region_ptr ?r) (gsz genv enc ?T) = Some bs'"
+  have nnew: "fst ?rg \<notin> xnew n" if n: "n < length (ref_params info)" for n
+    using subsetD[OF xx_new(1)[OF n], of "fst ?rg"] npx live by auto
+  have al: "FM_Alias fm c = None" by (rule mut_plain[OF fr_owned[OF fr] c])
+  have rf: "fst ?rg \<in> F1"
+    using fr_foot[OF fr, unfolded foot_ok_def, THEN conjunct2, THEN conjunct1, rule_format, OF ce_mut_lt[OF c] al] F1
+    by blast
+  \<comment> \<open>the cell as a node\<close>
+  have root: "ext_root m cnames mainName prog enc P hmap d ctx cg fm fm0 fmn st stn ms1 ms0 f cf info tys args vs
+                rvals svals avals rrs ifargs subst R W K F1 T k E w' us v st' mem' r c [] (region_ptr ?rg) ?T
+                (IS_Store st ! c) bsc"
+  proof (rule ext_root.intro[OF ext_exit_axioms], unfold_locales)
+    show "c \<in> FM_Mut fm" by (rule c)
+    show "no_cast []" by simp
+    show "place_of F1 genv enc xmemE ?T (region_ptr ?rg) [] (region_ptr ?rg)" by simp
+    show "type_at_path genv ?T [] = Some ?T" by simp
+    show "get_value_at_path (IS_Store st ! c) [] = Inr (IS_Store st ! c)" by simp
+    show "own_at xmemE ?T (region_ptr ?rg) (IS_Store st ! c) bsc" by (rule own)
+    show "is_complete_type ?T" by (rule ct)
+    show "reach_blocks genv enc xmemE ?T (IS_Store st ! c) bsc \<subseteq> xcr c" unfolding cr by simp
+    show "\<forall>b off. region_ptr ?rg = MP_Addr b off \<longrightarrow> gsz genv enc ?T \<noteq> 0 \<longrightarrow> b \<in> F1" using rf unfolding rp by simp
+    show "\<forall>b off. region_ptr ?rg = MP_Addr b off \<longrightarrow> b \<notin> pieces_X cs.xpcs" using npx unfolding rp by simp
+    show "\<forall>n < length (ref_params info). fst (xloc n) = c \<longrightarrow> \<not> path_prefix [] (strip_casts (snd (xloc n)))
+            \<longrightarrow> \<not> path_prefix (strip_casts (snd (xloc n))) []" by (simp add: path_prefix_def)
+  qed
+  have be: "ext_root.xbel info rrs c [] = xin c"
+    unfolding ext_root.xbel_def[OF root] xin_def xloc_def by (simp add: path_prefix_def)
+  from ext_root.xr_new[OF root, unfolded be] obtain wK where
+    gw: "get_value_at_path (IS_Store st' ! c) [] = Inr wK"
+    and ln: "leaf_new mem' ?T (region_ptr ?rg) wK
+               ((reach_blocks genv enc xmemE ?T (IS_Store st ! c) bsc - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n))"
+    by blast
+  have we: "wK = IS_Store st' ! c" using gw by simp
+  from ln[unfolded leaf_new_def we, folded cr] obtain bs' where
+    rd: "mem_read mem' (region_ptr ?rg) (gsz genv enc ?T) = Some bs'"
     and rep: "rep_val genv enc hmap mem' ?T (IS_Store st' ! c) bs'"
     and ow: "val_owned genv enc mem' ?T (IS_Store st' ! c) bs'"
     and re: "reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'
-             \<subseteq> old_rest xmemE ?T (IS_Store st ! c) bsc ls \<union> \<Union> (ML_Reach ` set ls)" by blast
-  show "cell_rep genv enc hmap mem' ?T (IS_Store st' ! c) ?r"
+             \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)" by blast
+  show "cell_rep genv enc hmap mem' ?T (IS_Store st' ! c) ?rg"
     unfolding cell_rep_def region_bytes_def using rd rep by simp
-  have nb': "fst ?r \<notin> reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'"
+  have nb': "fst ?rg \<notin> reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'"
   proof
-    assume "fst ?r \<in> reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'"
-    with re sub have "fst ?r \<in> xcr c \<or> (\<exists>n \<in> xin c. fst ?r \<in> xnew n)" by blast
+    assume "fst ?rg \<in> reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'"
+    with re have "fst ?rg \<in> xcr c \<or> (\<exists>n \<in> xin c. fst ?rg \<in> xnew n)" by blast
     then show False
     proof
-      assume "fst ?r \<in> xcr c"
+      assume "fst ?rg \<in> xcr c"
       with nold show False by simp
     next
-      assume "\<exists>n \<in> xin c. fst ?r \<in> xnew n"
-      then obtain n where "n \<in> xin c" and x: "fst ?r \<in> xnew n" by blast
+      assume "\<exists>n \<in> xin c. fst ?rg \<in> xnew n"
+      then obtain n where "n \<in> xin c" and x: "fst ?rg \<in> xnew n" by blast
       then have "n < length (ref_params info)" unfolding xin_def by simp
       from nnew[OF this] x show False by simp
     qed
   qed
-  show "cell_owned genv enc mem' ?T (IS_Store st' ! c) ?r"
+  show "cell_owned genv enc mem' ?T (IS_Store st' ! c) ?rg"
     unfolding cell_owned_def region_bytes_def using rd ow nb' by simp
   have x': "xcr' c = reach_blocks genv enc mem' ?T (IS_Store st' ! c) bs'"
     unfolding cell_reach_def region_bytes_def using rd by simp
   show "xcr' c \<subseteq> (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
-    unfolding x' using re sub by blast
+    unfolding x' by (rule re)
 qed
 
 lemma xx_cell_cases:
