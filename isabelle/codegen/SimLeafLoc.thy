@@ -647,6 +647,39 @@ next
     by (auto simp: desc_ptr_def split: option.splits MPtr.splits simp del: is_complete_type.simps)
 qed
 
+(* Casts do not make a type allocatable. *)
+lemma casts_alloc:
+  "\<forall>s \<in> set cs. is_cast s \<Longrightarrow> type_at_path genv (CoreTy_Array e dims) cs = Some ty'
+   \<Longrightarrow> \<exists>dims'. ty' = CoreTy_Array e dims' \<and> (allocatable_dims dims' \<longrightarrow> allocatable_dims dims)"
+proof (induction cs arbitrary: dims)
+  case Nil
+  then show ?case by auto
+next
+  case (Cons c cs)
+  from Cons.prems(1) obtain d1 where c: "c = LVPath_ArrayCast d1" by (auto simp: is_cast_iff)
+  from Cons.prems(2)[unfolded c] have al: "allocatable_dims d1 \<longrightarrow> allocatable_dims dims"
+    and t: "type_at_path genv (CoreTy_Array e d1) cs = Some ty'" by (auto split: if_splits)
+  have "\<forall>s \<in> set cs. is_cast s" using Cons.prems(1) by simp
+  from Cons.IH[OF this t] obtain dims' where "ty' = CoreTy_Array e dims'"
+    and "allocatable_dims dims' \<longrightarrow> allocatable_dims d1" by blast
+  with al show ?case by blast
+qed
+
+lemma path_prefix_comparable:
+  assumes "path_prefix x z" and "path_prefix y z"
+  shows "path_prefix x y \<or> path_prefix y x"
+proof (cases "length x \<le> length y")
+  case True
+  have "take (length x) y = take (length x) (take (length y) z)" using assms(2) unfolding path_prefix_def by simp
+  also have "\<dots> = take (length x) z" using True by (simp add: min_def)
+  finally show ?thesis using assms(1) unfolding path_prefix_def by simp
+next
+  case False
+  have "take (length y) x = take (length y) (take (length x) z)" using assms(1) unfolding path_prefix_def by simp
+  also have "\<dots> = take (length y) z" using False by (simp add: min_def)
+  finally show ?thesis using assms(2) unfolding path_prefix_def by simp
+qed
+
 lemma desc_sizes_rep:
   assumes rep: "rep_val genv enc hmap mx (CoreTy_Array e dims) (CV_Array al sizes elems) bs"
     and nf: "\<not> dims_all_fixed dims"
