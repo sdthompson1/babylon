@@ -290,6 +290,7 @@ session Babylon = "HOL-Library" +
     "codegen/SimExtChange"
     "codegen/RepValLive"
     "codegen/SimLeaves"
+    "codegen/SimLeafLoc"
     "codegen/SimCallExtArgs"
     "codegen/SimCallExtRun"
     "codegen/SimCallExtStmt"
