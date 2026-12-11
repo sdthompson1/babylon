@@ -312,11 +312,10 @@ section \<open>A location, seen from the node at its path without casts\<close>
    ty at q, with the value va and the bytes bs. *)
 lemma casts_shape:
   assumes own: "own_at mem tyS qS vS bsS" and ct: "is_complete_type tyS"
-    and cs: "\<forall>s \<in> set cs. is_cast s"
+    and cs: "\<forall>s \<in> set cs. is_cast s" and ne: "cs \<noteq> []"
     and po: "place_of G genv enc mem tyS qS cs q" and tp: "type_at_path genv tyS cs = Some ty"
     and gv: "get_value_at_path vS cs = Inr va" and rd: "mem_read mem q (gsz genv enc ty) = Some bs"
-  shows "(cs = [] \<and> ty = tyS \<and> q = qS \<and> va = vS)
-       \<or> (\<exists>e dimsS dims al sizes elems al'. cs \<noteq> [] \<and> tyS = CoreTy_Array e dimsS \<and> ty = CoreTy_Array e dims
+  shows "\<exists>e dimsS dims al sizes elems al'. tyS = CoreTy_Array e dimsS \<and> ty = CoreTy_Array e dims
             \<and> vS = CV_Array al sizes elems \<and> va = CV_Array al' sizes elems
             \<and> sizes_match_dims sizes dimsS \<and> sizes_match_dims sizes dims
             \<and> ((q = qS \<and> dims_all_fixed dims = dims_all_fixed dimsS \<and> allocatable_dims dims = allocatable_dims dimsS
@@ -327,12 +326,8 @@ lemma casts_shape:
                     \<and> (\<exists>blk od. desc_ptr enc bsS = Some (MP_Addr blk od)
                           \<and> (if dims_all_fixed dims then q = MP_Addr blk od
                               else desc_ptr enc bs = Some (MP_Addr blk od))))
-               \<or> (sizes_count sizes = 0 \<and> \<not> allocatable_dims dims \<and> elems = fmempty)))"
-proof (cases "cs = []")
-  case True
-  with po tp gv show ?thesis by simp
-next
-  case ne: False
+               \<or> (sizes_count sizes = 0 \<and> \<not> allocatable_dims dims \<and> elems = fmempty))"
+proof -
   note o = own_atD[OF own]
   from casts_type[OF cs ne tp] obtain e dimsS dims where tyS: "tyS = CoreTy_Array e dimsS"
     and ty: "ty = CoreTy_Array e dims" and wk: "array_dims_well_kinded dims" by blast
@@ -416,9 +411,9 @@ next
     qed
   qed
   show ?thesis
-    by (rule disjI2, rule exI[of _ e], rule exI[of _ dimsS], rule exI[of _ dims], rule exI[of _ al],
+    by (rule exI[of _ e], rule exI[of _ dimsS], rule exI[of _ dims], rule exI[of _ al],
         rule exI[of _ sizes], rule exI[of _ elems], rule exI[of _ al'])
-       (intro conjI ne tyS ty vS va mS mT K)
+       (intro conjI tyS ty vS va mS mT K)
 qed
 
 
