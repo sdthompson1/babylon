@@ -88,6 +88,9 @@ fun cg_error_to_strings :: "CGError \<Rightarrow> string list" where
      [''internal compiler error: function '' @ quote f @ '': parameter names and signature disagree'']"
 | "cg_error_to_strings (CGE_GlobalHandle g) =
      [''the global '' @ quote g @ '' holds a non-null value of an extern type'']"
+| "cg_error_to_strings (CGE_GlobalAllocated g) =
+     [''not implemented: the global '' @ quote g
+      @ '' holds an array with elements at a type with an allocatable dimension'']"
 | "cg_error_to_strings (CGE_Ghost f) =
      [''internal compiler error: a ghost construct survived erasure in function '' @ quote f]"
 | "cg_error_to_strings (CGE_RefCast f x) =

@@ -334,7 +334,8 @@ definition global_reps :: "CoreTyEnv \<Rightarrow> (string, VarRep) fmap" where
 
 (* The statements that store a compile-time value at an address (the
    scalar leaves at their offsets), plus the extra data-buffer globals it
-   needs (one per non-empty array value at a descriptor type). *)
+   needs (one per non-empty array value at an incomplete array type). An
+   array at a type with an allocatable dimension must have no elements. *)
 function init_value :: "CoreTyEnv \<Rightarrow> string \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> MExpr
                         \<Rightarrow> ((string \<times> MGlobal) list \<times> MStmt list) CG" where
   "init_value env g ty (CV_Bool b) base =
@@ -386,6 +387,9 @@ function init_value :: "CoreTyEnv \<Rightarrow> string \<Rightarrow> CoreType \<
                        \<and> type_size env 0 (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max)
             then \<comment> \<open>the element offsets and the data buffer's size are literals: they must fit\<close>
                  cg_fail (CGE_Internal g ''global array value too large'')
+            else if allocatable_dims dims \<and> sizes_count sizes \<noteq> 0
+            then \<comment> \<open>an array of allocatable type in a global must be empty\<close>
+                 cg_fail (CGE_GlobalAllocated g)
             else do {
               \<comment> \<open>a descriptor: the sizes, and (if there are elements) a data buffer global\<close>
               let dimStores = map (\<lambda>k. MS_Store CTy_U64 (ptr_add base (dim_off k)) (u64_lit (nat (sizes ! k))))
