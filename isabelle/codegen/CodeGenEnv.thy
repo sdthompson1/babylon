@@ -44,6 +44,7 @@ datatype CGError =
   | CGE_ParamCount string                  \<comment> \<open>the parameter names and the signature disagree in number\<close>
   | CGE_GlobalHandle string                \<comment> \<open>a global holds a non-null extern handle\<close>
   | CGE_GlobalAllocated string             \<comment> \<open>a global holds an array with elements at a type with an allocatable dimension (not implemented)\<close>
+  | CGE_GlobalTooLarge string              \<comment> \<open>a global holds an array whose data buffer may need 2^64 bytes or more\<close>
   | CGE_Ghost string                       \<comment> \<open>function: a ghost construct survived erasure\<close>
   | CGE_RefCast string string              \<comment> \<open>function, variable: a ref through a cast of an array with an allocatable dimension (not implemented)\<close>
   | CGE_Internal string string             \<comment> \<open>function (or global), message\<close>

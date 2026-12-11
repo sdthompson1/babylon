@@ -91,6 +91,9 @@ fun cg_error_to_strings :: "CGError \<Rightarrow> string list" where
 | "cg_error_to_strings (CGE_GlobalAllocated g) =
      [''not implemented: the global '' @ quote g
       @ '' holds an array with elements at a type with an allocatable dimension'']"
+| "cg_error_to_strings (CGE_GlobalTooLarge g) =
+     [''the value of the global '' @ quote g
+      @ '' may need a data buffer of more than 18446744073709551615 bytes'']"
 | "cg_error_to_strings (CGE_Ghost f) =
      [''internal compiler error: a ghost construct survived erasure in function '' @ quote f]"
 | "cg_error_to_strings (CGE_RefCast f x) =
@@ -149,7 +152,7 @@ fun run_compiler :: "(string \<times> string) list \<Rightarrow> CompileResult"
                             in case sizeable_check codegen_ptr_size_bound compiled of
                               Some err \<Rightarrow> CR_Errors (size_error_to_strings err)
                             | None \<Rightarrow>
-                                (case codegen_module (extern_name_map babModules)
+                                (case codegen_module codegen_ptr_size_bound (extern_name_map babModules)
                                         (''main:'' @ rootModName @ ''.main'') compiled of
                                    Inl err \<Rightarrow> CR_Errors (cg_error_to_strings err)
                                  | Inr prog \<Rightarrow> CR_Success prog))))))"

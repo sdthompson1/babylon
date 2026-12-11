@@ -335,26 +335,28 @@ definition global_reps :: "CoreTyEnv \<Rightarrow> (string, VarRep) fmap" where
 (* The statements that store a compile-time value at an address (the
    scalar leaves at their offsets), plus the extra data-buffer globals it
    needs (one per non-empty array value at an incomplete array type). An
-   array at a type with an allocatable dimension must have no elements. *)
-function init_value :: "CoreTyEnv \<Rightarrow> string \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> MExpr
+   array at a type with an allocatable dimension must have no elements.
+   P is the pointer-size bound of the size check: the size of a data
+   buffer depends on the pointer size, and must fit up to P. *)
+function init_value :: "CoreTyEnv \<Rightarrow> nat \<Rightarrow> string \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> MExpr
                         \<Rightarrow> ((string \<times> MGlobal) list \<times> MStmt list) CG" where
-  "init_value env g ty (CV_Bool b) base =
+  "init_value env P g ty (CV_Bool b) base =
     cg_return ([], [MS_Store CTy_U8 base (ME_Int Unsigned IntBits_8 (if b then 1 else 0))])"
 
-| "init_value env g ty (CV_FiniteInt s b i) base =
+| "init_value env P g ty (CV_FiniteInt s b i) base =
     cg_return ([], [MS_Store (CTy_Int s b) base (ME_Int s b i)])"
 
-| "init_value env g ty (CV_Record fvs) base =
+| "init_value env P g ty (CV_Record fvs) base =
     (case ty of
        CoreTy_Record fldTys \<Rightarrow> do {
          rs \<leftarrow> cg_mapM (\<lambda>(f, v). do {
                   fty \<leftarrow> cg_lift g ''unknown field in a global value'' (map_of fldTys f);
-                  init_value env g fty v (ptr_add base (field_off env fldTys f))
+                  init_value env P g fty v (ptr_add base (field_off env fldTys f))
                 }) fvs;
          cg_return (concat (map fst rs), concat (map snd rs)) }
      | _ \<Rightarrow> cg_fail (CGE_Internal g ''record value at a non-record type''))"
 
-| "init_value env g ty (CV_Variant c p) base =
+| "init_value env P g ty (CV_Variant c p) base =
     (case ty of
        CoreTy_Datatype dtName args \<Rightarrow>
          (case fmlookup (TE_DataCtors env) c of
@@ -363,20 +365,20 @@ function init_value :: "CoreTyEnv \<Rightarrow> string \<Rightarrow> CoreType \<
               if \<not> size_fits env 0 (\<lambda>_. 0) (apply_subst (fmap_of_list (zip tyvars args)) payloadTy)
               then cg_fail (CGE_Internal g ''payload of a global value too large'')
               else do {
-              (gs, S) \<leftarrow> init_value env g (apply_subst (fmap_of_list (zip tyvars args)) payloadTy) p
+              (gs, S) \<leftarrow> init_value env P g (apply_subst (fmap_of_list (zip tyvars args)) payloadTy) p
                            (ptr_add base (tag_off env dtName));
               cg_return (gs, MS_Store (tag_ty env dtName) base (tag_lit env dtName c) # S) }
           | None \<Rightarrow> cg_fail (CGE_Internal g ''unknown constructor in a global value''))
      | _ \<Rightarrow> cg_fail (CGE_Internal g ''variant value at a non-datatype type''))"
 
-| "init_value env g ty (CV_Array _ sizes elems) base =
+| "init_value env P g ty (CV_Array _ sizes elems) base =
     (case ty of
        CoreTy_Array elemTy dims \<Rightarrow>
          let esz = size_of env elemTy;
              sizeExprs = map (\<lambda>n. u64_lit (nat n)) sizes;
              initElems = (\<lambda>data. cg_mapM (\<lambda>idx.
                  (case fmlookup elems idx of
-                    Some v \<Rightarrow> init_value env g elemTy v
+                    Some v \<Rightarrow> init_value env P g elemTy v
                                 (ptr_add data (elem_offset_expr esz sizeExprs (map (\<lambda>i. u64_lit (nat i)) idx)))
                   | None \<Rightarrow> cg_fail (CGE_Internal g ''missing array element in a global value'')))
                  (all_indices sizes))
@@ -395,6 +397,10 @@ function init_value :: "CoreTyEnv \<Rightarrow> string \<Rightarrow> CoreType \<
               let dimStores = map (\<lambda>k. MS_Store CTy_U64 (ptr_add base (dim_off k)) (u64_lit (nat (sizes ! k))))
                                   [0..<length sizes];
               (if sizes_count sizes = 0 then cg_return ([], dimStores)
+               else if \<not> (size_fits env P (\<lambda>_. 0) elemTy
+                            \<and> type_size env P (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max)
+               then \<comment> \<open>the data buffer must fit at every pointer size up to the bound\<close>
+                    cg_fail (CGE_GlobalTooLarge g)
                else do {
                  data \<leftarrow> fresh_name g (g @ [dollar] @ ''data'');
                  rs \<leftarrow> initElems (ME_AddrOf data);
@@ -402,24 +408,24 @@ function init_value :: "CoreTyEnv \<Rightarrow> string \<Rightarrow> CoreType \<
                             MS_Store CTy_CharPtr base (ME_AddrOf data) # dimStores @ concat (map snd rs)) }) }
      | _ \<Rightarrow> cg_fail (CGE_Internal g ''array value at a non-array type''))"
 
-| "init_value env g ty (CV_Int _) base = cg_fail (CGE_Internal g ''math value in a global'')"
-| "init_value env g ty (CV_Real _) base = cg_fail (CGE_Internal g ''math value in a global'')"
+| "init_value env P g ty (CV_Int _) base = cg_fail (CGE_Internal g ''math value in a global'')"
+| "init_value env P g ty (CV_Real _) base = cg_fail (CGE_Internal g ''math value in a global'')"
 
-| "init_value env g ty (CV_Extern _ _ h) base =
+| "init_value env P g ty (CV_Extern _ _ h) base =
     (if h = 0 then cg_return ([], []) else cg_fail (CGE_GlobalHandle g))"
   by pat_completeness auto
 
 termination
-  by (relation "measure (\<lambda>(env, g, ty, v, base). size v)")
+  by (relation "measure (\<lambda>(env, P, g, ty, v, base). size v)")
      (auto dest!: size_record_field size_array_lookup)
 
 (* The globals of the module: for each entry of CM_GlobalVars, its MiniC
    global (and data buffers) and its initialisation statements. *)
-definition lower_globals :: "CoreModule \<Rightarrow> ((string \<times> MGlobal) list \<times> MStmt list) CG" where
-  "lower_globals m = do {
+definition lower_globals :: "nat \<Rightarrow> CoreModule \<Rightarrow> ((string \<times> MGlobal) list \<times> MStmt list) CG" where
+  "lower_globals P m = do {
      rs \<leftarrow> cg_mapM (\<lambda>(g, v). do {
               ty \<leftarrow> cg_lift g ''global without a declared type'' (fmlookup (TE_GlobalVars (CM_TyEnv m)) g);
-              (gs, S) \<leftarrow> init_value (CM_TyEnv m) g ty v (ME_AddrOf g);
+              (gs, S) \<leftarrow> init_value (CM_TyEnv m) P g ty v (ME_AddrOf g);
               cg_return ((g, global_decl (CM_TyEnv m) ty) # gs, S)
             }) (sorted_list_of_fmap (CM_GlobalVars m));
      cg_return (concat (map fst rs), concat (map snd rs))
@@ -538,10 +544,11 @@ fun lower_functions :: "CoreModule \<Rightarrow> (string, string) fmap \<Rightar
             Inl err \<Rightarrow> Inl err
           | Inr mfs \<Rightarrow> Inr (mf # mfs)))"
 
-(* The generator. cnames maps the Core name of an extern function to its C
-   name; mainName is the Core main. *)
-definition codegen_module :: "(string, string) fmap \<Rightarrow> string \<Rightarrow> CoreModule \<Rightarrow> CGError + MProgram" where
-  "codegen_module cnames mainName m =
+(* The generator. P is the pointer-size bound (that of the size check);
+   cnames maps the Core name of an extern function to its C name; mainName
+   is the Core main. *)
+definition codegen_module :: "nat \<Rightarrow> (string, string) fmap \<Rightarrow> string \<Rightarrow> CoreModule \<Rightarrow> CGError + MProgram" where
+  "codegen_module P cnames mainName m =
     (case check_module_names m of
        Some err \<Rightarrow> Inl err
      | None \<Rightarrow>
@@ -552,7 +559,7 @@ definition codegen_module :: "(string, string) fmap \<Rightarrow> string \<Right
                    globNames = fmdom (TE_GlobalVars (CM_TyEnv m));
                    usedNames = funNames |\<union>| globNames |\<union>| {|''main''|};
                    gst = \<lparr> CS_Counter = 0, CS_Used = usedNames \<rparr>
-               in case lower_globals m gst of
+               in case lower_globals P m gst of
                     Inl err \<Rightarrow> Inl err
                   | Inr ((globals, init), gst') \<Rightarrow>
                       (case lower_functions m cnames funNames (CS_Used gst') (sorted_list_of_fmap (CM_Functions m)) of
