@@ -1169,6 +1169,7 @@ lemma LU_desc:
     and up: "upds (CV_Array al sizes elems) ls = Some w" and ne: "ls \<noteq> []"
   shows "leaf_new mem' (CoreTy_Array elemTy dims) q w
            (child_blocks (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs ls)"
+    and "mem_read mem' q (gsz genv enc (CoreTy_Array elemTy dims)) = Some bs"
 proof -
   let ?ty = "CoreTy_Array elemTy dims" and ?v = "CV_Array al sizes elems" and ?esz = "gsz genv enc elemTy"
   note o = own_atD[OF own]
@@ -1365,7 +1366,8 @@ proof -
   qed
   have O: "val_owned genv enc mem' ?ty (CV_Array al sizes elems') bs"
     unfolding owned_desc_fixed[OF nfx fxN dec rdN2 nz, of al elems' al] using nb owN[unfolded w] by simp
-  show ?thesis unfolding leaf_new_def using rd' R O X unfolding w by blast
+  show "leaf_new mem' ?ty q w (child_blocks ?ty ?v bs ls)" unfolding leaf_new_def using rd' R O X unfolding w by blast
+  show "mem_read mem' q (gsz genv enc ?ty) = Some bs" by (rule rd')
 qed
 
 
@@ -1442,7 +1444,7 @@ proof (induction n rule: less_induct)
           next
             case False
             show ?thesis unfolding CV_Array ty
-              by (rule LU_desc[OF IH own[unfolded CV_Array ty] False ct[unfolded ty] lo[unfolded CV_Array ty] ho
+              by (rule LU_desc(1)[OF IH own[unfolded CV_Array ty] False ct[unfolded ty] lo[unfolded CV_Array ty] ho
                     nf[unfolded CV_Array ty] ap up[unfolded CV_Array] ne])
           qed
         qed (use sg0 in simp_all)
@@ -1472,6 +1474,32 @@ theorem leaves_update:
     and "leaves_apart ls" and "upds v ls = Some w" and "node_frame ty q v bs ls"
   shows "leaf_new mem' ty q w (old_rest ty v bs ls \<union> \<Union> (ML_Reach ` set ls))"
   using LU_D[OF leaves_update_LU assms] unfolding child_blocks_def .
+
+(* A descriptor of a complete type (T[*]) below which every leaf is below an
+   element has the bytes that it had. *)
+lemma desc_kept:
+  assumes own: "own_at mem (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) bs" and nfx: "\<not> dims_all_fixed dims"
+    and ct: "is_complete_type (CoreTy_Array elemTy dims)"
+    and lo: "\<forall>lf \<in> set ls. leaf_ok (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) lf" and ho: "heads_ok ls"
+    and nf: "node_frame (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) bs ls" and ap: "leaves_apart ls"
+    and up: "upds (CV_Array al sizes elems) ls = Some w"
+  shows "mem_read mem' q (gsz genv enc (CoreTy_Array elemTy dims)) = Some bs"
+proof (cases "ls = []")
+  case True
+  note o = own_atD[OF own]
+  from mem_read_Some_block[OF o(1)] obtain bq oq where q: "q = MP_Addr bq oq" by blast
+  show ?thesis unfolding q
+  proof (rule fk_read_clean[OF o(1)[unfolded q] node_frameD(3)[OF nf q]], intro allI impI notI)
+    fix k assume k: "oq \<le> k \<and> k < oq + gsz genv enc (CoreTy_Array elemTy dims)" and dk: "dirty RR bq k"
+    have "in_range q (gsz genv enc (CoreTy_Array elemTy dims)) bq k" unfolding q using k by simp
+    from node_frameD(1)[OF nf dk disjI1[OF this]] True show False by simp
+  qed
+next
+  case False
+  have IH: "\<forall>tyc qc vc bsc ls' wc. msz ls' < msz ls \<longrightarrow> LU tyc qc vc bsc ls' wc"
+    by (simp add: leaves_update_LU)
+  show ?thesis by (rule LU_desc(2)[OF IH own nfx ct lo ho nf ap up False])
+qed
 
 end
 
