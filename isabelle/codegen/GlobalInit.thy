@@ -16,6 +16,18 @@ begin
    last theorem). It is the "stores establish the representation" lemma of
    DESIGN.md section 3.7. *)
 
+(* One initialisation: the value II_Val of type II_Ty is stored at offset
+   II_Off of block II_Blk by the statements II_Stmts, which use the data
+   buffers II_Bufs. (The parts of what init_value did for one value.) *)
+record InitItem =
+  II_Bufs  :: "(string \<times> MGlobal) list"
+  II_Stmts :: "MStmt list"
+  II_Ty    :: CoreType
+  II_Val   :: CoreValue
+  II_Blk   :: nat
+  II_Off   :: nat
+
+
 section \<open>The allocation of the globals\<close>
 
 (* The global xg (a name and its declaration) is allocated in block b: its
@@ -676,6 +688,146 @@ proof -
     qed
   qed
   show ?thesis using run w u by blast
+qed
+
+
+section \<open>The claim about one initialisation, and a sequence of them\<close>
+
+(* The statements S initialise the value v of type ty at (b, off), with the
+   data buffers gs: from any memory of the shape in which the bytes of the
+   value are still zero and the buffers are as the allocation left them,
+   they run, change only those bytes and those buffers, and afterwards the
+   bytes represent the value, which reaches only the buffers. *)
+definition init_claim :: "CoreType \<Rightarrow> CoreValue \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (string \<times> MGlobal) list \<Rightarrow> MStmt list \<Rightarrow> bool" where
+  "init_claim ty v b off gs S \<longleftrightarrow>
+     (\<forall>mem. shaped mem \<longrightarrow> zero_on mem b off (gsz genv enc ty) \<longrightarrow> fresh_bufs mem gs \<longrightarrow>
+        (\<exists>mem'. runs ctx (gstate mem) S (gstate mem') MO_Normal
+            \<and> upd_in mem mem' ({b} \<times> {off ..< off + gsz genv enc ty}) (gblk ` fst ` set gs)
+            \<and> rep_in mem' ty v b off (gblk ` fst ` set gs)))"
+
+abbreviation ii_W :: "InitItem \<Rightarrow> (nat \<times> nat) set" where
+  "ii_W c \<equiv> {II_Blk c} \<times> {II_Off c ..< II_Off c + gsz genv enc (II_Ty c)}"
+
+abbreviation ii_B :: "InitItem \<Rightarrow> nat set" where
+  "ii_B c \<equiv> gblk ` fst ` set (II_Bufs c)"
+
+abbreviation ii_claim :: "InitItem \<Rightarrow> bool" where
+  "ii_claim c \<equiv> init_claim (II_Ty c) (II_Val c) (II_Blk c) (II_Off c) (II_Bufs c) (II_Stmts c)"
+
+(* Initialisations one after another: of the fields of a record, of the
+   elements of an array, of the globals of the module. Their byte ranges
+   are pairwise disjoint, their buffers have distinct names, and no value
+   lies in a buffer of one of them. *)
+lemma init_seq:
+  assumes cl: "\<forall>c \<in> set cs. ii_claim c"
+    and names: "distinct (concat (map (\<lambda>c. map fst (II_Bufs c)) cs))"
+    and inGL: "\<forall>c \<in> set cs. fst ` set (II_Bufs c) \<subseteq> fst ` set GL"
+    and nb: "\<forall>c \<in> set cs. \<forall>c' \<in> set cs. II_Blk c \<notin> ii_B c'"
+    and dj: "\<forall>i < length cs. \<forall>j < length cs. i \<noteq> j \<longrightarrow> ii_W (cs ! i) \<inter> ii_W (cs ! j) = {}"
+    and sh: "shaped mem"
+    and z: "\<forall>c \<in> set cs. zero_on mem (II_Blk c) (II_Off c) (gsz genv enc (II_Ty c))"
+    and fr: "\<forall>c \<in> set cs. fresh_bufs mem (II_Bufs c)"
+  shows "\<exists>mem'. runs ctx (gstate mem) (concat (map II_Stmts cs)) (gstate mem') MO_Normal
+          \<and> upd_in mem mem' (\<Union>c \<in> set cs. ii_W c) (\<Union>c \<in> set cs. ii_B c)
+          \<and> (\<forall>c \<in> set cs. rep_in mem' (II_Ty c) (II_Val c) (II_Blk c) (II_Off c) (ii_B c))"
+  using cl names inGL nb dj z fr
+proof (induction cs rule: rev_induct)
+  case Nil
+  have "runs ctx (gstate mem) [] (gstate mem) MO_Normal" by simp
+  moreover have "upd_in mem mem {} {}" by (rule upd_in_refl[OF sh])
+  ultimately show ?case by auto
+next
+  case (snoc c cs)
+  let ?W1 = "\<Union>c' \<in> set cs. ii_W c'" and ?B1 = "\<Union>c' \<in> set cs. ii_B c'"
+  have cl1: "\<forall>c' \<in> set cs. ii_claim c'" and clc: "ii_claim c" using snoc.prems(1) by simp_all
+  have names1: "distinct (concat (map (\<lambda>c. map fst (II_Bufs c)) cs))"
+    and namesc: "\<forall>c' \<in> set cs. fst ` set (II_Bufs c') \<inter> fst ` set (II_Bufs c) = {}"
+    using snoc.prems(2) by auto
+  have inGL1: "\<forall>c' \<in> set cs. fst ` set (II_Bufs c') \<subseteq> fst ` set GL"
+    and inGLc: "fst ` set (II_Bufs c) \<subseteq> fst ` set GL" using snoc.prems(3) by simp_all
+  have nb1: "\<forall>c1 \<in> set cs. \<forall>c' \<in> set cs. II_Blk c1 \<notin> ii_B c'"
+    and nbc: "\<forall>c' \<in> set cs. II_Blk c \<notin> ii_B c' \<and> II_Blk c' \<notin> ii_B c" and nbcc: "II_Blk c \<notin> ii_B c"
+    using snoc.prems(4) by simp_all
+  have dj1: "\<forall>i < length cs. \<forall>j < length cs. i \<noteq> j \<longrightarrow> ii_W (cs ! i) \<inter> ii_W (cs ! j) = {}"
+  proof (intro allI impI)
+    fix i j assume i: "i < length cs" and j: "j < length cs" and ne: "i \<noteq> j"
+    from snoc.prems(5)[rule_format, of i j] i j ne
+    show "ii_W (cs ! i) \<inter> ii_W (cs ! j) = {}" by (simp add: nth_append)
+  qed
+  have djc: "\<forall>c' \<in> set cs. ii_W c' \<inter> ii_W c = {}"
+  proof
+    fix c' assume "c' \<in> set cs"
+    then obtain j where j: "j < length cs" and e: "cs ! j = c'" by (auto simp: in_set_conv_nth)
+    from snoc.prems(5)[rule_format, of j "length cs"] j
+    show "ii_W c' \<inter> ii_W c = {}" by (simp add: nth_append e)
+  qed
+  have z1: "\<forall>c' \<in> set cs. zero_on mem (II_Blk c') (II_Off c') (gsz genv enc (II_Ty c'))"
+    and zc: "zero_on mem (II_Blk c) (II_Off c) (gsz genv enc (II_Ty c))" using snoc.prems(6) by simp_all
+  have fr1: "\<forall>c' \<in> set cs. fresh_bufs mem (II_Bufs c')" and frc: "fresh_bufs mem (II_Bufs c)"
+    using snoc.prems(7) by simp_all
+  (* the buffers of c are no buffers of an earlier one *)
+  have bdj: "ii_B c' \<inter> ii_B c = {}" if c': "c' \<in> set cs" for c'
+  proof (rule ccontr)
+    assume "ii_B c' \<inter> ii_B c \<noteq> {}"
+    then obtain x y where x: "x \<in> fst ` set (II_Bufs c')" and y: "y \<in> fst ` set (II_Bufs c)" and e: "gblk x = gblk y"
+      by auto
+    have "x = y" by (rule inj_onD[OF gblk_inj e]) (use x y inGL1 inGLc c' in auto)
+    then show False using x y namesc c' by auto
+  qed
+  from snoc.IH[OF cl1 names1 inGL1 nb1 dj1 z1 fr1] obtain mem1 where
+    run1: "runs ctx (gstate mem) (concat (map II_Stmts cs)) (gstate mem1) MO_Normal"
+    and u1: "upd_in mem mem1 ?W1 ?B1"
+    and rep1: "\<forall>c' \<in> set cs. rep_in mem1 (II_Ty c') (II_Val c') (II_Blk c') (II_Off c') (ii_B c')"
+    by blast
+  have sh1: "shaped mem1" by (rule upd_in_shaped[OF u1])
+  (* c starts from zero bytes and fresh buffers *)
+  have zc1: "zero_on mem1 (II_Blk c) (II_Off c) (gsz genv enc (II_Ty c))"
+  proof (rule zero_on_upd[OF zc u1 sh])
+    show "II_Blk c \<notin> ?B1" using nbc by auto
+  next
+    fix i assume "II_Off c \<le> i" and "i < II_Off c + gsz genv enc (II_Ty c)"
+    then have "(II_Blk c, i) \<in> ii_W c" by simp
+    then show "(II_Blk c, i) \<notin> ?W1" using djc by blast
+  qed
+  have frc1: "fresh_bufs mem1 (II_Bufs c)"
+  proof (rule fresh_bufs_upd[OF frc u1 sh])
+    show "ii_B c \<inter> ?B1 = {}" using bdj by blast
+  next
+    fix n i assume "n \<in> fst ` set (II_Bufs c)"
+    then have g: "gblk n \<in> ii_B c" by blast
+    show "(gblk n, i) \<notin> ?W1"
+    proof
+      assume "(gblk n, i) \<in> ?W1"
+      then obtain c' where c': "c' \<in> set cs" and e: "II_Blk c' = gblk n" by auto
+      from nbc[rule_format, OF c'] have "II_Blk c' \<notin> ii_B c" by blast
+      then show False using g unfolding e by blast
+    qed
+  qed
+  from clc[unfolded init_claim_def, rule_format, OF sh1 zc1 frc1] obtain mem2 where
+    run2: "runs ctx (gstate mem1) (II_Stmts c) (gstate mem2) MO_Normal"
+    and u2: "upd_in mem1 mem2 (ii_W c) (ii_B c)"
+    and repc: "rep_in mem2 (II_Ty c) (II_Val c) (II_Blk c) (II_Off c) (ii_B c)"
+    by blast
+  have run: "runs ctx (gstate mem) (concat (map II_Stmts (cs @ [c]))) (gstate mem2) MO_Normal"
+    using runs_append[OF run1 run2] by simp
+  have u: "upd_in mem mem2 (\<Union>c' \<in> set (cs @ [c]). ii_W c') (\<Union>c' \<in> set (cs @ [c]). ii_B c')"
+    by (rule upd_in_mono[OF upd_in_trans[OF u1 u2 sh]]) auto
+  have rep: "rep_in mem2 (II_Ty c') (II_Val c') (II_Blk c') (II_Off c') (ii_B c')" if c': "c' \<in> set cs" for c'
+  proof (rule rep_in_upd[OF rep1[rule_format, OF c'] u2 sh1])
+    show "II_Blk c' \<notin> ii_B c" using nbc c' by blast
+  next
+    fix i assume "II_Off c' \<le> i" and "i < II_Off c' + gsz genv enc (II_Ty c')"
+    then have "(II_Blk c', i) \<in> ii_W c'" by simp
+    then show "(II_Blk c', i) \<notin> ii_W c" using djc c' by blast
+  next
+    show "ii_B c' \<inter> ii_B c = {}" by (rule bdj[OF c'])
+  next
+    fix b' i assume b': "b' \<in> ii_B c'"
+    from nbc[rule_format, OF c'] have "II_Blk c \<notin> ii_B c'" by blast
+    then have "b' \<noteq> II_Blk c" using b' by blast
+    then show "(b', i) \<notin> ii_W c" by simp
+  qed
+  show ?case using run u rep repc by auto
 qed
 
 end
