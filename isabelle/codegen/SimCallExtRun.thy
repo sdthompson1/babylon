@@ -1,5 +1,5 @@
 theory SimCallExtRun
-  imports SimCallExtArgs RepValLive SimLeaves
+  imports SimCallExtArgs RepValLive SimLeafLoc
 begin
 
 (* ========================================================================== *)
@@ -546,6 +546,206 @@ proof -
     using lp unfolding lv_place_def by (simp add: place_of_agree[OF xx_agreeE])
   have xl: "xloc n = (a, p)" unfolding xloc_def rk by simp
   show ?thesis using xl am lpE pcE by blast
+qed
+
+(* The n-th ref argument in full: its location, its place, its type and its
+   bytes. *)
+abbreviation xty :: "nat \<Rightarrow> CoreType" where
+  "xty n \<equiv> ref_ty info (map (ity st) tys) n"
+
+lemma xx_arg:
+  assumes n: "n < length (ref_params info)"
+  shows "\<exists>a p q bs. xloc n = (a, p) \<and> a \<in> FM_Mut fm \<and> a < length (IS_Store st) \<and> q = ref_ptr info avals n
+           \<and> place_of F1 genv enc xmemE (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q
+           \<and> type_at_path genv (FM_Typing fm ! a) p = Some (xty n)
+           \<and> get_value_at_path (IS_Store st ! a) p = Inr (ref_val info vs n)
+           \<and> mem_read xmemE q (gsz genv enc (xty n)) = Some bs
+           \<and> mem_read (MS_Mem ms1) q (gsz genv enc (xty n)) = Some bs
+           \<and> xpiece n = (wr_range (xty n) q bs, wr_reach xmemE (xty n) (ref_val info vs n) bs)
+           \<and> lv_place F1 fm xmsE a p q
+           \<and> piece fm st xmsE (WT_Target a p q) = Some (fst (xpiece n), snd (xpiece n))"
+proof -
+  let ?i = "ref_params info ! n"
+  note rn = ref_params_nth[OF n]
+  let ?ty = "ity st (apply_subst subst (fst (FI_TmArgs info ! ?i)))"
+  from xe_ref[OF rn] obtain a p b off bs where rk: "rrs ! ?i = Inr (a, p)"
+    and av: "avals ! ?i = MV_Ptr (MP_Addr b off)" and tw: "(a, p, MP_Addr b off) \<in> W"
+    and lv: "interp_lvalue d k True st (args ! ?i) = Inr (a, p)"
+    and am: "a \<in> FM_Mut fm" and alt: "a < length (IS_Store st)" and al: "FM_Alias fm a = None"
+    and tp: "type_at_path genv (FM_Typing fm ! a) p = Some ?ty"
+    and gv: "get_value_at_path (IS_Store st ! a) p = Inr (vs ! ?i)"
+    and lp: "lv_place F1 fm ms1 a p (MP_Addr b off)" and bF: "b \<in> F1"
+    and rd: "mem_read (MS_Mem ms1) (MP_Addr b off) (gsz genv enc ?ty) = Some bs"
+    and rep: "rep_val genv enc hmap (MS_Mem ms1) ?ty (vs ! ?i) bs"
+    and pc: "piece fmn stn ms0 (WT_Target a p (MP_Addr b off))
+             = Some (wr_range ?ty (MP_Addr b off) bs, wr_reach (MS_Mem ms1) ?ty (vs ! ?i) bs)"
+    and reach: "reach_blocks genv enc (MS_Mem ms1) ?ty (vs ! ?i) bs \<subseteq> F1"
+    by (elim exE conjE)
+  have ty: "xty n = ?ty" unfolding ref_ty_def by (rule cs.xs_ipar[OF rn(1)])
+  have rdE: "mem_read xmemE (MP_Addr b off) (gsz genv enc ?ty) = Some bs"
+    using mem_read_agree_in[OF xx_agreeE, of "MP_Addr b off" "gsz genv enc ?ty"] bF rd by simp
+  have ag: "blocks_agree (MS_Mem ms1) xmemE (reach_blocks genv enc (MS_Mem ms1) ?ty (vs ! ?i) bs)"
+    by (rule blocks_agree_subset[OF mem_agree_blocks[OF xx_agreeE] reach])
+  have wr: "wr_reach xmemE ?ty (vs ! ?i) bs = wr_reach (MS_Mem ms1) ?ty (vs ! ?i) bs"
+    unfolding wr_reach_def reach_blocks_agree[OF ag] ..
+  have xp: "xpiece n = (wr_range ?ty (MP_Addr b off) bs, wr_reach xmemE ?ty (vs ! ?i) bs)"
+    unfolding ptr_piece_def ty ref_val_def ref_ptr_def av wr by (simp add: rd)
+  have "piece fm st xmsE (WT_Target a p (MP_Addr b off))
+        = Some (wr_range ?ty (MP_Addr b off) bs, wr_reach xmemE ?ty (vs ! ?i) bs)"
+    unfolding piece_def by (simp add: tp gv rdE)
+  then have pcE: "piece fm st xmsE (WT_Target a p (MP_Addr b off)) = Some (fst (xpiece n), snd (xpiece n))"
+    unfolding xp by simp
+  have lpE: "lv_place F1 fm xmsE a p (MP_Addr b off)"
+    using lp unfolding lv_place_def by (simp add: place_of_agree[OF xx_agreeE])
+  have po: "place_of F1 genv enc xmemE (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p (MP_Addr b off)"
+    using lpE by (simp add: lv_place_plain[OF al])
+  have xl: "xloc n = (a, p)" unfolding xloc_def rk by simp
+  have qe: "MP_Addr b off = ref_ptr info avals n" unfolding ref_ptr_def av by simp
+  have rv: "ref_val info vs n = vs ! ?i" unfolding ref_val_def ..
+  show ?thesis
+    by (rule exI[of _ a], rule exI[of _ p], rule exI[of _ "MP_Addr b off"], rule exI[of _ bs])
+       (intro conjI xl am alt qe po tp[folded ty] gv[folded rv] rdE[folded ty] rd[folded ty]
+              xp[folded ty rv] lpE pcE)
+qed
+
+(* What the hypothesis says of the n-th ref argument after the call. *)
+lemma xx_res:
+  assumes n: "n < length (ref_params info)"
+  shows "\<exists>bs'. mem_read mem' (ref_ptr info avals n) (gsz genv enc (xty n)) = Some bs'
+           \<and> rep_val genv enc hmap mem' (xty n) (us ! n) bs'
+           \<and> val_owned genv enc mem' (xty n) (us ! n) bs'
+           \<and> xnew n = piece_reach genv enc mem' (xty n) (us ! n) bs'
+           \<and> (\<not> is_complete_type (xty n) \<longrightarrow>
+                 mem_read (MS_Mem ms1) (ref_ptr info avals n) (gsz genv enc (xty n)) = Some bs')"
+proof -
+  from res[unfolded results_rep_def, THEN conjunct2, THEN conjunct1, rule_format, OF n] obtain bs where
+    rd: "mem_read mem' (ref_ptr info avals n) (gsz genv enc (xty n)) = Some bs"
+    and rep: "rep_val genv enc hmap mem' (xty n) (us ! n) bs"
+    and ow: "val_owned genv enc mem' (xty n) (us ! n) bs"
+    and sub: "piece_reach genv enc mem' (xty n) (us ! n) bs
+              \<subseteq> pieces_X (call_pieces genv enc info (map (ity st) tys) vs (MS_Mem ms1) rvals avals)
+                \<union> {MM_Next (MS_Mem ms1) ..}"
+    and inc: "\<not> is_complete_type (xty n) \<longrightarrow>
+                 mem_read (MS_Mem ms1) (ref_ptr info avals n) (gsz genv enc (xty n)) = Some bs"
+    by (elim exE conjE)
+  have xn: "xnew n = piece_reach genv enc mem' (xty n) (us ! n) bs" unfolding xnew_def ptr_piece_def rd by simp
+  from rd rep ow xn inc show ?thesis by blast
+qed
+
+(* A location of the caller that a ref argument does not alias is apart
+   from the piece of the argument. *)
+lemma xx_apart:
+  assumes a: "a \<in> FM_Mut fm" and lp: "lv_place F1 fm xmsE a pL qL"
+    and pc: "piece fm st xmsE (WT_Target a pL qL) = Some (rgL, XL)"
+    and n: "n < length (ref_params info)"
+    and na: "fst (xloc n) \<noteq> a \<or> \<not> lvalues_alias (a, pL) (a, snd (xloc n))"
+  shows "ptr_regions_disjoint rgL (fst (xpiece n))" and "XL \<inter> xold n = {}"
+    and "\<not> ptr_in (xold n) (fst rgL)" and "\<not> ptr_in XL (fst (fst (xpiece n)))"
+proof -
+  from xx_old_piece[OF n] obtain a2 p2 q2 where xl: "xloc n = (a2, p2)" and am2: "a2 \<in> FM_Mut fm"
+    and lp2: "lv_place F1 fm xmsE a2 p2 q2"
+    and pc2: "piece fm st xmsE (WT_Target a2 p2 q2) = Some (fst (xpiece n), snd (xpiece n))" by blast
+  have "ptr_regions_disjoint rgL (fst (xpiece n)) \<and> XL \<inter> snd (xpiece n) = {}
+        \<and> \<not> ptr_in (snd (xpiece n)) (fst rgL) \<and> \<not> ptr_in XL (fst (fst (xpiece n)))"
+  proof (cases "a2 = a")
+    case True
+    from na have nal: "\<not> lvalues_alias (a, pL) (a, p2)" unfolding xl True by simp
+    then have nal2: "\<not> lvalues_alias (a, p2) (a, pL)" using lvalues_alias_sym by blast
+    note A = loc_pieces_apart[OF xx_frE a lp lp2[unfolded True] nal pc pc2[unfolded True]]
+    note B = loc_pieces_apart[OF xx_frE a lp2[unfolded True] lp nal2 pc2[unfolded True] pc]
+    from A B(3) show ?thesis by simp
+  next
+    case False
+    then have ne: "a \<noteq> a2" by simp
+    note A = cells_pieces_apart[OF xx_frE a am2 ne lp lp2 pc pc2]
+    note B = cells_pieces_apart[OF xx_frE am2 a False lp2 lp pc2 pc]
+    from A B(3) show ?thesis by simp
+  qed
+  then show "ptr_regions_disjoint rgL (fst (xpiece n))" and "XL \<inter> xold n = {}"
+    and "\<not> ptr_in (xold n) (fst rgL)" and "\<not> ptr_in XL (fst (fst (xpiece n)))" unfolding xold_def by blast+
+qed
+
+(* Two ref arguments have locations that do not alias. *)
+lemma xx_loc_ne:
+  assumes n: "n < length (ref_params info)" and l: "l < length (ref_params info)" and ne: "n \<noteq> l"
+  shows "\<not> lvalues_alias (xloc n) (xloc l)"
+proof -
+  note rn = ref_params_nth[OF n] and rl = ref_params_nth[OF l]
+  from xe_ref[OF rn] obtain a p where rk: "rrs ! (ref_params info ! n) = Inr (a, p)" by blast
+  from xe_ref[OF rl] obtain a2 p2 where rk2: "rrs ! (ref_params info ! l) = Inr (a2, p2)" by blast
+  have ij: "ref_params info ! n \<noteq> ref_params info ! l"
+    using ne n l ref_params_distinct[of info] by (simp add: nth_eq_iff_index_eq)
+  have "\<not> lvalues_alias (a, p) (a2, p2)" by (rule xe_ref_ne[OF rn rl(1) ij rk rk2])
+  then show ?thesis unfolding xloc_def rk rk2 by simp
+qed
+
+
+subsection \<open>The updates of the ref arguments in one cell, in Core\<close>
+
+definition xns :: "nat \<Rightarrow> nat list" where
+  "xns c = filter (\<lambda>n. fst (xloc n) = c) [0..<length (ref_params info)]"
+
+definition xpu :: "nat \<Rightarrow> LValuePath list \<times> CoreValue" where
+  "xpu n = (snd (xloc n), us ! n)"
+
+lemma xx_us_len: "length us = length (ref_params info)"
+  by (rule res[unfolded results_rep_def, THEN conjunct1])
+
+lemma xx_rupds:
+  assumes c: "c < length (IS_Store st)"
+  shows "rupds (IS_Store st ! c) (map xpu (xns c)) = Some (IS_Store st' ! c)"
+proof -
+  let ?locs = "map (\<lambda>i. projr (rrs ! i)) (ref_params info)"
+  have z: "zip ?locs us = map (\<lambda>n. (xloc n, us ! n)) [0..<length (ref_params info)]"
+    by (rule nth_equalityI) (simp_all add: xx_us_len xloc_def)
+  have "map (\<lambda>lu. (snd (fst lu), snd lu)) (filter (\<lambda>lu. fst (fst lu) = c) (zip ?locs us)) = map xpu (xns c)"
+    unfolding z xns_def filter_map map_map by (simp add: comp_def xpu_def)
+  with apply_ref_updates_cell[OF aru, of c] c show ?thesis by simp
+qed
+
+lemma xx_paths_apart: "paths_apart (map xpu (xns c))"
+proof (rule paths_apart_map)
+  show "distinct (xns c)" unfolding xns_def by simp
+  show "\<forall>n \<in> set (xns c). \<forall>l \<in> set (xns c). n \<noteq> l \<longrightarrow>
+          \<not> path_prefix (strip_casts (fst (xpu n))) (strip_casts (fst (xpu l)))"
+  proof (intro ballI impI)
+    fix n l assume n: "n \<in> set (xns c)" and l: "l \<in> set (xns c)" and ne: "n \<noteq> l"
+    from n l have nN: "n < length (ref_params info)" and lN: "l < length (ref_params info)"
+      and cn: "fst (xloc n) = c" and cl: "fst (xloc l) = c" unfolding xns_def by simp_all
+    from xx_loc_ne[OF nN lN ne] show "\<not> path_prefix (strip_casts (fst (xpu n))) (strip_casts (fst (xpu l)))"
+      by (simp add: lvalues_alias_def xpu_def cn cl)
+  qed
+qed
+
+lemma xx_get_strip:
+  assumes n: "n < length (ref_params info)"
+  shows "\<exists>vS. get_value_at_path (IS_Store st ! fst (xloc n)) (strip_casts (snd (xloc n))) = Inr vS"
+proof -
+  from xx_arg[OF n] obtain a p where xl: "xloc n = (a, p)"
+    and gv: "\<exists>x. get_value_at_path (IS_Store st ! a) p = Inr x" by blast
+  from gv obtain x where g: "get_value_at_path (IS_Store st ! a) p = Inr x" ..
+  from norm_path_split[of p] obtain cs0 where np: "norm_path p = strip_casts p @ cs0" by blast
+  from get_value_at_path_appendD[OF get_at_norm_path[OF g, unfolded np]] show ?thesis unfolding xl by auto
+qed
+
+lemma xx_leaf_val:
+  assumes n: "n < length (ref_params info)"
+  shows "\<exists>u0. leaf_val (IS_Store st ! fst (xloc n)) (snd (xloc n)) (us ! n) u0"
+proof -
+  let ?c = "fst (xloc n)"
+  from xx_arg[OF n] obtain a p where xl: "xloc n = (a, p)" and alt: "a < length (IS_Store st)" by blast
+  have c: "?c < length (IS_Store st)" unfolding xl using alt by simp
+  have ex: "\<forall>pu \<in> set (map xpu (xns ?c)). \<exists>vS. get_value_at_path (IS_Store st ! ?c) (strip_casts (fst pu)) = Inr vS"
+  proof
+    fix pu assume "pu \<in> set (map xpu (xns ?c))"
+    then obtain l where l: "l < length (ref_params info)" and cl: "fst (xloc l) = ?c" and pu: "pu = xpu l"
+      unfolding xns_def by auto
+    from xx_get_strip[OF l] show "\<exists>vS. get_value_at_path (IS_Store st ! ?c) (strip_casts (fst pu)) = Inr vS"
+      unfolding pu xpu_def cl by simp
+  qed
+  have "xpu n \<in> set (map xpu (xns ?c))" unfolding xns_def using n by simp
+  from rupds_leaf_val[OF xx_rupds[OF c] xx_paths_apart ex, rule_format, OF this] show ?thesis
+    unfolding xpu_def by simp
 qed
 
 (* What the old value of a ref argument reached is reached by its cell. *)
