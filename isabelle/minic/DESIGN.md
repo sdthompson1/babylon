@@ -15,21 +15,24 @@ What exists:
 - The typing theorem `codegen_well_typed`: the generator's output is a
   well-formed, well-typed MiniC program. Proved (section 8).
 - The representation relation between Core values and bytes, with its
-  lemmas (section 4), and the hypothesis about extern functions (section
-  6.2), which is defined with almost nothing proved about it yet.
-- The first part of the simulation proof (section 12): the fuel-free
-  execution layer of MiniC, the relation between a Core state and a MiniC
-  state, the claims of the simulation, and the proof of the claims about
-  terms (`term_step`), with the claim about calls as an assumption.
+  lemmas (section 4), and the hypothesis about extern functions,
+  `extern_rep` (section 6.2), with five models that are proved to satisfy
+  it.
+- The step of the simulation proof (section 12): the fuel-free execution
+  layer of MiniC, the relation between a Core state and a MiniC state, the
+  claims of the simulation, and the proof of every claim at a fuel from
+  the claims at lower fuel: terms (`term_step`), statements (`stmt_step`),
+  and the call of every function of the module, with a body or extern
+  (`call_step_all`, `call_stmt_step_all`).
 
-What does not exist: the rest of the simulation proof (statements, calls,
-extern functions, global initialisation) and with it the theorem
-`codegen_correct`, which says that the generated program does what the
-Core interpreter does. Section 8 states it as it is expected to be
-proved. In the project's plan the proof is "stage 6"; this document calls
-it the simulation proof. Section 9 lists what it has to establish, section
-10 the rules of Core that exist because of it, and section 12 describes
-the proof as far as it goes.
+What does not exist: the end of the simulation proof (global
+initialisation, the generated `main`, the induction on the fuel) and with
+it the theorem `codegen_correct`, which says that the generated program
+does what the Core interpreter does. Section 8 states it as it is expected
+to be proved. In the project's plan the proof is "stage 6"; this document
+calls it the simulation proof. Section 9 lists what it has to establish,
+section 10 the rules of Core that exist because of it, and section 12
+describes the proof as far as it goes.
 
 Each of sections 3.1 to 3.9 describes a part of the compilation scheme and
 ends with an "As definitions" paragraph that names the functions which
@@ -65,7 +68,10 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/RepVal.thy` | `scalar_ty`/`scalar_val`, `rep_val`, the length, scalar, reachable-block and frame lemmas, variant junk |
 | `codegen/RepValPath.thy` | `PathLoc`, `path_step`/`path_loc`, `val_owned`, the projection and update lemmas |
 | `codegen/RepValDefault.thy` | `default_value_rep_zero` |
-| `codegen/StateRep.thy` | the store-level relation, the ownership invariant, `extern_rep` and the `print_i32` instance |
+| `codegen/StateRep.thy` | the store-level relation and the ownership invariant |
+| `codegen/ExternRep.thy` | the hypothesis about extern functions, `extern_rep`, and the notions that it shares with the write set of a frame: `piece_range`, `piece_reach`, `region_apart`, `frame_kept` (section 6.2) |
+| `codegen/DefaultValue.thy` | `default_value` succeeds at some fuel for every type when the datatypes are acyclic (`default_value_terminates`); the total default `dflt_of` (section 6.2) |
+| `codegen/ExternModels.thy` | five extern functions, each with a Core function, a MiniC model and the proof that the two are related by `extern_rep` (section 6.2). Not imported by the simulation |
 | `codegen/ExternNames.thy` | the extern C-name map `extern_name_map` over the renamed Babylon modules, and the check `invalid_extern_names` (section 3.9) |
 | `codegen/CodeGenEnv.thy` | the generator's error type `CGError`, state monad `CG`, names (`fresh_name`, `local_name`), C types, sizes and offsets of Core types, `VarRep`/`LazyLv`, the environment `CGEnv` (sections 3.1, 3.5) |
 | `codegen/CodeGenTerm.thy` | `lower_term`, `lower_addr`, `lower_call`, lazy addresses, matches (sections 3.3 to 3.5) |
@@ -86,6 +92,9 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/SimTermBase.thy`, `SimTermStore.thy`, `SimPlace.thy`, `SimPlaceCast.thy` | steps common to the term cases: declarations, scopes, stores into temporaries, the address computations as steps of `place_of` |
 | `codegen/SimTerm1.thy`, `SimTermVar.thy`, `SimTermProj.thy`, `SimTermCast.thy`, `SimTermCtl.thy`, `SimTermMatch.thy`, `SimTermLet.thy`, `SimTermCall.thy`, `SimTermAgg.thy`, `SimTermArr.thy`, `SimTermAddr.thy` | the term cases, one lemma per equation of `lower_term` and `lower_addr` (section 12.5) |
 | `codegen/SimTermStep.thy` | `term_step`, the term part of the induction step (section 12.1) |
+
+The theories of the statement cases and of the call cases are listed where
+the cases are described, in sections 12.8 to 12.11.
 
 All of them are part of the main `Babylon` session (`isabelle/ROOT`). To
 iterate on one theory without rebuilding the session, use
@@ -573,11 +582,12 @@ its element type, but the expression still computes the element size).
 
 **Dynamic part (it belongs to the simulation proof, whose relation
 carries the bound as the clause `sizes_rel`, section 12.3; its one
-interesting case, the call, is proved for a function with a body, sections
-12.9 and 12.10, and the induction itself is stage 6e):** "in
+interesting case, the call of a function with a body, is proved, sections
+12.9 and 12.10; an extern function has no frame; and the induction itself
+is stage 6e):** "in
 every state of a Core run from `main`, `IS_TyArgs` of the running function
 `f` is bounded by `B_f`" is an induction over the interpreter whose only
-interesting case is the call (`calleeTyArgs` in `interp_function_call`):
+interesting case is the call (`calleeTyArgsMap` in `interp_function_call`):
 the callee's instantiation is the call site's syntactic type arguments
 under the caller's instantiation, so (a) gives the bound. The simulation
 proof performs that induction anyway and is to carry the bound as part of
@@ -742,8 +752,10 @@ one is `ref`, the two lvalue chains must not overlap, with array indices
 compared by the SMT solver). Core makes the same condition part of its
 semantics: such a call is a `RuntimeError`. So the condition is part of
 "the Core run reaches a normal result", the simulation theorem of section
-8 needs no hypothesis about aliasing, and the disjointness of the `ref`
-regions that `extern_rep` asks for (section 6.2) follows from the run.
+8 needs no hypothesis about aliasing, and what the premise of `extern_rep`
+says of the `ref` arguments of an extern call (they are apart from each
+other and from what the by-value arguments let the function read, section
+6.2) follows from the run.
 (Rejected: a hypothesis stated over an instrumented or trace-producing
 interpreter, which is heavier.)
 
@@ -839,9 +851,9 @@ of the type arguments over the caller's `size$T` variables. A parameter
 whose name is already in use (a function name, a global name, or a
 repeated parameter) is rejected by `check_fun_names` (section 3.9). An
 extern function (`CF_Body = None`) gets the same prototype with
-`MF_Extern = Some cname` (section 3.9) and no body. The relation
-`extern_rep` classifies by the instantiated type instead, which is a known
-defect (risk 19).
+`MF_Extern = Some cname` (section 3.9) and no body. The hypothesis
+`extern_rep` classifies the arguments and the result of an extern function
+in the same way, by the declared types (section 6.2).
 
 ### 3.5 Variables, `ref` locals, lazy references
 
@@ -1350,8 +1362,8 @@ data through such a cast is fine. No Core statement reaches the excluded
 case: a non-ghost `Assign`, `AssignCall` or `Swap` must be at a complete
 type, and the lvalue at such a cast has type `T[]` (section 9, risk 15).
 The one whole write that does go through it is the write-back of a `ref`
-parameter after an extern call, which `results_rep` must pin down
-(section 6.2).
+parameter after an extern call, which `results_rep` pins down (section
+6.2, risk 18).
 
 `path_update_sound` is stated over `path_loc`, so it says nothing of a
 path with a cast that changes the category of an array. The simulation of
@@ -1643,112 +1655,182 @@ pointers it was given and may allocate and free heap blocks; this is what
 `alloc_array` and `free_array` do. `MiniCExample.thy` contains models of
 `alloc_array`, `free_array` and the `print_*` functions of `Test.c` written
 in this style (a `print_*` model appends to a world that is the text
-printed so far); supplying a model is a few lines per function.
+printed so far); supplying a model is a few lines per function. They are
+there to run the examples (section 7). The models that are proved to
+satisfy the hypothesis are in `codegen/ExternModels.thy` (section 6.2).
 
 ### 6.2 The hypothesis of the final theorem: `extern_rep`
 
-Defined in `codegen/StateRep.thy`; nothing uses it yet, since the theorem it
-is a hypothesis of (section 8) is not proved. It is stated for an extern `f`
-with Core implementation `E :: 'w ExternFunc`, MiniC model `M :: 'w MExtern`
-and `FunInfo` `info`. The Core function is applied to the world, the
-instantiation and the argument values, as the interpreter applies it
-(`call_body`):
+Defined in `codegen/ExternRep.thy`, outside any locale. It is a hypothesis
+of `codegen_correct` (section 8); the relation of the simulation carries
+it for every extern function of the module (`funs_rel`, section 12.3), and
+the two call claims are proved from it for a function without a body
+(section 12.11). It is stated for an extern `f` with Core implementation
+`E :: 'w ExternFunc`, MiniC model `M :: 'w MExtern` and `FunInfo` `info`.
+The Core function is applied to the world, the instantiation and the
+argument values, as the interpreter applies it (`call_body`):
 
-> `extern_rep env enc hmap info E M`: for every world `w`, instantiation
-> `tys` of `f`'s type parameters, Core argument values `vs` of the
-> instantiated parameter types (`inst_param_types`, `value_has_type`),
-> memory `mem` and MiniC argument list `as` such that `args_rep` holds
-> (`as` is the return-buffer pointer if the return type is a non-unit
-> aggregate, then `|tys|` as `uint64_t`s, then the arguments: a scalar
-> by-value argument is its `scalar_val`, an aggregate by-value or `ref`
-> argument is a pointer to a region holding its bytes by `rep_val`
-> (`arg_rep`); the return buffer, if any, is a readable region of `|rty|`
-> bytes; each `ref` region and the return region is disjoint from every
-> other region, `protected_disjoint`):
-> if `E w tys vs = (w', refUpds, ret)` then `M w mem as = Some (w', mem', r)`
-> for some `mem'` and `r` such that
->   - `mem_agrees_outside mem mem' R X`: every block live in `mem` and not
->     in `X` (the heap blocks reachable from the `ref` arguments, which the
->     extern may free or reallocate) is live in `mem'` with the same length
->     and the same bytes outside the regions `R` (the `ref` regions and the
->     return region); new blocks may appear;
->   - `results_rep`: the `ref` regions in `mem'` represent `refUpds` (one
->     per `Ref` parameter, in parameter order, `ref_args`), each update owns
->     its blocks (`val_owned`) and reaches only blocks that were not live in
->     `mem` (allocations) or that the argument reached before; for a `ref`
->     parameter whose type has a `CoreDim_Unknown` dimension
->     (`has_unknown_dim`) the bytes of the `ref` region are the same in
->     `mem'` as in `mem`; the result is
->     represented in the return buffer (`r = None`), or `r` is its
->     `scalar_val`, or (unit type) `r = None` and `ret = {}`; `hmap` gives
->     the pointers of extern handles throughout (so it is a fixed injection
->     shared by all externs).
+> `extern_rep env enc hmap info E M`: for every world `w`, every
+> instantiation `tys` of `f`'s type parameters at ground, well-kinded,
+> complete types without mathematical types and of a size below `2^64`,
+> all Core values `vs` of the instantiated parameter types
+> (`inst_param_types`, `value_has_type`), every well-formed memory `mem`
+> (`mem_wf`) and all MiniC values `retArgs` and `argVals` such that
+> `args_rep env enc hmap info tys vs mem retArgs argVals` holds:
+> if `E w tys vs = (w', refUpds, ret)` then the model, applied to `w`,
+> `mem` and the list `retArgs @ sizes @ argVals` (`sizes` the sizes of
+> `tys` as `uint64_t`s), returns `Some (w', mem', r)` for some `mem'` and
+> `r` such that
+>   - `frame_kept (pieces_R pcs) (pieces_X pcs) mem mem'`, for `pcs` the
+>     pieces of the call (below): every block live in `mem` that is not a
+>     block of a piece is live in `mem'` with the same length and the same
+>     bytes outside the ranges of the pieces, and a block that was dead in
+>     `mem` is dead in `mem'`; new blocks may appear;
+>   - `MM_Next mem ≤ MM_Next mem'` and `mem_wf mem'`;
+>   - `results_rep`: `refUpds` has one value for each `ref` parameter, in
+>     parameter order, and the pointer that was passed for the parameter
+>     points, in `mem'`, to bytes that represent it (`rep_val`), which owns
+>     the blocks that it reaches (`val_owned`); the blocks of its piece in
+>     `mem'` are blocks of the pieces of the call or new (`{MM_Next mem
+>     ..}`); for a `ref` parameter of an incomplete type the bytes at the
+>     pointer are the same in `mem'` as in `mem`; the new values of two
+>     `ref` parameters reach no block in common; and the result `ret` is
+>     the returned scalar (`r = Some` of its `scalar_val`), or is
+>     represented in the return buffer (`r = None`), or (unit type) `r =
+>     None`.
+>
+> `hmap` gives the pointers of extern handles throughout (so it is a fixed
+> injection shared by all externs).
 
-*Why `protected_disjoint`, and not all regions pairwise disjoint (risk
-17).* The aliasing check of section 3.4 only separates each `ref` argument
-from the other arguments, and lets by-value arguments share bytes with
-each other and with the caller's locals (`f(x, x)`, or
-`f(cast<T[n]>(a), a[0])` with `a` allocatable, are normal Core runs). The
-generated call site passes the *place* of a by-value aggregate argument
-(no copy, section 3.4), so on `f(x, x)` a premise of pairwise disjointness
-would be false and the contract would give nothing. `args_rep` therefore
-lists the regions with a flag (the return region and the `ref` regions are
-protected, by-value aggregates are not) and requires each protected region
-to be disjoint from every other region in the list. This is exactly what
-the aliasing check guarantees, `mem_agrees_outside` and `results_rep` only
-ever mention the protected regions, and an extern cannot write a by-value
-argument, so no model needs more.
+*The pieces of a call.* A *piece* is a byte range and a set of blocks: the
+range may be written, the blocks may be changed in any way, freed
+included. `ptr_piece env enc mem ty v p` is the piece of a pointer `p` to
+the bytes of a value `v` of type `ty`. At a complete type its range is the
+`|ty|` bytes at `p` (`piece_range`; no range for a fixed array with no
+elements, `empty_array`) and its blocks are the blocks that the value
+reaches (`piece_reach`, which is `reach_blocks` there): the heap blocks
+that the value owns. At an incomplete type `T[]` the range is the data
+that the descriptor at `p` points to, and the blocks are what the elements
+reach: not the descriptor, which is a view and is not written (risk 18),
+and not the block of the data, of which the array is only a part.
+`call_pieces` is the list of the pieces of a call: the return buffer, if
+there is one (its range and no block), and `ptr_piece` of every `ref`
+argument. `pieces_R` is the set of the ranges and `pieces_X` the union of
+the block sets.
+
+These are the notions of the write set of a frame (section 12.4), which
+is stated with the same definitions (`wr_range` and `wr_reach` there are
+`piece_range` and `piece_reach` at the module's environment, `frame_kept`
+is the memory part of the frame clause `ext_frame`): what a `ref`
+parameter lets an extern function write is what a `ref` parameter lets a
+Core function write, the piece of a target. For the caller, the piece of
+a `ref` argument is therefore a piece of its own write set, or a part of
+one.
+
+*The arguments* (`args_rep`, `arg_rep`). `retArgs` is the pointer to the
+return buffer, a readable range of the size of the instantiated return
+type, if `ret_kind` of the *declared* return type is `RK_Buf`, and is
+empty otherwise. An argument is a scalar or a pointer according to
+`param_by_ptr` of the *declared* parameter type:
+
+- a scalar by-value argument is its `scalar_val`;
+- any other by-value argument is a pointer to bytes that represent the
+  value. The function only reads them, and what it reads is apart from
+  what the call may write (`region_apart` against the ranges and the
+  blocks of the pieces): the bytes of the value, and the byte ranges that
+  its representation reads outside them (`reach_ranges`: the data of a
+  by-value view, and so on down), are disjoint from every range of a
+  piece; the block of the pointer is in no block of a piece, and the
+  value reaches none. A value of a complete fixed array type with no
+  elements (`placeless`) has no bytes, and nothing is asked of where its
+  address lies among the ranges, only of its block;
+- a `ref` argument is a pointer to bytes that represent the value, which
+  owns the blocks that it reaches (`val_owned`). If its type is
+  incomplete, the descriptor at the pointer is disjoint from every range
+  of a piece and its block is in no block of a piece.
+
+And the pieces of the call are apart (`pieces_apart`): two of them have
+disjoint ranges and disjoint blocks, and the range of none is in a block
+of any.
+
+*Why the declared types decide (risk 19).* The C prototype of a generic
+extern function is made from the declared types, and so is the generated
+call (section 3.4): `ext<T>(x: T)` called at `i32` passes a `char *` to
+the bytes of the `i32`, and a declared return type `T` always goes through
+the return buffer. The representation and the size are those of the
+instantiated type. `id<T>(x: T): T` is the model that tests it (below).
+
+*Why the frame condition is stated over pieces (risk 21).* For a `ref`
+parameter of an incomplete array type the function is given a descriptor,
+and the data that it points to need not be a block of its own. In
+`fill(r.buf)` with `type R = {buf: u8[4], n: i32}` and `extern function
+fill(ref bytes: u8[])` the generated call passes a descriptor temporary
+whose data pointer is the address of `r`. After the call the cell of `r`
+has to represent Core's value, in which `n` is what it was, so the
+function may write the four bytes of `buf` and no other byte of the block;
+likewise for one row of a matrix, and for `fill(m[0])` while a const view
+of `m[1]` is live. `get_random_seed(ref bytes: u8[])` of `packages/random`
+and `read_bytes` of `packages/io` have this shape. The statement
+invariant compares bytes and not blocks for the same reason (section
+12.4).
+
+*Why `region_apart`, and not all regions pairwise disjoint (risk 17).* The
+aliasing check of section 3.4 only separates each `ref` argument from the
+other arguments, and lets by-value arguments share bytes with each other
+and with the caller's locals (`f(x, x)`, or `f(cast<T[n]>(a), a[0])` with
+`a` allocatable, are normal Core runs). The generated call site passes the
+*place* of a by-value aggregate argument (no copy, section 3.4), so on
+`f(x, x)` a premise of pairwise disjointness would be false and the
+hypothesis would give nothing. The premise therefore separates what the
+function may write (the pieces) from each other and from everything that a
+by-value argument lets it read, and says nothing about two by-value
+arguments. That is what the aliasing check guarantees. "Everything that
+it lets the function read" includes the data of a by-value view: for
+`ext(ref x: u8[4], s: u8[])` called with a view `s` of `x`, Core passes a
+copy of the elements and C the same bytes twice, so no C function gives
+Core's result; the aliasing check excludes the call, and the premise has
+to exclude it too, or no honest model could satisfy the hypothesis.
 
 *Why the bytes of a `ref` region of incomplete array type are unchanged
-(risk 18).* For `ext(ref x: T[])` called with a `T[*]` cell the `ref`
-region is the cell's own descriptor (the cast keeps the location, section
-4), and Core writes the extern's new value back through the cast
+(risk 18).* For `ext(ref x: T[])` called with a `T[*]` cell the pointer is
+the address of the cell's own descriptor (the cast keeps the location,
+section 4), and Core writes the extern's new value back through the cast
 (`apply_ref_updates`), keeping the sizes. If `results_rep` only asked that
-the region represent that value, own its blocks and reach nothing but
-fresh or previously reached blocks, a model could leave a descriptor
-pointing at a fresh block or at an interior offset of the old data block,
-and the `T[*]` cell would no longer own a block it can free: this is the
-whole write through an ownership-dropping cast that `path_casts_ok`
-excludes, and the only one executable Core can perform (risk 15). So for
-a `ref` parameter whose type has a `CoreDim_Unknown` dimension the bytes
-of the `ref` region must be the same in `mem'` as in `mem`; the extern may
-change only the contents of the data block. (Only the top-level dimensions
-matter: a record with a `T[]` field cannot be the type of an executable
-cell, since array casts apply only at the top of a type.)
+the bytes at the pointer represent that value, a model could leave a
+descriptor pointing at a new block or at an interior offset of the old
+data block, and the `T[*]` cell would no longer own a block it can free:
+this is the whole write through an ownership-dropping cast that
+`path_casts_ok` excludes, and the only one executable Core can perform
+(risk 15). So for a `ref` parameter of an incomplete type the bytes at the
+pointer must be the same in `mem'` as in `mem`; the extern may change only
+the elements. (Only the top-level dimensions matter: a record with a `T[]`
+field cannot be the type of an executable cell, since array casts apply
+only at the top of a type.)
 
-*A known defect (risk 19):* `arg_rep` and `ret_by_buffer` decide "scalar or
-pointer" by the *instantiated* type, whereas the C prototype of a generic
-extern (and the generated call site, section 3.4) decides by the *declared*
-type: `ext<T>(x: T)` called at `i32` passes a `char *` to the bytes of the
-`i32`, and a declared return type `T` always goes through the return buffer.
-`extern_rep` is therefore stated wrongly for an extern with a by-value
-parameter or return of type-variable type instantiated at a scalar; no test
-makes an executable call of such an extern (`alloc_array<T>` takes `ref
-array: T[*]`). The fix is to compute the kinds from
-`FI_TmArgs`/`FI_ReturnType` before substitution, as the generator does
-(`param_by_ptr`, `ret_kind` in `CodeGenEnv.thy`).
+*What an update may reach.* The value handed back through a `ref`
+parameter owns its blocks, and they are blocks of the pieces of the call
+or blocks that did not exist before it (at or above `MM_Next mem`, which
+with `mem_wf` makes them apart from everything the caller has). They may
+be blocks of the piece of *another* `ref` argument: an extern function
+that exchanges two `T[*]` arrays is allowed what a Core function with two
+`ref` parameters and a `swap` is allowed. Two updates reach no block in
+common: otherwise a function that allocates one block and stores its
+address in two `T[*]` parameters would satisfy the hypothesis and leave
+the caller with two cells that own one block. A block of a piece that no
+update reaches is one that the function freed or dropped; the hypothesis
+says nothing of it.
 
-*A known defect (risk 21):* the frame condition is at the granularity of
-blocks for a `ref` parameter of an incomplete array type. The region of
-such a parameter is the descriptor, which the extern may not change, and
-the set `X` of blocks about which `mem_agrees_outside` says nothing is
-what the `ref` arguments reach, which at a descriptor type includes the
-block that the data pointer points into (`reach_blocks`, section 4). That
-block need not be the array's own. In `fill(r.buf)` with `type R = {buf:
-u8[4], n: i32}` and `extern function fill(ref bytes: u8[])` the generated
-call passes a descriptor temporary whose data pointer is the address of
-`r`, and the hypothesis lets a model change `r.n`; likewise the rest of a
-matrix one row of which was passed. The simulation cannot prove such a
-call: after it, the cell of `r` has to represent Core's value, in which
-`n` is what it was, and the statement invariant compares bytes and not
-blocks (section 12.4), because a const view of one part of a cell may be
-live next to a `ref` to another part. `get_random_seed(ref bytes: u8[])`
-of `packages/random` and `read_bytes` of `packages/io` have this shape.
-The condition has to be stated as the write set of a frame is (`wr_range`,
-`wr_reach`, section 12.4): for a `ref` parameter of a complete type, the
-bytes of its region and the blocks that its value reaches; for one of an
-incomplete array type, the bytes of the data and the blocks that the
-elements reach.
+*What is a premise and what is not asked.* `mem_wf mem` is a premise
+because a model that allocates at `MM_Next` would overwrite a live block
+of an ill-formed memory. The premises on the type arguments hold of every
+call of executable code (section 3.2), and the size bound makes
+`MV_U64 (int |ty|)` a `uint64_t`. The hypothesis does not ask that the
+result owns its blocks or reaches only new ones: Core checks the result
+of an extern function as it checks a Core callee's (`value_position`, R4
+of section 10), so it is not allocated and reaches nothing. It does not
+ask that the result of a function of unit type is `{}`: that is a
+statement about `E`, and the typing clause of `extern_fun_contract` gives
+it.
 
 *The type arguments (risk 22).* `'w ExternFunc`
 (`interpreter/InterpState.thy`) is a function of the world, the type
@@ -1791,34 +1873,90 @@ A Core function with the behaviour of `alloc_array` satisfies the contract:
 the signature above and any `dflt` such that `dflt ty` is a value of every
 ground, well-kinded type `ty`, proves `extern_fun_contract` of the function
 that, given `[ty]` and `[a, n]`, hands back the allocatable array of `n`
-elements `dflt ty` and the unit value. The lemma is abstract in the
-default values: the function built from `default_value`, and its relation
-to a MiniC model that allocates as `Test.c` and `Array.c` do, are stage
-6d's.
+elements `dflt ty` and the unit value. There is such a `dflt`
+(`codegen/DefaultValue.thy`): `default_value` takes fuel, and the fuel
+that it needs grows with the type, but with acyclic datatypes it does not
+run out at some fuel for every type (`default_value_terminates`, by
+induction on the rank of the datatypes and then on the type, for a type
+under a substitution whose types all have a default value); `dflt_of st
+ty` is its result at the least such fuel, and it has the type
+(`dflt_of_typed`). The state is read only for its datatype tables.
 
-Because the Core `ExternFunc` is total and deterministic in `(w, tys, vs)`,
-whether an allocation succeeds is decided by `w`: `E` returns `false` (and
-unchanged refs) in exactly the worlds where the allocation "fails", and the
-hypothesis forces `M` to return the representation of that same result, so
-the MiniC extern fails exactly when the Core one does and never with `None`
-on well-represented arguments. For `Test.c`'s `alloc_array`, which `abort`s
-on exhaustion, the Core and MiniC models both always succeed, and the
-correspondence with the real C program holds under A6 extended to the heap.
+*The Core function is total.* Because the `ExternFunc` is total and
+deterministic in `(w, tys, vs)`, whether an allocation succeeds is decided
+by `w`: `E` returns `false` (and unchanged refs) in exactly the worlds
+where the allocation "fails", and the hypothesis forces `M` to return the
+representation of that same result, so the MiniC extern fails exactly when
+the Core one does and never with `None` on well-represented arguments.
+The hypothesis is asked at every well-typed input. Contracts are erased
+before generation, and `codegen_correct` is about the erased program, so
+the declared `requires` of an extern function is not a premise. A C
+function that is undefined, or aborts, at an input that its `requires`
+excludes therefore has no model with `extern_rep`, although the verifier
+guarantees that it is never called there; and no model has an outcome
+"the program stops". Three functions of that kind are known:
+`Test.c`'s `alloc_array`, which aborts when `calloc` fails and must fail
+when `dim * |T|` is `2^64` or more (no array of that size has a
+representation, so an assumption that the heap is not exhausted, in the
+manner of A6 of section 5.2, would not cover it);
+`Array.c`'s `alloc_array` at `size == 0`, which is outside its `requires`
+and may then store a non-null pointer, where an empty array is
+represented by the null pointer only; and any C function that relies on
+its `requires` (`docs/c-interface.md` lets it). Section 10 lists the
+change that is expected to settle them.
 
 Externs are called in Core with the caller's `ref` lvalues resolved and
 their updates written back by `apply_ref_updates`; on the MiniC side the
-extern writes through the pointers directly. The regions are disjoint by
-the aliasing check, so the two agree.
+extern writes through the pointers directly. The pieces are apart by the
+aliasing check, so the two agree.
 
-*Sanity check.* `print_i32_extern_rep`: the model `print_int_model` of
-`MiniCExample.thy` satisfies `extern_rep` against the Core function
-`print_i32_core` (one by-value `i32`, unit result, the world extended by
-the printed line) with the obvious `FunInfo`. `alloc_array`'s model has
-not been shown to satisfy it: the proof needs `mem_alloc`'s fresh block,
-the descriptor stores through `mem_store`, and the zero-filled block as
-the representation of `default_value` elements (`default_value_rep_zero`),
-that is, a page of memory-model lemmas that the simulation proof needs
-anyway; nothing in the definition is known to be in its way (risk 7).
+*Honest models satisfy it* (`codegen/ExternModels.thy`). A hypothesis that
+asked too much of a model would make the theorem say nothing about the C
+functions that exist, and no proof that uses the hypothesis would show
+it. So for five extern functions, each chosen for a clause, there is a
+`FunInfo`, a Core function with `extern_fun_contract`, a MiniC model that
+does what the C function does, and the lemma that the two are related by
+`extern_rep`, for every environment and every valid encoding. The theory
+is not imported by the simulation.
+
+| Function | Core function, model | Lemma | The clause it tests |
+| --- | --- | --- | --- |
+| `print_i32(i: i32)` | `print_i32_core`, `print_int_model` | `print_i32_extern_rep` | no piece; the world changes |
+| `free_array<T>(ref array: T[*])` | `free_array_core`, `free_array_model` | `free_array_extern_rep` | a block of the piece is freed and the descriptor is written. `rep_val` at `T[*]` gives a whole block at offset 0, which is what the model needs in order not to return `None` |
+| `alloc_array<T>(ref arr: T[*], size: u64): bool` of `packages/coretypes` (`Array.b`, `Array.c`) | `alloc_array_oracle env enc ask dflt`, `alloc_array_oracle_model enc ask` | `alloc_array_extern_rep` (any `dflt` whose values are represented by zero bytes), `alloc_array_default_extern_rep` (at `dflt_of st`) | the type argument on the Core side; the world decides; a new block above `MM_Next`, which the update reaches; `default_value_rep_zero` |
+| `fill(ref bytes: u8[])` | `fill_core` (every element 0), `fill_model` (reads the descriptor, zeroes the elements) | `fill_extern_rep` | the piece is the range of the elements, with no block; the descriptor is read and unchanged; the premise that the descriptor is apart from the range is used |
+| `id<T>(x: T): T` | `id_core`, `id_model` (copies `size` bytes to the buffer) | `id_extern_rep` | risk 19: a pointer and a buffer at every `T`; `region_apart` is what shows that the copy does not overwrite what the argument's representation reads |
+
+The pair for `alloc_array` has an oracle `ask :: 'w ⇒ nat ⇒ bool × 'w` on
+both sides: for a world and a number of bytes, whether the request
+succeeds, and the world after it. The lemmas hold for every oracle, so
+"always succeeds" and real exhaustion are instances. When `size * |T|` is
+`2^64` or more both sides return `false` and leave the array and the
+world as they were, which is what the C function does (`calloc` fails).
+Otherwise the oracle is asked; if it grants, the Core function hands back
+`size` default values of `T` and `true`, and the model allocates a block
+of zero bytes and writes the descriptor. The block that the array had, if
+it was not empty, is not freed: it is a block of the piece, of which the
+hypothesis says nothing. At `size = 0` the pair returns `false`, which
+departs from the C function (above). `print_i32_info` is declared
+`impure`, as a function that changes the world has to be for
+`extern_fun_respects_purity`; the declaration in `Test.b` is not.
+
+*Against `docs/c-interface.md`.* The document says how the arguments are
+passed (scalars by value, everything else and every `ref` as a pointer, a
+generic `T` as a pointer, the return buffer first, one size for each type
+parameter), that a by-value aggregate is not written, that the descriptor
+of a `ref T[]` is not written, and that the result is not allocated. It
+does not say: that nothing else of the caller's memory is written than
+the return buffer, the bytes of the `ref` arguments and the blocks that
+they own, and through a `ref T[]` only the elements; what a value handed
+back through a `ref` parameter may point to (the paragraph "What an
+update may reach" above, and that an allocatable array with no elements
+has a null pointer); that the `ref` arguments overlap neither each other
+nor what the by-value arguments let the function read, which is a
+guarantee to the author of the C function; and what `impure` means for a
+C function (only an `impure` function may change the world, that is, do
+input or output).
 
 
 ## 7. The example (`MiniCExample.thy`)
@@ -1880,7 +2018,8 @@ printed, compiled and run.
 The typing theorem is proved (`codegen/CodeGenTyping.thy`). The simulation
 theorem is not; it is written out below as it is expected to be stated,
 and section 12 describes the part of its proof that exists (the relation
-between the two states, the claims, and the claims about terms).
+between the two states, the claims, and the step of the induction: every
+claim at a fuel from the claims at lower fuel).
 `rep_val`, `extern_rep` and `hmap` are those of sections 4 and 6.2;
 `datatypes_acyclic` (every datatype is non-recursive) and
 `core_module_sizeable P m` are those of section 3.2 (the static size bound
@@ -1978,6 +2117,23 @@ must be flat for the simulation; whether that is a hypothesis
 (`core_module_flat m`) or follows from another one is for the proof to
 settle.
 
+*The extern functions.* The hypothesis about them is `extern_rep` of
+section 6.2, with the model looked up under the Babylon name of the
+function, as `call_fun` looks it up. The simulation uses it through the
+relation: `funs_rel` (section 12.3) says of every function of the module
+without a body that the `ExternFunc` which the interpreter's state has
+for it and the model which the MiniC context has for it are related by
+`extern_rep`. The interpreter's state never changes its functions, so the
+clause has to be established once, for the state that `make_interp_state`
+builds, from this hypothesis; that is stage 6e, and only the functions of
+the module without a body matter to it. `extern_fun_contract` is needed
+for the well-formedness of that state (`state_matches_env`, from which
+the simulation takes it); the call claims are proved from the typing of
+the results that type soundness gives, and do not use the contract
+otherwise. What the hypothesis does not cover (a C function that relies
+on its `requires`, or that aborts) is in section 6.2, "The Core function
+is total".
+
 *The mode.* The interpreter's state has a field `IS_Ghost`, and `NotGhost`
 there means that executable code is being run; it is in that mode that
 `value_position` makes its check (section 10). The theorem needs no
@@ -2024,9 +2180,11 @@ numbers are referred to from elsewhere and do not change.
    establish it, the call, is proved for a function with a body (sections
    12.9 and 12.10: the size premise of every claim includes the bound of
    each call site, `callok`, which the step theorems derive for the
-   callee's body from `sizeable_call_bound`). What is left is the
-   induction over the run (stage 6e), which has to give the premise for
-   `main`.
+   callee's body from `sizeable_call_bound`). An extern function has no
+   frame; its call passes the sizes of the instantiated type arguments,
+   which are below `2^64` by the premise of the caller (section 12.11).
+   What is left is the induction over the run (stage 6e), which has to
+   give the premise for `main`.
 3. **Sharing between const cells and their origins** (sections 3.5, 4). The
    representation relation cannot be a plain injection from cells to
    regions. The relation of the simulation constrains the mutable cells
@@ -2039,8 +2197,9 @@ numbers are referred to from elsewhere and do not change.
    cell passed next to a `ref` into another part satisfies it, and the
    lemma that an assignment needs of it is proved (`prot_write`); the
    statement cases of section 12.8 maintain it, and the call of a function
-   with a body establishes it for the callee (section 12.10). Open: the
-   call of an extern function (stage 6d).
+   with a body establishes it for the callee (section 12.10). After the
+   call of an extern function it holds again because the frame condition
+   of `extern_rep` is stated over the same byte ranges (section 12.11).
 4. **Undefined payload bytes of variants.** A model that made every read of
    an undefined byte UB would break at the first variant copy. Settled:
    `MB_Undef` is copyable and only decoding is UB (section 2.1), the
@@ -2067,13 +2226,19 @@ numbers are referred to from elsewhere and do not change.
    lemmas fail (without the frame condition a `print` could clobber a
    local); too strong and `Array.c` does not satisfy it (for example by
    requiring `calloc(0, n)` to return null, which C does not promise).
-   `extern_rep` demands only a frame condition and representation of the
-   results; the zero-element case is constrained by representation
-   (section 4) but no allocator has to get it from `calloc`. Both
-   allocation conventions (`Test.c`'s `void` one and `Array.c`'s `bool`
-   one) run correctly against the models of `MiniCExample.thy` (section
-   11.4), and `print_i32`'s model is proved to satisfy `extern_rep`. Open:
-   no allocating model has been shown to satisfy it.
+   Nothing but the proofs on the two sides checks a hypothesis. Settled
+   on both sides: the two call claims are proved from `extern_rep` for
+   every extern function (section 12.11), so it is not too weak; and five
+   models, each for a clause, are proved to satisfy it, an allocating and
+   a freeing one among them (`ExternModels.thy`, section 6.2), so it is
+   not too strong for those. Both allocation conventions (`Test.c`'s
+   `void` one and `Array.c`'s `bool` one) also run correctly against the
+   models of `MiniCExample.thy` (section 11.4). A known limit, not a
+   defect of the proof: the hypothesis is asked at every well-typed
+   input, so a C function that is undefined or aborts outside its
+   `requires` has no model (`Test.c`'s `alloc_array` at impossible sizes,
+   `Array.c`'s at size 0; section 6.2, and the deferred items of section
+   10).
 8. **Integer promotion and `int` width.** Settled: MiniC arithmetic is
    mathematical with a fits check, Core guarantees the fit, and the only
    promotion-sensitive operations (shifts) go through the helpers of
@@ -2138,8 +2303,9 @@ numbers are referred to from elsewhere and do not change.
     Of its consumers, the assignment supplies the premise from the
     success of the update, the swap from the two values that
     `perform_swap` reads, and the `ref` declaration from the value that
-    Core reads at the declaration (section 12.8). Open: the `ref`
-    argument, which has to supply it too.
+    Core reads at the declaration (section 12.8). A `ref` argument
+    supplies it because the call evaluates every argument as a term too
+    (`lvalue_value_path`, section 12.10), whatever is called.
 14. **Extern handles.** `hmap` must be a single injection for the whole
     run, so that an extern cannot return the same handle as a different
     pointer. Settled: `hmap` is a parameter of the theorem, shared by all
@@ -2165,7 +2331,8 @@ numbers are referred to from elsewhere and do not change.
     (`place_update_node`, section 12.8), with `path_casts_ok` discharged
     at the single steps. The one whole write through such a cast that executable
     Core does perform is the write-back of a `ref` parameter after an
-    extern call (`apply_ref_updates`); risk 18 covers it.
+    extern call (`apply_ref_updates`); risk 18 covers it, and the extern
+    call is proved with it (`casts_leaf`, section 12.11).
 16. **Pipeline order** (section 10). Ghost erasure must run on the
     normalized module: a datatype whose payload is an abstract type
     realized by a runtime type is ghost until the substitution is applied,
@@ -2173,20 +2340,28 @@ numbers are referred to from elsewhere and do not change.
     first.
 17. **Extern argument disjointness** (section 6.2). An extern call
     `f(x, x)` is a normal Core run, and the call site passes the place of
-    `x` twice. Settled: `args_rep` asks only that the `ref` regions and
-    the return region be disjoint from every other region
-    (`protected_disjoint`), which the aliasing check guarantees.
+    `x` twice. Settled: `args_rep` asks only that the pieces of the call
+    (the return buffer and what the `ref` arguments let the function
+    write) be apart from each other (`pieces_apart`) and from what every
+    by-value argument lets it read (`region_apart`), which the aliasing
+    check guarantees; the premise is proved at every call site
+    (`xs_args_rep`, section 12.11). A by-value argument of an empty fixed
+    array type is exempt from the comparison of ranges, as it is in the
+    sharing clause of the statement invariant.
 18. **Extern write-back through an ownership-dropping cast** (section
     6.2). For `ext(ref x: T[])` called with a `T[*]` cell, a model that
     replaced the descriptor would leave the cell without a block it can
-    free. Settled: `results_rep` requires the bytes of such a `ref` region
-    to be unchanged; the extern writes elements, not the descriptor.
-19. **Scalar-instantiated generic extern parameters** (section 6.2). Known
-    defect: `arg_rep`/`ret_by_buffer` classify an argument by its
-    instantiated type, the C prototype by the declared one, so
-    `extern_rep` is wrong for `ext<T>(x: T)` at `T = i32`. No test has
-    such an extern. To be fixed by classifying with the declared types, as
-    the generator does.
+    free. Settled: `results_rep` requires the bytes at such a `ref`
+    pointer to be unchanged; the extern writes elements, not the
+    descriptor. The proof uses it where a `ref` argument is a view of an
+    array of the caller (`casts_leaf`, section 12.11).
+19. **Scalar-instantiated generic extern parameters** (section 6.2). The
+    C prototype of a generic extern function and the generated call
+    classify an argument and the result by the declared type, so
+    `ext<T>(x: T)` at `T = i32` is passed a pointer. Settled: `arg_rep`
+    and `args_rep` classify with `param_by_ptr` and `ret_kind` of the
+    declared types, as the generator does; `id<T>(x: T): T` has a model
+    (`id_extern_rep`).
 20. **Parameters named like globals** (section 3.9). The generator keeps a
     parameter's Core name as its MiniC name and reserves it against every
     name in use, globals included, so a Core function whose parameter has
@@ -2196,11 +2371,14 @@ numbers are referred to from elsewhere and do not change.
     `local_name` renames a local, at the cost of the C prototype's
     parameter names.
 21. **Block granularity of the extern frame condition** (section 6.2).
-    Known defect: for a `ref` parameter of an incomplete array type,
-    `extern_rep` lets the model change the whole block that the data
-    pointer points into, which may hold other parts of a cell of the
-    caller (`fill(r.buf)`). To be fixed by stating the condition over
-    byte ranges, as the write set of a frame is stated.
+    For a `ref` parameter of an incomplete array type, the block that the
+    data pointer points into may hold other parts of a cell of the caller
+    (`fill(r.buf)`), which a frame condition over blocks would let the
+    model change. Settled: the frame condition of `extern_rep` is stated
+    over the pieces of the call, with the definitions of the write set of
+    a frame: through a `ref T[]` the function may write the range of the
+    elements and the blocks that the elements reach, and nothing else of
+    the block of the data. `fill` has a model (`fill_extern_rep`).
 22. **Generic extern functions on the Core side** (section 6.2). The
     results of a generic extern function may depend on its type arguments
     (`alloc_array<T>` hands back default values of `T`), and a Core
@@ -2209,7 +2387,11 @@ numbers are referred to from elsewhere and do not change.
     the type arguments of the call, the contract and `extern_rep` are
     stated for the function applied to them, and a function with the
     behaviour of `alloc_array` satisfies the contract
-    (`alloc_array_core_contract`).
+    (`alloc_array_core_contract`) and, with the default values of
+    `default_value`, is related to a model that allocates
+    (`alloc_array_default_extern_rep`). The list that the interpreter
+    passes at a call is the list whose sizes the generated call passes
+    (section 12.11).
 
 
 ## 10. Rules of Core that the generator relies on, and deferred items
@@ -2382,10 +2564,28 @@ Deferred:
 - The second half of I1 as first stated, that a term that is not an
   lvalue has a complete type, looking under any array cast. Nothing needed
   it (section 12.7).
-- `extern_rep` should classify parameters and results by the declared
-  types (risk 19) and state its frame condition over byte ranges (risk
-  21); no allocating extern model has been shown to satisfy it (section
-  6.2).
+- A partial `ExternFunc`. `extern_rep` asks a model to be defined at
+  every well-typed input, because the Core function is total and the
+  declared `requires` is erased (section 6.2). The plan is that an
+  `ExternFunc` returns an option, that `None` is a `RuntimeError` in
+  `call_body`, and that `extern_rep` asks something of the model only
+  where the Core function is defined. A C function that relies on its
+  `requires` then has an honest pair, undefined on both sides outside it:
+  `Test.c`'s `alloc_array` at sizes that have no representation,
+  `Array.c`'s at size 0 (where the model of `ExternModels.thy` departs
+  from the C function), and a C function that aborts, of which a Core run
+  that reaches the abort would be a `RuntimeError`, outside the theorem.
+  No outcome "abort" is to be added to MiniC.
+- `print_i32` and the other print functions of `Test.b`, and `print` and
+  `println` of `Console.b`, are not declared `impure` although they change
+  the world. `print_i32_info` of `ExternModels.thy` is, as
+  `extern_fun_respects_purity` needs.
+- `docs/c-interface.md` does not say everything that `extern_rep` asks of
+  a C function (section 6.2, "Against `docs/c-interface.md`").
+- That the generated program does not leak. The relation holds the heap
+  blocks as a set (`FM_Heap`, section 12.3) with an inclusion and not an
+  equation; a block that an extern function allocated and that no `ref`
+  result reaches is in no set (section 12.11).
 - Running generated MiniC programs in the Haskell driver, as a second
   oracle next to the C output, needs code equations for the interpreter
   without `Suc` on the left-hand side: `CodeExport.thy` uses
@@ -2701,7 +2901,7 @@ work is in five parts:
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
 | 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
 | 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form for the two call statements, `call_stmt_sim` (section 12.4), is proved for every function that has a body too: `call_stmt_step` (section 12.10); the two statements are proved from it (section 12.8), so that `stmt_step` is about every statement |
-| 6d | extern calls, with the fix of `extern_rep` (risks 19 and 21) | not started |
+| 6d | extern calls, with `extern_rep` restated (risks 19 and 21) | proved: the hypothesis `extern_rep` as section 6.2 has it, with five models that satisfy it; the relation carries it for every function without a body (`funs_rel`, section 12.3); both call claims are proved for an extern function (`call_step_extern`, `call_stmt_step_extern`, section 12.11), and so for every function of the module: `call_step_all`, `call_stmt_step_all` |
 | 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
 
 What 6a proves is the theorem `term_step` (`SimTermStep.thy`):
@@ -2721,8 +2921,9 @@ hypotheses of `codegen_well_typed`, the encoding `enc` with `valid_encoding
 enc` and `enc_ptr_size enc ≤ P`, the handle map with `hmap 0 = MP_Null` and
 `inj hmap`, the depth `d` of the Core interpreter (it never changes in
 executable code), and the MiniC context `ctx` of the program and the
-encoding. `extern_rep` and the models of the extern functions are not in
-the locale.
+encoding. The locale assumes nothing about the extern functions: the
+relation says of each that its Core function and the model that `ctx` has
+for it are related by `extern_rep` (`funs_rel`, section 12.3).
 
 The statement claims are not used by `term_step`: a term reaches a function
 body only through a call.
@@ -2771,8 +2972,8 @@ fuel `k`, so the claims are needed below `n` only. `call_sim` is the call
 claim in its form without `ref` parameters (section 12.4), the one that
 `term_step` assumes. The hypothesis that `f` has a body is all that is
 asked of `f`: a function of the module without a body is an extern
-function, whose case is stage 6d, and stage 6e combines the two by cases
-on `CF_Body`. Section 12.9 says how the proof goes.
+function, whose case is `call_step_extern` (below). Section 12.9 says how
+the proof goes.
 
 The same for the form of the claim that the two call statements use is the
 theorem `call_stmt_step` (`SimCallStmt.thy`), in the same locale:
@@ -2787,9 +2988,33 @@ theorem `call_stmt_step` (`SimCallStmt.thy`), in the same locale:
           and "CF_Body cf = Some body"
       shows "call_stmt_sim n f tys args"
 
-Section 12.10 says how the proof goes. So the step of the induction of
-stage 6e is there for everything but a function without a body: the two
-call claims for an extern function are stage 6d.
+Section 12.10 says how the proof goes.
+
+For a function without a body the two claims are `call_step_extern`
+(`SimCallExtern.thy`) and `call_stmt_step_extern` (`SimCallExtStmt.thy`),
+with `CF_Body cf = None` in place of the body and without the assumption
+about `stmts_sim`: the model runs no Core. Section 12.11 says how they
+go. By cases on `CF_Body`, the call part of the step for every function of
+the module (`SimCallExtStmt.thy`):
+
+    theorem call_step_all:
+      assumes "⋀j tm. j < n ⟹ term_sim j tm"
+          and "⋀j tm. j < n ⟹ place_sim j tm"
+          and "⋀j stmts. j < n ⟹ stmts_sim j stmts"
+          and "fmlookup (CM_Functions m) f = Some cf"
+      shows "call_sim n f tys args"
+
+    theorem call_stmt_step_all:
+      assumes "⋀j tm. j < n ⟹ term_sim j tm"
+          and "⋀j tms. j < n ⟹ terms_sim j tms"
+          and "⋀j tm. j < n ⟹ place_sim j tm"
+          and "⋀j tm. j < n ⟹ lvalue_sim j tm"
+          and "⋀j stmts. j < n ⟹ stmts_sim j stmts"
+          and "fmlookup (CM_Functions m) f = Some cf"
+      shows "call_stmt_sim n f tys args"
+
+So the step of the induction of stage 6e is there: `term_step`,
+`stmt_step` and these two.
 
 ### 12.2 The execution layer (`MiniCExec.thy`)
 
@@ -2988,14 +3213,23 @@ The clauses, with the reason for each:
 14. `funs_rel`: the functions of the Core state are those of the module.
     For every function `f` of `CM_Functions m`, `IS_Functions st` has an
     entry with the parameter names of the module's function and, if the
-    function has a body, with that body (an extern function otherwise).
+    function has a body, with that body. If it has none, the entry is an
+    `ExternFunc` `E` with `extern_ok f E`: the module has a `FunInfo`
+    `info` for `f`, the MiniC context has a model `M` for `f`
+    (`MC_Externs ctx`, under the Babylon name, as `call_fun` looks it up),
+    and `extern_rep genv enc hmap info E M` (section 6.2).
     `state_matches_env` relates `IS_Functions` to the signatures only:
     there the body is some statement list that is typed. The interpreter
     runs the body it finds in the state and the generated program runs the
     lowering of the module's, so without this clause the call claim would
     be false for a related state whose function table holds another typed
-    body. `make_interp_state` builds a state with this property and the
-    interpreter never changes `IS_Functions`.
+    body; and it is through this clause that the hypothesis of the theorem
+    about extern functions reaches the call of one. `make_interp_state`
+    builds a state with the first property, the second is the hypothesis
+    of `codegen_correct` (section 8), and the interpreter never changes
+    `IS_Functions`, so no case has to keep the clause (`funs_rel_cong`).
+    That the `ExternFunc` has `extern_fun_contract` is not in the clause:
+    `state_matches_env` has it.
 15. `gvars_ok`: every global constant of the module is a MiniC global, of
     the kind that `global_rep` says, in the block of its region; and every
     MiniC global has a name that was in use when the functions were lowered
@@ -3142,7 +3376,10 @@ and the statement invariant together (section 12.4 has the notions):
   one cell; and its instance for a swap, which changes two at once
   (`SimStmtSwapFrame.thy`, `SimStmtSwap.thy`): `frame_swap_any`, the
   state after the two writes of a swap of two writable locations of one
-  complete type;
+  complete type. `frame_change` is about a change that allocates and
+  frees nothing; `frame_change_heap` (`SimExtChange.thy`, section 12.11)
+  is the same for a change with new blocks, another world and another set
+  of heap blocks, which is what an extern call makes;
 - a `ref` declaration (`SimStmtBindRef.thy`): `frame_bind_ref` and
   `frame_bind_alias` (section 12.8);
 - a scope exit (`SimStmtScope.thy`): `frame_scope_exit`, the relation and
@@ -3293,7 +3530,9 @@ and allocates heap blocks, so it cannot be `mext`. Outside the byte ranges
 `R` and the blocks `X`, every block that was live is live with the same
 bytes, and a dead block stays dead; the globals and the old variable
 bindings are kept; the stack list grew by new live blocks; a well-formed
-memory stays well formed. The world may change. With `R = X = {}` and
+memory stays well formed. The world may change. Its memory part is
+`frame_kept R X mem mem'` (`ExternRep.thy`), which is also the frame
+condition of the hypothesis about extern functions. With `R = X = {}` and
 equal worlds it is `mext` (`ext_frame_mext`). This clause is what
 protects the pending temporaries of an enclosing term (the value of `f(x)`
 while `g(y)` runs in `f(x) + g(y)`), about which the relation says nothing.
@@ -3322,7 +3561,10 @@ blocks:
   `q` and the blocks that the value at the path reaches; for a target of
   type `T[]`, not the descriptor at `q` (it is a view and cannot be
   assigned) but the data it points to, and the blocks that the elements
-  reach (`wr_range`, `wr_reach`). A target whose path is not valid at the
+  reach (`wr_range`, `wr_reach`: these are `piece_range` and
+  `piece_reach` of `ExternRep.thy` at the module's environment, the
+  definitions with which the pieces of an extern call are stated, section
+  6.2). A target whose path is not valid at the
   moment is no piece. A target whose type is a fixed array with no
   elements (`empty_array`: `i32[0]`) has no range (`wr_range` is
   `(MP_Null, 0)`): nothing is written through it, and it is the one
@@ -3723,56 +3965,33 @@ How the cases go:
   temporary by `temp_store` whatever its type, and since the body of a
   `Let` is a value position, the copy reaches no block.
 
-### 12.6 The cases that are not proved: how they are to go
+### 12.6 What is not proved: tying the knot
 
-These are sketches, against the definitions of sections 12.3 and 12.4.
 Every statement case is proved (section 12.8), the two statements with a
 call from the claim `call_stmt_sim` (section 12.4); and both call claims
-are proved for a function that has a body (sections 12.9 and 12.10). What
-is left is the call of an extern function and the induction itself.
-
-*An extern call* (stage 6d). `calls_extern` runs the model; `extern_rep`
-(section 6.2) relates the arguments at their regions, gives the frame
-condition and the representation of the results. For `ext_frame` it has
-to say also that `MM_Next` does not decrease, that `mem_wf` is kept and
-that a dead block stays dead, which it does not say now. The models of
-`alloc_array` and `free_array` add and remove heap blocks: the call claim
-and `stmt_post` report the new set (`H'`, `FM_Heap fm'`), which is inside
-the old one with the new blocks. A reallocation moves the data of a
-target of type `T[*]` and with it the place of a lazy reference; the
-write set is stated over the places that the targets have in the current
-state, and the blocks of `frame_X` may change in any way, so this can be
-said. What stage 6d has to prove is the two claims themselves for a
-function of the module with `CF_Body cf = None`: `call_sim n f tys args`
-and `call_stmt_sim n f tys args`, the conclusions of `call_step` and
-`call_stmt_step` (section 12.1); the claims at lower fuel are not needed,
-because the model runs no Core. The arguments are those of section 12.10
-up to the `MS_Call` (`call_args_loc`, `call_args_walk`, `call_args_apart`
-do not depend on what is called). `extern_rep` compares the regions of a
-call with `ptr_regions_disjoint`, which is strict for a region of no
-bytes; a by-value argument of an empty fixed array type has to be exempt
-there as it is in the sharing clause (section 12.4, clause 4), or the
-hypothesis cannot be discharged for it (section 12.10, "A place of no
-bytes"). Its frame condition has to be at the granularity of the caller's
-pieces (risk 21). Its Core side can model an allocation: the `ExternFunc`
-is applied to the instantiated type arguments (section 6.2), which are
-the types whose sizes the generated call passes, `ity st ty` for each type
-argument `ty` of the call. Nothing in the relation connects the
-`ExternFunc` that the interpreter's state has for an extern function with
-the model that the MiniC context has for it: `funs_rel` says only that
-there is one, so the hypothesis of the theorem has to enter the relation
-or the locale.
+are proved for every function of the module (sections 12.9 to 12.11). What
+is left is the induction itself, with the initial state. This is a
+sketch, against the definitions of sections 12.3 and 12.4.
 
 *Tying the knot* (stage 6e). The induction on the fuel uses `term_step`,
-`stmt_step` and the call part of the step, for both call claims:
-`call_step` and `call_stmt_step` for a function with a body, the extern
-cases of stage 6d for one without (by cases on `CF_Body` of the function
-that the typing of the call gives). The call of the Core
+`stmt_step` and the call part of the step for both call claims,
+`call_step_all` and `call_stmt_step_all` (section 12.1), for the function
+that the typing of the call gives. The call of the Core
 `main` from the generated `main` is expected to be an instance of
 `call_sim`, for a frame map that has the globals and no cell: `check_main`
 gives `main` no parameter, no type parameter and the unit return type, so
 the premise that every parameter is by value and the size premises hold
 trivially.
+
+*The initial state.* The relation has to be established for the state
+that `make_interp_state` builds and the MiniC state after the globals
+are initialised. Its clause about the functions (`funs_rel`, section
+12.3) needs, for every function of the module without a body, that the
+`ExternFunc` which `make_interp_state` was given for it and the model
+which the MiniC context has for it are related by `extern_rep`: that is
+the hypothesis of `codegen_correct` about extern functions (section 8).
+The set of heap blocks (`FM_Heap`) is empty at the start; extern calls
+are what changes it (section 12.11).
 
 ### 12.7 What the term proof found
 
@@ -4202,8 +4421,17 @@ scalar result the store into the result variable.
 | `SimCallArgs.thy` | the arguments as `lower_call` lowers them (`call_args_sim`): `place_sim` for a parameter that is passed by pointer, `term_sim` for a scalar one; every result is valid after the last statement (`arg_ok`) |
 | `SimCallPure.thy` | entering: `call_enter_pure`, the relation, the statement invariant and `names_ok` between the two states that the body starts in |
 | `SimCallRet.thy` | leaving: `call_leave_pure`, from `stmt_post` of the body in its `Return` branch |
-| `SimCallStep.thy` | the `MS_Call`: `call_run_pure` (entering, the body by `stmts_sim`, leaving), `callee_szok` (the size hypothesis of the body), `call_core_pure` (Core's side of a successful call), `ext_frame_call` (the frame clause of the whole call) |
-| `SimCallClaim.thy` | what the typing of a call gives (`call_ret_well_kinded`, `call_ret_complete`, `call_result_typed`), the arguments and the call from the state after the declaration (`call_mid_pure`), `call_sim_body`, `call_step` |
+| `SimCallStep.thy` | the `MS_Call`: `call_done` (what the `MS_Call` of a function without `ref` parameters has done, whatever was called), `call_run_pure` (entering, the body by `stmts_sim`, leaving; it concludes `call_done`), `callee_szok` (the size hypothesis of the body), `call_core_args` (Core's side up to the point where the callee matters) and `call_core_pure` (Core's side of a successful call of a function with a body), `ext_frame_call` (the frame clause of the whole call) |
+| `SimCallClaim.thy` | what the typing of a call gives (`call_ret_well_kinded`, `call_ret_complete`, `call_result_typed`), the arguments up to the `MS_Call` (`call_mid_args`), the arguments and the call from the state after the declaration (`call_mid_ok`, and `call_mid_pure`, which concludes it), the end of the claim from `call_mid_ok` (`call_sim_tail`), `call_sim_body`, `call_step` |
+
+*What does not depend on the callee.* The proof is split at the point
+where the callee matters, so that the extern case (section 12.11) shares
+the rest: Core's side up to `call_body` (`call_core_args`), the arguments
+up to the `MS_Call` (`call_mid_args`), and the end of the claim
+(`call_sim_tail`) are lemmas for a function with a body and for an extern
+function alike. What the middle has to deliver is stated once:
+`call_done` for the `MS_Call`, and `call_mid_ok` for the arguments with
+the `MS_Call`, from any state after the declaration.
 
 *Core's side* (`call_core_pure`). `funs_rel` (section 12.3) gives the
 interpreter's function the body and the parameter names of the module's.
@@ -4284,7 +4512,7 @@ which is live with its length. The world of the final state is the world
 of the state that Core returns (`fr_world` of the callee's relation at its
 end).
 
-*The result and the frame clause* (`call_sim_body`). The frame clause of
+*The result and the frame clause* (`call_sim_tail`). The frame clause of
 the claim, `ext_frame {} {}`, is from the state before the call's
 statements (`ext_frame_call`): relative to it the return buffer and the
 result variable are new blocks, and the stack list grew by the blocks that
@@ -4323,7 +4551,7 @@ extended).
 
 | Theory | Content |
 | --- | --- |
-| `SimCallCore.thy` | for a call with any parameters: Core's side with the `ref` arguments' locations and the outcome of the aliasing check (`call_core`, `call_args_alias_NoneD`); an lvalue that resolves and evaluates has a valid path with that value (`lvalue_value_path`); the arguments with the locations of those that are lvalues (`arg_loc`, `call_args_loc`) |
+| `SimCallCore.thy` | for a call with any parameters: Core's side with the `ref` arguments' locations and the outcome of the aliasing check (`call_core_any` up to the point where the callee matters, for both kinds of function; `call_core` for a function with a body; `call_args_alias_NoneD`); an lvalue that resolves and evaluates has a valid path with that value (`lvalue_value_path`); the arguments with the locations of those that are lvalues (`arg_loc`, `call_args_loc`) |
 | `SimCallFrame.thy` | the relation at the entry of a function with any parameters: the fields of a frame map that the relation does not read (`frame_rel_fields`), one `ref` parameter (`frame_rel_param_ref`), what the fold keeps and makes (`parg_inv`, `pcells`), the fold of `process_one_arg` (`frame_rel_pargs`) |
 | `SimCallOut.thy` | the relation, the invariant and the write set in a state that differs in blocks outside the footprint (`inv_outside`; `ptr_apart_agree`) |
 | `SimCallLeave.thy` | leaving a callee's frame as the exit of a scope (`call_leave`, from `frame_scope_exit`) |
@@ -4336,7 +4564,7 @@ extended).
 | `SimCallEmpty.thy` | where a place of no bytes is: no pointer variable points into a block that the frame may free (`ptr_var_out`), where a walk ends that ends with casts (`cast_end`), the place of a component and the blocks below its node (`child_block`) |
 | `SimCallEnterInv.thy` | the locale `call_entry` (the hypotheses of the entry) and the callee's invariant on entry, clause by clause |
 | `SimCallView.thy` | the locale `call_exit`, which extends it with what the body's `stmt_post` gives: the caller's relation and invariant in the callee's final memory (`call_view`) |
-| `SimCallStmt.thy` | the arguments (`call_args_apart`, `call_mid`), the `MS_Call` (`call_run`), the claim (`call_stmt_sim_body`, `call_stmt_step`) |
+| `SimCallStmt.thy` | what the `MS_Call` gives (`call_out`, for the Core state that the call returns); the call site (the locale `call_site`: what holds in the state in which the arguments have been evaluated, whatever is called; `call_args_apart`, `call_mid_site`); the `MS_Call` of a function with a body (`call_run`); the arguments and the `MS_Call` (`call_stmt_mid_ok`, and `call_mid`, which concludes it); the end of the claim (`call_finish`, `call_stmt_sim_tail`); the claim (`call_stmt_sim_body`, `call_stmt_step`) |
 
 *Entering a frame with targets.* Section 12.9 has the frame map
 and the entry of a callee without `ref` parameters. The two first steps
@@ -4398,8 +4626,20 @@ The entry and the exit are two locales: `call_entry`
 callee's invariant clause by clause; `call_exit` (`SimCallView.thy`)
 extends it with what the body's `stmt_post` gives and proves the caller's
 relation and invariant in the callee's final memory. `call_run`
-(`SimCallStmt.thy`) builds both. The rest of this section says how the
-entry and the exit go.
+(`SimCallStmt.thy`) builds both, from a call site: the locale `call_site`
+has what holds in the state in which the arguments have been evaluated
+(the caller's relation and invariant, the sizes, the return buffer, the
+values, the locations and places of the `ref` arguments, the outcome of
+the aliasing check, `arg_apart` and the walks), and `call_mid_site`
+establishes it for a function with a body and for an extern function
+alike. What the `MS_Call` then has to deliver is `call_out`, for the Core
+state that the call returns; the arguments with the `MS_Call`, from any
+state after the declaration, are `call_stmt_mid_ok`, and the end of the
+claim (`call_stmt_sim_tail`, with `call_finish`) is proved from it for
+both kinds of function. The entry does not ask for a body either
+(`call_entry` needs the parameter names, the bound parameters and Core's
+binding of the arguments), which section 12.11 uses. The rest of this
+section says how the entry and the exit go.
 The callee's
 frame map has
 `FM_Wr` the targets: for each `ref` parameter the cell and the path that
@@ -4707,8 +4947,8 @@ type. The same is true of the result of an extern function: `call_body`
 makes the same check of it (`value_position`, R4), and the return type of
 every function that is not ghost is complete
 (`tyenv_fun_return_types_complete`, a clause of `tyenv_well_formed`;
-`call_ret_complete` does not ask for a body), so stage 6d needs no other
-argument.
+`call_ret_complete` does not ask for a body), so the extern case has no
+other argument for it (section 12.11).
 
 **A place of no bytes: a by-value argument of an empty fixed array
 type.** `step_place` takes a cast of a descriptor to a fixed type with no
@@ -4752,7 +4992,310 @@ a cast leads to an empty one is empty):
   reach, and an element of a descriptor is in the data block, which no
   element reaches (`ce_child_out`, from `child_block` and `loc_child`).
 
-Stage 6d meets the same question in `extern_rep`, which compares the
-regions of a call with `ptr_regions_disjoint`: a by-value region of no
-bytes should be exempt there in the same way.
+The premise of `extern_rep` exempts a by-value argument of such a type
+from the comparison of ranges in the same way (`region_apart`, section
+6.2), and for the same reason.
 
+
+### 12.11 The call of an extern function
+
+Both call claims for a function of the module without a body:
+`call_sim_extern` and `call_stmt_sim_extern`, from the term, term-list,
+place and lvalue claims at the fuel below; `call_step_extern` and
+`call_stmt_step_extern` (section 12.1) are their statements for every
+fuel. The statement claims are not needed: `interp_function_call (Suc k)`
+evaluates the arguments at fuel `k` and then applies the `ExternFunc`,
+which takes no fuel. The proofs have the shape of sections 12.9 and 12.10
+and share their parts that do not depend on the callee: Core's side up to
+`call_body`, the declaration of the return buffer or of the result
+variable, the arguments, the end of the claim. What is particular is one
+step in place of "enter the frame, run the body, leave": the model runs,
+the hypothesis `extern_rep` (section 6.2), which the relation has for the
+function (`funs_rel`, `extern_ok`), says what it does, and the caller's
+relation and invariant have to be shown in the memory that it hands back,
+for the store that `apply_ref_updates` gives.
+
+| Theory | Content |
+| --- | --- |
+| `SimCallFun.thy` | `generated_extern`: for a function without a body the program has an `MFun` with `MF_Extern = Some cname`, the parameters `fun_params cf info` and the return type of `ret_kind` |
+| `SimCallExtern.thy` | the form without `ref` parameters: Core's side (`call_core_extern_pure`), the `MS_Call` (`call_run_extern`), the arguments with it (`call_mid_extern`), `call_sim_extern`, `call_step_extern` |
+| `SimCallExtCore.thy` | Core's side for any parameters (`call_core_extern`); the locations of the `ref` arguments as `call_body` picks them (`rights_pick`) |
+| `SimExtChange.thy` | the frame map with other heap blocks and a larger footprint (`aux_rel_foot`); `frame_change_heap`: the relation, the invariant and the bound on the write set after a change of mutable cells that allocates and frees heap blocks |
+| `RepValLive.thy` | a block that a represented value reaches is live (`rep_val_reach_live`, `rep_val_reach_below`). Outside the locale |
+| `SimLeaves.thy` | several parts of a value replaced at once: leaves (`MLeaf`, `leaf_ok`, `leaves_apart`, `node_frame`), `leaves_update`, `desc_kept`; Core's updates of the `ref` arguments in one cell as updates at leaves (`rupds`, `leaf_val`, `apply_ref_updates_cell`) |
+| `SimLeafLoc.thy` | a location whose path ends in casts, seen from the node at its path without casts: `casts_shape`, `casts_update`, `rupds_root`, `desc_leaf`, `place_of_nocast_unique`, `loc_subnode`; the leaf that stands for a `ref` argument (`casts_leaf`); the piece of such a location after the node has changed (`casts_piece`); `casts_alloc` |
+| `SimCallExtArgs.thy` | the typing of the state that a call returns (`call_state_typed`); the pieces of the call at a call site (`xpcs`); the locale `ext_entry` (the call site as the entry of a frame without cells); the premise of the hypothesis (`xs_args_rep`) |
+| `SimCallExtRun.thy` | the locale `ext_exit` (what the hypothesis says of the memory that the model handed back): the states, the frame clause, the heap blocks, the `ref` arguments as the caller sees them; the locale `ext_root` (a node of the caller and the arguments below it: `xr_leaf`, `xr_new`); the cells (`xx_cell`), the targets (`xx_target`) and the pieces (`xx_piece`, `xx_pdisj`) after the call; `xx_after`; the `MS_Call` (`xs_call`) |
+| `SimCallExtStmt.thy` | `call_run_extern_any`, `call_mid_extern_any`, `call_stmt_sim_extern`, `call_stmt_step_extern`; `call_step_all`, `call_stmt_step_all` |
+
+*The function that is called.* `generated_extern` gives the `MFun`, and
+`calls_extern` (section 12.2) runs the model that the context has for the
+name on the argument values, if they have the types of the prototype. The
+relation gives the model and `extern_rep` for it and for the `ExternFunc`
+that the interpreter applies (`extern_ok`). The list of types that
+`call_body` passes to the `ExternFunc` is `map (ity st) tys`, the type
+arguments of the call under the caller's instantiation; the generated
+call passes the values of `map (cg_size cg) tys`, which are the sizes of
+those types (`sizes_rel` and the size premise of the claim), so this list
+is the instantiation at which the hypothesis is used. Its premises about
+the types (ground, well kinded, complete, without mathematical types, of
+a size below `2^64`) are from the typing of the call, `frame_rel` and the
+size premise. The instantiated signature under `zip (FI_TyArgs info)` of
+that list is the signature of the call under the caller's instantiation
+(`callee_ity`, as for a Core callee).
+
+*The form without `ref` parameters* (`SimCallExtern.thy`). Core's side
+(`call_core_extern_pure`, from `call_core_args`): with no `ref` parameter
+`apply_ref_updates` has nothing to do, and the state that comes back is
+the caller's with the new world. The `MS_Call` (`call_run_extern`): the
+premise `args_rep` follows from what the arguments' claims give
+(`arg_ok`). A by-value argument that is passed by pointer is a place in
+the footprint that reaches only blocks of the footprint (`val_at`), and
+the only piece of the call is the return buffer, a block outside the
+footprint with no block set, so `region_apart` holds block by block and
+`pieces_apart` has nothing to compare. The conclusion gives `call_done`
+(section 12.9): `frame_kept` with the one range of the return buffer and
+no block says that every older block is as it was except the buffer's;
+`MM_Next`, `mem_wf` and the world are conclusions of the hypothesis; and
+of `results_rep` only the clause about the result is used. `ext_frame {}
+{}` says nothing of new blocks, so the model may allocate. The rest is
+`call_sim_tail`.
+
+*Core's side with `ref` parameters* (`call_core_extern`, from
+`call_core_any`). The facts about the arguments are those of a function
+with a body: each is evaluated as a writable lvalue and as a term in the
+caller's state, a `ref` argument resolves to a location, and two
+arguments one of which is a `ref` do not alias. Then, in place of the
+body: `E` applied to the world, `map (ity st) tys` and the values gives
+`(w', us, v)`; `apply_ref_updates`, on the caller's state with the world
+`w'`, over the locations of the `ref` arguments in parameter order, gives
+the state `st'` that the call returns; and `v` passes `value_position`.
+The fold of `process_one_arg` succeeds for an extern function too; its
+result is not used by Core, and the lemma hands it on because the entry
+below is stated with it. That `st'` is typed with the store typing of the
+caller is type soundness (`call_state_typed`), and so is the type of `v`.
+
+*The premise of the hypothesis at a call site* (`xs_args_rep`). The call
+site (`call_site`, section 12.10) is looked at as the entry of a callee
+whose frame has no cell of its own and the locations of the `ref`
+arguments as its targets: the locale `call_entry` of section 12.10 does
+not ask for a body, and `ext_entry` extends it with the four typing facts
+of `call_site` that it lacks. `xs_call` builds it, from
+`check_fun_names`, `bind_params_exists` and `call_enter`. The entry state
+is used for this only (its parameter blocks have the numbers of the
+blocks that the model allocates, so it says nothing of the state after
+the call), and what is in blocks of the footprint is the same in it and
+in the memory of the call (`xe_same`). Then the premise is the callee's
+invariant on entry, read for the pieces of the call:
+
+- the piece of the `n`-th `ref` argument (`ptr_piece` of its pointer, its
+  type and its value) *is* the piece of the target of the entry for its
+  location (`xe_ref`), so `pieces_apart` for the `ref` arguments is
+  clause 3 of the entry's invariant (`ce_pieces`), and the return buffer,
+  a block outside the footprint, is apart from them all;
+- a by-value argument that is passed by pointer is protected at the entry
+  as the cell of the parameter is (`ce_share_new`, with `ce_share_loc`
+  for an lvalue in a mutable cell and `ce_prot` for one that was
+  protected in the caller), which is `region_apart` against the pieces of
+  the call;
+- a `ref` argument owns what it reaches because it is a node of an owned
+  cell (`gnode`), and the descriptor of a `ref` view is apart from the
+  pieces by clause 8 of the entry (`ce_apart`, `ce_arg_view_apart`).
+
+*The model runs* (`xs_call`). `extern_repD` at the world, `map (ity st)
+tys`, the values, the memory of the call (well formed by the relation) and the
+argument values gives the memory `mem'` and the result `r` with
+`frame_kept` over the pieces of the call, `MM_Next`, `mem_wf` and
+`results_rep`; `calls_extern` is the call, to the state `ms1` with the
+world `w'` and the memory `mem'`. What is left is `call_out` (section
+12.10) for it: the locale `ext_exit` has the hypotheses, and `xx_after`
+is the proof.
+
+*The caller's state after the model ran* (`ext_exit`, `xx_after`). As in
+section 12.10 the caller's relation and invariant are first moved to the
+memory of the call with the return buffer as the model left it (`xmemE`;
+the buffer is outside the footprint and the write set, `inv_outside`).
+From there to `mem'` the model's change is one that the caller's frame
+clause allows (`xx_ef`): the ranges and blocks of the pieces of the call
+are inside the caller's write set (`ce_R_inside`, `ce_X_sub`), so
+`frame_kept` over the pieces gives `ext_frame` over `frame_R` and
+`frame_X`. The Core state is the caller's with another store and another
+world (`apply_ref_updates_store`), and the store differs only at mutable
+cells, at the locations of the `ref` arguments. So this is a change of
+mutable cells, and `frame_change_heap` concludes `call_out` from what
+holds of each mutable cell, each protected cell and each piece
+afterwards.
+
+`frame_change_heap` (`SimExtChange.thy`) is `frame_change` of section 12.8
+for a change that allocates and frees. The memory may have new blocks and
+the world may differ. The new frame map is the old with the heap blocks
+`H2` and the footprint `FM_Foot fm ∪ H2`, where `H2` is any set of old
+heap blocks and new blocks that keeps every heap block outside the old
+`frame_X`. Its hypotheses: every mutable cell is represented, owns what
+it reaches, and reaches only blocks of `H2`, which are blocks that
+mutable cells reached before or new ones; two mutable cells reach no
+block in common; a cell that was protected has its representation, its
+reach and its ranges; a piece of the write set has the range it had and
+reaches blocks of `H2` that are blocks of the old `frame_X` or new; two
+pieces reach no block in common; the targets and the kept paths are
+valid. A block that was freed, or that nothing reaches any more, may be
+left out of `H2`: `foot_ok` and `heap_ok` hold because the footprint only
+grows and every reach is inside `H2`. For the call, `H2` is `xH2`: the
+heap blocks that are in no piece of the call, and what the updates reach
+(`xnew`). A block of a piece that no update reaches (freed, or dropped by
+a model that overwrites a descriptor) leaves the heap blocks; a block
+that the model allocated and no update reaches is in no set. That a
+reached block is below the new `MM_Next` is `rep_val_reach_below`: the
+hypothesis bounds the new blocks from below only.
+
+- *A protected cell* (`xx_prot`) is frozen in every state that the frame
+  clause allows (`prot_in_frozen`).
+- *The targets and the kept paths* (`xx_tgt`, `xx_keep`): a `ref`
+  argument in a cell older than the frame extends a target or does not
+  alias it, and an update at a path keeps every path that it extends or
+  does not alias valid (`apply_ref_updates_valid`).
+- *A mutable cell* (`xx_cell`) and *a piece* (`xx_piece`, `xx_pdisj`):
+  the rest of this section.
+
+*A node and the arguments below it.* Several `ref` arguments may be parts
+of one cell (`ext2(r.a, r.b)`), and the model has written through all of
+them before the caller sees the memory again. `place_update_node` of
+section 12.8 carries one changed leaf up to its node between two memories
+that differ in one range, with a new leaf that reaches nothing; here
+there are any number of leaves, they own blocks, and a new leaf may reach
+a block that the old value of *another* leaf reached (a swap of two
+arrays by an extern function). So the node is built in the new memory
+from all its components at once, with no memory in between
+(`leaves_update`, `SimLeaves.thy`, by induction on the paths, from
+`record_all` and `fixed_array_all` of `RepValTwo.thy`):
+
+- a *leaf* (`MLeaf`) is a path from the node without casts, the type and
+  the place there, the new value, a set `ML_Old` of blocks that the old
+  value reached and a set `ML_Reach` that holds what the new value
+  reaches (`leaf_ok`: the new value is represented at the place in the
+  new memory and owns what it reaches);
+- the leaves are apart (`leaves_apart`): no path is a prefix of another,
+  and the sets `ML_Reach` of two are disjoint;
+- the two memories are related by `frame_kept R X`, and of `R` and `X`
+  only the bytes of the leaves and the blocks of the `ML_Old` concern the
+  node (`node_frame`): a byte of a range of `R` in the bytes of the node,
+  or in a block that the node reaches apart from the `ML_Old`, is in the
+  bytes of a leaf; no block of `X` is the node's own or one that it still
+  reaches; and what the new leaves reach is apart from what it still
+  reaches.
+
+Then, in the new memory, the node is represented by the value that Core's
+updates at the leaves give, one after the other (`upds`), owns what it
+reaches, and reaches what it reached apart from the `ML_Old`, and the
+`ML_Reach`. A descriptor `T[*]` on the way, below which every leaf is
+below an element, has the bytes that it had (`desc_kept`).
+
+*A `ref` argument as a leaf: the casts at the end of its path.* The path
+of a location may end in array casts (`fill(a)` with `a: u8[*]` has the
+location `(a, [cast u8[]])`), and the update that `apply_ref_updates`
+writes through them keeps the sizes and the flag of the array that is
+there (`casts_update`; risk 15). The leaf of an argument is therefore the
+node `S` at its path *without* the casts (`strip_casts`), which is of a
+complete type and has one place (`place_of_nocast_unique`), and the new
+value of the leaf is what the casts make of the update (`leaf_val`). Seen
+from `S`, the location at the end of a walk of casts is in one of four
+positions (`casts_shape`):
+
+1. at `S` itself, at an array type of the same kind (a fixed array with
+   elements as a fixed array, an allocatable array as an allocatable
+   array);
+2. `S` is a fixed array and the location is a view whose data pointer is
+   the place of `S` (`fill(r.buf)`: the descriptor is a temporary of the
+   call);
+3. `S` is an allocatable array with elements and the location is not
+   allocatable: the fixed array of its data, at the data pointer, or a
+   view with that data pointer, whose descriptor may be the descriptor
+   of `S` itself (`fill(a)` with `a: u8[*]`: a cast between descriptor
+   types keeps the place, so the pointer that is passed is the address
+   of the cell) or a temporary;
+4. the array has no elements, and then the place may be anything (the
+   cast of an empty view to an empty fixed array stays at the
+   descriptor).
+
+`casts_leaf` turns what `results_rep` says of the argument at its pointer
+into the leaf: `S` is represented in the new memory by the leaf value,
+and reaches what the piece of the update reaches. Where the location is a
+view (positions 2 and 3) this needs that the descriptor at the pointer
+has the bytes it had, so that the new elements are where the old ones
+were, with the same sizes: that is the clause of the hypothesis for a
+`ref` parameter of incomplete type (risk 18), and in position 3 with the
+descriptor of `S` itself it is what leaves the cell with a block that it
+owns. In position 3 the leaf is the descriptor `S` with its bytes
+unchanged and new elements in the data block (`desc_leaf`), and the data
+block is put into `ML_Old` and `ML_Reach` both: it is reached before and
+after, and it is in no piece of the call, the piece of a view being its
+elements. In position 4 the update puts back the value that was there
+and there is no leaf.
+`rupds_root` says that Core's updates of the locations in one cell, as
+`apply_ref_updates` makes them, are the updates `upds` at these leaves
+(two arguments do not alias, so their paths without casts are apart).
+
+*A root: a cell, or the node below a target* (`ext_root`, `xr_new`). The
+locale fixes a mutable cell and a node `K` of it at a path without casts,
+of a complete type, such that every `ref` argument in the cell is below
+`K` or does not alias it. The arguments below it are leaves of `K`
+(`xr_leaf`); those that do not alias it are apart from its bytes and from
+what it reaches apart from the arguments' old values (`xx_apart`, by
+`loc_pieces_apart` of section 12.10), which is `node_frame`; and
+`leaves_update` gives `xr_new`: after the call `K` is represented by the
+value that Core's store has at its path, owns what it reaches, and
+reaches what it reached without the old values of the arguments below
+it, and what their updates reach. For a mutable cell the root is the cell
+(`xx_cell`). That the updates of two arguments reach no block in common
+is the clause of the hypothesis, and that an update reaches no block that
+a cell still reaches is because such a block is in no piece of the call
+and is not new.
+
+*The caller's pieces* (`xx_piece`, `xx_pdisj`). A piece of an own cell is
+the cell. A target `(a, p0, q0)` of the caller has a path that may end in
+casts, and an argument in its cell extends it or does not alias it; the
+root is the node at `strip_casts p0` (`xx_subnode`, from `loc_subnode`),
+and `casts_piece` reads the piece of the target off the node after the
+call, by the four positions in the other direction (`xx_target`). The
+range is the one it had: the descriptor of a view target is unchanged by
+the stability clause of the caller (`ar_read` of `aux_stable`), and that
+of a `T[*]` node under a view target by the last clause of `xr_new`,
+since no cast makes a type allocatable (`casts_alloc`), so no argument
+below it is the array itself at an allocatable type. If the node below
+the target is an empty fixed array, the value there is an empty array
+after the call by typing and the piece reaches nothing; the place of
+such a node need not be in a block that the call leaves alone, so the
+node lemma is not used for it. A piece after the call reaches blocks of
+`frame_X` without the old values of the arguments below it, and the new
+values of those (`xx_tag`); no argument is below two pieces
+(`xx_bl_disj`), which with the clause about two updates gives that two
+pieces reach no block in common.
+
+*The shapes.* `alloc_array(a, n)` and `free_array(a)` for a local `a`:
+the piece of the call is the caller's piece of the cell; the cell is the
+root and the argument the leaf at the empty path; the freed block leaves
+`H2` and the new one joins it. For `r.arr` in a record the leaf is at the
+path of the field, and the other fields are represented as before
+because their bytes are outside the range and what they reach is outside
+the blocks. For the caller's own `ref` parameter the root is the node
+below the target. `fill(r.buf)`: the piece is the four bytes of `buf`
+with no block (position 2), so `r.n` keeps its bytes; `fill(a)` with `a:
+u8[*]`: position 3, the piece is the range of the data, the descriptor is
+unchanged and the cell owns the block as before; `fill(m[0])` while a
+view of `m[1]` is live: the protected cell reads the range of row 1,
+which the sharing clause has disjoint from row 0, and `frame_kept` is
+byte-wise. A lazy reference into an allocatable array that the call
+frees or reallocates holds no pointer into the data (its tree is read
+again at every use), so the stability clause is kept as for any change
+inside the write set.
+
+*What the proofs needed of the hypothesis.* Every clause of the
+conclusion is used: the world; `frame_kept` over the pieces (the cells,
+the protected cells, the pending temporaries of an enclosing term);
+`MM_Next` and `mem_wf` (`ext_frame`); of `results_rep`, the
+representation and the ownership of each update (the leaves), the bound
+on what its piece reaches (`wr_le`, `heap_ok`), the unchanged descriptor
+(positions 2 and 3), that two updates reach no block in common (`mut_owned`,
+`pieces_ok`), and the result. `extern_fun_contract` is not used directly:
+the typing of the returned state and of the result is type soundness of
+the call, which has the contract through `state_matches_env`.

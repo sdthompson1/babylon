@@ -1,5 +1,5 @@
 theory SimRel
-  imports PlaceOf RepValUnalloc SimCoreFacts SimOps
+  imports PlaceOf RepValUnalloc SimCoreFacts SimOps ExternRep
 begin
 
 (* ========================================================================== *)
@@ -778,21 +778,35 @@ definition alias_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool
    are what the generator lowered. (state_matches_env relates IS_Functions
    to the signatures only: the body is some statement list that is typed.)
    make_interp_state builds such a state and the interpreter never changes
-   IS_Functions. *)
+   IS_Functions.
+
+   A function of the module without a body is an extern function. The
+   interpreter applies the ExternFunc that its state has for the name, and
+   the generated program calls the model that the MiniC context has for it
+   (MC_Externs): the two are related by extern_rep (ExternRep.thy), the
+   hypothesis of the simulation theorem about extern functions. (That the
+   ExternFunc has extern_fun_contract is part of state_matches_env.) *)
+definition extern_ok :: "string \<Rightarrow> 'w ExternFunc \<Rightarrow> bool" where
+  "extern_ok f E \<longleftrightarrow>
+     (\<exists>info M. fmlookup (TE_Functions genv) f = Some info \<and> fmlookup (MC_Externs ctx) f = Some M
+               \<and> extern_rep genv enc hmap info E M)"
+
 definition funs_rel :: "'w InterpState \<Rightarrow> bool" where
   "funs_rel st \<longleftrightarrow>
      (\<forall>f cf. fmlookup (CM_Functions m) f = Some cf \<longrightarrow>
         (\<exists>ifn. fmlookup (IS_Functions st) f = Some ifn \<and> map fst (IF_Args ifn) = CF_Args cf
-           \<and> (case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E))))"
+           \<and> (case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body
+               | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E))))"
 
 lemma funs_relD:
   assumes "funs_rel st" and "fmlookup (CM_Functions m) f = Some cf"
   obtains ifn where "fmlookup (IS_Functions st) f = Some ifn" and "map fst (IF_Args ifn) = CF_Args cf"
     and "\<And>body. CF_Body cf = Some body \<Longrightarrow> IF_Body ifn = Inl body"
-    and "CF_Body cf = None \<Longrightarrow> \<exists>E. IF_Body ifn = Inr E"
+    and "CF_Body cf = None \<Longrightarrow> \<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E"
 proof -
   from assms obtain ifn where a: "fmlookup (IS_Functions st) f = Some ifn" "map fst (IF_Args ifn) = CF_Args cf"
-    and b: "case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E)"
+    and b: "case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body
+            | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E)"
     unfolding funs_rel_def by blast
   show thesis by (rule that[OF a]) (use b in \<open>simp_all split: option.splits\<close>)
 qed
