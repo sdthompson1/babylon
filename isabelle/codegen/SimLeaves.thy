@@ -888,6 +888,591 @@ proof -
   with gw rep ow re show ?thesis by blast
 qed
 
+
+section \<open>The cases\<close>
+
+(* A record: every field by child_new, and the record from its fields. *)
+lemma LU_record:
+  assumes IH: "\<forall>tyc qc vc bsc ls' wc. msz ls' < msz ls \<longrightarrow> LU tyc qc vc bsc ls' wc"
+    and own: "own_at mem ty q (CV_Record fvs) bs" and ct: "is_complete_type ty"
+    and lo: "\<forall>lf \<in> set ls. leaf_ok ty q (CV_Record fvs) lf" and ho: "heads_ok ls"
+    and nf: "node_frame ty q (CV_Record fvs) bs ls" and ap: "leaves_apart ls"
+    and up: "upds (CV_Record fvs) ls = Some w" and ne: "ls \<noteq> []"
+  shows "leaf_new mem' ty q w (child_blocks ty (CV_Record fvs) bs ls)"
+proof -
+  note o = own_atD[OF own]
+  from rep_val_Record_E[OF o(2)] obtain ftys where ty: "ty = CoreTy_Record ftys" and dist: "distinct (map fst ftys)"
+    and lenbs: "length bs = gsz genv enc (CoreTy_Record ftys)"
+    and flds: "list_all2 (\<lambda>(n1, v) (n2, fty). n1 = n2 \<and>
+           rep_val genv enc hmap mem fty v
+             (slice (field_offset genv (enc_ptr_size enc) (\<lambda>_. 0) ftys n2) (gsz genv enc fty) bs)) fvs ftys"
+    by blast
+  let ?fo = "field_offset genv (enc_ptr_size enc) (\<lambda>_. 0) ftys"
+  have ip: "inplace ty" unfolding ty inplace_def by simp
+  have lens: "length fvs = length ftys" using flds by (rule list_all2_lengthD)
+  have names: "fst (fvs ! i) = fst (ftys ! i)" if "i < length ftys" for i
+    using list_all2_nthD[OF flds, of i] that lens by (cases "fvs ! i"; cases "ftys ! i") auto
+  have nm: "map fst fvs = map fst ftys" by (rule nth_equalityI) (use lens names in simp_all)
+  from upds_shape[OF up ho] obtain fvs' where w: "w = CV_Record fvs'" and nm': "map fst fvs' = map fst fvs" by blast
+  have len': "length fvs' = length ftys" using arg_cong[OF nm', of length] lens by simp
+  have dist': "distinct (map fst fvs')" using dist nm nm' by simp
+  from node_read[OF own nf] obtain bs'' where rd'': "mem_read mem' q (gsz genv enc ty) = Some bs''"
+    and l'': "length bs'' = gsz genv enc ty" by blast
+  define A where "A k = child_blocks (snd (ftys ! k)) (snd (fvs ! k))
+                          (slice (?fo (fst (ftys ! k))) (gsz genv enc (snd (ftys ! k))) bs)
+                          (sub_leaves (LVPath_RecordProj (fst (ftys ! k))) ls)" for k
+  note CF = child_frame[OF own ct ip lo ho nf]
+  note CN = child_new[OF IH own ct ip lo ho nf ap up ne]
+  note CD = children_disj[OF own ct ip lo ho nf ap]
+  have fld: "path_step genv enc mem ty bs (LVPath_RecordProj (fst (ftys ! k)))
+               = Some (snd (ftys ! k), slice (?fo (fst (ftys ! k))) (gsz genv enc (snd (ftys ! k))) bs,
+                       PL_Here (?fo (fst (ftys ! k))))
+             \<and> step_get (CV_Record fvs) (LVPath_RecordProj (fst (ftys ! k))) = Some (snd (fvs ! k))"
+    if k: "k < length ftys" for k
+  proof -
+    have "(fst (ftys ! k), snd (ftys ! k)) \<in> set ftys" using nth_mem[OF k] by simp
+    then have m1: "map_of ftys (fst (ftys ! k)) = Some (snd (ftys ! k))" using dist by simp
+    have "fvs ! k \<in> set fvs" using k lens by simp
+    then have "(fst (ftys ! k), snd (fvs ! k)) \<in> set fvs" using names[OF k] by (metis prod.collapse)
+    then have m2: "map_of fvs (fst (ftys ! k)) = Some (snd (fvs ! k))" using dist nm by simp
+    show ?thesis unfolding ty using m1 m2 by simp
+  qed
+  have el: "\<exists>n v fty. fvs' ! k = (n, v) \<and> ftys ! k = (n, fty)
+               \<and> rep_val genv enc hmap mem' fty v (slice (?fo n) (gsz genv enc fty) bs'')
+               \<and> val_owned genv enc mem' fty v (slice (?fo n) (gsz genv enc fty) bs'')
+               \<and> reach_blocks genv enc mem' fty v (slice (?fo n) (gsz genv enc fty) bs'') \<subseteq> A k"
+    if k: "k < length ftys" for k
+  proof -
+    let ?n = "fst (ftys ! k)" and ?fty = "snd (ftys ! k)"
+    note F = fld[OF k]
+    have nc: "\<not> is_cast (LVPath_RecordProj ?n)" by simp
+    from CN[OF conjunct1[OF F] conjunct2[OF F] nc rd''] obtain wc where
+      gw: "step_get w (LVPath_RecordProj ?n) = Some wc"
+      and rep: "rep_val genv enc hmap mem' ?fty wc (slice (?fo ?n) (gsz genv enc ?fty) bs'')"
+      and ow: "val_owned genv enc mem' ?fty wc (slice (?fo ?n) (gsz genv enc ?fty) bs'')"
+      and re: "reach_blocks genv enc mem' ?fty wc (slice (?fo ?n) (gsz genv enc ?fty) bs'') \<subseteq> A k"
+      unfolding A_def by blast
+    from gw have mo: "map_of fvs' ?n = Some wc" unfolding w by simp
+    have k': "k < length fvs'" using k len' by simp
+    have fk': "fst (fvs' ! k) = ?n" using arg_cong[OF nm', of "\<lambda>l. l ! k"] k k' lens names[OF k] by simp
+    have "fvs' ! k = (?n, wc)" using map_of_nth_distinct[OF dist' k' mo[folded fk']] fk' by simp
+    moreover have "ftys ! k = (?n, ?fty)" by simp
+    ultimately show ?thesis using rep ow re by blast
+  qed
+  have disj: "A a \<inter> A b = {}" if a: "a < length ftys" and b: "b < length ftys" and ab: "a \<noteq> b" for a b
+  proof -
+    have "map fst ftys ! a \<noteq> map fst ftys ! b" using nth_eq_iff_index_eq[OF dist, of a b] a b ab by simp
+    then have neq: "LVPath_RecordProj (fst (ftys ! a)) \<noteq> LVPath_RecordProj (fst (ftys ! b))" using a b by simp
+    note Fa = fld[OF a] and Fb = fld[OF b]
+    show ?thesis unfolding A_def
+      by (rule CD[OF conjunct1[OF Fa] conjunct2[OF Fa] _ conjunct1[OF Fb] conjunct2[OF Fb] _ neq]) simp_all
+  qed
+  have lb: "length bs'' = gsz genv enc (CoreTy_Record ftys)" using l'' ty by simp
+  have R: "rep_val genv enc hmap mem' (CoreTy_Record ftys) (CV_Record fvs') bs''"
+    by (rule record_all(1)[where A = A, OF dist len' lb]) ((rule el; assumption), (rule disj; assumption))
+  have O: "val_owned genv enc mem' (CoreTy_Record ftys) (CV_Record fvs') bs''"
+    by (rule record_all(2)[where A = A, OF dist len' lb]) ((rule el; assumption), (rule disj; assumption))
+  have X0: "reach_blocks genv enc mem' (CoreTy_Record ftys) (CV_Record fvs') bs'' \<subseteq> (\<Union>k < length ftys. A k)"
+    by (rule record_all(3)[where A = A, OF dist len' lb]) ((rule el; assumption), (rule disj; assumption))
+  have Ak: "A k \<subseteq> child_blocks ty (CV_Record fvs) bs ls" if k: "k < length ftys" for k
+  proof -
+    note F = fld[OF k]
+    have nc: "\<not> is_cast (LVPath_RecordProj (fst (ftys ! k)))" by simp
+    show ?thesis unfolding A_def by (rule child_blocks_sub[OF CF(4)[OF conjunct1[OF F] conjunct2[OF F] nc]])
+  qed
+  have X: "reach_blocks genv enc mem' (CoreTy_Record ftys) (CV_Record fvs') bs'' \<subseteq> child_blocks ty (CV_Record fvs) bs ls"
+    using X0 Ak by blast
+  show ?thesis unfolding leaf_new_def w using rd'' R O X unfolding ty by blast
+qed
+
+(* A fixed array: every element by child_new, and the array from its
+   elements. *)
+lemma LU_fixed:
+  assumes IH: "\<forall>tyc qc vc bsc ls' wc. msz ls' < msz ls \<longrightarrow> LU tyc qc vc bsc ls' wc"
+    and own: "own_at mem (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) bs" and fx: "dims_all_fixed dims"
+    and ct: "is_complete_type (CoreTy_Array elemTy dims)"
+    and lo: "\<forall>lf \<in> set ls. leaf_ok (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) lf" and ho: "heads_ok ls"
+    and nf: "node_frame (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) bs ls" and ap: "leaves_apart ls"
+    and up: "upds (CV_Array al sizes elems) ls = Some w" and ne: "ls \<noteq> []"
+  shows "leaf_new mem' (CoreTy_Array elemTy dims) q w
+           (child_blocks (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs ls)"
+proof -
+  let ?ty = "CoreTy_Array elemTy dims" and ?v = "CV_Array al sizes elems" and ?esz = "gsz genv enc elemTy"
+  let ?eo = "\<lambda>idx. elem_offset ?esz sizes idx"
+  note o = own_atD[OF own]
+  note E = rep_val_FixedArray_E[OF o(2) fx]
+  have ip: "inplace ?ty" unfolding inplace_def using fx by simp
+  have match: "sizes_match_dims sizes dims" using o(2) by simp
+  from upds_shape[OF up ho] obtain elems' where w: "w = CV_Array al sizes elems'" and dom': "fmdom elems' = fmdom elems"
+    by blast
+  from node_read[OF own nf] obtain bs'' where rd'': "mem_read mem' q (gsz genv enc ?ty) = Some bs''"
+    and l'': "length bs'' = gsz genv enc ?ty" by blast
+  have lb: "length bs'' = ?esz * sizes_count sizes" using l'' E(3) rep_val_length[OF venc o(2)] by simp
+  have domE: "fmdom elems' = fset_of_list (all_indices sizes)" using dom' E(2) by simp
+  define A where "A idx = child_blocks elemTy (the (fmlookup elems idx)) (slice (?eo idx) ?esz bs)
+                            (sub_leaves (LVPath_ArrayProj idx) ls)" for idx
+  note CF = child_frame[OF own ct ip lo ho nf]
+  note CN = child_new[OF IH own ct ip lo ho nf ap up ne]
+  note CD = children_disj[OF own ct ip lo ho nf ap]
+  have st: "path_step genv enc mem ?ty bs (LVPath_ArrayProj idx) = Some (elemTy, slice (?eo idx) ?esz bs, PL_Here (?eo idx))"
+    if "fmlookup elems idx = Some vk" for idx vk by (rule fixed_elem_step[OF o(2) fx that])
+  have old: "\<exists>vk. fmlookup elems idx = Some vk" if "fmlookup elems' idx = Some v'" for idx v'
+  proof -
+    from that have "idx |\<in>| fmdom elems'" by (rule fmdomI)
+    then have "idx |\<in>| fmdom elems" unfolding dom' .
+    then show ?thesis by (auto simp: fmlookup_dom_iff)
+  qed
+  have el: "rep_val genv enc hmap mem' elemTy v' (slice (?eo idx) ?esz bs'')
+          \<and> val_owned genv enc mem' elemTy v' (slice (?eo idx) ?esz bs'')
+          \<and> reach_blocks genv enc mem' elemTy v' (slice (?eo idx) ?esz bs'') \<subseteq> A idx"
+    if lk': "fmlookup elems' idx = Some v'" for idx v'
+  proof -
+    from old[OF lk'] obtain vk where lk: "fmlookup elems idx = Some vk" by blast
+    have sg: "step_get ?v (LVPath_ArrayProj idx) = Some vk" using lk by simp
+    have nc: "\<not> is_cast (LVPath_ArrayProj idx)" by simp
+    from CN[OF st[OF lk] sg nc rd''] obtain wc where gw: "step_get w (LVPath_ArrayProj idx) = Some wc"
+      and rep: "rep_val genv enc hmap mem' elemTy wc (slice (?eo idx) ?esz bs'')"
+      and ow: "val_owned genv enc mem' elemTy wc (slice (?eo idx) ?esz bs'')"
+      and re: "reach_blocks genv enc mem' elemTy wc (slice (?eo idx) ?esz bs'')
+               \<subseteq> child_blocks elemTy vk (slice (?eo idx) ?esz bs) (sub_leaves (LVPath_ArrayProj idx) ls)" by blast
+    from gw lk' have we: "wc = v'" unfolding w by simp
+    show ?thesis unfolding A_def using rep ow re lk unfolding we by simp
+  qed
+  have disj: "A i \<inter> A j = {}"
+    if li: "fmlookup elems' i = Some u" and lj: "fmlookup elems' j = Some x" and ij: "i \<noteq> j" for i j u x
+  proof -
+    from old[OF li] obtain vi where ki: "fmlookup elems i = Some vi" by blast
+    from old[OF lj] obtain vj where kj: "fmlookup elems j = Some vj" by blast
+    have sgi: "step_get ?v (LVPath_ArrayProj i) = Some vi" using ki by simp
+    have sgj: "step_get ?v (LVPath_ArrayProj j) = Some vj" using kj by simp
+    have neq: "LVPath_ArrayProj i \<noteq> LVPath_ArrayProj j" using ij by simp
+    show ?thesis unfolding A_def using ki kj
+      by (simp del: Int_Un_eq) (rule CD[OF st[OF ki] sgi _ st[OF kj] sgj _ neq], simp_all)
+  qed
+  have R: "rep_val genv enc hmap mem' ?ty (CV_Array al sizes elems') bs''"
+    by (rule fixed_array_all(1)[where A = A, OF fx match domE lb]) ((rule el; assumption), (rule disj; assumption))
+  have O: "val_owned genv enc mem' ?ty (CV_Array al sizes elems') bs''"
+    by (rule fixed_array_all(2)[where A = A, OF fx match domE lb]) ((rule el; assumption), (rule disj; assumption))
+  have X0: "reach_blocks genv enc mem' ?ty (CV_Array al sizes elems') bs''
+            \<subseteq> (\<Union>idx \<in> {i. fmlookup elems' i \<noteq> None}. A idx)"
+    by (rule fixed_array_all(3)[where A = A, OF fx match domE lb]) ((rule el; assumption), (rule disj; assumption))
+  have Ak: "A idx \<subseteq> child_blocks ?ty ?v bs ls" if "fmlookup elems' idx \<noteq> None" for idx
+  proof -
+    from that obtain v' where "fmlookup elems' idx = Some v'" by auto
+    from old[OF this] obtain vk where lk: "fmlookup elems idx = Some vk" by blast
+    have sg: "step_get ?v (LVPath_ArrayProj idx) = Some vk" using lk by simp
+    have nc: "\<not> is_cast (LVPath_ArrayProj idx)" by simp
+    from child_blocks_sub[OF CF(4)[OF st[OF lk] sg nc]] show ?thesis unfolding A_def using lk by simp
+  qed
+  have X: "reach_blocks genv enc mem' ?ty (CV_Array al sizes elems') bs'' \<subseteq> child_blocks ?ty ?v bs ls"
+    using X0 Ak by blast
+  show ?thesis unfolding leaf_new_def w using rd'' R O X by blast
+qed
+
+(* A variant: the tag is as it was, and the payload by child_new. *)
+lemma LU_variant:
+  assumes IH: "\<forall>tyc qc vc bsc ls' wc. msz ls' < msz ls \<longrightarrow> LU tyc qc vc bsc ls' wc"
+    and own: "own_at mem ty q (CV_Variant c pl) bs" and ct: "is_complete_type ty"
+    and lo: "\<forall>lf \<in> set ls. leaf_ok ty q (CV_Variant c pl) lf" and ho: "heads_ok ls"
+    and nf: "node_frame ty q (CV_Variant c pl) bs ls" and ap: "leaves_apart ls"
+    and up: "upds (CV_Variant c pl) ls = Some w" and ne: "ls \<noteq> []"
+  shows "leaf_new mem' ty q w (child_blocks ty (CV_Variant c pl) bs ls)"
+proof -
+  note o = own_atD[OF own]
+  from rep_val_Variant_E[OF o(2)] obtain dt args tyvars payloadTy where ty: "ty = CoreTy_Datatype dt args"
+    and lk: "fmlookup (TE_DataCtors genv) c = Some (dt, tyvars, payloadTy)"
+    and lt: "length tyvars = length args" and cin: "c \<in> set (dt_ctors genv dt)"
+    and lenbs: "length bs = gsz genv enc (CoreTy_Datatype dt args)"
+    and tag: "take (tag_size genv dt) bs = encode_val enc (MV_Int Unsigned (tag_bits genv dt) (int (ctor_tag genv dt c)))"
+    and prep: "rep_val genv enc hmap mem (apply_subst (fmap_of_list (zip tyvars args)) payloadTy) pl
+           (slice (tag_size genv dt) (gsz genv enc (apply_subst (fmap_of_list (zip tyvars args)) payloadTy)) bs)"
+    by blast
+  let ?pty = "apply_subst (fmap_of_list (zip tyvars args)) payloadTy" and ?ts = "tag_size genv dt"
+  let ?s = "LVPath_VariantProj c"
+  let ?bsc = "slice ?ts (gsz genv enc ?pty) bs"
+  have ip: "inplace ty" unfolding ty inplace_def by simp
+  have ps: "path_step genv enc mem ty bs ?s = Some (?pty, ?bsc, PL_Here ?ts)" unfolding ty by (simp add: lk)
+  have sg: "step_get (CV_Variant c pl) ?s = Some pl" by simp
+  have nc: "\<not> is_cast ?s" by simp
+  from upds_shape[OF up ho] obtain pl' where w: "w = CV_Variant c pl'" by blast
+  from node_read[OF own nf] obtain b ofs bs'' where q: "q = MP_Addr b ofs"
+    and rd'': "mem_read mem' q (gsz genv enc ty) = Some bs''" and l'': "length bs'' = gsz genv enc ty"
+    and same: "\<forall>k < gsz genv enc ty. \<not> dirty RR b (ofs + k) \<longrightarrow> bs'' ! k = bs ! k" by blast
+  note C = child_frame[OF own ct ip lo ho nf ps sg nc]
+  from child_new[OF IH own ct ip lo ho nf ap up ne ps sg nc rd''] obtain wc where gw: "step_get w ?s = Some wc"
+    and rep: "rep_val genv enc hmap mem' ?pty wc (slice ?ts (gsz genv enc ?pty) bs'')"
+    and ow: "val_owned genv enc mem' ?pty wc (slice ?ts (gsz genv enc ?pty) bs'')"
+    and re: "reach_blocks genv enc mem' ?pty wc (slice ?ts (gsz genv enc ?pty) bs'')
+             \<subseteq> child_blocks ?pty pl ?bsc (sub_leaves ?s ls)" by blast
+  have pe: "pl' = wc" using gw unfolding w by simp
+  have r1: "reach_blocks genv enc mem ?pty pl ?bsc \<subseteq> reach_blocks genv enc mem ty (CV_Variant c pl) bs"
+    by (rule path_step_reach[OF venc o(2) ps sg])
+  have bn: "b \<notin> reach_blocks genv enc mem ty (CV_Variant c pl) bs" by (rule o(4)[OF q])
+  \<comment> \<open>the tag is in the bytes of no leaf\<close>
+  have clean: "\<not> dirty RR b (ofs + k)" if k: "k < ?ts" for k
+  proof
+    assume dk: "dirty RR b (ofs + k)"
+    have "in_range q (gsz genv enc ty) b (ofs + k)" unfolding q using k C(6) by simp
+    from node_frameD(1)[OF nf dk disjI1[OF this]] obtain lf where lf: "lf \<in> set ls"
+      and ir: "in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b (ofs + k)" by blast
+    from ho lf obtain s' rest where p: "ML_Path lf = s' # rest" unfolding heads_ok_def by (cases "ML_Path lf") auto
+    from leaf_step[OF own ip lo[rule_format, OF lf] p] obtain tyx bsx ox vx where
+      psx: "path_step genv enc mem ty bs s' = Some (tyx, bsx, PL_Here ox)"
+      and sgx: "step_get (CV_Variant c pl) s' = Some vx"
+      and lox: "leaf_ok tyx (ptr_off q ox) vx (lf \<lparr> ML_Path := rest \<rparr>)" by blast
+    from sgx have se: "s' = ?s" by (cases s') (auto split: if_splits)
+    have "Some (tyx, bsx, PL_Here ox) = Some (?pty, ?bsc, PL_Here ?ts)" by (rule trans[OF psx[unfolded se, symmetric] ps])
+    then have e1: "tyx = ?pty" and e3: "ox = ?ts" by simp_all
+    from sgx sg have e4: "vx = pl" unfolding se by simp
+    from leaf_inside(2)[OF C(1) C(2) lox[unfolded e1 e3 e4], of b "ofs + k"] ir
+    have "in_range (ptr_off q ?ts) (gsz genv enc ?pty) b (ofs + k) \<or> b \<in> reach_blocks genv enc mem ?pty pl ?bsc"
+      by simp
+    then show False
+    proof
+      assume "in_range (ptr_off q ?ts) (gsz genv enc ?pty) b (ofs + k)"
+      then show False unfolding q using k by simp
+    next
+      assume "b \<in> reach_blocks genv enc mem ?pty pl ?bsc"
+      with r1 bn show False by blast
+    qed
+  qed
+  have tsle: "?ts \<le> gsz genv enc ty" using C(6) by simp
+  have tk: "take ?ts bs'' = take ?ts bs"
+  proof (rule nth_equalityI)
+    show "length (take ?ts bs'') = length (take ?ts bs)" using l'' lenbs ty by simp
+    fix k assume "k < length (take ?ts bs'')"
+    then have k: "k < ?ts" by simp
+    then have k2: "k < gsz genv enc ty" using tsle by simp
+    show "take ?ts bs'' ! k = take ?ts bs ! k" using same[rule_format, OF k2 clean[OF k]] k by simp
+  qed
+  have lb: "length bs'' = gsz genv enc (CoreTy_Datatype dt args)" using l'' ty by simp
+  have R: "rep_val genv enc hmap mem' (CoreTy_Datatype dt args) (CV_Variant c wc) bs''"
+    using lk lt cin lb tk tag rep by simp
+  have O: "val_owned genv enc mem' (CoreTy_Datatype dt args) (CV_Variant c wc) bs''" using lk ow by simp
+  have X1: "reach_blocks genv enc mem' (CoreTy_Datatype dt args) (CV_Variant c wc) bs''
+            = reach_blocks genv enc mem' ?pty wc (slice ?ts (gsz genv enc ?pty) bs'')" using lk by simp
+  have X: "reach_blocks genv enc mem' (CoreTy_Datatype dt args) (CV_Variant c wc) bs''
+           \<subseteq> child_blocks ty (CV_Variant c pl) bs ls"
+    unfolding X1 using re child_blocks_sub[OF C(4)] by blast
+  show ?thesis unfolding leaf_new_def w pe using rd'' R O X unfolding ty by blast
+qed
+
+
+(* A descriptor of a complete type (T[*]): the descriptor is as it was, and
+   the fixed array of its data is a node with the same leaves. *)
+lemma LU_desc:
+  assumes IH: "\<forall>tyc qc vc bsc ls' wc. msz ls' < msz ls \<longrightarrow> LU tyc qc vc bsc ls' wc"
+    and own: "own_at mem (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) bs" and nfx: "\<not> dims_all_fixed dims"
+    and ct: "is_complete_type (CoreTy_Array elemTy dims)"
+    and lo: "\<forall>lf \<in> set ls. leaf_ok (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) lf" and ho: "heads_ok ls"
+    and nf: "node_frame (CoreTy_Array elemTy dims) q (CV_Array al sizes elems) bs ls" and ap: "leaves_apart ls"
+    and up: "upds (CV_Array al sizes elems) ls = Some w" and ne: "ls \<noteq> []"
+  shows "leaf_new mem' (CoreTy_Array elemTy dims) q w
+           (child_blocks (CoreTy_Array elemTy dims) (CV_Array al sizes elems) bs ls)"
+proof -
+  let ?ty = "CoreTy_Array elemTy dims" and ?v = "CV_Array al sizes elems" and ?esz = "gsz genv enc elemTy"
+  note o = own_atD[OF own]
+  from mem_read_Some_block[OF o(1)] obtain bq oq where q: "q = MP_Addr bq oq" by blast
+  have bqn: "bq \<notin> reach_blocks genv enc mem ?ty ?v bs" by (rule o(4)[OF q])
+  have dom: "fmdom elems = fset_of_list (all_indices sizes)" using o(2) by simp
+  \<comment> \<open>every leaf is below an element\<close>
+  have heads: "\<exists>idx rest vc. ML_Path lf = LVPath_ArrayProj idx # rest \<and> fmlookup elems idx = Some vc"
+    if lf: "lf \<in> set ls" for lf
+  proof -
+    from ho lf obtain s rest where p: "ML_Path lf = s # rest" and nc: "\<not> is_cast s"
+      unfolding heads_ok_def by (cases "ML_Path lf") auto
+    from lo[rule_format, OF lf, unfolded leaf_ok_def p] obtain vL where "get_value_at_path ?v (s # rest) = Inr vL"
+      by blast
+    from this[unfolded get_value_at_path_Cons] obtain vc where sg: "step_get ?v s = Some vc" by blast
+    from sg nc obtain idx where "s = LVPath_ArrayProj idx" by (cases s) auto
+    with sg p show ?thesis by auto
+  qed
+  from ne obtain lf0 where lf0: "lf0 \<in> set ls" by (cases ls) auto
+  from heads[OF lf0] obtain idx0 vc0 where l0: "fmlookup elems idx0 = Some vc0" by blast
+  have nz: "sizes_count sizes \<noteq> 0"
+  proof
+    assume "sizes_count sizes = 0"
+    from no_elems_of_count_0[OF dom this, of idx0] l0 show False by simp
+  qed
+  define dimsN where "dimsN = map CoreDim_Fixed sizes"
+  have fxN: "dims_all_fixed dimsN" and mN: "sizes_match_dims sizes dimsN"
+    unfolding dimsN_def by (rule pu_fixed_of_sizes, rule pu_match_of_sizes)
+  let ?tyN = "CoreTy_Array elemTy dimsN"
+  from own_at_desc_data[OF o(1) o(2) o(3) nfx nz fxN mN, of al] obtain blk od data where
+    dp: "desc_ptr enc bs = Some (MP_Addr blk od)" and ownN: "own_at mem ?tyN (MP_Addr blk od) ?v data"
+    and re: "reach_blocks genv enc mem ?ty ?v bs = insert blk (reach_blocks genv enc mem ?tyN ?v data)" by blast
+  note oN = own_atD[OF ownN]
+  have "\<exists>blk od data. desc_ptr enc bs = Some (MP_Addr blk od)
+           \<and> take (enc_ptr_size enc) bs = encode_ptr enc (MP_Addr blk od)
+           \<and> decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk od)
+           \<and> data_region_ok mem (allocatable_dims dims) (MP_Addr blk od) (?esz * sizes_count sizes) data
+           \<and> mem_read mem (MP_Addr blk od) (?esz * sizes_count sizes) = Some data
+           \<and> desc_sizes enc (length dims) bs = Some sizes"
+    by (rule desc_parts[OF o(2) nfx nz])
+  then obtain blk2 od2 data2 where dp2: "desc_ptr enc bs = Some (MP_Addr blk2 od2)"
+    and tk2: "take (enc_ptr_size enc) bs = encode_ptr enc (MP_Addr blk2 od2)"
+    and dec2: "decode_ptr enc (take (enc_ptr_size enc) bs) = Some (MP_Addr blk2 od2)"
+    and dro2: "data_region_ok mem (allocatable_dims dims) (MP_Addr blk2 od2) (?esz * sizes_count sizes) data2"
+    and rdd2: "mem_read mem (MP_Addr blk2 od2) (?esz * sizes_count sizes) = Some data2"
+    and dsz: "desc_sizes enc (length dims) bs = Some sizes" by (elim exE conjE)
+  have e2: "blk2 = blk" "od2 = od" using dp dp2 by simp_all
+  note tk = tk2[unfolded e2] and dec = dec2[unfolded e2] and dro = dro2[unfolded e2] and rdd = rdd2[unfolded e2]
+  have szN: "sizes = dims_sizes dimsN" by (rule sizes_match_dims_fixed[OF mN fxN])
+  have gN: "gsz genv enc ?tyN = ?esz * sizes_count sizes" using fxN szN by simp
+  have d2: "data2 = data" using rdd oN(1) unfolding gN by simp
+  have ctN: "is_complete_type ?tyN" using ct pu_fixed_no_unknown[OF fxN] by simp
+  have blkN: "blk \<notin> reach_blocks genv enc mem ?tyN ?v data" by (rule oN(4)[OF refl])
+  \<comment> \<open>the leaves, seen from the data\<close>
+  have loN: "\<forall>lf \<in> set ls. leaf_ok ?tyN (MP_Addr blk od) ?v lf"
+  proof
+    fix lf assume lf: "lf \<in> set ls"
+    from heads[OF lf] obtain idx rest vc where p: "ML_Path lf = LVPath_ArrayProj idx # rest"
+      and lk: "fmlookup elems idx = Some vc" by blast
+    let ?s = "LVPath_ArrayProj idx" and ?eo = "elem_offset ?esz sizes idx"
+    from lo[rule_format, OF lf, unfolded leaf_ok_def p] obtain vL bsL where ncp: "no_cast (?s # rest)"
+      and po: "place_of G genv enc mem ?ty q (?s # rest) (ML_Ptr lf)"
+      and tp: "type_at_path genv ?ty (?s # rest) = Some (ML_Ty lf)"
+      and go: "get_value_at_path ?v (?s # rest) = Inr vL"
+      and rdL: "mem_read mem (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) = Some bsL"
+      and old: "ML_Old lf \<subseteq> reach_blocks genv enc mem (ML_Ty lf) vL bsL"
+      and new: "leaf_new mem' (ML_Ty lf) (ML_Ptr lf) (ML_New lf) (ML_Reach lf)" by blast
+    from po obtain q1 ty1 where sp: "step_place G genv enc mem ?ty q ?s q1"
+      and t1: "type_at_path genv ?ty [?s] = Some ty1" and por: "place_of G genv enc mem ty1 q1 rest (ML_Ptr lf)" by auto
+    have t1e: "ty1 = elemTy" using t1 by simp
+    have g1: "ptr_in G q1" using step_place_ptr_in[OF sp] by simp
+    have nca: "\<not> (\<exists>e ds ds'. ?ty = CoreTy_Array e ds \<and> ?s = LVPath_ArrayCast ds')" by simp
+    from sp[unfolded step_place_other[OF nca]] obtain bs1 ty' bs' l where
+      rd1: "mem_read mem q (gsz genv enc ?ty) = Some bs1"
+      and ps: "path_step genv enc mem ?ty bs1 ?s = Some (ty', bs', l)" and q1e: "q1 = loc_ptr q l" by blast
+    have b1: "bs1 = bs" using rd1 o(1) by simp
+    from ps[unfolded b1] nfx dp dsz have l: "l = PL_Mem (ptr_off (MP_Addr blk od) ?eo)"
+      by (auto split: option.splits if_splits)
+    have q1: "q1 = ptr_off (MP_Addr blk od) ?eo" unfolding q1e l by simp
+    have gb: "ptr_in G (MP_Addr blk od)" using g1 unfolding q1 by simp
+    have psN: "path_step genv enc mem ?tyN data ?s = Some (elemTy, slice ?eo ?esz data, PL_Here ?eo)"
+      by (rule fixed_elem_step[OF oN(2) fxN lk])
+    have ncaN: "\<not> (\<exists>e ds ds'. ?tyN = CoreTy_Array e ds \<and> ?s = LVPath_ArrayCast ds')" by simp
+    have spN: "step_place G genv enc mem ?tyN (MP_Addr blk od) ?s q1"
+      unfolding step_place_other[OF ncaN] using gb g1 oN(1) psN q1 by auto
+    have t1N: "type_at_path genv ?tyN [?s] = Some elemTy" by simp
+    have poN: "place_of G genv enc mem ?tyN (MP_Addr blk od) (?s # rest) (ML_Ptr lf)"
+      using spN t1N por[unfolded t1e] by auto
+    have tpN: "type_at_path genv ?tyN (?s # rest) = Some (ML_Ty lf)" using tp by simp
+    show "leaf_ok ?tyN (MP_Addr blk od) ?v lf"
+      unfolding leaf_ok_def p using ncp poN tpN go rdL old new by blast
+  qed
+  have orN: "old_rest ?tyN ?v data ls \<subseteq> old_rest ?ty ?v bs ls" unfolding old_rest_def re by blast
+  have blk_or: "blk \<in> old_rest ?ty ?v bs ls"
+  proof -
+    have "blk \<notin> ML_Old lf" if lf: "lf \<in> set ls" for lf
+      using leaf_inside(1)[OF ownN ctN loN[rule_format, OF lf]] blkN by blast
+    then show ?thesis unfolding old_rest_def re by auto
+  qed
+  have nfN: "node_frame ?tyN (MP_Addr blk od) ?v data ls"
+    unfolding node_frame_def
+  proof (intro conjI allI impI ballI)
+    fix b k assume dk: "dirty RR b k"
+      and a: "in_range (MP_Addr blk od) (gsz genv enc ?tyN) b k \<or> b \<in> old_rest ?tyN ?v data ls"
+    have "b \<in> old_rest ?ty ?v bs ls" using a blk_or orN by auto
+    from node_frameD(1)[OF nf dk disjI2[OF this]]
+    show "\<exists>lf \<in> set ls. in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) b k" .
+  next
+    show "DX \<inter> old_rest ?tyN ?v data ls = {}" using node_frameD(2)[OF nf] orN by blast
+  next
+    fix b ofs assume "MP_Addr blk od = MP_Addr b ofs"
+    then have "b = blk" by simp
+    with node_frameD(2)[OF nf] blk_or show "b \<notin> DX" by blast
+  next
+    fix lf assume "lf \<in> set ls"
+    from node_frameD(4)[OF nf this] orN show "ML_Reach lf \<inter> old_rest ?tyN ?v data ls = {}" by blast
+  qed
+  have LN: "leaf_new mem' ?tyN (MP_Addr blk od) w (child_blocks ?tyN ?v data ls)"
+    by (rule LU_fixed[OF IH ownN fxN ctN loN ho nfN ap up ne])
+  then obtain data'' where rdN: "mem_read mem' (MP_Addr blk od) (gsz genv enc ?tyN) = Some data''"
+    and repN: "rep_val genv enc hmap mem' ?tyN w data''" and owN: "val_owned genv enc mem' ?tyN w data''"
+    and reN: "reach_blocks genv enc mem' ?tyN w data'' \<subseteq> child_blocks ?tyN ?v data ls"
+    unfolding leaf_new_def by blast
+  from upds_shape[OF up ho] obtain elems' where w: "w = CV_Array al sizes elems'" and dom': "fmdom elems' = fmdom elems"
+    by blast
+  \<comment> \<open>the descriptor is as it was\<close>
+  have rd': "mem_read mem' q (gsz genv enc ?ty) = Some bs" unfolding q
+  proof (rule fk_read_clean[OF o(1)[unfolded q] node_frameD(3)[OF nf q]], intro allI impI notI)
+    fix k assume k: "oq \<le> k \<and> k < oq + gsz genv enc ?ty" and dk: "dirty RR bq k"
+    have "in_range q (gsz genv enc ?ty) bq k" unfolding q using k by simp
+    from node_frameD(1)[OF nf dk disjI1[OF this]] obtain lf where lf: "lf \<in> set ls"
+      and ir: "in_range (ML_Ptr lf) (gsz genv enc (ML_Ty lf)) bq k" by blast
+    from leaf_inside(2)[OF ownN ctN loN[rule_format, OF lf] ir]
+    have "bq = blk \<or> bq \<in> reach_blocks genv enc mem ?tyN ?v data" by auto
+    with bqn show False unfolding re by blast
+  qed
+  \<comment> \<open>the block of the data\<close>
+  have blkD: "blk \<notin> DX" using node_frameD(2)[OF nf] blk_or by blast
+  have rdN2: "mem_read mem' (MP_Addr blk od) (?esz * sizes_count sizes) = Some data''" using rdN unfolding gN .
+  have dro': "data_region_ok mem' (allocatable_dims dims) (MP_Addr blk od) (?esz * sizes_count sizes) data''"
+    unfolding data_region_ok_def
+  proof (intro conjI impI)
+    show "mem_read mem' (MP_Addr blk od) (?esz * sizes_count sizes) = Some data''" by (rule rdN2)
+    assume alc: "allocatable_dims dims"
+    from dro[unfolded data_region_ok_def d2] alc have od0: "od = 0" and lkb: "fmlookup (MM_Blocks mem) blk = Some data"
+      by auto
+    from frame_kept_live[OF fk lkb blkD] obtain dn where lkn: "fmlookup (MM_Blocks mem') blk = Some dn"
+      and ln: "length dn = length data" by blast
+    have "length data = ?esz * sizes_count sizes" using mem_read_len[OF oN(1)] gN by simp
+    with rdN2[unfolded od0] lkn ln have "data'' = dn" by (simp add: mem_read_def)
+    with lkn od0 show "\<exists>blk'. MP_Addr blk od = MP_Addr blk' 0 \<and> fmlookup (MM_Blocks mem') blk' = Some data''" by simp
+  qed
+  \<comment> \<open>the descriptor of the new value\<close>
+  have Dall: "sizes_match_dims sizes dims \<and> sizes_valid sizes \<and> sizes_count sizes < u64_max
+              \<and> ?esz * sizes_count sizes < u64_max \<and> length bs = desc_size (enc_ptr_size enc) (length dims)
+              \<and> desc_dims_ok enc sizes bs"
+    using o(2) nfx by simp
+  have elsN: "\<forall>idx v. fmlookup elems' idx = Some v \<longrightarrow>
+                rep_val genv enc hmap mem' elemTy v (slice (elem_offset ?esz sizes idx) ?esz data'')"
+    using rep_val_FixedArray_E(4)[OF repN[unfolded w] fxN] by blast
+  have R: "rep_val genv enc hmap mem' ?ty w bs" unfolding w
+  proof (rule rep_val_Desc_I[OF nfx _ _ _ _ _ _ _ tk])
+    show "sizes_match_dims sizes dims" "sizes_valid sizes" "sizes_count sizes < u64_max"
+      "?esz * sizes_count sizes < u64_max" "length bs = desc_size (enc_ptr_size enc) (length dims)"
+      "desc_dims_ok enc sizes bs" using Dall by blast+
+    show "fmdom elems' = fset_of_list (all_indices sizes)" using dom' dom by simp
+    show "sizes_count sizes = 0 \<Longrightarrow> MP_Addr blk od = MP_Null" using nz by simp
+    show "sizes_count sizes \<noteq> 0 \<Longrightarrow> \<exists>data. data_region_ok mem' (allocatable_dims dims) (MP_Addr blk od)
+                                      (?esz * sizes_count sizes) data
+                              \<and> (\<forall>idx v. fmlookup elems' idx = Some v \<longrightarrow>
+                                   rep_val genv enc hmap mem' elemTy v
+                                     (slice (elem_offset ?esz sizes idx) ?esz data))"
+      using dro' elsN by blast
+  qed
+  have reach': "reach_blocks genv enc mem' ?ty (CV_Array al sizes elems') bs
+                = insert blk (reach_blocks genv enc mem' ?tyN (CV_Array al sizes elems') data'')"
+    by (rule reach_desc_fixed[OF nfx fxN dec rdN2])
+  have X: "reach_blocks genv enc mem' ?ty (CV_Array al sizes elems') bs \<subseteq> child_blocks ?ty ?v bs ls"
+    unfolding reach' using reN[unfolded w] blk_or orN unfolding child_blocks_def by blast
+  have nb: "blk \<notin> reach_blocks genv enc mem' ?tyN (CV_Array al sizes elems') data''"
+  proof
+    assume "blk \<in> reach_blocks genv enc mem' ?tyN (CV_Array al sizes elems') data''"
+    with reN[unfolded w] have "blk \<in> old_rest ?tyN ?v data ls \<or> (\<exists>lf \<in> set ls. blk \<in> ML_Reach lf)"
+      unfolding child_blocks_def by blast
+    then show False
+    proof
+      assume "blk \<in> old_rest ?tyN ?v data ls"
+      with blkN show False unfolding old_rest_def by blast
+    next
+      assume "\<exists>lf \<in> set ls. blk \<in> ML_Reach lf"
+      then obtain lf where lf: "lf \<in> set ls" and b: "blk \<in> ML_Reach lf" by blast
+      from node_frameD(4)[OF nf lf] blk_or b show False by blast
+    qed
+  qed
+  have O: "val_owned genv enc mem' ?ty (CV_Array al sizes elems') bs"
+    unfolding owned_desc_fixed[OF nfx fxN dec rdN2 nz, of al elems' al] using nb owN[unfolded w] by simp
+  show ?thesis unfolding leaf_new_def using rd' R O X unfolding w by blast
+qed
+
+
+section \<open>The theorem\<close>
+
+lemma leaves_update_measure: "\<forall>ty q v bs ls w. msz ls = n \<longrightarrow> LU ty q v bs ls w"
+proof (induction n rule: less_induct)
+  case (less n)
+  show ?case
+  proof (intro allI impI)
+  fix ty q v bs ls w assume n: "msz ls = n"
+  have IH: "\<forall>tyc qc vc bsc ls' wc. msz ls' < msz ls \<longrightarrow> LU tyc qc vc bsc ls' wc"
+    using less.IH unfolding n by blast
+  have main: "leaf_new mem' ty q w (child_blocks ty v bs ls)"
+    if own: "own_at mem ty q v bs" and ct: "is_complete_type ty"
+      and lo: "\<forall>lf \<in> set ls. leaf_ok ty q v lf" and ap: "leaves_apart ls"
+      and up: "upds v ls = Some w" and nf: "node_frame ty q v bs ls"
+  proof -
+    show ?thesis
+    proof (cases "ls = []")
+      case True
+      have we: "w = v" using up True by simp
+      have "child_blocks ty v bs [] = reach_blocks genv enc mem ty v bs" unfolding child_blocks_def old_rest_def by simp
+      with kept_node[OF own nf[unfolded True]] show ?thesis unfolding we True by simp
+    next
+      case ne: False
+      show ?thesis
+      proof (cases "\<exists>lf \<in> set ls. ML_Path lf = []")
+        case True
+        then obtain lf where lf: "lf \<in> set ls" and p: "ML_Path lf = []" by blast
+        have ls: "ls = [lf]" by (rule leaves_apart_root[OF ap lf p])
+        from lo[rule_format, OF lf, unfolded leaf_ok_def p] have qe: "ML_Ptr lf = q" and te: "ML_Ty lf = ty"
+          and new: "leaf_new mem' (ML_Ty lf) (ML_Ptr lf) (ML_New lf) (ML_Reach lf)" by auto
+        have we: "w = ML_New lf" using up unfolding ls by (simp add: p)
+        have "ML_Reach lf \<subseteq> child_blocks ty v bs ls" unfolding child_blocks_def ls by auto
+        from leaf_new_mono[OF new this] show ?thesis unfolding qe te we .
+      next
+        case False
+        have ho: "heads_ok ls" unfolding heads_ok_def
+        proof (intro ballI conjI)
+          fix lf assume lf: "lf \<in> set ls"
+          show n: "ML_Path lf \<noteq> []" using False lf by blast
+          from lo[rule_format, OF lf] have "no_cast (ML_Path lf)" unfolding leaf_ok_def by blast
+          with n show "\<not> is_cast (hd (ML_Path lf))" by (cases "ML_Path lf") (auto simp: no_cast_Cons not_is_cast_iff)
+        qed
+        note o = own_atD[OF own]
+        from ne obtain lf0 where lf0: "lf0 \<in> set ls" by (cases ls) auto
+        from ho lf0 obtain s0 rest0 where p0: "ML_Path lf0 = s0 # rest0" unfolding heads_ok_def
+          by (cases "ML_Path lf0") auto
+        from lo[rule_format, OF lf0, unfolded leaf_ok_def p0] obtain vL where
+          "get_value_at_path v (s0 # rest0) = Inr vL" by blast
+        from this[unfolded get_value_at_path_Cons] obtain vc0 where sg0: "step_get v s0 = Some vc0" by blast
+        show ?thesis
+        proof (cases v)
+          case (CV_Record fvs)
+          show ?thesis unfolding CV_Record
+            by (rule LU_record[OF IH own[unfolded CV_Record] ct lo[unfolded CV_Record] ho nf[unfolded CV_Record] ap
+                  up[unfolded CV_Record] ne])
+        next
+          case (CV_Variant c pl)
+          show ?thesis unfolding CV_Variant
+            by (rule LU_variant[OF IH own[unfolded CV_Variant] ct lo[unfolded CV_Variant] ho nf[unfolded CV_Variant] ap
+                  up[unfolded CV_Variant] ne])
+        next
+          case (CV_Array al sizes elems)
+          from rep_val_Array_E[OF o(2)[unfolded CV_Array]] obtain elemTy dims where ty: "ty = CoreTy_Array elemTy dims"
+            by blast
+          show ?thesis
+          proof (cases "dims_all_fixed dims")
+            case True
+            show ?thesis unfolding CV_Array ty
+              by (rule LU_fixed[OF IH own[unfolded CV_Array ty] True ct[unfolded ty] lo[unfolded CV_Array ty] ho
+                    nf[unfolded CV_Array ty] ap up[unfolded CV_Array] ne])
+          next
+            case False
+            show ?thesis unfolding CV_Array ty
+              by (rule LU_desc[OF IH own[unfolded CV_Array ty] False ct[unfolded ty] lo[unfolded CV_Array ty] ho
+                    nf[unfolded CV_Array ty] ap up[unfolded CV_Array] ne])
+          qed
+        qed (use sg0 in simp_all)
+      qed
+    qed
+  qed
+  show "LU ty q v bs ls w" unfolding LU_def by (intro impI) (rule main)
+  qed
+qed
+
+theorem leaves_update_LU: "LU ty q v bs ls w"
+  using leaves_update_measure[of "msz ls"] by blast
+
+(* Several leaves below a node, replaced at once. The node, of a complete
+   type, is represented in mem and owns what it reaches. Below it are leaves
+   at paths without casts, no path a prefix of another; in mem' each is
+   represented by its new value, which owns what it reaches, inside its set
+   ML_Reach; the sets of two leaves are disjoint and apart from what the
+   node reaches otherwise. The memory mem' is mem outside the ranges RR and
+   the blocks DX (frame_kept), and of these only the bytes of the leaves and
+   blocks that the old leaves reached concern the node (node_frame). Then in
+   mem' the node is represented by the value that Core's updates give, owns
+   what it reaches, and reaches what it reached apart from the old leaves,
+   and what the new leaves reach. *)
+theorem leaves_update:
+  assumes "own_at mem ty q v bs" and "is_complete_type ty" and "\<forall>lf \<in> set ls. leaf_ok ty q v lf"
+    and "leaves_apart ls" and "upds v ls = Some w" and "node_frame ty q v bs ls"
+  shows "leaf_new mem' ty q w (old_rest ty v bs ls \<union> \<Union> (ML_Reach ` set ls))"
+  using LU_D[OF leaves_update_LU assms] unfolding child_blocks_def .
+
 end
 
 end
