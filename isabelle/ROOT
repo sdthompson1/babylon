@@ -295,6 +295,9 @@ session Babylon = "HOL-Library" +
     "codegen/SimCallExtRun"
     "codegen/SimCallExtStmt"
     "codegen/SimAll"
+    "codegen/GlobalInit"
+    "codegen/InitFrame"
+    "codegen/CodeGenCorrect"
 
     (* front_end *)
     "front_end/BabRenamer"
