@@ -1477,4 +1477,127 @@ end
 
 end
 
+
+section \<open>Core's updates of the ref arguments, as updates at leaves\<close>
+
+(* apply_ref_updates updates the store at locations whose paths may have
+   casts, one after the other. For one cell these are updates of its value
+   (rupds); and when the paths are apart, they are updates at leaves (upds):
+   the path of a leaf is the path without its casts, and its new value is
+   what the casts at the end of the normal form make of the update
+   (leaf_val: they restore the flag of the array that was there). *)
+fun rupds :: "CoreValue \<Rightarrow> (LValuePath list \<times> CoreValue) list \<Rightarrow> CoreValue option" where
+  "rupds v [] = Some v"
+| "rupds v (pu # us) = (case update_value_at_path v (fst pu) (snd pu) of
+                          Inr v' \<Rightarrow> rupds v' us
+                        | Inl _ \<Rightarrow> None)"
+
+lemma apply_ref_updates_cell:
+  "apply_ref_updates s locs us = Inr s' \<Longrightarrow> c < length (IS_Store s)
+   \<Longrightarrow> rupds (IS_Store s ! c) (map (\<lambda>lu. (snd (fst lu), snd lu)) (filter (\<lambda>lu. fst (fst lu) = c) (zip locs us)))
+       = Some (IS_Store s' ! c)"
+proof (induction locs arbitrary: s us)
+  case Nil
+  then show ?case by (cases us) simp_all
+next
+  case (Cons l locs)
+  obtain addr path where l: "l = (addr, path)" by (cases l)
+  from Cons.prems(1) obtain u us' where us: "us = u # us'" unfolding l by (cases us) simp_all
+  from Cons.prems(1)[unfolded l us] obtain w where
+    upd: "update_value_at_path (IS_Store s ! addr) path u = Inr w"
+    and rec: "apply_ref_updates (s \<lparr> IS_Store := (IS_Store s)[addr := w] \<rparr>) locs us' = Inr s'"
+    by (auto simp: Let_def split: sum.splits)
+  let ?s1 = "s \<lparr> IS_Store := (IS_Store s)[addr := w] \<rparr>"
+  have c1: "c < length (IS_Store ?s1)" using Cons.prems(2) by simp
+  note I = Cons.IH[OF rec c1]
+  show ?case
+  proof (cases "addr = c")
+    case True
+    have "IS_Store ?s1 ! c = w" using True Cons.prems(2) by simp
+    with I upd True show ?thesis unfolding l us by simp
+  next
+    case False
+    have "IS_Store ?s1 ! c = IS_Store s ! c" using False by simp
+    with I False show ?thesis unfolding l us by simp
+  qed
+qed
+
+definition leaf_val :: "CoreValue \<Rightarrow> LValuePath list \<Rightarrow> CoreValue \<Rightarrow> CoreValue \<Rightarrow> bool" where
+  "leaf_val v p u u0 \<longleftrightarrow>
+     (\<exists>cs vS. norm_path p = strip_casts p @ cs \<and> get_value_at_path v (strip_casts p) = Inr vS
+            \<and> update_value_at_path vS cs u = Inr u0)"
+
+lemma leaf_val_unique: "leaf_val v p u u0 \<Longrightarrow> leaf_val v p u u1 \<Longrightarrow> u1 = u0"
+  unfolding leaf_val_def by auto
+
+(* An update at a path is the update at the path without casts, with the
+   value of the leaf. *)
+lemma update_leaf_val:
+  assumes "update_value_at_path v p u = Inr w"
+  shows "\<exists>u0. leaf_val v p u u0 \<and> update_value_at_path v (strip_casts p) u0 = Inr w"
+proof -
+  from norm_path_split[of p] obtain cs where n: "norm_path p = strip_casts p @ cs" by blast
+  from update_value_at_path_appendD[OF update_at_norm_path[OF assms, unfolded n]] obtain vp wp where
+    "get_value_at_path v (strip_casts p) = Inr vp" and "update_value_at_path vp cs u = Inr wp"
+    and "update_value_at_path v (strip_casts p) wp = Inr w" by blast
+  then show ?thesis unfolding leaf_val_def using n by blast
+qed
+
+lemma strip_casts_idem [simp]: "strip_casts (strip_casts p) = strip_casts p"
+  by (simp add: strip_casts_filter)
+
+(* The value of a leaf is not changed by an update at a path that is apart
+   from it. *)
+lemma leaf_val_other:
+  assumes lv: "leaf_val v p u u0" and upd: "update_value_at_path v p1 x = Inr v1"
+    and n1: "\<not> path_prefix (strip_casts p1) (strip_casts p)" and n2: "\<not> path_prefix (strip_casts p) (strip_casts p1)"
+  shows "leaf_val v1 p u u0"
+proof -
+  from lv[unfolded leaf_val_def] obtain cs vS where n: "norm_path p = strip_casts p @ cs"
+    and g: "get_value_at_path v (strip_casts p) = Inr vS" and u: "update_value_at_path vS cs u = Inr u0" by blast
+  have "get_value_at_path v1 (strip_casts p) = Inr vS" by (rule update_get_other[OF upd _ _ g]) (use n1 n2 in simp_all)
+  with n u show ?thesis unfolding leaf_val_def by blast
+qed
+
+(* The paths of a list of updates are apart. *)
+fun paths_apart :: "(LValuePath list \<times> CoreValue) list \<Rightarrow> bool" where
+  "paths_apart [] = True"
+| "paths_apart (pu # us) = ((\<forall>qu \<in> set us. \<not> path_prefix (strip_casts (fst pu)) (strip_casts (fst qu))
+                                         \<and> \<not> path_prefix (strip_casts (fst qu)) (strip_casts (fst pu)))
+                            \<and> paths_apart us)"
+
+(* Updates at paths that are apart are updates at the leaves. *)
+lemma rupds_upds:
+  "rupds v us = Some w \<Longrightarrow> paths_apart us
+   \<Longrightarrow> list_all2 (\<lambda>pu lf. ML_Path lf = strip_casts (fst pu) \<and> leaf_val v (fst pu) (snd pu) (ML_New lf)) us ls
+   \<Longrightarrow> upds v ls = Some w"
+proof (induction us arbitrary: v ls)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons pu us)
+  from Cons.prems(3) obtain lf ls' where ls: "ls = lf # ls'" and pl: "ML_Path lf = strip_casts (fst pu)"
+    and lv: "leaf_val v (fst pu) (snd pu) (ML_New lf)"
+    and rest: "list_all2 (\<lambda>pu lf. ML_Path lf = strip_casts (fst pu) \<and> leaf_val v (fst pu) (snd pu) (ML_New lf)) us ls'"
+    by (auto simp: list_all2_Cons1)
+  from Cons.prems(1) obtain v1 where upd: "update_value_at_path v (fst pu) (snd pu) = Inr v1"
+    and r: "rupds v1 us = Some w" by (auto split: sum.splits)
+  from update_leaf_val[OF upd] obtain u0 where lv0: "leaf_val v (fst pu) (snd pu) u0"
+    and u0: "update_value_at_path v (strip_casts (fst pu)) u0 = Inr v1" by blast
+  have e: "ML_New lf = u0" by (rule leaf_val_unique[OF lv0 lv])
+  from Cons.prems(2) have ap: "\<forall>qu \<in> set us. \<not> path_prefix (strip_casts (fst pu)) (strip_casts (fst qu))
+                                         \<and> \<not> path_prefix (strip_casts (fst qu)) (strip_casts (fst pu))"
+    and pa: "paths_apart us" by simp_all
+  have rest1: "list_all2 (\<lambda>pu lf. ML_Path lf = strip_casts (fst pu) \<and> leaf_val v1 (fst pu) (snd pu) (ML_New lf)) us ls'"
+  proof (rule list.rel_mono_strong[OF rest])
+    fix qu lf' assume qu: "qu \<in> set us" and "lf' \<in> set ls'" and a: "ML_Path lf' = strip_casts (fst qu) \<and> leaf_val v (fst qu) (snd qu) (ML_New lf')"
+    from ap qu have n1: "\<not> path_prefix (strip_casts (fst pu)) (strip_casts (fst qu))"
+      and n2: "\<not> path_prefix (strip_casts (fst qu)) (strip_casts (fst pu))" by blast+
+    from leaf_val_other[OF conjunct2[OF a] upd n1 n2] a
+    show "ML_Path lf' = strip_casts (fst qu) \<and> leaf_val v1 (fst qu) (snd qu) (ML_New lf')" by blast
+  qed
+  from Cons.IH[OF r pa rest1] have "upds v1 ls' = Some w" .
+  then show ?case unfolding ls using u0 pl e by simp
+qed
+
 end
