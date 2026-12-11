@@ -97,7 +97,7 @@ proof -
   have typed: "call_args_typed (CG_TyEnv ?cg) info [] []"
     unfolding call_args_typed_def by (simp add: noty noargs)
   have szret: "szok st (apply_subst (fmap_of_list (zip (FI_TyArgs info) [])) (FI_ReturnType info))"
-    unfolding szok_def size_fits_def ret by (simp add: tsz_fits.simps)
+    unfolding szok_def size_fits_def ret by simp
   have cok: "callok st (mainName, [])" unfolding callok_def by simp
   from cs[unfolded call_sim_def, rule_format, OF lc fr nm fl typed _ _ _ _ _ szret cok run]
   obtain ms1 where crun: "runs ctx ms0 [MS_Call None mainName []] ms1 MO_Normal"
