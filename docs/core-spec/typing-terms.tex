@@ -168,7 +168,7 @@ in the mode of the whole term.
 \and
 \Rule{T-Binop-Bitwise}
   {\tyterm{\Gamma}{g}{t_1}{\tau} \\
-   \tyterm{\Gamma}{g}{t_2}{\tau} \\
+   \tyterm{\Gamma}{g}{t_2}{\tau} \\\\
    \binop \text{ bitwise or shift} \\
    \fn{is\_finite\_integer\_type}(\tau)}
   {\tyterm{\Gamma}{g}{\tmBinop{\binop}{t_1}{t_2}}{\tau}}
@@ -230,24 +230,27 @@ not impure and has no reference parameters.
 \begin{mathpar}
 \Rule{T-FunctionCall}
   {\sel{\Sigma}{\teFunctions}(f) = \phi \\
+   \sel{\phi}{\fiTmArgs} = (\sigma_1, \vr_1, g_1), \dots, (\sigma_n, \vr_n, g_n) \\\\
    \len{\seq{\tau}} = \len{\sel{\phi}{\fiTyArgs}} \\
    \wk{\Gamma}{\tau_j} \text{ and } \complete{\tau_j}
       \text{ for every } j \\\\
    \runtimeif{\Gamma}{g}{\tau_j} \text{ for every } j \\
    g = \NotGhost \text{ implies } \sel{\phi}{\fiGhost} = \NotGhost \\\\
-   \sel{\phi}{\fiTmArgs} = (\sigma_1, \vr_1, g_1), \dots, (\sigma_n, \vr_n, g_n) \\
    \vr_i = \vrVar \text{ for every } i \\
-   \text{not } \sel{\phi}{\fiImpure} \\\\
-   \theta = \substof{\sel{\phi}{\fiTyArgs}}{\seq{\tau}} \\
+   \text{not } \sel{\phi}{\fiImpure} \\
+   \theta = \substof{\sel{\phi}{\fiTyArgs}}{\seq{\tau}} \\\\
    \tyterm{\Gamma}{\fn{param\_mode}(g, g_i)}{t_i}{\applysubst{\theta}{\sigma_i}}
       \text{ for } i = 1,\dots,n}
   {\tyterm{\Gamma}{g}{\tmFunctionCall{f}{\seq{\tau}}{t_1,\dots,t_n}}
           {\applysubst{\theta}{(\sel{\phi}{\fiReturnType})}}}
 \end{mathpar}
 
-The number of arguments is the number of parameters; this is the
-meaning of writing both lists with the index $n$, and it is a check of
-its own in the theory. The type arguments are given explicitly. They
+The first line of premises names the signature of $f$ and its
+parameters; the checks follow in the order of the theory. The number
+of arguments is the number of parameters: this is the meaning of
+writing both lists with the index $n$, and it is a check of its own in
+the theory, made after the check that $f$ is not impure. The type
+arguments are given explicitly. They
 must be well-kinded and complete, and in executable mode they must be
 runtime types. An argument for a ghost parameter is typed in ghost mode
 whatever the mode of the call (\cref{sec:funinfo}). The rule does not
@@ -258,12 +261,12 @@ make the arguments value positions.
 \begin{mathpar}
 \Rule{T-VariantCtor}
   {\sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \sigma) \\
-   \len{\seq{\tau}} = \len{\seq{\alpha}} \\
+   \len{\seq{\tau}} = \len{\seq{\alpha}} \\\\
    \wk{\Gamma}{\tau_j} \text{ and } \complete{\tau_j}
-      \text{ for every } j \\\\
-   \runtimeif{\Gamma}{g}{\tau_j} \text{ for every } j \\
-   g = \NotGhost \text{ implies } D \notin \ghostdts{\Sigma;\Gamma} \\\\
-   \theta = \substof{\seq{\alpha}}{\seq{\tau}} \\
+      \text{ for every } j \\
+   \runtimeif{\Gamma}{g}{\tau_j} \text{ for every } j \\\\
+   g = \NotGhost \text{ implies } D \notin \ghostdts{\Sigma;\Gamma} \\
+   \theta = \substof{\seq{\alpha}}{\seq{\tau}} \\\\
    \tyterm{\Gamma}{g}{t}{\applysubst{\theta}{\sigma}} \\
    \completeif{g}{\applysubst{\theta}{\sigma}}}
   {\tyterm{\Gamma}{g}{\tmVariantCtor{C}{\seq{\tau}}{t}}{\tyDatatype{D}{\seq{\tau}}}}

@@ -1,3 +1,148 @@
 \chapter{Introduction}\label{ch:intro}
 
-\emph{This chapter is not written yet.}
+Core is the typed intermediate language of the Babylon compiler.
+A Babylon program is translated to Core by an elaborator; Core is then
+checked, linked, and translated further towards machine code. Core is
+where the meaning of a program is fixed: it has an abstract syntax, a
+type system, a module system with a linker, and an interpreter that
+says what a program does when it runs. All of these are definitions in
+the proof assistant Isabelle/HOL, in the theories under
+\texttt{isabelle/core} and \texttt{isabelle/interpreter} of the Babylon
+repository, and a number of properties of them are proved there, type
+soundness among them.
+
+This document is a definition of Core on paper, in the manner of a
+textbook on programming languages: a grammar, typing rules, evaluation
+rules, and the statements of the main theorems. It was transcribed by
+hand from the theories, and nothing checks the transcription
+mechanically. It is therefore written so that it can be checked by
+reading. A reader who holds the document beside the theories should be
+able to find, for every rule, the clause of the Isabelle definition
+that it transcribes, and to convince themselves that the two say the
+same. Where an elegant formulation and a plain one that follows the
+theories were both possible, the plain one was chosen.
+
+\section{The snapshot}\label{sec:snapshot}
+
+The document describes the theories as they are at commit
+\texttt{\snapshot} of the repository (\snapshotdate). It describes the
+language as it is at that commit, including its oddities and its
+unfinished corners, which are collected in \cref{app:limitations}. It
+has no history, and does not say how the design was arrived at.
+
+\section{What is not covered}\label{sec:not-covered}
+
+\begin{itemize}
+\item The Babylon language, and its translation to Core: the front
+  end, the elaborator, and the theorems about the elaborator.
+\item What happens to Core afterwards: the compilation of matches, the
+  translation to the C-like language MiniC, the code generator and its
+  correctness theorem.
+\item The proofs. The theorems are stated, each with the name it has in
+  the theories, and none is proved here.
+\end{itemize}
+
+\section{How to read the document against the theories}\label{sec:how-to-read}
+
+\paragraph{Names.}
+Whatever has a name in the theories keeps it. A helper function is
+written in sans serif under the name of the Isabelle constant, as in
+$\fn{tyenv\_lookup\_var}(\Gamma, x)$; a name in typewriter type, as in
+\isa{core\_term\_type}, is a constant, a constructor, a theorem or a
+theory. A component of a record has the name of the field without its
+prefix: $\teLocalVars$ is the field \isa{TE\_LocalVars}. A few
+predicates that occur in nearly every rule have a notation of their
+own, and \cref{app:correspondence} gives the constant behind each.
+
+\paragraph{Rules.}
+A rule is named after the constructor of the syntax that it is about:
+\rref{T-Let} is the typing rule for the constructor \isa{CoreTm\_Let}.
+When the clause of the theory for one constructor can succeed in
+several ways, there is a rule for each, and the name says which.
+The premises of a rule are in the order in which the clause makes its
+checks, one premise for each check. \Cref{app:correspondence} lists
+every rule with the constant and the clause that it transcribes.
+
+\paragraph{The checks.}
+The sources of the document come with a script that checks what can be
+checked mechanically: that every Isabelle name quoted in the document
+is defined in the theories of the snapshot, that every constructor of
+the syntax and of values is named in the document, and that every rule
+has its row in \cref{app:correspondence}. The script does not read the
+rules.
+
+\section{Deliberate differences from the theories}\label{sec:differences}
+
+The document departs from the theories in the following ways, and in no
+other way that is known.
+
+\begin{enumerate}
+\item \emph{Notation for the syntax.} Core has no concrete syntax. The
+  notation of \cref{ch:syntax} is invented here; the theories have
+  constructors only.
+
+\item \emph{Rules for functions.} The typechecker of the theories is a
+  function that returns a type, or an environment, or fails. The
+  document gives the rules under which it succeeds. A term or
+  statement to which no rule applies is ill-typed.
+
+\item \emph{The environment is split.} The theories have one record
+  for the environment of typing, \isa{CoreTyEnv}. The document divides
+  its fields into a signature $\Sigma$ and a local context $\Gamma$
+  (\cref{ch:environments}), and leaves $\Sigma$ out of a judgement
+  when it does not change.
+
+\item \emph{Abbreviations that the theories write out.} Three pieces
+  of notation stand for record updates or formulas that the theories
+  repeat in full wherever they occur: the binding of a variable,
+  $\bind{\Gamma}{x}{\tau}{g}{c}$ (\cref{sec:context}); the scope of a
+  declaration, $\scopeof{\Gamma}{\seq{\alpha}}$ (\cref{sec:scopes});
+  and the condition $\runtimeif{\Gamma}{g}{\tau}$, ``a runtime type,
+  if the mode is executable'' (\cref{sec:runtime-types}). The
+  companion condition $\completeif{g}{\tau}$ is the abbreviation
+  \isa{complete\_if\_executable} of the theories.
+
+\item \emph{Equalities folded into the rules.} Where a clause computes
+  two types and compares them, a rule uses the same meta-variable
+  twice; where a clause compares the lengths of two lists, a rule
+  gives both lists the same index. The text after the rule says so
+  when the check is one that a reader might look for.
+
+\item \emph{Least fixed points.} The set of ghost datatypes is
+  computed in the theories by iterating a function until it is stable.
+  The document defines it as the least set closed under a rule, and
+  names the lemma that says the two agree (\cref{sec:runtime-types}).
+
+\item \emph{Lists, maps and options.} The theories use lists, finite
+  maps and finite sets. The document uses the notation of the next
+  section.
+\end{enumerate}
+
+\section{Notation}\label{sec:notation}
+
+\paragraph{Lists.}
+A list is written $x_1, \dots, x_n$ or, when its elements need no
+names, $\seq{x}$; its length is $\len{\seq{x}}$. A list may be empty
+unless the text says otherwise. Order matters, and where a list of the
+theories is treated as a set the text says so. A list of pairs is
+written with the pairs in the notation of the syntax, as in
+$l_1 : \tau_1, \dots, l_n : \tau_n$ for the fields of a record type.
+``For every $i$'' ranges over the indices of the list in question.
+
+\paragraph{Maps and sets.}
+A finite map $m$ has a domain $\dom(m)$; $m(x)$ is the value at $x$,
+and writing $m(x) = v$ asserts that $x \in \dom(m)$. Sets are finite
+unless the text says otherwise. Components of records are selected
+with a dot, as in $\sel{\Gamma}{\teLocalVars}$.
+
+\paragraph{Options.}
+A component that may be absent is written with a question mark,
+$\opt{t}$. The result $\none$ of a partial function means that it is
+undefined; the theories have \texttt{None} there.
+
+\paragraph{Meta-variables.}
+\Cref{sec:names} lists the letters used for names and flags;
+$\tau$ and $\sigma$ are types, $d$ a dimension, $a$ an alloc level,
+$p$ a pattern, $t$ and $u$ terms, $s$ a statement, $\theta$ a type
+substitution, $\phi$ the signature of a function, $n$, $m$, $i$ and
+$j$ integers, and $b$ a boolean.
