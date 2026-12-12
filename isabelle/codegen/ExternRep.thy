@@ -10,12 +10,13 @@ begin
 (* An extern function has a Core side (an ExternFunc of the interpreter's
    state, which is given the world, the type arguments and the argument
    values, and hands back the new world, the new values of the ref
-   parameters and the result) and a MiniC side (a model, MExtern, which is
-   given the world, the memory and the arguments as the C function gets
-   them). extern_rep relates the two. It is a hypothesis of the simulation
-   theorem (DESIGN.md section 8), so nothing in this theory depends on the
-   simulation: the notions that it shares with the write set of a frame
-   (SimClaims.thy) are defined here, for any environment and encoding. *)
+   parameters and the result, or None where the function is not defined)
+   and a MiniC side (a model, MExtern, which is given the world, the memory
+   and the arguments as the C function gets them). extern_rep relates the
+   two. It is a hypothesis of the simulation theorem (DESIGN.md section 8),
+   so nothing in this theory depends on the simulation: the notions that it
+   shares with the write set of a frame (SimClaims.thy) are defined here,
+   for any environment and encoding. *)
 
 
 section \<open>What can be written through a pointer: a piece\<close>

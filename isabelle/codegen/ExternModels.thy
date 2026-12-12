@@ -10,9 +10,13 @@ begin
 (* extern_rep (ExternRep.thy) is a hypothesis of the simulation theorem. If
    it asked too much of a model the theorem would say nothing about the C
    functions that exist, and no proof that uses the hypothesis would show
-   it. This theory is the check: for five extern functions, each chosen for
+   it. This theory is the check: for six extern functions, each chosen for
    a clause of the hypothesis, a Core function with extern_fun_contract and
    a MiniC model that does what the C function does, related by extern_rep.
+
+   The hypothesis asks nothing where the Core function is not defined. For
+   each Core function a lemma says where it is defined (.._defined): four
+   of them everywhere, alloc_array and bar where their `requires` hold.
 
    The theory is not imported by the simulation. *)
 
@@ -119,9 +123,12 @@ definition print_i32_core :: "ExampleWorld ExternFunc" where
     (case vs of [CV_FiniteInt _ _ i] \<Rightarrow> Some (w @ int_to_string i @ newline, [], CV_Record [])
      | _ \<Rightarrow> Some (w, [], CV_Record []))"
 
-(* The function is defined at every input. *)
 lemma print_i32_core_shape: "\<exists>w'. print_i32_core w tys vs = Some (w', [], CV_Record [])"
   unfolding print_i32_core_def by (simp split: list.split CoreValue.split)
+
+(* The function is defined at every input. *)
+lemma print_i32_core_defined: "print_i32_core w tys vs \<noteq> None"
+  using print_i32_core_shape[of w tys vs] by auto
 
 lemma print_i32_contract: "extern_fun_contract env print_i32_info print_i32_core"
   unfolding extern_fun_contract_def
@@ -214,6 +221,10 @@ definition free_array_info :: FunInfo where
 
 definition free_array_core :: "'w ExternFunc" where
   "free_array_core w tys vs = Some (w, [CV_Array True [0] fmempty], CV_Record [])"
+
+(* The function is defined at every input. *)
+lemma free_array_core_defined: "free_array_core w tys vs \<noteq> None"
+  by (simp add: free_array_core_def)
 
 lemma empty_alloc_array_typed:
   assumes "is_well_kinded env ty" and "type_tyvars ty = {}"
@@ -435,6 +446,14 @@ section \<open>alloc_array: the type arguments, the world decides, a new block, 
          else return false;
      }
 
+   The declaration has two `requires`: sizeof(arr) == 0 and size != 0. The
+   Core function is defined where they hold, and nowhere else (None):
+   outside them nothing is asked of the model. (At size = 0 the C function
+   may write a non-null pointer into the descriptor, as calloc(0, ..) may
+   return one, and the empty array is represented by a null pointer only;
+   at an array that is not empty it drops the block that the array had.)
+   The model does what the C function does at every input.
+
    Whether an allocation succeeds is decided by the world. Both sides are
    given an oracle `ask`: for the world and a number of bytes requested, whether
    the request succeeds, and the world after it. The lemmas hold for every
@@ -448,15 +467,7 @@ section \<open>alloc_array: the type arguments, the world decides, a new block, 
      back the array of `size` default values of T (it is given T) and true;
      the model allocates a block of size * |T| zero bytes and writes its
      address and `size` into the descriptor. A default value is
-     represented by zero bytes. The block that the array had, if it was not
-     empty, is not freed: it is a block of the piece, of which the
-     hypothesis says nothing.
-   - size = 0 is outside the `requires` of the declaration, and contracts
-     are erased. The C function may then write a non-null pointer into the
-     descriptor (calloc(0, ..) may return one), and the empty array is
-     represented by a null pointer only. The model here returns false at 0:
-     THIS DEPARTS FROM THE C FUNCTION. (An honest pair needs a Core function
-     that is undefined outside its precondition: DESIGN.md section 10.)
+     represented by zero bytes.
 
    Test.c's alloc_array (which the tests link, and which aborts when calloc
    fails) has no model here. *)
@@ -471,20 +482,21 @@ definition alloc_array_oracle :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow
                                   \<Rightarrow> 'w ExternFunc" where
   "alloc_array_oracle env enc ask dflt w tys vals =
     (case (tys, vals) of
-       ([ty], [a, CV_FiniteInt _ _ n]) \<Rightarrow>
-         if n = 0 \<or> \<not> gsz env enc ty * nat n < u64_max then Some (w, [a], CV_Bool False)
+       ([ty], [CV_Array al sizes elems, CV_FiniteInt _ _ n]) \<Rightarrow>
+         if sizes \<noteq> [0] \<or> n = 0 then None
+         else if \<not> gsz env enc ty * nat n < u64_max then Some (w, [CV_Array al sizes elems], CV_Bool False)
          else (case ask w (gsz env enc ty * nat n) of
                  (ok, w') \<Rightarrow>
                    if ok then Some (w', [CV_Array True [n] (fmap_of_list (map (\<lambda>idx. (idx, dflt ty)) (all_indices [n])))],
                                     CV_Bool True)
-                   else Some (w', [a], CV_Bool False))
-     | _ \<Rightarrow> Some (w, [CV_Array True [0] fmempty], CV_Bool False))"
+                   else Some (w', [CV_Array al sizes elems], CV_Bool False))
+     | _ \<Rightarrow> None)"
 
 definition alloc_array_oracle_model :: "MEncoding \<Rightarrow> ('w \<Rightarrow> nat \<Rightarrow> bool \<times> 'w) \<Rightarrow> 'w MExtern" where
   "alloc_array_oracle_model enc ask w mem args =
     (case args of
        [MV_Int Unsigned IntBits_64 sz, MV_Ptr arr, MV_Int Unsigned IntBits_64 n] \<Rightarrow>
-         if n = 0 \<or> \<not> nat sz * nat n < u64_max then Some (w, mem, Some (MV_U8 0))
+         if \<not> nat sz * nat n < u64_max then Some (w, mem, Some (MV_U8 0))
          else (case ask w (nat sz * nat n) of
                  (ok, w') \<Rightarrow>
                    if \<not> ok then Some (w', mem, Some (MV_U8 0))
@@ -500,11 +512,20 @@ definition alloc_array_oracle_model :: "MEncoding \<Rightarrow> ('w \<Rightarrow
                                       | Some m3 \<Rightarrow> Some (w', m3, Some (MV_U8 1))))))
      | _ \<Rightarrow> None)"
 
-(* On every input the function hands back one ref update. *)
-lemma alloc_array_oracle_shape:
-  "\<exists>w' u r. alloc_array_oracle env enc ask dflt w tys vals = Some (w', [u], r)"
+(* The function is defined exactly at one type argument, an array with no
+   elements and a size that is not 0. *)
+lemma alloc_array_oracle_defined:
+  "alloc_array_oracle env enc ask dflt w tys vals \<noteq> None
+   \<longleftrightarrow> (\<exists>ty al elems sg bits n. tys = [ty] \<and> vals = [CV_Array al [0] elems, CV_FiniteInt sg bits n] \<and> n \<noteq> 0)"
   unfolding alloc_array_oracle_def
-  by (simp split: list.split CoreValue.split prod.split)
+  by (auto split: list.splits CoreValue.splits prod.splits)
+
+(* Where it is defined the function hands back one ref update. *)
+lemma alloc_array_oracle_shape:
+  assumes "alloc_array_oracle env enc ask dflt w tys vals = Some (w', us, r)"
+  shows "\<exists>u. us = [u]"
+  using assms unfolding alloc_array_oracle_def
+  by (auto split: list.splits CoreValue.splits prod.splits if_splits)
 
 lemma alloc_array_oracle_contract:
   fixes dflt :: "CoreType \<Rightarrow> CoreValue"
@@ -531,6 +552,7 @@ proof (intro conjI)
       unfolding tys by (auto simp: alloc_array_info_def list_all2_Cons2)
     from nt obtain n where vn: "vn = CV_FiniteInt Unsigned IntBits_64 n" and n: "int_fits Unsigned IntBits_64 n"
       by (cases vn) auto
+    from at obtain al sizes elems where a: "a = CV_Array al sizes elems" by (cases a) auto
     have arr: "value_has_type env
                  (CV_Array True [n] (fmap_of_list (map (\<lambda>idx. (idx, dflt ty)) (all_indices [n]))))
                  (CoreTy_Array ty [CoreDim_Allocatable])"
@@ -539,7 +561,7 @@ proof (intro conjI)
           list_all2 (value_has_type env) refUpdates
             (map (\<lambda>(ty, _). apply_subst ?s ty)
                  (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs alloc_array_info)))"
-      using call[unfolded alloc_array_oracle_def tys vals vn] arr at
+      using call[unfolded alloc_array_oracle_def tys vals vn a] arr at[unfolded a]
       by (auto simp: alloc_array_info_def tys split: prod.splits if_splits)
   qed
   show "extern_fun_respects_purity alloc_array_info (alloc_array_oracle env' enc ask dflt :: 'w ExternFunc)"
@@ -549,7 +571,7 @@ proof (intro conjI)
     show "\<forall>p \<in> set (FI_TmArgs alloc_array_info). snd (snd p) = NotGhost" by (simp add: alloc_array_info_def)
     fix w w' :: 'w and tys vals us r
     assume "alloc_array_oracle env' enc ask dflt w tys vals = Some (w', us, r)"
-    with alloc_array_oracle_shape[of env' enc ask dflt w tys vals]
+    from alloc_array_oracle_shape[OF this]
     show "length us \<le> length (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs alloc_array_info))"
       by (auto simp: alloc_array_info_def)
   qed
@@ -643,6 +665,11 @@ proof (intro allI impI)
     unfolding vs ptys by (cases vn) auto
   from sv have an: "an = MV_Int Unsigned IntBits_64 n" unfolding vn by simp
   from nfit have n0: "0 \<le> n" and nmax: "nat n < u64_max" by (auto simp: u64_max_def nat_less_iff)
+  \<comment> \<open>the Core function is defined: the array is empty and the size is not 0\<close>
+  from T obtain al0 sizes0 elems0 where v: "v = CV_Array al0 sizes0 elems0"
+    unfolding vs ptys by (cases v) auto
+  from call[unfolded alloc_array_oracle_def tys vs vn v] have s0: "sizes0 = [0]" and nn: "n \<noteq> 0"
+    by (auto split: if_splits)
   let ?X = "reach_blocks env enc mem ?aty v bs"
   have rt0: "ref_ty alloc_array_info tys 0 = ?aty" by (simp add: ref_ty_def ptys rp)
   have rv0: "ref_val alloc_array_info vs 0 = v" by (simp add: ref_val_def rp vs)
@@ -678,19 +705,19 @@ proof (intro allI impI)
                \<and> frame_kept (pieces_R pcs) (pieces_X pcs) mem mem'
                \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
                \<and> results_rep env enc hmap alloc_array_info tys vs mem mem' retArgs argVals [u] ret r"
-  proof (cases "n = 0 \<or> \<not> esz * nat n < u64_max")
-    case True
-    \<comment> \<open>no elements, or too big\<close>
+  proof (cases "esz * nat n < u64_max")
+    case False
+    \<comment> \<open>too big\<close>
     show ?thesis
     proof (rule same)
       show "?E = Some (w, [v], CV_Bool False)"
-        unfolding alloc_array_oracle_def tys vs vn using True by (auto simp: esz_def)
+        unfolding alloc_array_oracle_def tys vs vn v using False s0 nn by (simp add: esz_def)
       show "?M = Some (w, mem, Some (MV_U8 0))"
-        unfolding alloc_array_oracle_model_def using True by auto
+        unfolding alloc_array_oracle_model_def using False by simp
     qed
   next
-    case False
-    then have nn: "n \<noteq> 0" and fits: "esz * nat n < u64_max" by simp_all
+    case True
+    then have fits: "esz * nat n < u64_max" .
     show ?thesis
     proof (cases ok)
       case False
@@ -698,7 +725,7 @@ proof (intro allI impI)
       show ?thesis
       proof (rule same)
         show "?E = Some (w1, [v], CV_Bool False)"
-          unfolding alloc_array_oracle_def tys vs vn using nn fits orc False by (simp add: esz_def)
+          unfolding alloc_array_oracle_def tys vs vn v using s0 nn fits orc False by (simp add: esz_def)
         show "?M = Some (w1, mem, Some (MV_U8 0))"
           unfolding alloc_array_oracle_model_def using nn fits orc False by simp
       qed
@@ -707,7 +734,7 @@ proof (intro allI impI)
       define elems where "elems = fmap_of_list (map (\<lambda>idx. (idx, dflt ty)) (all_indices [n]))"
       define u where "u = CV_Array True [n] elems"
       have E: "?E = Some (w1, [u], CV_Bool True)"
-        unfolding alloc_array_oracle_def tys vs vn u_def elems_def using nn fits orc True by (simp add: esz_def)
+        unfolding alloc_array_oracle_def tys vs vn v u_def elems_def using s0 nn fits orc True by (simp add: esz_def)
       define zs where "zs = replicate (esz * nat n) (MB_Byte 0)"
       define blk where "blk = MM_Next mem"
       define m1 where "m1 = fst (mem_alloc mem zs)"
@@ -898,6 +925,10 @@ definition id_info :: FunInfo where
 
 definition id_core :: "'w ExternFunc" where
   "id_core w tys vs = (case vs of [v] \<Rightarrow> Some (w, [], v) | _ \<Rightarrow> Some (w, [], CV_Record []))"
+
+(* The function is defined at every input. *)
+lemma id_core_defined: "id_core w tys vs \<noteq> None"
+  by (simp add: id_core_def split: list.split)
 
 definition id_model :: "'w MExtern" where
   "id_model w m args =
@@ -1098,9 +1129,12 @@ definition fill_model :: "MEncoding \<Rightarrow> 'w MExtern" where
           | None \<Rightarrow> None)
      | _ \<Rightarrow> None)"
 
-(* The function is defined at every input. *)
 lemma fill_core_shape: "\<exists>us. fill_core w tys vs = Some (w, us, CV_Record []) \<and> length us \<le> 1"
   unfolding fill_core_def by (simp split: list.split CoreValue.split)
+
+(* The function is defined at every input. *)
+lemma fill_core_defined: "fill_core w tys vs \<noteq> None"
+  using fill_core_shape[of w tys vs] by auto
 
 lemma fill_contract: "extern_fun_contract env fill_info (fill_core :: 'w ExternFunc)"
   unfolding extern_fun_contract_def
@@ -1356,6 +1390,250 @@ proof (intro allI impI)
              \<and> results_rep env enc hmap fill_info tys vs mem mem' retArgs argVals refUpds ret r"
     unfolding E pcs_def[symmetric] args R X
     using M fk nx wf' res by blast
+qed
+
+section \<open>bar: a function that relies on its `requires`\<close>
+
+(* Example 3 of docs/c-interface.md:
+
+     extern function foo(ref x: i32, y: i32): i32 = "bar"
+         requires x < I32_MAX;
+         requires y < I32_MAX;
+
+     int32_t bar(char *x, int32_t y) {
+         int32_t x_value;
+         memcpy(&x_value, x, sizeof(int32_t));
+         x_value++;
+         memcpy(x, &x_value, sizeof(int32_t));
+         return y + 1;
+     }
+
+   The C function relies on the `requires`: where x or y is I32_MAX it has
+   signed overflow, which is undefined behaviour. The Core function is not
+   defined there (None), so nothing is asked of the model; and the model,
+   which does what the C function does, is None there too (a model's None
+   is undefined behaviour). Elsewhere the Core function hands back x + 1
+   and y + 1, and the model reads the int32_t at the pointer, writes it
+   back incremented and returns y + 1.
+
+   The signature is that of the erased program (no contract), as the others
+   in this theory. *)
+definition bar_info :: FunInfo where
+  "bar_info = \<lparr> FI_TyArgs = [],
+                FI_TmArgs = [(CoreTy_FiniteInt Signed IntBits_32, Ref, NotGhost),
+                             (CoreTy_FiniteInt Signed IntBits_32, Var, NotGhost)],
+                FI_ReturnType = CoreTy_FiniteInt Signed IntBits_32, FI_Ghost = NotGhost, FI_Impure = False,
+                FI_Requires = [], FI_Ensures = [] \<rparr>"
+
+definition i32_max :: int where
+  "i32_max = 2147483647"
+
+definition bar_core :: "'w ExternFunc" where
+  "bar_core w tys vs =
+    (case vs of
+       [CV_FiniteInt _ _ x, CV_FiniteInt _ _ y] \<Rightarrow>
+         if x < i32_max \<and> y < i32_max
+         then Some (w, [CV_FiniteInt Signed IntBits_32 (x + 1)], CV_FiniteInt Signed IntBits_32 (y + 1))
+         else None
+     | _ \<Rightarrow> None)"
+
+definition bar_model :: "MEncoding \<Rightarrow> 'w MExtern" where
+  "bar_model enc w mem args =
+    (case args of
+       [MV_Ptr xp, MV_Int Signed IntBits_32 y] \<Rightarrow>
+         (case mem_load enc mem CTy_I32 xp of
+            Some (MV_Int _ _ x) \<Rightarrow>
+              \<comment> \<open>x_value++ or y + 1 overflows: undefined behaviour\<close>
+              if x = i32_max \<or> y = i32_max then None
+              else (case mem_store enc mem CTy_I32 xp (MV_Int Signed IntBits_32 (x + 1)) of
+                      Some mem' \<Rightarrow> Some (w, mem', Some (MV_Int Signed IntBits_32 (y + 1)))
+                    | None \<Rightarrow> None)
+          | _ \<Rightarrow> None)
+     | _ \<Rightarrow> None)"
+
+(* The function is defined exactly at two integers below I32_MAX (the two
+   `requires` of the declaration). *)
+lemma bar_core_defined:
+  "bar_core w tys vs \<noteq> None
+   \<longleftrightarrow> (\<exists>s b x s' b' y. vs = [CV_FiniteInt s b x, CV_FiniteInt s' b' y] \<and> x < i32_max \<and> y < i32_max)"
+  unfolding bar_core_def by (auto split: list.splits CoreValue.splits)
+
+(* At two values of the type i32: it is undefined exactly where one of them
+   is I32_MAX. *)
+lemma bar_core_undefined_typed:
+  assumes "value_has_type env vx (CoreTy_FiniteInt Signed IntBits_32)"
+    and "value_has_type env vy (CoreTy_FiniteInt Signed IntBits_32)"
+  shows "bar_core w tys [vx, vy] = None
+         \<longleftrightarrow> vx = CV_FiniteInt Signed IntBits_32 i32_max \<or> vy = CV_FiniteInt Signed IntBits_32 i32_max"
+proof -
+  from assms(1) obtain x where vx: "vx = CV_FiniteInt Signed IntBits_32 x" and xfit: "int_fits Signed IntBits_32 x"
+    by (cases vx) auto
+  from assms(2) obtain y where vy: "vy = CV_FiniteInt Signed IntBits_32 y" and yfit: "int_fits Signed IntBits_32 y"
+    by (cases vy) auto
+  show ?thesis
+    unfolding bar_core_def vx vy using xfit yfit by (auto simp: int_fits.simps i32_max_def)
+qed
+
+lemma bar_contract: "extern_fun_contract env bar_info (bar_core :: 'w ExternFunc)"
+  unfolding extern_fun_contract_def
+proof (intro conjI)
+  let ?i32 = "CoreTy_FiniteInt Signed IntBits_32"
+  show "extern_fun_well_typed env bar_info (bar_core :: 'w ExternFunc)"
+    unfolding extern_fun_well_typed_def Let_def
+  proof (intro allI impI, elim conjE)
+    fix world newWorld :: 'w and tys :: "CoreType list" and vals refUpdates :: "CoreValue list"
+      and retVal :: CoreValue
+    assume vals_ok: "list_all2 (value_has_type env) vals
+                      (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs bar_info) tys)) ty) (FI_TmArgs bar_info))"
+      and call: "bar_core world tys vals = Some (newWorld, refUpdates, retVal)"
+    from vals_ok obtain vx vy where vals: "vals = [vx, vy]"
+      and xt: "value_has_type env vx ?i32" and yt: "value_has_type env vy ?i32"
+      by (auto simp: bar_info_def list_all2_Cons2)
+    from xt obtain x where vx: "vx = CV_FiniteInt Signed IntBits_32 x" and xfit: "int_fits Signed IntBits_32 x"
+      by (cases vx) auto
+    from yt obtain y where vy: "vy = CV_FiniteInt Signed IntBits_32 y" and yfit: "int_fits Signed IntBits_32 y"
+      by (cases vy) auto
+    from call[unfolded bar_core_def vals vx vy] have lt: "x < i32_max" "y < i32_max"
+      and r: "refUpdates = [CV_FiniteInt Signed IntBits_32 (x + 1)]" "retVal = CV_FiniteInt Signed IntBits_32 (y + 1)"
+      by (auto split: if_splits)
+    from xfit yfit lt have "int_fits Signed IntBits_32 (x + 1)" "int_fits Signed IntBits_32 (y + 1)"
+      by (simp_all add: int_fits.simps i32_max_def)
+    then show "value_has_type env retVal
+            (apply_subst (fmap_of_list (zip (FI_TyArgs bar_info) tys)) (FI_ReturnType bar_info)) \<and>
+          list_all2 (value_has_type env) refUpdates
+            (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs bar_info) tys)) ty)
+                 (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs bar_info)))"
+      unfolding r by (simp add: bar_info_def)
+  qed
+  show "extern_fun_respects_purity bar_info (bar_core :: 'w ExternFunc)"
+    unfolding extern_fun_respects_purity_def
+    by (auto simp: bar_core_def split: list.splits CoreValue.splits if_splits)
+  show "extern_fun_ghost_independent bar_info (bar_core :: 'w ExternFunc)"
+    by (rule ghost_independentI)
+       (auto simp: bar_info_def bar_core_def split: list.splits CoreValue.splits if_splits)
+qed
+
+lemma bar_extern_rep:
+  assumes venc: "valid_encoding enc"
+  shows "extern_rep env enc hmap bar_info (bar_core :: 'w ExternFunc) (bar_model enc)"
+  unfolding extern_rep_def
+proof (intro allI impI)
+  fix w w' :: 'w and tys vs mem retArgs argVals refUpds ret
+  assume tl: "length tys = length (FI_TyArgs bar_info)"
+    and T: "list_all2 (value_has_type env) vs (map fst (inst_param_types bar_info tys))"
+    and wf: "mem_wf mem"
+    and A: "args_rep env enc hmap bar_info tys vs mem retArgs argVals"
+    and call: "bar_core w tys vs = Some (w', refUpds, ret)"
+  let ?i32 = "CoreTy_FiniteInt Signed IntBits_32"
+  have tys: "tys = []" using tl by (simp add: bar_info_def)
+  have tm: "FI_TmArgs bar_info = [(?i32, Ref, NotGhost), (?i32, Var, NotGhost)]" by (simp add: bar_info_def)
+  have ptys: "inst_param_types bar_info tys = [(?i32, Ref), (?i32, Var)]"
+    by (simp add: inst_param_types_def bar_info_def)
+  have rk: "ret_kind (FI_ReturnType bar_info) = RK_Scalar CTy_I32" by (simp add: bar_info_def ret_kind_def)
+  have rp: "ref_params bar_info = [0]" by (simp add: ref_params_def bar_info_def)
+  have sz: "gsz env enc ?i32 = 4" by simp
+  have bp: "param_by_ptr ?i32 Ref" by (simp add: param_by_ptr_def)
+  have nbp: "\<not> param_by_ptr ?i32 Var" by (simp add: param_by_ptr_def)
+  define pcs where "pcs = call_pieces env enc bar_info tys vs mem retArgs argVals"
+  from A have lv: "length vs = 2" and la: "length argVals = 2" and ra: "retArgs = []"
+    and ar: "\<forall>i < 2. arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem
+               (fst (FI_TmArgs bar_info ! i)) (fst (snd (FI_TmArgs bar_info ! i)))
+               (fst (inst_param_types bar_info tys ! i)) (vs ! i) (argVals ! i)"
+    unfolding args_rep_def Let_def rk pcs_def[symmetric] by (auto simp: tm)
+  from lv obtain vx vy where vs: "vs = [vx, vy]" by (auto simp: length_Suc_conv numeral_2_eq_2)
+  from la obtain a ay where av: "argVals = [a, ay]" by (auto simp: length_Suc_conv numeral_2_eq_2)
+  from ar[rule_format, of 0] have ar0: "arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem ?i32 Ref ?i32 vx a"
+    by (simp add: tm ptys vs av)
+  from ar[rule_format, of 1] have ar1: "arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem ?i32 Var ?i32 vy ay"
+    by (simp add: tm ptys vs av)
+  from ar0[unfolded arg_rep_def] bp obtain b off bs where a: "a = MV_Ptr (MP_Addr b off)"
+    and rd0: "mem_read mem (MP_Addr b off) (gsz env enc ?i32) = Some bs"
+    and rep: "rep_val env enc hmap mem ?i32 vx bs"
+    by auto
+  note rd = rd0[unfolded sz]
+  from rep obtain x where vx: "vx = CV_FiniteInt Signed IntBits_32 x" and xfit: "int_fits Signed IntBits_32 x"
+    and bs: "bs = encode_val enc (MV_Int Signed IntBits_32 x)"
+    unfolding rep_val_FiniteInt_iff by blast
+  from ar1 have sv: "scalar_val hmap vy = Some ay" unfolding arg_rep_def using nbp by simp
+  from T obtain y where vy: "vy = CV_FiniteInt Signed IntBits_32 y" and yfit: "int_fits Signed IntBits_32 y"
+    unfolding vs ptys by (cases vy) auto
+  from sv have ay: "ay = MV_Int Signed IntBits_32 y" unfolding vy by simp
+  \<comment> \<open>the Core function is defined: neither number is I32_MAX\<close>
+  from call[unfolded bar_core_def vs vx vy] have xlt: "x < i32_max" and ylt: "y < i32_max"
+    and E: "w' = w" "refUpds = [CV_FiniteInt Signed IntBits_32 (x + 1)]"
+           "ret = CV_FiniteInt Signed IntBits_32 (y + 1)"
+    by (auto split: if_splits)
+  have x1fit: "int_fits Signed IntBits_32 (x + 1)" and y1fit: "int_fits Signed IntBits_32 (y + 1)"
+    using xfit yfit xlt ylt by (simp_all add: int_fits.simps i32_max_def)
+  \<comment> \<open>the piece of the call: the four bytes of x, and no block\<close>
+  have rt0: "ref_ty bar_info tys 0 = ?i32" by (simp add: ref_ty_def ptys rp)
+  have rv0: "ref_val bar_info vs 0 = vx" by (simp add: ref_val_def rp vs)
+  have rq0: "ref_ptr bar_info argVals 0 = MP_Addr b off" by (simp add: ref_ptr_def rp av a)
+  have pp: "ptr_piece env enc mem ?i32 vx (MP_Addr b off) = ((MP_Addr b off, 4), {})"
+    unfolding ptr_piece_def rd0 option.case piece_range_def piece_reach_def vx
+    by (simp add: empty_array_def)
+  have pc: "pcs = [((MP_Addr b off, 4), {})]"
+    unfolding pcs_def call_pieces_def ra rp by (simp add: rt0 rv0 rq0 pp)
+  have R: "pieces_R pcs = {(MP_Addr b off, 4)}" and X: "pieces_X pcs = {}"
+    unfolding pc by (simp_all add: pieces_R_def pieces_X_def)
+  from mem_read_Some_block[OF rd] obtain data where
+    lkb: "fmlookup (MM_Blocks mem) b = Some data" and bnd: "off + 4 \<le> length data"
+    by auto
+  \<comment> \<open>the model reads x and writes x + 1\<close>
+  have dec: "decode_val enc CTy_I32 bs = Some (MV_Int Signed IntBits_32 x)"
+    unfolding bs by (rule decode_val_encode_val[OF venc]) (use xfit in simp)
+  have ld: "mem_load enc mem CTy_I32 (MP_Addr b off) = Some (MV_Int Signed IntBits_32 x)"
+    by (rule mem_load_of_read[OF _ dec]) (simp add: rd)
+  define new where "new = encode_val enc (MV_Int Signed IntBits_32 (x + 1))"
+  have lnew: "length new = 4"
+    unfolding new_def using valid_encoding_length[OF venc x1fit] by simp
+  define m2 where "m2 = mem \<lparr> MM_Blocks := fmupd b (take off data @ new @ drop (off + 4) data) (MM_Blocks mem) \<rparr>"
+  have wr: "mem_write mem (MP_Addr b off) new = Some m2"
+    unfolding m2_def using lkb bnd lnew by (simp add: mem_write_def)
+  have st: "mem_store enc mem CTy_I32 (MP_Addr b off) (MV_Int Signed IntBits_32 (x + 1)) = Some m2"
+    unfolding mem_store_def using wr x1fit by (simp add: new_def)
+  have M: "bar_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+           = Some (w, m2, Some (MV_Int Signed IntBits_32 (y + 1)))"
+    unfolding bar_model_def ra tys av a ay using ld st xlt ylt by simp
+  have rd2: "mem_read m2 (MP_Addr b off) 4 = Some new"
+    using mem_read_mem_write[OF wr] by (simp add: lnew)
+  have fk: "frame_kept (pieces_R pcs) (pieces_X pcs) mem m2"
+    unfolding frame_kept_def R X
+  proof (intro conjI allI impI)
+    fix c dc assume lc: "fmlookup (MM_Blocks mem) c = Some dc"
+    show "\<exists>data'. fmlookup (MM_Blocks m2) c = Some data' \<and> length data' = length dc
+            \<and> (\<forall>k < length dc.
+                  (\<forall>(p, n) \<in> {(MP_Addr b off, 4)}. \<forall>ofs. p = MP_Addr c ofs \<longrightarrow> \<not> (ofs \<le> k \<and> k < ofs + n))
+                  \<longrightarrow> data' ! k = dc ! k)"
+    proof (cases "c = b")
+      case True
+      with lc lkb have dc: "dc = data" by simp
+      show ?thesis unfolding True dc m2_def using bnd lnew by (auto simp: nth_append)
+    next
+      case False
+      then show ?thesis using lc by (simp add: m2_def)
+    qed
+  next
+    fix c assume "fmlookup (MM_Blocks mem) c = None"
+    then show "fmlookup (MM_Blocks m2) c = None" using lkb by (auto simp: m2_def)
+  qed
+  \<comment> \<open>the new value of x is represented where x was\<close>
+  have rep2: "rep_val env enc hmap m2 ?i32 (CV_FiniteInt Signed IntBits_32 (x + 1)) new"
+    unfolding rep_val_FiniteInt_iff new_def using x1fit by simp
+  have res: "results_rep env enc hmap bar_info tys vs mem m2 retArgs argVals
+               [CV_FiniteInt Signed IntBits_32 (x + 1)] (CV_FiniteInt Signed IntBits_32 (y + 1))
+               (Some (MV_Int Signed IntBits_32 (y + 1)))"
+    unfolding results_rep_def rp rk using rd2 rep2
+    by (simp add: rt0 rv0 rq0 piece_reach_def)
+  show "\<exists>mem' r. bar_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+                   = Some (w', mem', r)
+           \<and> frame_kept (pieces_R (call_pieces env enc bar_info tys vs mem retArgs argVals))
+                        (pieces_X (call_pieces env enc bar_info tys vs mem retArgs argVals)) mem mem'
+           \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
+           \<and> results_rep env enc hmap bar_info tys vs mem mem' retArgs argVals refUpds ret r"
+    unfolding E pcs_def[symmetric]
+    using M fk res mem_wf_write[OF wf wr]
+    by (intro exI[of _ m2] exI[of _ "Some (MV_Int Signed IntBits_32 (y + 1))"]) (simp add: m2_def)
 qed
 
 end
