@@ -22,7 +22,7 @@ section \<open>The pieces of the generator\<close>
 lemma generated_parts:
   obtains globals init gst' funs where
     "check_module_names m = None" and "check_main m mainName = None"
-    and "lower_globals P m \<lparr> CS_Counter = 0,
+    and "lower_globals m \<lparr> CS_Counter = 0,
                             CS_Used = fset_of_list (module_fun_names m) |\<union>| fmdom (TE_GlobalVars genv) |\<union>| {|''main''|} \<rparr>
          = Inr ((globals, init), gst')"
     and "lower_functions m cnames (fset_of_list (module_fun_names m)) fun_used (sorted_list_of_fmap (CM_Functions m))
@@ -34,7 +34,7 @@ proof -
                  CS_Used = fset_of_list (module_fun_names m) |\<union>| fmdom (TE_GlobalVars genv) |\<union>| {|''main''|} \<rparr>"
   from generated obtain globals init gst' funs where
     cmn: "check_module_names m = None" and cm: "check_main m mainName = None"
-    and lg: "lower_globals P m ?gst = Inr ((globals, init), gst')"
+    and lg: "lower_globals m ?gst = Inr ((globals, init), gst')"
     and lfs: "lower_functions m cnames (fset_of_list (module_fun_names m)) (CS_Used gst')
                 (sorted_list_of_fmap (CM_Functions m)) = Inr funs"
     and prog: "prog = \<lparr> MP_Globals = globals, MP_Funcs = funs @ [main_fun mainName init] \<rparr>"
@@ -53,7 +53,7 @@ lemma generated_fun:
 proof -
   obtain globals init gst' funs where
     cmn: "check_module_names m = None" and cm: "check_main m mainName = None"
-    and lg: "lower_globals P m \<lparr> CS_Counter = 0,
+    and lg: "lower_globals m \<lparr> CS_Counter = 0,
                             CS_Used = fset_of_list (module_fun_names m) |\<union>| fmdom (TE_GlobalVars genv) |\<union>| {|''main''|} \<rparr>
          = Inr ((globals, init), gst')"
     and lfs: "lower_functions m cnames (fset_of_list (module_fun_names m)) fun_used (sorted_list_of_fmap (CM_Functions m))

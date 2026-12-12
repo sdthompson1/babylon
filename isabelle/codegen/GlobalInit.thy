@@ -53,7 +53,7 @@ qed
 (* The initialisation statements of all the globals run from the allocated
    memory, and afterwards every global is represented in its block. *)
 lemma globals_run:
-  assumes lgm: "cg_mapM (lower_global_f genv P) gvs gst0 = Inr (rs, gst')" and gl: "GL = concat (map fst rs)"
+  assumes lgm: "cg_mapM (lower_global_f genv) gvs gst0 = Inr (rs, gst')" and gl: "GL = concat (map fst rs)"
   shows "\<exists>mem'. runs ctx (gstate M0) (concat (map snd rs)) (gstate mem') MO_Normal \<and> shaped mem'
           \<and> (\<forall>g v ty. (g, v) \<in> set gvs \<longrightarrow> fmlookup (TE_GlobalVars genv) g = Some ty
                 \<longrightarrow> cell_rep genv enc hmap mem' ty v (gblk g, 0))"
@@ -67,14 +67,14 @@ proof -
   have lcs: "length cs = length gvs" unfolding cs_def using len by simp
   (* one global *)
   have one: "\<exists>ty gs S s1 s2. fmlookup (TE_GlobalVars genv) g = Some ty
-               \<and> init_value genv P g ty v (ME_AddrOf g) s1 = Inr ((gs, S), s2)
+               \<and> init_value genv g ty v (ME_AddrOf g) s1 = Inr ((gs, S), s2)
                \<and> rs ! i = ((g, global_decl genv ty) # gs, S)
                \<and> cs ! i = \<lparr> II_Bufs = gs, II_Stmts = S, II_Ty = ty, II_Val = v, II_Blk = gblk g, II_Off = 0 \<rparr>"
     if i: "i < length gvs" and gv: "gvs ! i = (g, v)" for i g v
   proof -
-    from list_all2_nthD[OF la i] gv obtain s1 s2 where f: "lower_global_f genv P (g, v) s1 = Inr (rs ! i, s2)" by auto
+    from list_all2_nthD[OF la i] gv obtain s1 s2 where f: "lower_global_f genv (g, v) s1 = Inr (rs ! i, s2)" by auto
     from f obtain ty gs S where gty: "fmlookup (TE_GlobalVars genv) g = Some ty"
-      and iv: "init_value genv P g ty v (ME_AddrOf g) s1 = Inr ((gs, S), s2)"
+      and iv: "init_value genv g ty v (ME_AddrOf g) s1 = Inr ((gs, S), s2)"
       and r: "rs ! i = ((g, global_decl genv ty) # gs, S)"
       by (rule lower_global_f_InrE)
     have "cs ! i = mk (gvs ! i, rs ! i)" unfolding cs_def using i len by simp
@@ -91,7 +91,7 @@ proof -
     using globals_names(1) unfolding names_GL .
   (* the parts of an item *)
   have item: "\<exists>i g v ty gs S s1 s2. i < length gvs \<and> gvs ! i = (g, v) \<and> fmlookup (TE_GlobalVars genv) g = Some ty
-               \<and> init_value genv P g ty v (ME_AddrOf g) s1 = Inr ((gs, S), s2)
+               \<and> init_value genv g ty v (ME_AddrOf g) s1 = Inr ((gs, S), s2)
                \<and> rs ! i = ((g, global_decl genv ty) # gs, S)
                \<and> c = \<lparr> II_Bufs = gs, II_Stmts = S, II_Ty = ty, II_Val = v, II_Blk = gblk g, II_Off = 0 \<rparr>"
     if c: "c \<in> set cs" for c
@@ -108,7 +108,7 @@ proof -
     fix c assume "c \<in> set cs"
     from item[OF this] obtain i g v ty gs S s1 s2 where i: "i < length gvs" and gv: "gvs ! i = (g, v)"
       and gty: "fmlookup (TE_GlobalVars genv) g = Some ty"
-      and iv: "init_value genv P g ty v (ME_AddrOf g) s1 = Inr ((gs, S), s2)"
+      and iv: "init_value genv g ty v (ME_AddrOf g) s1 = Inr ((gs, S), s2)"
       and r: "rs ! i = ((g, global_decl genv ty) # gs, S)"
       and c: "c = \<lparr> II_Bufs = gs, II_Stmts = S, II_Ty = ty, II_Val = v, II_Blk = gblk g, II_Off = 0 \<rparr>"
       by blast
@@ -133,7 +133,7 @@ proof -
       have "g = n" by (rule inj_onD[OF gblk_inj e gG nG])
       then show False using gn n by simp
     qed
-    show "ii_claim c" unfolding c using init_value_claim[OF iv vt sf ba ib gsub nbk] by simp
+    show "ii_claim c" unfolding c using init_value_claim[OF iv vt sf gvs_buffers_fit[OF mem gty] ba ib gsub nbk] by simp
   qed
   have names: "distinct (concat (map (\<lambda>c. map fst (II_Bufs c)) cs))"
     unfolding bufs by (rule distinct_concat_tl[OF dGL])
@@ -247,7 +247,7 @@ theorem global_init:
                      cell_rep genv enc hmap (MS_Mem ms0) ty v (b, 0))))"
 proof -
   obtain init rs gst' where ml: "lookup_fun prog ''main'' = Some (main_fun mainName init)"
-    and lgm: "cg_mapM (lower_global_f genv P) gvs gst0 = Inr (rs, gst')"
+    and lgm: "cg_mapM (lower_global_f genv) gvs gst0 = Inr (rs, gst')"
     and gl: "MP_Globals prog = concat (map fst rs)" and init: "init = concat (map snd rs)"
     and U: "fun_used = CS_Used gst'"
     by (rule globals_parts)
@@ -280,7 +280,7 @@ proof -
     from gvs_typed[OF mem] gty have sf: "size_fits genv (enc_ptr_size enc) (\<lambda>_. 0) ty" and cl: "type_tyvars ty = {}" by auto
     from mem obtain i where i: "i < length gvs" and gvi: "gvs ! i = (g, v0)" by (auto simp: in_set_conv_nth)
     from list_all2_nthD[OF cg_mapM_list_all2[OF lgm] i] gvi obtain s1 s2 where
-      f: "lower_global_f genv P (g, v0) s1 = Inr (rs ! i, s2)" by auto
+      f: "lower_global_f genv (g, v0) s1 = Inr (rs ! i, s2)" by auto
     from f gty obtain gs S where r: "rs ! i = ((g, global_decl genv ty) # gs, S)"
       by (auto elim!: lower_global_f_InrE)
     have "rs ! i \<in> set rs" using i list_all2_lengthD[OF cg_mapM_list_all2[OF lgm]] by simp

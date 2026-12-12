@@ -439,7 +439,7 @@ locale codegen_sim =
   assumes wt: "core_module_well_typed m" and closed: "core_module_closed m"
     and gf: "core_module_ghost_free m" and norm: "CM_TypeSubst m = fmempty"
     and sizeable: "core_module_sizeable P m"
-    and generated: "codegen_module P cnames mainName m = Inr prog"
+    and generated: "codegen_module cnames mainName m = Inr prog"
     and venc: "valid_encoding enc" and ptr_le: "enc_ptr_size enc \<le> P"
     and hmap0: "hmap 0 = MP_Null" and hmap_inj: "inj hmap"
     and ctx_enc: "MC_Enc ctx = enc" and ctx_prog: "MC_Prog ctx = prog"
@@ -476,7 +476,7 @@ lemma genv_math_free: "tables_math_free genv"
    globals, main, and what the initialisers of the globals took. *)
 definition fun_used :: "string fset" where
   "fun_used =
-     (case lower_globals P m \<lparr> CS_Counter = 0,
+     (case lower_globals m \<lparr> CS_Counter = 0,
                               CS_Used = fset_of_list (module_fun_names m) |\<union>| fmdom (TE_GlobalVars genv) |\<union>| {|''main''|} \<rparr> of
         Inr (r, gst') \<Rightarrow> CS_Used gst'
       | Inl e \<Rightarrow> {||})"

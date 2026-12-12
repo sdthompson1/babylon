@@ -32,7 +32,7 @@ theorem codegen_correct:
     and gf: "core_module_ghost_free m"
     and norm: "CM_TypeSubst m = fmempty"
     and sz: "core_module_sizeable P m"
-    and cg: "codegen_module P cnames mainName m = Inr prog"
+    and cg: "codegen_module cnames mainName m = Inr prog"
     and venc: "valid_encoding enc" and ple: "enc_ptr_size enc \<le> P"
     and h0: "hmap 0 = MP_Null" and hinj: "inj hmap"
     and ext: "\<forall>f info E. fmlookup (TE_Functions (CM_TyEnv m)) f = Some info

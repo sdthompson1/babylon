@@ -95,21 +95,21 @@ next
 qed
 
 (* The data buffers of a global value: each is a buffer whose size
-   expression has a value that is not zero, the same in every state. The
-   check of init_value at the pointer-size bound is what makes the product
-   of the element size and the element count fit at the pointer size of
-   the encoding. *)
+   expression has a value that is not zero, the same in every state. That
+   the fixed array type of every data buffer fits at the pointer size of
+   the encoding (buffer_types, SizeBound.thy; the size check gives it) is
+   what makes the product of the element size and the element count fit. *)
 lemma init_value_bufs_gen:
   fixes enc :: MEncoding
   assumes ve: "valid_encoding enc"
-  shows "init_value env P g ty v base st = Inr ((gs, S), st') \<Longrightarrow> value_has_type env v ty
-   \<Longrightarrow> enc_ptr_size enc \<le> P
+  shows "init_value env g ty v base st = Inr ((gs, S), st') \<Longrightarrow> value_has_type env v ty
+   \<Longrightarrow> \<forall>bty \<in> set (buffer_types env ty v). size_fits env (enc_ptr_size enc) (\<lambda>_. 0) bty
    \<Longrightarrow> \<forall>(n, mg) \<in> set gs. \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
-proof (induction env P g ty v base arbitrary: st gs S st' rule: init_value.induct)
-  case (3 env P g ty fvs base)
+proof (induction env g ty v base arbitrary: st gs S st' rule: init_value.induct)
+  case (3 env g ty fvs base)
   obtain fldTys where ty: "ty = CoreTy_Record fldTys" using 3(3) by (cases ty) auto
   let ?f = "\<lambda>(f, v). cg_bind (cg_lift g ''unknown field in a global value'' (map_of fldTys f))
-                       (\<lambda>fty. init_value env P g fty v (ptr_add base (field_off env fldTys f)))"
+                       (\<lambda>fty. init_value env g fty v (ptr_add base (field_off env fldTys f)))"
   from 3(2) obtain rs where lm: "cg_mapM ?f fvs st = Inr (rs, st')" and gs: "gs = concat (map fst rs)"
     unfolding init_value.simps ty by (auto simp: cg_return_def elim!: cg_bind_InrE)
   have "\<forall>r \<in> set rs. \<forall>(n, mg) \<in> set (fst r). \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
@@ -120,19 +120,21 @@ proof (induction env P g ty v base arbitrary: st gs S st' rule: init_value.induc
     obtain fty where mo: "map_of fldTys f = Some fty" and vt: "value_has_type env v fty"
       using value_has_type_Record[OF 3(3)[unfolded ty] x[unfolded xfv]] by blast
     have fx': "cg_bind (cg_lift g ''unknown field in a global value'' (map_of fldTys f))
-                 (\<lambda>fty. init_value env P g fty v (ptr_add base (field_off env fldTys f))) st1 = Inr (r, st2)"
+                 (\<lambda>fty. init_value env g fty v (ptr_add base (field_off env fldTys f))) st1 = Inr (r, st2)"
       using fx unfolding xfv by simp
     from fx' obtain fty' st1' where cl: "cg_lift g ''unknown field in a global value'' (map_of fldTys f) st1 = Inr (fty', st1')"
-      and iv: "init_value env P g fty' v (ptr_add base (field_off env fldTys f)) st1' = Inr (r, st2)"
+      and iv: "init_value env g fty' v (ptr_add base (field_off env fldTys f)) st1' = Inr (r, st2)"
       by (rule cg_bind_InrE)
     have fty': "fty' = fty" and st1': "st1' = st1" using cl mo by (simp_all add: cg_lift_Inr)
     obtain gs' S' where r: "r = (gs', S')" by (cases r)
+    have bt: "\<forall>bty \<in> set (buffer_types env fty' v). size_fits env (enc_ptr_size enc) (\<lambda>_. 0) bty"
+      using 3(4)[unfolded ty] buffer_types_field[OF x[unfolded xfv] mo, of env] unfolding fty' by blast
     show "\<forall>(n, mg) \<in> set (fst r). \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
-      using 3(1)[OF ty x xfv[symmetric] cl iv[unfolded st1' r] vt[folded fty'] 3(4)] unfolding r by simp
+      using 3(1)[OF ty x xfv[symmetric] cl iv[unfolded st1' r] vt[folded fty'] bt] unfolding r by simp
   qed
   then show ?case unfolding gs by auto
 next
-  case (4 env P g ty c p base)
+  case (4 env g ty c p base)
   obtain dtName args where ty: "ty = CoreTy_Datatype dtName args" using 4(3) by (cases ty) auto
   obtain tyvars payloadTy where lk: "fmlookup (TE_DataCtors env) c = Some (dtName, tyvars, payloadTy)"
     and vt: "value_has_type env p (apply_subst (fmap_of_list (zip tyvars args)) payloadTy)"
@@ -140,11 +142,13 @@ next
   let ?pty = "apply_subst (fmap_of_list (zip tyvars args)) payloadTy"
   from 4(2) have chk: "size_fits env 0 (\<lambda>_. 0) ?pty"
     unfolding init_value.simps ty lk by (auto simp: cg_fail_def split: if_splits)
-  from 4(2) obtain S' where iv: "init_value env P g ?pty p (ptr_add base (tag_off env dtName)) st = Inr ((gs, S'), st')"
+  from 4(2) obtain S' where iv: "init_value env g ?pty p (ptr_add base (tag_off env dtName)) st = Inr ((gs, S'), st')"
     unfolding init_value.simps ty lk using chk by (auto simp: cg_return_def elim!: cg_bind_InrE)
-  show ?case by (rule 4(1)[OF ty lk refl refl _ iv vt 4(4)]) (use chk in simp)
+  have bt: "\<forall>bty \<in> set (buffer_types env ?pty p). size_fits env (enc_ptr_size enc) (\<lambda>_. 0) bty"
+    using 4(4) unfolding ty buffer_types_payload[OF lk] .
+  show ?case by (rule 4(1)[OF ty lk refl refl _ iv vt bt]) (use chk in simp)
 next
-  case (5 env P g ty al sizes elems base)
+  case (5 env g ty al sizes elems base)
   obtain elemTy dims where ty: "ty = CoreTy_Array elemTy dims" using 5(3) by (cases ty) auto
   have closed: "type_tyvars elemTy = {}" and vts: "\<And>idx v. fmlookup elems idx = Some v \<Longrightarrow> value_has_type env v elemTy"
     and fms: "fmap_matches_sizes sizes elems"
@@ -153,20 +157,18 @@ next
   let ?ns = "map (\<lambda>n. u64_lit (nat n)) sizes"
   let ?off = "\<lambda>idx. elem_offset_expr ?esz ?ns (map (\<lambda>i. u64_lit (nat i)) idx)"
   let ?ef = "\<lambda>data idx. (case fmlookup elems idx of
-                 Some v \<Rightarrow> init_value env P g elemTy v (ptr_add data (?off idx))
+                 Some v \<Rightarrow> init_value env g elemTy v (ptr_add data (?off idx))
                | None \<Rightarrow> cg_fail (CGE_Internal g ''missing array element in a global value''))"
   let ?initElems = "\<lambda>data. cg_mapM (?ef data) (all_indices sizes)"
   let ?dimStores = "map (\<lambda>k. MS_Store CTy_U64 (ptr_add base (dim_off k)) (u64_lit (nat (sizes ! k)))) [0..<length sizes]"
   let ?chk = "size_fits env 0 (\<lambda>_. 0) elemTy \<and> sizes_count sizes < u64_max
               \<and> type_size env 0 (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max"
   let ?Q = "\<lambda>(n :: string, mg). \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
-  have unf: "init_value env P g ty (CV_Array al sizes elems) base =
+  have unf: "init_value env g ty (CV_Array al sizes elems) base =
       (if dims_all_fixed dims then cg_bind (?initElems base) (\<lambda>rs. cg_return (concat (map fst rs), concat (map snd rs)))
        else if \<not> ?chk then cg_fail (CGE_Internal g ''global array value too large'')
        else if allocatable_dims dims \<and> sizes_count sizes \<noteq> 0 then cg_fail (CGE_GlobalAllocated g)
        else if sizes_count sizes = 0 then cg_return ([], ?dimStores)
-       else if \<not> (size_fits env P (\<lambda>_. 0) elemTy \<and> type_size env P (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max)
-            then cg_fail (CGE_GlobalTooLarge g)
        else cg_bind (fresh_name g (g @ [dollar] @ ''data'')) (\<lambda>data.
             cg_bind (?initElems (ME_AddrOf data)) (\<lambda>rs.
             cg_return ((data, MG_Buf (buf_size (e_mul ?esz (u64_lit (sizes_count sizes))))) # concat (map fst rs),
@@ -181,10 +183,12 @@ next
       fix idx r st3 st4
       assume idx: "idx \<in> set (all_indices sizes)" and fr: "?ef data idx st3 = Inr (r, st4)"
       obtain v where lk: "fmlookup elems idx = Some v" using fmap_matches_sizes_lookup[OF fms idx] by blast
-      have iv: "init_value env P g elemTy v (ptr_add data (?off idx)) st3 = Inr (r, st4)" using fr lk by simp
+      have iv: "init_value env g elemTy v (ptr_add data (?off idx)) st3 = Inr (r, st4)" using fr lk by simp
       obtain gs' S' where r: "r = (gs', S')" by (cases r)
+      have bt: "\<forall>bty \<in> set (buffer_types env elemTy v). size_fits env (enc_ptr_size enc) (\<lambda>_. 0) bty"
+        using 5(4)[unfolded ty] buffer_types_elem[OF lk, of env elemTy dims al sizes] by blast
       show "\<forall>x \<in> set (fst r). ?Q x"
-        using 5(1)[OF ty refl refl idx lk iv[unfolded r] vts[OF lk] 5(4)] unfolding r by simp
+        using 5(1)[OF ty refl refl idx lk iv[unfolded r] vts[OF lk] bt] unfolding r by simp
     qed
   qed
   show ?case
@@ -204,19 +208,16 @@ next
     next
       case nz: False
       have na: "\<not> allocatable_dims dims" using 5(2)[unfolded unf] False chk nz by (auto simp: cg_fail_def split: if_splits)
-      have pc: "size_fits env P (\<lambda>_. 0) elemTy \<and> type_size env P (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max"
-        using 5(2)[unfolded unf] False chk nz na by (auto simp: cg_fail_def split: if_splits)
+      have "size_fits env (enc_ptr_size enc) (\<lambda>_. 0) (CoreTy_Array elemTy (map CoreDim_Fixed sizes))"
+        using 5(4)[unfolded ty] buffer_types_array[OF False, of elemTy sizes env al elems] by blast
+      then have sf: "size_fits env (enc_ptr_size enc) (\<lambda>_. 0) elemTy"
+        and bound: "type_size env (enc_ptr_size enc) (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max"
+        unfolding size_fits_fixed_of_sizes by blast+
       from 5(2)[unfolded unf] obtain data st1 rs where fr: "fresh_name g (g @ [dollar] @ ''data'') st = Inr (data, st1)"
         and ie: "?initElems (ME_AddrOf data) st1 = Inr (rs, st')"
         and gs: "gs = (data, MG_Buf (buf_size (e_mul ?esz (u64_lit (sizes_count sizes))))) # concat (map fst rs)"
-        using False chk nz na pc by (auto simp: cg_return_def elim!: cg_bind_InrE)
+        using False chk nz na by (auto simp: cg_return_def elim!: cg_bind_InrE)
       (* the data buffer *)
-      have sf: "size_fits env (enc_ptr_size enc) (\<lambda>_. 0) elemTy"
-        by (rule size_fits_anti_mono[where sz' = "\<lambda>_. 0", OF _ 5(4)]) (use pc in simp_all)
-      have le: "type_size env (enc_ptr_size enc) (\<lambda>_. 0) elemTy \<le> type_size env P (\<lambda>_. 0) elemTy"
-        by (rule type_size_mono[OF _ 5(4)]) simp
-      have bound: "type_size env (enc_ptr_size enc) (\<lambda>_. 0) elemTy * sizes_count sizes < u64_max"
-        using pc mult_le_mono1[OF le, of "sizes_count sizes"] by linarith
       have evs: "eval_expr enc ms ?esz = Some (MV_U64 (int (type_size env (enc_ptr_size enc) (\<lambda>_. 0) elemTy)))"
         for ms :: "'w MState"
         unfolding size_of_def by (rule size_expr_eval[OF ve sf tv_eval_ground[OF closed]])
@@ -393,19 +394,19 @@ qed
    generated main, and the lowering of the globals one by one. *)
 lemma globals_parts:
   obtains init rs gst' where "lookup_fun prog ''main'' = Some (main_fun mainName init)"
-    and "cg_mapM (lower_global_f genv P) gvs gst0 = Inr (rs, gst')"
+    and "cg_mapM (lower_global_f genv) gvs gst0 = Inr (rs, gst')"
     and "MP_Globals prog = concat (map fst rs)" and "init = concat (map snd rs)"
     and "fun_used = CS_Used gst'"
 proof -
   obtain globals init gst' funs where
     cmn: "check_module_names m = None" and cm: "check_main m mainName = None"
-    and lg: "lower_globals P m gst0 = Inr ((globals, init), gst')"
+    and lg: "lower_globals m gst0 = Inr ((globals, init), gst')"
     and lfs: "lower_functions m cnames (fset_of_list (module_fun_names m)) fun_used (sorted_list_of_fmap (CM_Functions m))
          = Inr funs"
     and prog: "prog = \<lparr> MP_Globals = globals, MP_Funcs = funs @ [main_fun mainName init] \<rparr>"
     and U: "fun_used = CS_Used gst'"
     by (rule generated_parts)
-  from lg obtain rs where lgm: "cg_mapM (lower_global_f genv P) gvs gst0 = Inr (rs, gst')"
+  from lg obtain rs where lgm: "cg_mapM (lower_global_f genv) gvs gst0 = Inr (rs, gst')"
     and globals: "globals = concat (map fst rs)" and init: "init = concat (map snd rs)"
     unfolding lower_globals_unfold by (auto elim!: cg_bind_InrE simp: cg_return_def)
   have funs_names: "map MF_Name funs = module_fun_names m"
@@ -421,28 +422,41 @@ proof -
   show thesis by (rule that[OF ml lgm _ init U]) (simp add: prog globals)
 qed
 
+(* The type of every data buffer of the value of a global of the module
+   fits at the pointer size of the encoding (the size check). *)
+lemma gvs_buffers_fit:
+  assumes "(g, v) \<in> set gvs" and "fmlookup (TE_GlobalVars genv) g = Some ty"
+  shows "\<forall>bty \<in> set (buffer_types genv ty v). size_fits genv (enc_ptr_size enc) (\<lambda>_. 0) bty"
+proof
+  fix bty assume b: "bty \<in> set (buffer_types genv ty v)"
+  from assms(1) have gv: "fmlookup (CM_GlobalVars m) g = Some v" by (simp add: in_sorted_list_of_fmap)
+  show "size_fits genv (enc_ptr_size enc) (\<lambda>_. 0) bty"
+    by (rule sizeable_global_buffer_fits[OF sizeable assms(2) gv b ptr_le])
+qed
+
 (* The data buffers of a global value of the module (init_value_bufs_gen). *)
 lemma init_value_bufs:
-  "init_value genv P g ty v base s = Inr ((gs, S), s') \<Longrightarrow> value_has_type genv v ty
+  "init_value genv g ty v base s = Inr ((gs, S), s') \<Longrightarrow> value_has_type genv v ty
+   \<Longrightarrow> \<forall>bty \<in> set (buffer_types genv ty v). size_fits genv (enc_ptr_size enc) (\<lambda>_. 0) bty
    \<Longrightarrow> \<forall>(n, mg) \<in> set gs. \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
-  by (rule init_value_bufs_gen[OF venc _ _ ptr_le])
+  by (rule init_value_bufs_gen[OF venc])
 
 (* Every buffer among the globals of the program has such a size. *)
 lemma globals_sizes:
   assumes "(x, MG_Buf e) \<in> set (MP_Globals prog)"
   shows "\<exists>k. k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)"
 proof -
-  obtain init rs gst' where lgm: "cg_mapM (lower_global_f genv P) gvs gst0 = Inr (rs, gst')"
+  obtain init rs gst' where lgm: "cg_mapM (lower_global_f genv) gvs gst0 = Inr (rs, gst')"
     and gl: "MP_Globals prog = concat (map fst rs)"
     by (rule globals_parts)
   have "\<forall>r \<in> set rs. \<forall>(n, mg) \<in> set (fst r). \<forall>e. mg = MG_Buf e \<longrightarrow>
           (\<exists>k. k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k))"
   proof (rule cg_mapM_all[OF lgm])
     fix xv r st1 st2
-    assume x: "xv \<in> set gvs" and fx: "lower_global_f genv P xv st1 = Inr (r, st2)"
+    assume x: "xv \<in> set gvs" and fx: "lower_global_f genv xv st1 = Inr (r, st2)"
     obtain g v where xgv: "xv = (g, v)" by (cases xv)
     from fx obtain ty gs S where gty: "fmlookup (TE_GlobalVars genv) g = Some ty"
-      and iv: "init_value genv P g ty v (ME_AddrOf g) st1 = Inr ((gs, S), st2)"
+      and iv: "init_value genv g ty v (ME_AddrOf g) st1 = Inr ((gs, S), st2)"
       and r: "r = ((g, global_decl genv ty) # gs, S)"
       unfolding xgv by (rule lower_global_f_InrE)
     from gvs_typed[OF x[unfolded xgv]] gty have vt: "value_has_type genv v ty"
@@ -473,7 +487,7 @@ proof -
       qed
       then show ?thesis by metis
     qed
-    from init_value_bufs[OF iv vt]
+    from init_value_bufs[OF iv vt gvs_buffers_fit[OF x[unfolded xgv] gty]]
     have bufs: "\<forall>(n, mg) \<in> set gs. \<exists>e k. mg = MG_Buf e \<and> k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k)" .
     show "\<forall>(n, mg) \<in> set (fst r). \<forall>e. mg = MG_Buf e \<longrightarrow>
             (\<exists>k. k \<noteq> 0 \<and> (\<forall>ms :: 'w MState. eval_size enc ms e = Some k))"
@@ -487,7 +501,7 @@ qed
 lemma globals_names:
   shows "distinct (map fst (MP_Globals prog))" and "set (map fst (MP_Globals prog)) \<subseteq> fset fun_used"
 proof -
-  obtain init rs gst' where lgm: "cg_mapM (lower_global_f genv P) gvs gst0 = Inr (rs, gst')"
+  obtain init rs gst' where lgm: "cg_mapM (lower_global_f genv) gvs gst0 = Inr (rs, gst')"
     and gl: "MP_Globals prog = concat (map fst rs)" and U: "fun_used = CS_Used gst'"
     by (rule globals_parts)
   have domG: "fmdom (TE_GlobalVars genv) = fmdom (CM_GlobalVars m)"

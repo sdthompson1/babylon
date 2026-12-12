@@ -425,13 +425,15 @@ qed
 section \<open>The initialisation of one value\<close>
 
 (* The statements that init_value makes for a value initialise it
-   (init_claim): for a value typed at a closed type that fits, a base that
-   denotes an address with the bytes of the type inside its block, and
-   data buffers that are globals of the program, none of them the block of
-   the base. By the induction rule of init_value. *)
+   (init_claim): for a value typed at a closed type that fits, the types
+   of whose data buffers fit, a base that denotes an address with the
+   bytes of the type inside its block, and data buffers that are globals
+   of the program, none of them the block of the base. By the induction
+   rule of init_value. *)
 lemma init_value_claim:
-  "init_value genv P g ty v base s = Inr ((gs, S), s') \<Longrightarrow> value_has_type genv v ty
+  "init_value genv g ty v base s = Inr ((gs, S), s') \<Longrightarrow> value_has_type genv v ty
    \<Longrightarrow> size_fits genv (enc_ptr_size enc) (\<lambda>_. 0) ty
+   \<Longrightarrow> \<forall>bty \<in> set (buffer_types genv ty v). size_fits genv (enc_ptr_size enc) (\<lambda>_. 0) bty
    \<Longrightarrow> base_at base b off \<Longrightarrow> inblock b (off + gsz genv enc ty)
    \<Longrightarrow> set gs \<subseteq> set GL \<Longrightarrow> b \<notin> gblk ` fst ` set gs
    \<Longrightarrow> init_claim ty v b off gs S"
