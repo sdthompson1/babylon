@@ -25,14 +25,14 @@ definition alloc_array_core :: "(CoreType \<Rightarrow> CoreValue) \<Rightarrow>
   "alloc_array_core dflt w tys vals =
     (case (tys, vals) of
        ([ty], [_, CV_FiniteInt _ _ n]) \<Rightarrow>
-         (w, [CV_Array True [n] (fmap_of_list (map (\<lambda>idx. (idx, dflt ty)) (all_indices [n])))],
-          CV_Record [])
-     | _ \<Rightarrow> (w, [CV_Array True [0] fmempty], CV_Record []))"
+         Some (w, [CV_Array True [n] (fmap_of_list (map (\<lambda>idx. (idx, dflt ty)) (all_indices [n])))],
+               CV_Record [])
+     | _ \<Rightarrow> Some (w, [CV_Array True [0] fmempty], CV_Record []))"
 
-(* On every input, the function hands back the world it was given, one ref
-   update and the unit value. *)
+(* The function is defined on every input: it hands back the world it was
+   given, one ref update and the unit value. *)
 lemma alloc_array_core_shape:
-  "\<exists>u. alloc_array_core dflt w tys vals = (w, [u], CV_Record [])"
+  "\<exists>u. alloc_array_core dflt w tys vals = Some (w, [u], CV_Record [])"
   unfolding alloc_array_core_def
   by (simp split: list.split CoreValue.split)
 
@@ -74,11 +74,13 @@ proof (intro conjI)
     unfolding extern_fun_well_typed_def Let_def
   proof (intro allI impI, elim conjE)
     fix world :: 'w and tys :: "CoreType list" and vals :: "CoreValue list"
+      and newWorld :: 'w and refUpdates :: "CoreValue list" and retVal :: CoreValue
     let ?s = "fmap_of_list (zip (FI_TyArgs info) tys)"
     assume len: "length tys = length (FI_TyArgs info)"
       and tys_ok: "\<forall>ty' \<in> set tys. type_tyvars ty' = {} \<and> is_well_kinded env ty'"
       and vals_ok: "list_all2 (value_has_type env) vals
                       (map (\<lambda>(ty, _). apply_subst ?s ty) (FI_TmArgs info))"
+      and call: "alloc_array_core dflt world tys vals = Some (newWorld, refUpdates, retVal)"
     from len ta obtain ty where tys: "tys = [ty]"
       by (auto simp: length_Suc_conv)
     from tys_ok tys have gr: "type_tyvars ty = {}" and wk: "is_well_kinded env ty"
@@ -98,7 +100,7 @@ proof (intro conjI)
       with ab show thesis by (auto intro: r)
     qed
     have res: "alloc_array_core dflt world tys vals
-                 = (world,
+                 = Some (world,
                     [CV_Array True [n] (fmap_of_list (map (\<lambda>idx. (idx, dflt ty)) (all_indices [n])))],
                     CV_Record [])"
       unfolding alloc_array_core_def tys vals by simp
@@ -106,23 +108,28 @@ proof (intro conjI)
                  (CV_Array True [n] (fmap_of_list (map (\<lambda>idx. (idx, dflt ty)) (all_indices [n]))))
                  (CoreTy_Array ty [CoreDim_Allocatable])"
       by (rule alloc_array_value_typed[OF dflt[OF gr wk] wk gr n])
-    show "case alloc_array_core dflt world tys vals of
-            (newWorld, refUpdates, retVal) \<Rightarrow>
-              value_has_type env retVal (apply_subst ?s (FI_ReturnType info)) \<and>
-              list_all2 (value_has_type env) refUpdates
-                (map (\<lambda>(ty, _). apply_subst ?s ty)
-                     (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs info)))"
-      unfolding res using arr by (simp add: ta tm rt tys)
+    show "value_has_type env retVal (apply_subst ?s (FI_ReturnType info)) \<and>
+          list_all2 (value_has_type env) refUpdates
+            (map (\<lambda>(ty, _). apply_subst ?s ty)
+                 (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs info)))"
+      using call[unfolded res] arr by (auto simp: ta tm rt tys)
   qed
 next
   show "extern_fun_respects_purity info (alloc_array_core dflt :: 'w ExternFunc)"
     unfolding extern_fun_respects_purity_def
-    using alloc_array_core_shape[of dflt] by (metis fst_conv)
+  proof (intro allI impI)
+    fix world newWorld :: 'w and tys :: "CoreType list" and vals refUpdates :: "CoreValue list"
+      and retVal :: CoreValue
+    assume "alloc_array_core dflt world tys vals = Some (newWorld, refUpdates, retVal)"
+    with alloc_array_core_shape[of dflt world tys vals] show "newWorld = world" by auto
+  qed
 next
   show "extern_fun_ghost_independent info (alloc_array_core dflt :: 'w ExternFunc)"
     unfolding extern_fun_ghost_independent_def
   proof (intro allI impI)
-    fix world :: 'w and tys :: "CoreType list" and vals :: "CoreValue list"
+    fix world newWorld :: 'w and tys :: "CoreType list" and vals refUpdates :: "CoreValue list"
+      and retVal :: CoreValue
+    assume call: "alloc_array_core dflt world tys vals = Some (newWorld, refUpdates, retVal)"
     assume "length vals = length (FI_TmArgs info)"
     then obtain a b where vals: "vals = [a, b]"
       unfolding tm by (auto simp: length_Suc_conv)
@@ -130,13 +137,11 @@ next
       unfolding vals by (simp add: drop_ghost_def param_ghost_flags_def tm)
     have du: "drop_ghost (ref_param_ghost_flags info) [u] = [u]" for u :: CoreValue
       by (simp add: drop_ghost_def ref_param_ghost_flags_def tm)
-    obtain u where res: "alloc_array_core dflt world tys vals = (world, [u], CV_Record [])"
+    obtain u where res: "alloc_array_core dflt world tys vals = Some (world, [u], CV_Record [])"
       using alloc_array_core_shape[of dflt world tys vals] by blast
-    show "case alloc_array_core dflt world tys vals of
-            (newWorld, refUpdates, retVal) \<Rightarrow>
-              alloc_array_core dflt world tys (drop_ghost (param_ghost_flags info) vals)
-                = (newWorld, drop_ghost (ref_param_ghost_flags info) refUpdates, retVal)"
-      unfolding dv res by (simp add: du)
+    show "alloc_array_core dflt world tys (drop_ghost (param_ghost_flags info) vals)
+            = Some (newWorld, drop_ghost (ref_param_ghost_flags info) refUpdates, retVal)"
+      using call[unfolded res] unfolding dv res by (auto simp: du)
   qed
 qed
 

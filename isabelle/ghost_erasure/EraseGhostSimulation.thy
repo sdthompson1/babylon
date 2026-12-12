@@ -2001,33 +2001,19 @@ next
         let ?refsXE = "rights (map (\<lambda>((_, vr, _), refResult).
                                         if vr = Ref then refResult else Inl TypeError)
                                    (zip ?paramsE (map ?lvE (drop_ghost ?flagsF ?pts))))"
-        obtain newWorld refUpdates externRetVal where
+        from call_body_extern_InrD[OF Inr bodyF]
+        obtain newWorld refUpdates where
           ext_eq: "externFun (IS_World full) ?tysF (rights ?valsF)
-                     = (newWorld, refUpdates, externRetVal)"
-          by (cases "externFun (IS_World full) ?tysF (rights ?valsF)") auto
+                     = Some (newWorld, refUpdates, retVal)" and
+          final_eq: "apply_ref_updates (full \<lparr> IS_World := newWorld \<rparr>) ?refsXF refUpdates
+                       = Inr newFull" and
+          ccX: "value_position full (Inr retVal) = Inr retVal"
+          by (elim exE conjE)
         let ?fullW = "full \<lparr> IS_World := newWorld \<rparr>"
         let ?erasedW = "erased \<lparr> IS_World := newWorld \<rparr>"
-        from bodyF Inr ext_eq
-        obtain finalState where
-          final_eq: "apply_ref_updates ?fullW ?refsXF refUpdates = Inr finalState"
-          and newFull_eq: "newFull = finalState"
-          and ret_eq: "retVal = externRetVal"
-          by (cases "apply_ref_updates ?fullW ?refsXF refUpdates")
-             (simp_all add: call_body_def Let_def split: sum.splits)
         \<comment> \<open>The check on the returned value (R4) passed in the full run; it
             passes in the erased run too. \<close>
-        have ccX: "value_position full (Inr externRetVal)
-                     = Inr externRetVal"
-        proof (cases rule: value_position_Inr_cases
-                             [of full externRetVal])
-          case ok
-          then show ?thesis .
-        next
-          case error
-          with bodyF Inr ext_eq final_eq show ?thesis by (simp add: call_body_def Let_def)
-        qed
-        have ccXE: "value_position erased (Inr externRetVal)
-                      = Inr externRetVal"
+        have ccXE: "value_position erased (Inr retVal) = Inr retVal"
           using ccX
           by (simp add: state_erased_value_position(1)[OF rel])
 
@@ -2060,7 +2046,7 @@ next
           unfolding extern_funs_ghost_independent_def by blast
         let ?rflags = "ref_param_ghost_flags info"
         have extE: "externFun (IS_World full) ?tysF (drop_ghost ?flagsF (rights ?valsF))
-                      = (newWorld, drop_ghost ?rflags refUpdates, externRetVal)"
+                      = Some (newWorld, drop_ghost ?rflags refUpdates, retVal)"
           by (rule extern_fun_ghost_independentD[OF gi lenV ext_eq])
 
         \<comment> \<open>The lvalues passed in Ref positions: those of the parameters that
@@ -2129,7 +2115,7 @@ next
         obtain newErased where
           finalE0: "apply_ref_updates ?erasedW ?refsXE (drop_ghost ?rflags refUpdates)
                       = Inr newErased" and
-          relN: "state_erased env emb finalState newErased"
+          relN: "state_erased env emb newFull newErased"
           by blast
         have finalE: "apply_ref_updates ?erasedW
                         (rights (map (\<lambda>((_, vr, _), refResult).
@@ -2140,13 +2126,11 @@ next
                         (drop_ghost ?rflags refUpdates)
                       = Inr newErased"
           using finalE0 by (simp only: refsE_eq)
-        have relN': "state_erased env emb newFull newErased"
-          unfolding newFull_eq by (rule relN)
         have callE: "interp_function_call d (Suc fuel) erased fnName argTys ?argsE
                        = Inr (newErased, retVal)"
-          using lookE lenE tyLen_eq foldE aliasE Inr valsE_drop extE finalE ret_eq ccXE ghF
+          using lookE lenE tyLen_eq foldE aliasE Inr valsE_drop extE finalE ccXE ghF
           by (simp add: checked_call_no_contract call_body_def Let_def paramsE_eq' D(3) D(6) D(11))
-        from callE relN' show ?thesis by blast
+        from callE relN show ?thesis by blast
       qed
     qed
   }

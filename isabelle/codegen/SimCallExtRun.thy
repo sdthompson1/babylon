@@ -101,7 +101,7 @@ section \<open>The caller's state after the model ran\<close>
    that the model handed back, with what extern_rep says of it. *)
 locale ext_exit = ext_entry +
   fixes E and w' and us and v and st' and mem' and r
-  assumes Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
+  assumes Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
     and sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
@@ -2485,7 +2485,7 @@ context ext_entry
 begin
 
 lemma xs_after:
-  assumes Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
+  assumes Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
     and sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
@@ -2510,7 +2510,7 @@ theorem xs_call:
   fixes st' stn :: "'w InterpState"
   assumes cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
     and ok: "extern_ok f E"
-    and Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
+    and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
     and sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
@@ -2600,7 +2600,7 @@ proof -
   note ee = ext_entry.intro[OF ce ext_entry_axioms.intro[OF szt rt svt avt]]
   \<comment> \<open>the model runs\<close>
   have p1: "length ?tys' = length (FI_TyArgs info)" using tylen by simp
-  have Er': "E (MS_World ms1) ?tys' vs = (w', us, v)" using Er fr_world[OF fr] by simp
+  have Er': "E (MS_World ms1) ?tys' vs = Some (w', us, v)" using Er fr_world[OF fr] by simp
   have ar: "args_rep genv enc hmap info ?tys' vs ?mem rvals avals" by (rule ext_entry.xs_args_rep[OF ee])
   from extern_repD[OF er p1 xs_tys_ok xs_vals_typed fr_mem_wf[OF fr] ar Er'] obtain mem' r where
     Mr: "M (MS_World ms1) ?mem (rvals @ map (\<lambda>ty. MV_U64 (int (gsz genv enc ty))) ?tys' @ avals) = Some (w', mem', r)"

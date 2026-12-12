@@ -42,7 +42,7 @@ lemma call_core_extern_pure:
   shows "\<exists>E vs w'. extern_ok f E
            \<and> length vs = length (FI_TmArgs info) \<and> length args = length (FI_TmArgs info)
            \<and> (\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i))
-           \<and> E (IS_World st) (map (ity st) tys) vs = (w', [], v)
+           \<and> E (IS_World st) (map (ity st) tys) vs = Some (w', [], v)
            \<and> value_position st (Inr v) = Inr v \<and> st' = st \<lparr> IS_World := w' \<rparr>"
 proof -
   from call_core_args[OF fr info cf vars call] obtain ifn rrs vs pre where
@@ -76,7 +76,9 @@ proof -
     with ifv have "vr = Var" by auto
     then show "\<exists>e. x = Inl e" unfolding x by simp
   qed
-  obtain w' us r where Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, r)" by (rule prod_cases3)
+  from cb obtain w' us r where Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, r)"
+    unfolding call_body_def ifb
+    by (cases "E (IS_World st) (map (ity st) tys) vs") (auto simp: Let_def)
   from cb have "(case apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) [] us of
                    Inr finalState \<Rightarrow>
                      (case value_position st (Inr r) of
@@ -131,7 +133,7 @@ lemma call_run_extern:
                       (apply_subst subst (fst (FI_TmArgs info ! i))) (vs ! i)
                  \<and> eval_expr enc ms1 e = Some (avals ! i)"
     and ok: "extern_ok f E"
-    and Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
+    and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
   shows "\<exists>ms2 retv. calls ctx ms1 f (rvals @ svals @ avals) ms2 retv
        \<and> call_done st (FI_ReturnType info) (apply_subst subst (FI_ReturnType info)) R w' v ms1 ms2 retv"
@@ -302,7 +304,7 @@ proof -
     show "pieces_apart pcs"
       unfolding pieces_apart_def X using lpc pin by auto
   qed
-  have Er': "E (MS_World ms1) ?tys' vs = (w', us, v)" using Er fr_world[OF fr] by simp
+  have Er': "E (MS_World ms1) ?tys' vs = Some (w', us, v)" using Er fr_world[OF fr] by simp
   from extern_repD[OF er p1 p2 p3 p4 p5 Er'] obtain mem' r where
     Mr: "M (MS_World ms1) ?mem (rvals @ map (\<lambda>ty. MV_U64 (int (gsz genv enc ty))) ?tys' @ avals) = Some (w', mem', r)"
     and fk: "frame_kept (pieces_R pcs) (pieces_X pcs) ?mem mem'"
@@ -402,7 +404,7 @@ lemma call_mid_extern:
     and lvs: "length vs = length (FI_TmArgs info)"
     and evs: "\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i)"
     and ok: "extern_ok f E"
-    and Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
+    and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and vt: "value_has_type genv v
                (ity st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)))"
   shows "call_mid_ok cg fm st f tys args info s' w' v"
@@ -493,7 +495,7 @@ proof (rule call_simI)
   from call_core_extern_pure[OF fr info cf body vars call] obtain E vs w' where ok: "extern_ok f E"
     and lvs: "length vs = length (FI_TmArgs info)"
     and evs: "\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i)"
-    and Er: "E (IS_World st) (map (ity st) tys) vs = (w', [], v)"
+    and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', [], v)"
     and vp: "value_position st (Inr v) = Inr v" and st'eq: "st' = st \<lparr> IS_World := w' \<rparr>"
     by (elim exE conjE)
   have wst: "IS_World st' = w'" unfolding st'eq by simp

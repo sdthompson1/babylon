@@ -33,7 +33,7 @@ lemma call_run_extern_any:
                  rrs subst R F1 T k"
     and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
     and ok: "extern_ok f E"
-    and Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
+    and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
     and sm': "state_matches_env st' (CG_TyEnv cg) (FM_Typing fm)"
@@ -68,7 +68,7 @@ lemma call_mid_extern_any:
                   interp_lvalue d k False st (args ! i) = Inr l1 \<longrightarrow>
                   interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2"
     and ok: "extern_ok f E"
-    and Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
+    and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v
                (ity st (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)))"
@@ -154,7 +154,7 @@ proof (rule call_stmt_simI)
                   (fst (snd (FI_TmArgs info ! i)) = Ref \<or> fst (snd (FI_TmArgs info ! j)) = Ref) \<longrightarrow>
                   interp_lvalue d k False st (args ! i) = Inr l1 \<longrightarrow>
                   interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2"
-    and Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, v)"
+    and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vp: "value_position st (Inr v) = Inr v"
     and ifn: "map fst ifargs = CF_Args cf" and ifl: "length ifargs = length (FI_TmArgs info)"
