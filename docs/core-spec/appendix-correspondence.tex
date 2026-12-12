@@ -1,5 +1,125 @@
 \chapter{Correspondence with the Isabelle Theories}\label{app:correspondence}
-\begin{longtable}{@{}llll@{}}
+
+This appendix says, for everything that the document defines, which
+definition of the Isabelle theories it transcribes. All theories are
+under \texttt{isabelle/} in the repository, at the snapshot named on
+the title page.
+
+\section{Syntax}
+
+The grammars of \cref{ch:syntax} give the constructor of the theory
+\isa{CoreSyntax} beside every form of types, dimensions, alloc levels,
+patterns, operators, terms and statements. The flags are defined in the
+theories \isa{Quantifier} and \isa{IntRange}.
+
+\section{Functions and predicates}
+
+\begin{longtable}{@{}p{0.27\textwidth}p{0.3\textwidth}p{0.37\textwidth}@{}}
+\toprule
+notation & constant & theory \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:syntax}}} \\
+\corrfn{$\fn{lvalue\_base\_name}(t)$}{lvalue\_base\_name}{\isa{CoreSyntax}}
+\corrfn{$\fn{is\_lvalue}(t)$}{is\_lvalue}{\isa{CoreSyntax}}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:types}}} \\
+\corrfn{$\fn{int\_range}(\sg, w)$}{int\_range}{\isa{IntRange}}
+\corrfn{$\fn{int\_fits}(\sg, w, n)$}{int\_fits}{\isa{IntRange}}
+\corrfn{$\fn{type\_tyvars}(\tau)$}{type\_tyvars}{\isa{CoreFreeVars}}
+\corrfn{$\applysubst{\theta}{\tau}$}{apply\_subst}{\isa{TypeSubst}}
+\corrfn{$\substof{\seq{\alpha}}{\seq{\tau}}$}{TypeSubst}{written
+  \texttt{fmap\_of\_list (zip \dots)} in the theories}
+\corrfn{$\fn{compose\_subst}(\theta_2, \theta_1)$}{compose\_subst}{\isa{TypeSubst}}
+\corrfn{$\fn{subst\_range\_tyvars}(\theta)$}{subst\_range\_tyvars}{\isa{TypeSubst}}
+\corrfn{$\fn{idempotent\_subst}(\theta)$}{idempotent\_subst}{\isa{TypeSubst}}
+\corrfn{$\applysubst{\theta}{t}$}{apply\_subst\_to\_term}{\isa{TypeSubstTerm}}
+\corrfn{$\applysubst{\theta}{s}$}{apply\_subst\_to\_statement}{\isa{TypeSubstStmt}}
+\corrfn{$\wk{\Gamma}{\tau}$}{is\_well\_kinded}{\isa{CoreKindcheck}}
+\corrfn{well-kinded dimensions}{array\_dims\_well\_kinded}{\isa{CoreKindcheck}}
+\corrfn{$\fn{allocatable\_dims}(\seq{d})$}{allocatable\_dims}{\isa{CoreKindcheck}}
+\corrfn{$\complete{\tau}$}{is\_complete\_type}{\isa{CoreTypeProps}}
+\corrfn{$\completeif{g}{\tau}$}{complete\_if\_executable}{\isa{CoreTypecheck}}
+\corrfn{$\runtimeg{G}{R}{\tau}$}{is\_runtime\_type\_g}{\isa{RuntimeType}}
+\corrfn{constructor entries}{datatype\_ctor\_entries}{\isa{RuntimeType}}
+\corrfn{$\ghostdts{R}$}{ghost\_datatypes\_r}{\isa{RuntimeType}; the least
+  fixed point by \isa{ghost\_datatypes\_r\_lfp}}
+\corrfn{$\ghostdts{\Sigma;\Gamma}$}{ghost\_datatypes}{\isa{RuntimeType}}
+\corrfn{$\runtime{\Gamma}{\tau}$}{is\_runtime\_type}{\isa{RuntimeType}}
+\corrfn{$\runtimeif{\Gamma}{g}{\tau}$}{is\_runtime\_type}{under the
+  hypothesis $g = \NotGhost$, written out in the theories}
+\corrfn{numeric classes}{is\_numeric\_type}{\isa{CoreTypeProps}, and the
+  four after it}
+\corrfn{$\fn{tuple\_field\_names}(n)$}{tuple\_field\_names}{\isa{NatToString}}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:environments}}} \\
+\corrfn{$\phi$}{FunInfo}{\isa{CoreTyEnv}}
+\corrfn{$(\Sigma, \Gamma)$}{CoreTyEnv}{\isa{CoreTyEnv}; one record in the
+  theories}
+\corrfn{$\fn{param\_mode}(g, g')$}{param\_mode}{\isa{CoreTyEnv}}
+\corrfn{$\fn{tyenv\_lookup\_var}(\Gamma, x)$}{tyenv\_lookup\_var}{\isa{CoreTyEnv}}
+\corrfn{$\fn{tyenv\_var\_ghost}(\Gamma, x)$}{tyenv\_var\_ghost}{\isa{CoreTyEnv}}
+\corrfn{$\fn{tyenv\_var\_writable}(\Gamma, x)$}{tyenv\_var\_writable}{\isa{CoreTyEnv}}
+\corrfn{$\bind{\Gamma}{x}{\tau}{g}{c}$}{CoreTyEnv}{three record updates,
+  written out in the theories}
+\corrfn{$\scopeof{\Gamma}{\seq{\alpha}}$}{CoreTyEnv}{two record updates,
+  written out in the theories}
+\corrfn{well-formed environment}{tyenv\_well\_formed}{\isa{CoreTyEnvWellFormed};
+  \cref{tab:wf-env} names the conjuncts}
+\corrfn{$\applysubst{\theta}{\phi}$}{apply\_subst\_to\_funinfo}{\isa{TypeSubstEnv}}
+\corrfn{$\applysubst{\theta}{(\Sigma,\Gamma)}$}{apply\_subst\_to\_tyenv}{\isa{TypeSubstEnv}}
+\corrfn{agreement on the fixed part}{tyenv\_fixed\_eq}{\isa{CoreTyEnv}}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:typing-terms}}} \\
+\corrfn{$\tyterm{\Gamma}{g}{t}{\tau}$}{core\_term\_type}{\isa{CoreTypecheck}}
+\corrfn{$\fn{get\_type\_for\_int}(n)$}{get\_type\_for\_int}{\isa{IntRange}}
+\corrfn{$\castok{\Gamma}{\sigma}{\tau}$}{cast\_ok}{\isa{CoreTypecheck}}
+\corrfn{$\fn{array\_cast\_ok}(\sigma, \tau)$}{array\_cast\_ok}{\isa{CoreTypecheck}}
+\corrfn{$\dimcastok{d}{d'}$}{dim\_cast\_ok}{\isa{CoreTypecheck}}
+\corrfn{$\fn{sizeof\_type}(\seq{d})$}{sizeof\_type}{\isa{CoreTypecheck}}
+\corrfn{$\patcompat{p}{\sigma}$}{pattern\_compatible}{\isa{CoreTypecheck}}
+\corrfn{$\fn{is\_writable\_lvalue}(\Gamma, t)$}{is\_writable\_lvalue}{\isa{CoreTypeProps}}
+\corrfn{$\fn{ghost\_lvalue\_ok}(\Gamma, g, t)$}{ghost\_lvalue\_ok}{\isa{CoreTypeProps}}
+\end{longtable}
+
+\section{Rules}
+
+For each rule, the constant whose clause it transcribes, and the
+clause, which is named by the constructor that it is about. Where a
+clause gives several rules, the last column says which path through
+the clause the rule is.
+
+\begin{longtable}{@{}lrlp{0.42\textwidth}@{}}
+\toprule
+rule & page & constant & clause \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{4}{@{}l}{\emph{Typing of terms (\cref{ch:typing-terms})}} \\
 \corr{T-LitBool}{core\_term\_type}{\isa{CoreTm\_LitBool}}
+\corr{T-LitInt}{core\_term\_type}{\isa{CoreTm\_LitInt}}
+\corr{T-Var}{core\_term\_type}{\isa{CoreTm\_Var}}
+\corr{T-LitArray}{core\_term\_type}{\isa{CoreTm\_LitArray}}
+\corr{T-Cast}{core\_term\_type}{\isa{CoreTm\_Cast}}
+\corr{T-Unop-Negate}{core\_term\_type}{\isa{CoreTm\_Unop}, case \isa{CoreUnop\_Negate}}
+\corr{T-Unop-Complement}{core\_term\_type}{\isa{CoreTm\_Unop}, case \isa{CoreUnop\_Complement}}
+\corr{T-Unop-Not}{core\_term\_type}{\isa{CoreTm\_Unop}, case \isa{CoreUnop\_Not}}
+\corr{T-Binop-Arith}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_arithmetic\_binop}}
+\corr{T-Binop-Modulo}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_modulo\_binop}}
+\corr{T-Binop-Bitwise}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_bitwise\_binop} or \isa{is\_shift\_binop}}
+\corr{T-Binop-Ordering}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_ordering\_binop}}
+\corr{T-Binop-Equality}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_eq\_neq\_binop}}
+\corr{T-Binop-Logical}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_logical\_binop}}
 \corr{T-Let}{core\_term\_type}{\isa{CoreTm\_Let}}
+\corr{T-Quantifier}{core\_term\_type}{\isa{CoreTm\_Quantifier}, the clause for \isa{Ghost}}
+\corr{T-FunctionCall}{core\_term\_type}{\isa{CoreTm\_FunctionCall}}
+\corr{T-VariantCtor}{core\_term\_type}{\isa{CoreTm\_VariantCtor}}
+\corr{T-VariantProj}{core\_term\_type}{\isa{CoreTm\_VariantProj}}
+\corr{T-Record}{core\_term\_type}{\isa{CoreTm\_Record}}
+\corr{T-RecordProj}{core\_term\_type}{\isa{CoreTm\_RecordProj}}
+\corr{T-ArrayProj}{core\_term\_type}{\isa{CoreTm\_ArrayProj}}
+\corr{T-Sizeof}{core\_term\_type}{\isa{CoreTm\_Sizeof}}
+\corr{T-Match}{core\_term\_type}{\isa{CoreTm\_Match}}
+\corr{T-Allocated}{core\_term\_type}{\isa{CoreTm\_Allocated}, the clause for \isa{Ghost}}
+\corr{T-Default}{core\_term\_type}{\isa{CoreTm\_Default}}
 \end{longtable}

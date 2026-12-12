@@ -12,7 +12,8 @@ Run by `make check` from docs/core-spec, after the document is built.
     check/pending.txt is exempt (the chapter that covers it is not
     written yet); the file is empty when the document is finished.
 (c) Every rule of the document (\\Rule{name}..) has exactly one row in the
-    correspondence table (\\corr{name}..), and the other way round.
+    correspondence table (\\corr{name}..), and the other way round; every
+    \\rref{name} names a rule.
 (d) The LaTeX log has no undefined reference, no multiply defined label
     and no box that is overfull by more than a few points.
 """
@@ -265,6 +266,12 @@ def main():
             errors.append("rule %s has %d rows in the correspondence table" % (r, len(fs)))
         if r not in rules:
             errors.append("correspondence row %s: there is no such rule" % r)
+
+    # Every reference to a rule names a rule.
+    for f, text in tex.items():
+        for (r,) in macro_args(text, "rref", 1):
+            if "#" not in r and r not in rules:
+                errors.append("%s: \\rref{%s}: there is no such rule" % (f, r))
 
     # (d)
     if not os.path.exists(LOG):
