@@ -146,4 +146,10 @@ interface
     // than a function with an extra "ret" parameter.
     extern function print_string_unit(s: u8[]): {}
         requires valid_string(s);
+
+
+    // Sets bytes[i] to i + 1, for each i < sizeof(bytes).
+    // (An extern function with a 'ref' parameter of incomplete array
+    // type; used in codegen/ExternRefView.b.)
+    extern function fill_bytes(ref bytes: u8[]);
 }
