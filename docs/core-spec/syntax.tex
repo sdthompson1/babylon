@@ -1,0 +1,324 @@
+\chapter{Syntax}\label{ch:syntax}
+
+Core has no concrete syntax. A Core program is a value of the datatypes
+of the theory \isa{CoreSyntax}; it is produced by the Babylon elaborator
+and never written by hand. The notation of this chapter is the
+document's own. It was chosen so that the constructor of the abstract
+syntax can be read off the notation, and each grammar below gives the
+constructor beside the form.
+
+\section{Names and flags}\label{sec:names}
+
+All names are strings. The document uses a different letter for each
+use of a name:
+\begin{center}
+\begin{tabular}{@{}ll@{\qquad\qquad}ll@{}}
+$x$, $y$ & term variables &
+$D$ & names of datatypes \\
+$\alpha$, $\beta$ & type variables &
+$C$ & names of data constructors \\
+$f$ & names of functions &
+$l$ & names of record fields \\
+$X$ & names of extern types \\
+\end{tabular}
+\end{center}
+The letters do not stand for disjoint sets of strings. Whether a string
+names a function, a datatype or a constructor is decided by the table of
+the environment in which it is looked up (\cref{ch:environments}), and
+the same string may occur in several tables.
+
+A few two-valued flags appear throughout the syntax:
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}ll@{}}
+$g$ & $\bnfdef$ & $\Ghost \bnfor \NotGhost$ &
+  the mode: \isa{GhostOrNot} = \isa{Ghost} | \isa{NotGhost} \\
+$\vr$ & $\bnfdef$ & $\vrVar \bnfor \vrRef$ &
+  \isa{VarOrRef} = \isa{Var} | \isa{Ref} \\
+$Q$ & $\bnfdef$ & $\qForall \bnfor \qExists$ &
+  \isa{Quantifier} = \isa{Quant\_Forall} | \isa{Quant\_Exists} \\
+$\sh$ & $\bnfdef$ & $\shShow \bnfor \shHide$ &
+  \isa{ShowOrHide} = \isa{Show} | \isa{Hide} \\
+$\sg$ & $\bnfdef$ & $\Signed \bnfor \Unsigned$ &
+  \isa{Signedness} = \isa{Signed} | \isa{Unsigned} \\
+$w$ & $\bnfdef$ & $8 \bnfor 16 \bnfor 32 \bnfor 64$ &
+  \isa{IntBits} = \isa{IntBits\_8} | \dots | \isa{IntBits\_64}
+\end{tabular}
+\end{center}
+The mode is the most important of them. Core distinguishes
+\emph{executable} code, which is compiled and run, from \emph{ghost}
+code, which exists for specification and proof and is erased before
+code generation (\cref{ch:erasure}). A term or statement is typed, and
+evaluated, in one of the two modes; $\NotGhost$ is the executable mode.
+Declarations, assignments, loops and other statements carry a flag $g$
+of their own, which says whether that statement is ghost code.
+
+\section{Types}\label{sec:syntax-types}
+
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}l@{\qquad}l@{\quad}l@{}}
+$\tau, \sigma$ & $\bnfdef$ & $\tyDatatype{D}{\tau_1,\dots,\tau_n}$
+    & \isa{CoreTy\_Datatype} & a datatype applied to type arguments \\
+ & $\bnfor$ & $\tyBool$ & \isa{CoreTy\_Bool} & booleans \\
+ & $\bnfor$ & $\tyFiniteInt{\sg}{w}$ & \isa{CoreTy\_FiniteInt}
+    & finite integers \\
+ & $\bnfor$ & $\tyMathInt$ & \isa{CoreTy\_MathInt} & the integers \\
+ & $\bnfor$ & $\tyMathReal$ & \isa{CoreTy\_MathReal} & the real numbers \\
+ & $\bnfor$ & $\tyRecord{l_1 : \tau_1, \dots, l_n : \tau_n}$
+    & \isa{CoreTy\_Record} & records \\
+ & $\bnfor$ & $\tyArray{\tau}{d_1,\dots,d_n}$ & \isa{CoreTy\_Array}
+    & arrays with element type $\tau$ \\
+ & $\bnfor$ & $\tyVar{\alpha}$ & \isa{CoreTy\_Var} & a type variable \\
+ & $\bnfor$ & $\tyExtern{X}{a}$ & \isa{CoreTy\_Extern}
+    & an extern type with its alloc level \\[1ex]
+$d$ & $\bnfdef$ & $\dimUnknown$ & \isa{CoreDim\_Unknown}
+    & a dimension of unknown size \\
+ & $\bnfor$ & $\dimAllocatable$ & \isa{CoreDim\_Allocatable}
+    & an allocatable dimension \\
+ & $\bnfor$ & $\dimFixed{n}$ & \isa{CoreDim\_Fixed}
+    & a dimension of fixed size $n \in \Int$ \\[1ex]
+$a$ & $\bnfdef$ & $\allocNever$ & \isa{CoreAlloc\_Never} \\
+ & $\bnfor$ & $\allocIfNotDefault$ & \isa{CoreAlloc\_IfNotDefault} \\
+ & $\bnfor$ & $\allocUnknown$ & \isa{CoreAlloc\_Unknown}
+\end{tabular}
+\end{center}
+
+The eight finite integer types are abbreviated
+$\tyI{8}$, $\tyI{16}$, $\tyI{32}$, $\tyI{64}$ for
+$\tyFiniteInt{\Signed}{w}$ and
+$\tyU{8}$, $\tyU{16}$, $\tyU{32}$, $\tyU{64}$ for
+$\tyFiniteInt{\Unsigned}{w}$. The types $\tyMathInt$ and $\tyMathReal$
+are the mathematical integers and reals; they exist in ghost code only
+(\cref{sec:runtime-types}).
+
+The fields of a record type are a list: their order is part of the type,
+and two record types with the same fields in a different order are
+different types. The same holds for the dimensions of an array type. In
+the abstract syntax a record type may repeat a field name and an array
+type may have no dimension at all; such types are excluded by
+well-kindedness (\cref{sec:well-kinded}), not by the grammar.
+
+An array type has one dimension specifier for each of its dimensions,
+and each is of one of three kinds. $\tyArray{\tau}{\dimFixed{n}}$ is an
+array of exactly $n$ elements. $\tyArray{\tau}{\dimAllocatable}$ is an
+array whose size is chosen when the program runs, and whose storage the
+array itself owns. $\tyArray{\tau}{\dimUnknown}$ is an array of a size
+that the type does not say; a value of such a type only ever exists as a
+view of an array that is stored somewhere else. The difference between
+the three is the subject of \cref{sec:complete-types}.
+
+An extern type $\tyExtern{X}{a}$ is a type whose values are opaque
+handles to something that lives outside the program
+(\cref{ch:values}). Its alloc level is part of the type: two extern
+types with the same name and different alloc levels are different
+types. Alloc levels are explained with linking, which is what uses them
+(\cref{ch:modules}).
+
+There is no function type. Functions are not values in Core.
+
+\section{Patterns}\label{sec:syntax-patterns}
+
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}l@{\qquad}l@{\quad}l@{}}
+$p$ & $\bnfdef$ & $\patBool{\true} \bnfor \patBool{\false}$
+    & \isa{CorePat\_Bool} & a boolean \\
+ & $\bnfor$ & $\patInt{n}$ & \isa{CorePat\_Int} & an integer $n \in \Int$ \\
+ & $\bnfor$ & $\patVariant{C}{p}$ & \isa{CorePat\_Variant}
+    & a variant built with $C$ \\
+ & $\bnfor$ & $\patRecord{l_1 = p_1, \dots, l_n = p_n}$
+    & \isa{CorePat\_Record} & a record of patterns \\
+ & $\bnfor$ & $\patWildcard$ & \isa{CorePat\_Wildcard} & matches anything
+\end{tabular}
+\end{center}
+
+A pattern binds no variables. A match selects an arm; the arm reaches
+the parts of the scrutinee by projection. The theory also defines the
+\emph{flat} patterns (\isa{flat\_pattern}): those that are not a record
+pattern and whose constructor patterns have the payload pattern
+$\patWildcard$. Flat patterns matter to a compiler pass that is outside
+the scope of this document, and nothing here depends on them.
+
+\section{Operators}\label{sec:syntax-operators}
+
+There are three unary operators, written $\unop$ when any of them is
+meant, and nineteen binary operators, written $\binop$.
+\Cref{tab:operators} lists them. The last column of the table gives the
+class of each binary operator; the classes are those of the theory
+\isa{CoreTypeProps}, every operator is in exactly one
+(\isa{binop\_category\_exhaustive}, \isa{binop\_categories\_disjoint}),
+and the typing rules for operators are stated by class
+(\cref{sec:typing-operators}).
+
+\begin{table}[t]
+\centering
+\begin{tabular}{@{}cll@{\qquad}cll@{}}
+\toprule
+ & constructor & & & constructor & class \\
+\midrule
+$\opNegate$ & \isa{CoreUnop\_Negate} & &
+  $\opAdd$ & \isa{CoreBinop\_Add} & arithmetic \\
+$\opComplement$ & \isa{CoreUnop\_Complement} & &
+  $\opSubtract$ & \isa{CoreBinop\_Subtract} & arithmetic \\
+$\opNot$ & \isa{CoreUnop\_Not} & &
+  $\opMultiply$ & \isa{CoreBinop\_Multiply} & arithmetic \\
+ & & & $\opDivide$ & \isa{CoreBinop\_Divide} & arithmetic \\
+ & & & $\opModulo$ & \isa{CoreBinop\_Modulo} & modulo \\
+ & & & $\opBitAnd$ & \isa{CoreBinop\_BitAnd} & bitwise \\
+ & & & $\opBitOr$ & \isa{CoreBinop\_BitOr} & bitwise \\
+ & & & $\opBitXor$ & \isa{CoreBinop\_BitXor} & bitwise \\
+ & & & $\opShiftLeft$ & \isa{CoreBinop\_ShiftLeft} & shift \\
+ & & & $\opShiftRight$ & \isa{CoreBinop\_ShiftRight} & shift \\
+ & & & $\opEqual$ & \isa{CoreBinop\_Equal} & equality \\
+ & & & $\opNotEqual$ & \isa{CoreBinop\_NotEqual} & equality \\
+ & & & $\opLess$ & \isa{CoreBinop\_Less} & ordering \\
+ & & & $\opLessEqual$ & \isa{CoreBinop\_LessEqual} & ordering \\
+ & & & $\opGreater$ & \isa{CoreBinop\_Greater} & ordering \\
+ & & & $\opGreaterEqual$ & \isa{CoreBinop\_GreaterEqual} & ordering \\
+ & & & $\opAnd$ & \isa{CoreBinop\_And} & logical \\
+ & & & $\opOr$ & \isa{CoreBinop\_Or} & logical \\
+ & & & $\opImplies$ & \isa{CoreBinop\_Implies} & logical \\
+\bottomrule
+\end{tabular}
+\caption{The unary operators (left) and the binary operators (right).
+The classes are the predicates \isa{is\_arithmetic\_binop},
+\isa{is\_modulo\_binop}, \isa{is\_bitwise\_binop}, \isa{is\_shift\_binop},
+\isa{is\_eq\_neq\_binop}, \isa{is\_ordering\_binop} and
+\isa{is\_logical\_binop}.}
+\label{tab:operators}
+\end{table}
+
+\section{Terms}\label{sec:syntax-terms}
+
+Terms are the pure expressions of Core. Evaluating a term does not
+change the state of the program (\cref{ch:eval-terms}).
+
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}l@{\quad}l@{\;\;}l@{}}
+$t, u$ & $\bnfdef$ & $\tmLitBool{\true} \bnfor \tmLitBool{\false}$
+    & \isa{CoreTm\_LitBool} & boolean literal \\
+ & $\bnfor$ & $\tmLitInt{n}$ & \isa{CoreTm\_LitInt}
+    & integer literal, $n \in \Int$ \\
+ & $\bnfor$ & $\tmLitArray{\tau}{t_1,\dots,t_n}$ & \isa{CoreTm\_LitArray}
+    & array literal \\
+ & $\bnfor$ & $\tmVar{x}$ & \isa{CoreTm\_Var} & variable \\
+ & $\bnfor$ & $\tmCast{\tau}{t}$ & \isa{CoreTm\_Cast} & cast to $\tau$ \\
+ & $\bnfor$ & $\tmUnop{\unop}{t}$ & \isa{CoreTm\_Unop} & unary operation \\
+ & $\bnfor$ & $\tmBinop{\binop}{t_1}{t_2}$ & \isa{CoreTm\_Binop}
+    & binary operation \\
+ & $\bnfor$ & $\tmLet{x}{t_1}{t_2}$ & \isa{CoreTm\_Let} & local binding \\
+ & $\bnfor$ & $\tmQuantifier{Q}{x}{\tau}{t}$ & \isa{CoreTm\_Quantifier}
+    & quantifier \\
+ & $\bnfor$ & $\tmFunctionCall{f}{\tau_1,\dots,\tau_m}{t_1,\dots,t_n}$
+    & \isa{CoreTm\_FunctionCall} & call of a pure function \\
+ & $\bnfor$ & $\tmVariantCtor{C}{\tau_1,\dots,\tau_m}{t}$
+    & \isa{CoreTm\_VariantCtor} & variant construction \\
+ & $\bnfor$ & $\tmRecord{l_1 = t_1, \dots, l_n = t_n}$
+    & \isa{CoreTm\_Record} & record \\
+ & $\bnfor$ & $\tmRecordProj{t}{l}$ & \isa{CoreTm\_RecordProj}
+    & field $l$ of a record \\
+ & $\bnfor$ & $\tmVariantProj{t}{C}$ & \isa{CoreTm\_VariantProj}
+    & payload of a variant \\
+ & $\bnfor$ & $\tmArrayProj{t}{t_1,\dots,t_n}$ & \isa{CoreTm\_ArrayProj}
+    & element of an array \\
+ & $\bnfor$ & $\tmMatch{t}{\arm{p_1}{t_1} \armsep \dots \armsep \arm{p_n}{t_n}}$
+    & \isa{CoreTm\_Match} & case distinction \\
+ & $\bnfor$ & $\tmSizeof{t}$ & \isa{CoreTm\_Sizeof} & size of an array \\
+ & $\bnfor$ & $\tmAllocated{t}$ & \isa{CoreTm\_Allocated}
+    & allocation test \\
+ & $\bnfor$ & $\tmDefault{\tau}$ & \isa{CoreTm\_Default}
+    & default value of $\tau$
+\end{tabular}
+\end{center}
+
+In $\tmLet{x}{t_1}{t_2}$ the variable $x$ is bound in $t_2$, and in
+$\tmQuantifier{Q}{x}{\tau}{t}$ it is bound in $t$. These are the only
+binders of term variables in terms. Type variables are not bound
+anywhere in a term or a statement: they are bound by the signature of
+the enclosing function, or are abstract types of the enclosing module.
+
+Every data constructor takes exactly one payload, so a constructor
+application has one argument term and a variant projection yields one
+value. The keyword $\kw{call}$ separates the application of a function
+from that of a constructor, which have the same shape otherwise.
+
+\paragraph{Lvalues.}
+Some terms denote a place in the store as well as a value. They are the
+\emph{lvalues}: a variable, followed by any number of field
+projections, variant projections, array projections and casts to an
+array type. The function \isa{lvalue\_base\_name} gives the variable at
+the root of an lvalue:
+\begin{align*}
+\fn{lvalue\_base\_name}(\tmVar{x}) &= x \\
+\fn{lvalue\_base\_name}(\tmRecordProj{t}{l}) &= \fn{lvalue\_base\_name}(t) \\
+\fn{lvalue\_base\_name}(\tmVariantProj{t}{C}) &= \fn{lvalue\_base\_name}(t) \\
+\fn{lvalue\_base\_name}(\tmArrayProj{t}{\seq{u}}) &= \fn{lvalue\_base\_name}(t) \\
+\fn{lvalue\_base\_name}(\tmCast{\tau}{t}) &= \fn{lvalue\_base\_name}(t)
+   &&\text{if $\tau$ is an array type $\tyArray{\sigma}{\seq{d}}$} \\
+\fn{lvalue\_base\_name}(t) &= \none &&\text{in every other case}
+\end{align*}
+A term $t$ is an lvalue, $\fn{is\_lvalue}(t)$, if
+$\fn{lvalue\_base\_name}(t) \neq \none$. The index terms of an array
+projection are not restricted. Note that being an lvalue is a property
+of the syntax alone; whether the place may be written is a matter of
+typing (\cref{sec:typing-lvalues}).
+
+\section{Statements}\label{sec:syntax-statements}
+
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}l@{\quad}l@{}}
+$s$ & $\bnfdef$ & $\sVarDecl{g}{x}{\vr}{\tau}{t}$
+    & \isa{CoreStmt\_VarDecl} \\
+ & $\bnfor$ & $\sVarDeclCall{g}{x}{\tau}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}$
+    & \isa{CoreStmt\_VarDeclCall} \\
+ & $\bnfor$ & $\sFix{x}{\tau}$ & \isa{CoreStmt\_Fix} \\
+ & $\bnfor$ & $\sObtain{x}{\tau}{t}$ & \isa{CoreStmt\_Obtain} \\
+ & $\bnfor$ & $\sUse{t}$ & \isa{CoreStmt\_Use} \\
+ & $\bnfor$ & $\sAssign{g}{t_1}{t_2}$ & \isa{CoreStmt\_Assign} \\
+ & $\bnfor$ & $\sAssignCall{g}{t}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}$
+    & \isa{CoreStmt\_AssignCall} \\
+ & $\bnfor$ & $\sSwap{g}{t_1}{t_2}$ & \isa{CoreStmt\_Swap} \\
+ & $\bnfor$ & $\sReturn{t}$ & \isa{CoreStmt\_Return} \\
+ & $\bnfor$ & $\sAssert{\opt{t}}{\seq{s}}$ & \isa{CoreStmt\_Assert} \\
+ & $\bnfor$ & $\sAssume{t}$ & \isa{CoreStmt\_Assume} \\
+ & $\bnfor$ & $\sWhile{g}{t}{\seq{t}}{\opt{t}}{\seq{s}}$
+    & \isa{CoreStmt\_While} \\
+ & $\bnfor$ & $\sMatch{g}{t}{\sarm{p_1}{\seq{s}_1} \armsep \dots
+                              \armsep \sarm{p_n}{\seq{s}_n}}$
+    & \isa{CoreStmt\_Match} \\
+ & $\bnfor$ & $\sShowHide{\sh}{f}$ & \isa{CoreStmt\_ShowHide} \\
+ & $\bnfor$ & $\sBlock{\seq{s}}$ & \isa{CoreStmt\_Block}
+\end{tabular}
+\end{center}
+
+The body of a function is a list of statements $\seq{s}$. An optional
+component is written $\opt{t}$ or $\opt{\sigma}$: it is either absent or
+a term (a type). When the cast $\opt{\sigma}$ of a call is absent the
+words ``$\kw{as}\ \opt{\sigma}$'' are left out, an absent decreases-term
+leaves out ``$\kw{decreases}\ \opt{t}$'', and an assertion without a
+condition is written $\sAssert{\assertStar}{\seq{s}}$.
+
+A declaration $\sVarDecl{g}{x}{\vrVar}{\tau}{t}$ introduces the
+variable $x$ with the value of $t$; with $\vrRef$ in place of $\vrVar$
+the variable becomes a second name for the place that the lvalue $t$
+denotes. Terms cannot call impure functions (functions that may change
+the world outside the program). Such a call is made by one of two
+statements, which declare a variable from the result of a call
+(\isa{CoreStmt\_VarDeclCall}) or assign the result to an lvalue
+(\isa{CoreStmt\_AssignCall}); the result may first be cast to a
+type $\sigma$. The arguments of these calls are terms, so at most the
+outermost call of a statement is impure.
+
+An assignment, a swap, a loop and a match carry a mode of their own.
+The statement $\sObtain{x}{\tau}{t}$ declares a ghost variable $x$
+whose value is some value of $\tau$ for which $t$ holds. The statements
+$\kw{fix}$, $\kw{use}$, $\kw{assert}$, $\kw{assume}$, $\shShow$ and
+$\shHide$ exist for a verifier of programs: they state what is to be
+proved and guide the proof. The statements of the body $\seq{s}$ of an
+assertion are its proof. \Cref{ch:typing-statements} gives the typing
+rules of these statements and \cref{ch:exec-statements} says what
+happens when one is executed.
+
+The bodies of a loop, of the arms of a match, of a block and of an
+assertion are
+\emph{scopes}: a variable declared inside one is not visible after it.
+A variable declared by a statement is visible in the statements that
+follow it in the same list.

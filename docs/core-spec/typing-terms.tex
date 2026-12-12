@@ -1,0 +1,11 @@
+\chapter{Typing of Terms}\label{ch:typing-terms}
+\section{Operators}\label{sec:typing-operators}
+\section{Lvalues}\label{sec:typing-lvalues}
+\begin{mathpar}
+\Rule{T-LitBool}{ }{\tyterm{\Gamma}{g}{\tmLitBool{b}}{\tyBool}}
+\and
+\Rule{T-Let}{\tyterm{\Gamma}{g}{t_1}{\tau_1} \\
+  \tyterm{\bind{\Gamma}{x}{\tau_1}{g}{\cConst}}{g}{t_2}{\tau_2} \\
+  \completeif{g}{\tau_2}}
+ {\tyterm{\Gamma}{g}{\tmLet{x}{t_1}{t_2}}{\tau_2}}
+\end{mathpar}
