@@ -110,7 +110,7 @@ lemma call_core_extern:
                  (fst (snd (FI_TmArgs info ! i)) = Ref \<or> fst (snd (FI_TmArgs info ! j)) = Ref) \<longrightarrow>
                  interp_lvalue d k False st (args ! i) = Inr l1 \<longrightarrow>
                  interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2)
-           \<and> E (IS_World st) (map (ity st) tys) vs = (w', us, v)
+           \<and> E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)
            \<and> apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'
            \<and> value_position st (Inr v) = Inr v
            \<and> map fst ifargs = CF_Args cf \<and> length ifargs = length (FI_TmArgs info)
@@ -158,7 +158,9 @@ proof -
                           (zip (IF_Args ifn) rrs))
               = map (\<lambda>i. projr (rrs ! i)) (ref_params info)"
     unfolding same pick flt ..
-  obtain w' us r where Er: "E (IS_World st) (map (ity st) tys) vs = (w', us, r)" by (rule prod_cases3)
+  from cb obtain w' us r where Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, r)"
+    unfolding call_body_def ifb
+    by (cases "E (IS_World st) (map (ity st) tys) vs") (auto simp: Let_def)
   from cb have "(case apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us of
                    Inr finalState \<Rightarrow>
                      (case value_position st (Inr r) of

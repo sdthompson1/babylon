@@ -2466,12 +2466,6 @@ proof -
                                   if vr = Ref then refResult else Inl TypeError)
                               (zip (IF_Args f) ?refResults))"
 
-      \<comment> \<open>Unfold the externFun call. \<close>
-      obtain newWorld refUpdates retVal where
-        ext_call: "externFun (IS_World state) ?tys ?vals = (newWorld, refUpdates, retVal)"
-        by (cases "externFun (IS_World state) ?tys ?vals") auto
-      let ?stateW = "state \<lparr> IS_World := newWorld \<rparr>"
-
       \<comment> \<open>The fold succeeded, so all valResults are Inr and all Ref-position
           refResults are Inr. \<close>
       have fold_eq: "fold process_one_arg ?argTuples (Inr ?clearedState) = Inr preCallState"
@@ -2592,48 +2586,6 @@ proof -
         qed
       qed
 
-      \<comment> \<open>Apply the contract to get the post-conditions. \<close>
-      have ext_inst:
-        "length ?tys = length (FI_TyArgs funInfo) \<and>
-         (\<forall>ty' \<in> set ?tys.
-              type_tyvars ty' = {} \<and> is_well_kinded env ty') \<and>
-         list_all2 (value_has_type env) ?vals
-                   (map (\<lambda>(ty, _). apply_subst tySubst ty) (FI_TmArgs funInfo))
-         \<longrightarrow> (case externFun (IS_World state) ?tys ?vals of
-                (newWorld, refUpdates, retVal) \<Rightarrow>
-                  value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo)) \<and>
-                  list_all2 (value_has_type env) refUpdates
-                    (map (\<lambda>(ty, _). apply_subst tySubst ty)
-                         (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo))))"
-        using ext_contract[unfolded extern_fun_contract_def extern_fun_well_typed_def Let_def,
-                           THEN conjunct1, THEN spec[where x = "IS_World state"],
-                           THEN spec[where x = "?tys"], THEN spec[where x = "?vals"]]
-        unfolding tySubst_def by blast
-      from ext_inst prem_len prem_ground prem_list_all2
-      have contract_implies:
-        "case externFun (IS_World state) ?tys ?vals of
-           (newWorld, refUpdates, retVal) \<Rightarrow>
-             value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo)) \<and>
-             list_all2 (value_has_type env) refUpdates
-               (map (\<lambda>(ty, _). apply_subst tySubst ty)
-                    (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo)))"
-        by meson
-      from contract_implies ext_call
-      have contract_post:
-        "value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo))
-         \<and> list_all2 (value_has_type env) refUpdates
-             (map (\<lambda>(ty, _). apply_subst tySubst ty)
-                  (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo)))"
-        by simp
-      from contract_post have ret_typed_apply:
-        "value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo))"
-        by simp
-      from contract_post have ref_updates_typed:
-        "list_all2 (value_has_type env) refUpdates
-           (map (\<lambda>(ty, _). apply_subst tySubst ty)
-                (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo)))"
-        by simp
-
       \<comment> \<open>Now build the ref-list information for apply_ref_updates_sound. \<close>
       \<comment> \<open>FI_TmArgs and IF_Args have matching Var/Ref positions. \<close>
       from fi_match have if_args_match0:
@@ -2738,11 +2690,6 @@ proof -
         show ?thesis
           using count_FI count_idxs sets_eq by simp
       qed
-
-      \<comment> \<open>length refUpdates = length idxs (via list_all2 from contract + filter_FI_len). \<close>
-      have refUpdates_len: "length refUpdates = length idxs"
-        using ref_updates_typed filter_FI_len
-        by (auto dest: list_all2_lengthD)
 
       \<comment> \<open>For each j < length idxs, the j-th ref from ?refs has good (addr, path) data
           against storeTyping, at type apply_subst tySubst (paramTy_at_idxs_j). \<close>
@@ -2949,122 +2896,177 @@ proof -
               = Some (tys ! j)"
         using ref_typed_at_idx tys_nth refs_len by auto
 
-      \<comment> \<open>vals_typed for apply_ref_updates_sound: each refUpdate has type tys ! j. \<close>
-      have refUpdates_vals_typed:
-        "\<forall>j < length refUpdates. value_has_type env (refUpdates ! j) (tys ! j)"
-      proof (intro allI impI)
-        fix j assume j_lt: "j < length refUpdates"
-        from ref_updates_typed have len_eq:
-          "length refUpdates
-            = length (map (\<lambda>(ty, _). apply_subst tySubst ty)
-                          (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo)))"
-          by (auto dest: list_all2_lengthD)
-        from ref_updates_typed j_lt have
-          "value_has_type env (refUpdates ! j)
-             ((map (\<lambda>(ty, _). apply_subst tySubst ty)
-                   (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo))) ! j)"
-          using list_all2_nthD by fastforce
-        thus "value_has_type env (refUpdates ! j) (tys ! j)"
-          unfolding tys_def by simp
-      qed
-
-      \<comment> \<open>state_matches_env carries over to ?stateW (which only differs in IS_World).
-          All record selectors except IS_World agree between state and ?stateW.
-          Strategy: replace ?stateW directly using state_matches_env_TE_ProofGoal-style
-          cong... actually, just prove conjunct-by-conjunct. \<close>
-      have stateW_eqs [simp]:
-        "IS_Locals ?stateW = IS_Locals state"
-        "IS_Refs ?stateW = IS_Refs state"
-        "IS_Globals ?stateW = IS_Globals state"
-        "IS_Functions ?stateW = IS_Functions state"
-        "IS_Store ?stateW = IS_Store state"
-        "IS_ConstLocals ?stateW = IS_ConstLocals state"
-        "IS_TyArgs ?stateW = IS_TyArgs state"
-        by simp_all
-      \<comment> \<open>The trick: state and ?stateW have the same value under all selectors
-          referenced by state_matches_env (which doesn't look at IS_World). \<close>
-      have stateW_locals: "IS_Locals ?stateW = IS_Locals state" by simp
-      have stateW_refs: "IS_Refs ?stateW = IS_Refs state" by simp
-      have stateW_globals: "IS_Globals ?stateW = IS_Globals state" by simp
-      have stateW_functions: "IS_Functions ?stateW = IS_Functions state" by simp
-      have stateW_store: "IS_Store ?stateW = IS_Store state" by simp
-      have stateW_consts: "IS_ConstLocals ?stateW = IS_ConstLocals state" by simp
-      have stateW_tyargs: "IS_TyArgs ?stateW = IS_TyArgs state" by simp
-      \<comment> \<open>state_matches_env does not read IS_World. \<close>
-      have sme_stateW: "state_matches_env ?stateW env storeTyping"
-        using state_env by simp
-
-      \<comment> \<open>Apply apply_ref_updates_sound to get state_matches for the final state. \<close>
-      have apply_refs_sound:
-        "case apply_ref_updates ?stateW ?refs refUpdates of
-           Inl err \<Rightarrow> sound_error_result err
-         | Inr finalState \<Rightarrow> state_matches_env finalState env storeTyping"
-        using apply_ref_updates_sound[OF sme_stateW _ _ _ refUpdates_vals_typed]
-              refUpdates_len refs_len tys_len refs_ok
-        by simp
-
-      \<comment> \<open>Compute the concrete interp result and discharge sound_function_call_result. \<close>
-      from body_extern ext_call
-      have interp_result:
-        "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
-           = (case apply_ref_updates ?stateW ?refs refUpdates of
-                Inr finalState \<Rightarrow>
-                  (case value_position state (Inr retVal) of
-                     Inl err \<Rightarrow> Inl err
-                   | Inr _ \<Rightarrow> Inr (finalState, retVal))
-              | Inl err \<Rightarrow> Inl err)"
-        by (simp add: call_body_def)
-
+      \<comment> \<open>Where the function is not defined, the call is a RuntimeError. \<close>
       show ?thesis
-      proof (cases "apply_ref_updates ?stateW ?refs refUpdates")
-        case (Inl err)
-        \<comment> \<open>apply_ref_updates errored — sound. \<close>
-        from apply_refs_sound Inl have "sound_error_result err" by simp
-        moreover from interp_result Inl have
-          "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inl err" by simp
-        ultimately show ?thesis by simp
+      proof (cases "externFun (IS_World state) ?tys ?vals")
+        case None
+        with body_extern
+        have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
+                = Inl RuntimeError"
+          by (simp add: call_body_def)
+        thus ?thesis by simp
       next
-        case (Inr finalState)
-        \<comment> \<open>apply_ref_updates succeeded. The final state matches env under storeTyping. \<close>
-        from apply_refs_sound Inr have sme_final:
-          "state_matches_env finalState env storeTyping" by simp
-        \<comment> \<open>IS_TyArgs is preserved (apply_ref_updates_preserves_globals_funs gives the
-            IS_TyArgs preservation). \<close>
-        from apply_ref_updates_preserves_globals_funs[OF Inr]
-        have tyargs_final: "IS_TyArgs finalState = IS_TyArgs ?stateW" by simp
-        have tyargs_stateW: "IS_TyArgs ?stateW = IS_TyArgs state" by simp
-        \<comment> \<open>Reconcile retTy: retTy = apply_subst outerSubst (FI_ReturnType funInfo).
-            The contract gave value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo)),
-            and apply_subst (IS_TyArgs state) retTy = apply_subst tySubst (FI_ReturnType funInfo)
-            by apply_subst_compose_zip + return-type tyvar bound. \<close>
-        have ret_compose:
-          "apply_subst tySubst (FI_ReturnType funInfo)
-            = apply_subst (IS_TyArgs state)
-                (apply_subst (fmap_of_list (zip (FI_TyArgs funInfo) tyArgs)) (FI_ReturnType funInfo))"
-          unfolding tySubst_def
-          using apply_subst_compose_zip[OF ty_len[symmetric] ret_tyvars_sub ty_dist] .
-        from ret_typed_apply retTy_eq ret_compose
-        have ret_typed_final:
-          "value_has_type env retVal (apply_subst (IS_TyArgs state) retTy)"
+        case (Some result)
+        then obtain newWorld refUpdates retVal where
+          ext_call: "externFun (IS_World state) ?tys ?vals = Some (newWorld, refUpdates, retVal)"
+          by (cases result) auto
+        let ?stateW = "state \<lparr> IS_World := newWorld \<rparr>"
+
+        \<comment> \<open>Apply the contract to get the post-conditions. \<close>
+        have ext_inst:
+          "length ?tys = length (FI_TyArgs funInfo) \<and>
+           (\<forall>ty' \<in> set ?tys.
+                type_tyvars ty' = {} \<and> is_well_kinded env ty') \<and>
+           list_all2 (value_has_type env) ?vals
+                     (map (\<lambda>(ty, _). apply_subst tySubst ty) (FI_TmArgs funInfo))
+           \<longrightarrow> (\<forall>newWorld refUpdates retVal.
+                  externFun (IS_World state) ?tys ?vals = Some (newWorld, refUpdates, retVal) \<longrightarrow>
+                    value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo)) \<and>
+                    list_all2 (value_has_type env) refUpdates
+                      (map (\<lambda>(ty, _). apply_subst tySubst ty)
+                           (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo))))"
+          using ext_contract[unfolded extern_fun_contract_def extern_fun_well_typed_def Let_def,
+                             THEN conjunct1, THEN spec[where x = "IS_World state"],
+                             THEN spec[where x = "?tys"], THEN spec[where x = "?vals"]]
+          unfolding tySubst_def by blast
+        from ext_inst prem_len prem_ground prem_list_all2 ext_call
+        have contract_post:
+          "value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo))
+           \<and> list_all2 (value_has_type env) refUpdates
+               (map (\<lambda>(ty, _). apply_subst tySubst ty)
+                    (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo)))"
+          by meson
+        from contract_post have ret_typed_apply:
+          "value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo))"
+          by simp
+        from contract_post have ref_updates_typed:
+          "list_all2 (value_has_type env) refUpdates
+             (map (\<lambda>(ty, _). apply_subst tySubst ty)
+                  (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo)))"
           by simp
 
-        \<comment> \<open>Assemble. \<close>
-        have witness:
-          "(\<exists>storeTyping'.
-              state_matches_env finalState env storeTyping'
-              \<and> storeTyping_extends storeTyping storeTyping')
-            \<and> IS_TyArgs finalState = IS_TyArgs state
-            \<and> value_has_type env retVal (apply_subst (IS_TyArgs state) retTy)"
-          using sme_final storeTyping_extends_refl tyargs_final tyargs_stateW ret_typed_final
-            by auto
-        \<comment> \<open>The check on the returned value (R4) passes, or gives a RuntimeError. \<close>
+        \<comment> \<open>length refUpdates = length idxs (via list_all2 from contract + filter_FI_len). \<close>
+        have refUpdates_len: "length refUpdates = length idxs"
+          using ref_updates_typed filter_FI_len
+          by (auto dest: list_all2_lengthD)
+
+        \<comment> \<open>vals_typed for apply_ref_updates_sound: each refUpdate has type tys ! j. \<close>
+        have refUpdates_vals_typed:
+          "\<forall>j < length refUpdates. value_has_type env (refUpdates ! j) (tys ! j)"
+        proof (intro allI impI)
+          fix j assume j_lt: "j < length refUpdates"
+          from ref_updates_typed have len_eq:
+            "length refUpdates
+              = length (map (\<lambda>(ty, _). apply_subst tySubst ty)
+                            (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo)))"
+            by (auto dest: list_all2_lengthD)
+          from ref_updates_typed j_lt have
+            "value_has_type env (refUpdates ! j)
+               ((map (\<lambda>(ty, _). apply_subst tySubst ty)
+                     (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo))) ! j)"
+            using list_all2_nthD by fastforce
+          thus "value_has_type env (refUpdates ! j) (tys ! j)"
+            unfolding tys_def by simp
+        qed
+
+        \<comment> \<open>state_matches_env carries over to ?stateW (which only differs in IS_World).
+            All record selectors except IS_World agree between state and ?stateW.
+            Strategy: replace ?stateW directly using state_matches_env_TE_ProofGoal-style
+            cong... actually, just prove conjunct-by-conjunct. \<close>
+        have stateW_eqs [simp]:
+          "IS_Locals ?stateW = IS_Locals state"
+          "IS_Refs ?stateW = IS_Refs state"
+          "IS_Globals ?stateW = IS_Globals state"
+          "IS_Functions ?stateW = IS_Functions state"
+          "IS_Store ?stateW = IS_Store state"
+          "IS_ConstLocals ?stateW = IS_ConstLocals state"
+          "IS_TyArgs ?stateW = IS_TyArgs state"
+          by simp_all
+        \<comment> \<open>The trick: state and ?stateW have the same value under all selectors
+            referenced by state_matches_env (which doesn't look at IS_World). \<close>
+        have stateW_locals: "IS_Locals ?stateW = IS_Locals state" by simp
+        have stateW_refs: "IS_Refs ?stateW = IS_Refs state" by simp
+        have stateW_globals: "IS_Globals ?stateW = IS_Globals state" by simp
+        have stateW_functions: "IS_Functions ?stateW = IS_Functions state" by simp
+        have stateW_store: "IS_Store ?stateW = IS_Store state" by simp
+        have stateW_consts: "IS_ConstLocals ?stateW = IS_ConstLocals state" by simp
+        have stateW_tyargs: "IS_TyArgs ?stateW = IS_TyArgs state" by simp
+        \<comment> \<open>state_matches_env does not read IS_World. \<close>
+        have sme_stateW: "state_matches_env ?stateW env storeTyping"
+          using state_env by simp
+
+        \<comment> \<open>Apply apply_ref_updates_sound to get state_matches for the final state. \<close>
+        have apply_refs_sound:
+          "case apply_ref_updates ?stateW ?refs refUpdates of
+             Inl err \<Rightarrow> sound_error_result err
+           | Inr finalState \<Rightarrow> state_matches_env finalState env storeTyping"
+          using apply_ref_updates_sound[OF sme_stateW _ _ _ refUpdates_vals_typed]
+                refUpdates_len refs_len tys_len refs_ok
+          by simp
+
+        \<comment> \<open>Compute the concrete interp result and discharge sound_function_call_result. \<close>
+        from body_extern ext_call
+        have interp_result:
+          "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
+             = (case apply_ref_updates ?stateW ?refs refUpdates of
+                  Inr finalState \<Rightarrow>
+                    (case value_position state (Inr retVal) of
+                       Inl err \<Rightarrow> Inl err
+                     | Inr _ \<Rightarrow> Inr (finalState, retVal))
+                | Inl err \<Rightarrow> Inl err)"
+          by (simp add: call_body_def)
+
         show ?thesis
-        proof (cases rule: value_position_Inr_cases[of state retVal])
-          case ok
-          with witness interp_result Inr show ?thesis by simp
+        proof (cases "apply_ref_updates ?stateW ?refs refUpdates")
+          case (Inl err)
+          \<comment> \<open>apply_ref_updates errored — sound. \<close>
+          from apply_refs_sound Inl have "sound_error_result err" by simp
+          moreover from interp_result Inl have
+            "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inl err" by simp
+          ultimately show ?thesis by simp
         next
-          case error
-          with interp_result Inr show ?thesis by simp
+          case (Inr finalState)
+          \<comment> \<open>apply_ref_updates succeeded. The final state matches env under storeTyping. \<close>
+          from apply_refs_sound Inr have sme_final:
+            "state_matches_env finalState env storeTyping" by simp
+          \<comment> \<open>IS_TyArgs is preserved (apply_ref_updates_preserves_globals_funs gives the
+              IS_TyArgs preservation). \<close>
+          from apply_ref_updates_preserves_globals_funs[OF Inr]
+          have tyargs_final: "IS_TyArgs finalState = IS_TyArgs ?stateW" by simp
+          have tyargs_stateW: "IS_TyArgs ?stateW = IS_TyArgs state" by simp
+          \<comment> \<open>Reconcile retTy: retTy = apply_subst outerSubst (FI_ReturnType funInfo).
+              The contract gave value_has_type env retVal (apply_subst tySubst (FI_ReturnType funInfo)),
+              and apply_subst (IS_TyArgs state) retTy = apply_subst tySubst (FI_ReturnType funInfo)
+              by apply_subst_compose_zip + return-type tyvar bound. \<close>
+          have ret_compose:
+            "apply_subst tySubst (FI_ReturnType funInfo)
+              = apply_subst (IS_TyArgs state)
+                  (apply_subst (fmap_of_list (zip (FI_TyArgs funInfo) tyArgs)) (FI_ReturnType funInfo))"
+            unfolding tySubst_def
+            using apply_subst_compose_zip[OF ty_len[symmetric] ret_tyvars_sub ty_dist] .
+          from ret_typed_apply retTy_eq ret_compose
+          have ret_typed_final:
+            "value_has_type env retVal (apply_subst (IS_TyArgs state) retTy)"
+            by simp
+
+          \<comment> \<open>Assemble. \<close>
+          have witness:
+            "(\<exists>storeTyping'.
+                state_matches_env finalState env storeTyping'
+                \<and> storeTyping_extends storeTyping storeTyping')
+              \<and> IS_TyArgs finalState = IS_TyArgs state
+              \<and> value_has_type env retVal (apply_subst (IS_TyArgs state) retTy)"
+            using sme_final storeTyping_extends_refl tyargs_final tyargs_stateW ret_typed_final
+              by auto
+          \<comment> \<open>The check on the returned value (R4) passes, or gives a RuntimeError. \<close>
+          show ?thesis
+          proof (cases rule: value_position_Inr_cases[of state retVal])
+            case ok
+            with witness interp_result Inr show ?thesis by simp
+          next
+            case error
+            with interp_result Inr show ?thesis by simp
+          qed
         qed
       qed
     qed

@@ -1234,26 +1234,23 @@ next
         let ?refs = "rights (map (\<lambda>((_, vr, _), refResult).
                                       if vr = Ref then refResult else Inl TypeError)
                                  (zip (IF_Args f) ?refResults))"
-        obtain newWorld refUpdates externRetVal where
-          ext_eq: "externFun (IS_World state) ?tys ?vals = (newWorld, refUpdates, externRetVal)"
-          by (cases "externFun (IS_World state) ?tys ?vals") auto
+        from call_body_extern_InrD[OF Inr body]
+        obtain newWorld refUpdates where
+          ext_eq: "externFun (IS_World state) ?tys ?vals = Some (newWorld, refUpdates, retVal)" and
+          final_eq: "apply_ref_updates (state \<lparr> IS_World := newWorld \<rparr>) ?refs refUpdates
+                       = Inr state'"
+          by (elim exE conjE)
         let ?stateW = "state \<lparr> IS_World := newWorld \<rparr>"
-        from body Inr ext_eq
-        obtain finalState where final_eq:
-          "apply_ref_updates ?stateW ?refs refUpdates = Inr finalState"
-          and state'_eq: "state' = finalState" and "retVal = externRetVal"
-          by (cases "apply_ref_updates ?stateW ?refs refUpdates")
-             (simp_all add: call_body_def Let_def split: sum.splits)
         note upd = apply_ref_updates_frame[OF final_eq]
         show ?thesis
           unfolding call_frame_def
         proof (intro conjI allI impI)
-          show "IS_Locals state' = IS_Locals state" using upd state'_eq by simp
-          show "IS_Refs state' = IS_Refs state" using upd state'_eq by simp
-          show "IS_ConstLocals state' = IS_ConstLocals state" using upd state'_eq by simp
-          show "IS_TyArgs state' = IS_TyArgs state" using upd state'_eq by simp
+          show "IS_Locals state' = IS_Locals state" using upd by simp
+          show "IS_Refs state' = IS_Refs state" using upd by simp
+          show "IS_ConstLocals state' = IS_ConstLocals state" using upd by simp
+          show "IS_TyArgs state' = IS_TyArgs state" using upd by simp
           show "length (IS_Store state') = length (IS_Store state)"
-            using upd state'_eq by simp
+            using upd by simp
         next
           fix a assume lt: "a < length (IS_Store state)"
             and notin: "a \<notin> call_ref_addrs state fnName argTms"
@@ -1270,11 +1267,11 @@ next
             show False by simp
           qed
           from upd have "\<forall>a. a \<notin> fst ` set ?refs
-                              \<longrightarrow> IS_Store finalState ! a = IS_Store ?stateW ! a"
+                              \<longrightarrow> IS_Store state' ! a = IS_Store ?stateW ! a"
             by blast
-          with notin_refs have "IS_Store finalState ! a = IS_Store ?stateW ! a" by blast
+          with notin_refs have "IS_Store state' ! a = IS_Store ?stateW ! a" by blast
           then show "IS_Store state' ! a = IS_Store state ! a"
-            using state'_eq by simp
+            by simp
         qed
       qed
     qed

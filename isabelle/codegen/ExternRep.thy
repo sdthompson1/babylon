@@ -10,12 +10,13 @@ begin
 (* An extern function has a Core side (an ExternFunc of the interpreter's
    state, which is given the world, the type arguments and the argument
    values, and hands back the new world, the new values of the ref
-   parameters and the result) and a MiniC side (a model, MExtern, which is
-   given the world, the memory and the arguments as the C function gets
-   them). extern_rep relates the two. It is a hypothesis of the simulation
-   theorem (DESIGN.md section 8), so nothing in this theory depends on the
-   simulation: the notions that it shares with the write set of a frame
-   (SimClaims.thy) are defined here, for any environment and encoding. *)
+   parameters and the result, or None where the function is not defined)
+   and a MiniC side (a model, MExtern, which is given the world, the memory
+   and the arguments as the C function gets them). extern_rep relates the
+   two. It is a hypothesis of the simulation theorem (DESIGN.md section 8),
+   so nothing in this theory depends on the simulation: the notions that it
+   shares with the write set of a frame (SimClaims.thy) are defined here,
+   for any environment and encoding. *)
 
 
 section \<open>What can be written through a pointer: a piece\<close>
@@ -290,10 +291,10 @@ section \<open>The hypothesis\<close>
    closed, complete types that have a representation and a size below
    2^64, all Core values vs of the instantiated parameter types, every well
    formed memory and all MiniC arguments that represent the values in it
-   (args_rep): the model, given the world, the memory and the arguments
-   (the return buffer, the sizes of the type arguments, the arguments),
-   returns the world that E returns for the world, tys and vs, and a memory
-   mem' such that
+   (args_rep): if E is defined at the world, tys and vs, then the model,
+   given the world, the memory and the arguments (the return buffer, the
+   sizes of the type arguments, the arguments), returns the world that E
+   returns, and a memory mem' such that
 
    - outside the ranges and the blocks of the pieces of the call (the
      return buffer, and for each ref argument its bytes and the blocks that
@@ -301,6 +302,8 @@ section \<open>The hypothesis\<close>
      block of the old memory is as it was (frame_kept);
    - no block number is reused, and mem' is well formed;
    - the results are represented (results_rep).
+
+   Where E is not defined (None), nothing is asked of the model.
 
    hmap gives the pointers of extern handles; it is the same for every
    function (DESIGN.md, risk 14). *)
@@ -313,7 +316,7 @@ definition extern_rep :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat \
        \<longrightarrow> list_all2 (value_has_type env) vs (map fst (inst_param_types info tys))
        \<longrightarrow> mem_wf mem
        \<longrightarrow> args_rep env enc hmap info tys vs mem retArgs argVals
-       \<longrightarrow> (case E w tys vs of (w', refUpds, ret) \<Rightarrow>
+       \<longrightarrow> (\<forall>w' refUpds ret. E w tys vs = Some (w', refUpds, ret) \<longrightarrow>
               (\<exists>mem' r. M w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
                           = Some (w', mem', r)
                  \<and> frame_kept (pieces_R (call_pieces env enc info tys vs mem retArgs argVals))
@@ -330,7 +333,7 @@ lemma extern_repD:
     and "list_all2 (value_has_type env) vs (map fst (inst_param_types info tys))"
     and "mem_wf mem"
     and "args_rep env enc hmap info tys vs mem retArgs argVals"
-    and "E w tys vs = (w', refUpds, ret)"
+    and "E w tys vs = Some (w', refUpds, ret)"
   obtains mem' r where
     "M w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals) = Some (w', mem', r)"
     and "frame_kept (pieces_R (call_pieces env enc info tys vs mem retArgs argVals))
@@ -338,7 +341,7 @@ lemma extern_repD:
     and "MM_Next mem \<le> MM_Next mem'" and "mem_wf mem'"
     and "results_rep env enc hmap info tys vs mem mem' retArgs argVals refUpds ret r"
 proof -
-  from assms(1)[unfolded extern_rep_def, rule_format, OF assms(2) _ assms(4,5,6), of w] assms(3,7)
+  from assms(1)[unfolded extern_rep_def, rule_format, OF assms(2) _ assms(4,5,6,7)] assms(3)
   show thesis using that by auto
 qed
 

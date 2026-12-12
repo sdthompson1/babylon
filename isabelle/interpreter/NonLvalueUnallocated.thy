@@ -45,7 +45,7 @@ lemma call_body_value_position:
   assumes "call_body run state f tys refResults valResults preCallState = Inr (state', v)"
   shows "\<exists>v'. value_position state (Inr v) = Inr v'"
   using assms
-  by (auto simp: call_body_def Let_def split: sum.splits ExecResult.splits prod.splits)
+  by (auto simp: call_body_def Let_def split: sum.splits ExecResult.splits prod.splits option.splits)
 
 lemma call_result_not_allocated:
   fixes state :: "'w InterpState"

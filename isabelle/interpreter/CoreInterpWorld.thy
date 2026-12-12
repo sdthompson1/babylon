@@ -185,8 +185,7 @@ definition funs_respect_purity ::
              (\<exists>benv g. TE_Functions benv = funInfos
                      \<and> TE_FunctionImpure benv = FI_Impure info
                      \<and> core_statement_list_type benv g body \<noteq> None)
-         | Inr externFun \<Rightarrow>
-             \<not> FI_Impure info \<longrightarrow> (\<forall>world tys vals. fst (externFun world tys vals) = world))"
+         | Inr externFun \<Rightarrow> extern_fun_respects_purity info externFun)"
 
 lemma funs_exist_in_state_respect_purity:
   assumes "funs_exist_in_state state env"
@@ -207,8 +206,7 @@ proof (intro allI impI)
             (\<exists>benv g. TE_Functions benv = TE_Functions env
                     \<and> TE_FunctionImpure benv = FI_Impure info
                     \<and> core_statement_list_type benv g body \<noteq> None)
-        | Inr externFun \<Rightarrow>
-            \<not> FI_Impure info \<longrightarrow> (\<forall>world tys vals. fst (externFun world tys vals) = world)"
+        | Inr externFun \<Rightarrow> extern_fun_respects_purity info externFun"
   proof (cases "IF_Body f")
     case (Inl body)
     let ?benv = "body_env_for env (map fst (IF_Args f)) info"
@@ -227,7 +225,7 @@ proof (intro allI impI)
     case (Inr externFun)
     from m Inr have c: "extern_fun_contract env info externFun"
       by (simp add: fun_info_matches_interp_fun_def)
-    show ?thesis using Inr extern_fun_contract_pure_world[OF c] by auto
+    show ?thesis using Inr c by (simp add: extern_fun_contract_def)
   qed
 qed
 
@@ -710,8 +708,7 @@ next
                     (\<exists>benv g. TE_Functions benv = funInfos
                             \<and> TE_FunctionImpure benv = FI_Impure info
                             \<and> core_statement_list_type benv g body \<noteq> None)
-                | Inr externFun \<Rightarrow>
-                    \<not> FI_Impure info \<longrightarrow> (\<forall>world tys vals. fst (externFun world tys vals) = world)"
+                | Inr externFun \<Rightarrow> extern_fun_respects_purity info externFun"
         unfolding funs_respect_purity_def by blast
 
       show "IS_World state' = IS_World state"
@@ -751,20 +748,17 @@ next
         let ?refs = "rights (map (\<lambda>((_, vr, _), refResult).
                                       if vr = Ref then refResult else Inl TypeError)
                                  (zip (IF_Args f) ?refResults))"
-        obtain newWorld refUpdates externRetVal where
-          ext_eq: "externFun (IS_World state) ?tys ?vals = (newWorld, refUpdates, externRetVal)"
-          by (cases "externFun (IS_World state) ?tys ?vals") auto
-        from fp Inr np have "fst (externFun (IS_World state) ?tys ?vals) = IS_World state"
-          by simp
-        with ext_eq have nw: "newWorld = IS_World state" by simp
+        from call_body_extern_InrD[OF Inr body]
+        obtain newWorld refUpdates where
+          ext_eq: "externFun (IS_World state) ?tys ?vals = Some (newWorld, refUpdates, retVal)" and
+          final_eq: "apply_ref_updates (state \<lparr> IS_World := newWorld \<rparr>) ?refs refUpdates
+                       = Inr state'"
+          by (elim exE conjE)
+        from fp Inr have "extern_fun_respects_purity info externFun" by simp
+        with np ext_eq have nw: "newWorld = IS_World state"
+          unfolding extern_fun_respects_purity_def by blast
         let ?stateW = "state \<lparr> IS_World := newWorld \<rparr>"
-        from body Inr ext_eq
-        obtain finalState where final_eq:
-          "apply_ref_updates ?stateW ?refs refUpdates = Inr finalState"
-          and state'_eq: "state' = finalState" and "retVal = externRetVal"
-          by (cases "apply_ref_updates ?stateW ?refs refUpdates")
-             (simp_all add: call_body_def Let_def split: sum.splits)
-        from apply_ref_updates_world[OF final_eq] state'_eq nw show ?thesis
+        from apply_ref_updates_world[OF final_eq] nw show ?thesis
           by simp
       qed
     qed

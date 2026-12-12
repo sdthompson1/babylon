@@ -1205,16 +1205,17 @@ definition call_body ::
         (let vals = rights valResults;
              refs = rights (map (\<lambda>((_, vr, _), refResult).
                                     if vr = Ref then refResult else Inl TypeError)
-                                (zip (IF_Args f) refResults));
-             (newWorld, refUpdates, retVal) = externFun (IS_World state) tyArgs vals;
-             state' = state \<lparr> IS_World := newWorld \<rparr>
-        in case apply_ref_updates state' refs refUpdates of
-          Inr finalState \<Rightarrow>
-            \<comment> \<open>Nor must an external function called by executable code (R4).\<close>
-            (case value_position state (Inr retVal) of
-               Inl err \<Rightarrow> Inl err
-             | Inr _ \<Rightarrow> Inr (finalState, retVal))
-        | Inl err \<Rightarrow> Inl err))"
+                                (zip (IF_Args f) refResults))
+        in case externFun (IS_World state) tyArgs vals of
+          None \<Rightarrow> Inl RuntimeError  \<comment> \<open>The function is not defined at these arguments\<close>
+        | Some (newWorld, refUpdates, retVal) \<Rightarrow>
+            (case apply_ref_updates (state \<lparr> IS_World := newWorld \<rparr>) refs refUpdates of
+              Inr finalState \<Rightarrow>
+                \<comment> \<open>Nor must an external function called by executable code (R4).\<close>
+                (case value_position state (Inr retVal) of
+                   Inl err \<Rightarrow> Inl err
+                 | Inr _ \<Rightarrow> Inr (finalState, retVal))
+            | Inl err \<Rightarrow> Inl err)))"
 
 (* The evaluator is only ever applied to the body statements, in preCallState.
    This congruence rule lets the interpreter below pass interp_statement_list,
@@ -1236,6 +1237,24 @@ next
   case (Inr externFun)
   with assms(1-6) show ?thesis by (simp add: call_body_def)
 qed
+
+(* A successful call of an extern function: the function is defined at the
+   arguments, its ref updates were applied, and the result passed value_position. *)
+lemma call_body_extern_InrD:
+  assumes "IF_Body f = Inr externFun"
+    and "call_body run state f tyArgs refResults valResults preCallState = Inr (state', retVal)"
+  shows "\<exists>newWorld refUpdates.
+           externFun (IS_World state) tyArgs (rights valResults)
+             = Some (newWorld, refUpdates, retVal)
+         \<and> apply_ref_updates (state \<lparr> IS_World := newWorld \<rparr>)
+               (rights (map (\<lambda>((_, vr, _), refResult).
+                                if vr = Ref then refResult else Inl TypeError)
+                            (zip (IF_Args f) refResults)))
+               refUpdates = Inr state'
+         \<and> value_position state (Inr retVal) = Inr retVal"
+  using assms
+  by (auto simp: call_body_def Let_def value_position_def
+           split: option.splits sum.splits if_splits)
 
 
 (* ========================================================================== *)

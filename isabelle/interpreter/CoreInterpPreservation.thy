@@ -669,17 +669,14 @@ next
         let ?refs = "rights (map (\<lambda>((_, vr, _), refResult).
                                       if vr = Ref then refResult else Inl TypeError)
                                  (zip (IF_Args f) (?refResults f)))"
-        obtain newWorld refUpdates externRetVal where
-          ext_eq: "externFun (IS_World state) ?tys ?vals = (newWorld, refUpdates, externRetVal)"
-          by (cases "externFun (IS_World state) ?tys ?vals") auto
+        from call_body_extern_InrD[OF Inr body]
+        obtain newWorld refUpdates where
+          ext_eq: "externFun (IS_World state) ?tys ?vals = Some (newWorld, refUpdates, retVal)" and
+          final_eq: "apply_ref_updates (state \<lparr> IS_World := newWorld \<rparr>) ?refs refUpdates
+                       = Inr state'"
+          by (elim exE conjE)
         let ?stateW = "state \<lparr> IS_World := newWorld \<rparr>"
-        from body Inr ext_eq
-        obtain finalState where final_eq:
-          "apply_ref_updates ?stateW ?refs refUpdates = Inr finalState"
-          and state'_eq: "state' = finalState" and "retVal = externRetVal"
-          by (cases "apply_ref_updates ?stateW ?refs refUpdates")
-             (simp_all add: call_body_def Let_def split: sum.splits)
-        from apply_ref_updates_preserves_globals_funs[OF final_eq] state'_eq show ?thesis
+        from apply_ref_updates_preserves_globals_funs[OF final_eq] show ?thesis
           by (simp add: static_parts_eq_def)
       qed
     qed

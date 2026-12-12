@@ -72,7 +72,7 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/StateRep.thy` | the store-level relation and the ownership invariant |
 | `codegen/ExternRep.thy` | the hypothesis about extern functions, `extern_rep`, and the notions that it shares with the write set of a frame: `piece_range`, `piece_reach`, `region_apart`, `frame_kept` (section 6.2) |
 | `codegen/DefaultValue.thy` | `default_value` succeeds at some fuel for every type when the datatypes are acyclic (`default_value_terminates`); the total default `dflt_of` (section 6.2) |
-| `codegen/ExternModels.thy` | five extern functions, each with a Core function, a MiniC model and the proof that the two are related by `extern_rep` (section 6.2). Not imported by the simulation |
+| `codegen/ExternModels.thy` | six extern functions, each with a Core function, a MiniC model, the proof that the two are related by `extern_rep`, and a lemma that says where the Core function is defined (section 6.2). Not imported by the simulation |
 | `codegen/ExternNames.thy` | the extern C-name map `extern_name_map` over the renamed Babylon modules, and the check `invalid_extern_names` (section 3.9) |
 | `codegen/CodeGenEnv.thy` | the generator's error type `CGError`, state monad `CG`, names (`fresh_name`, `local_name`), C types, sizes and offsets of Core types, `VarRep`/`LazyLv`, the environment `CGEnv` (sections 3.1, 3.5) |
 | `codegen/CodeGenTerm.thy` | `lower_term`, `lower_addr`, `lower_call`, lazy addresses, matches (sections 3.3 to 3.5) |
@@ -1771,7 +1771,7 @@ argument values, as the interpreter applies it (`call_body`):
 > (`inst_param_types`, `value_has_type`), every well-formed memory `mem`
 > (`mem_wf`) and all MiniC values `retArgs` and `argVals` such that
 > `args_rep env enc hmap info tys vs mem retArgs argVals` holds:
-> if `E w tys vs = (w', refUpds, ret)` then the model, applied to `w`,
+> if `E w tys vs = Some (w', refUpds, ret)` then the model, applied to `w`,
 > `mem` and the list `retArgs @ sizes @ argVals` (`sizes` the sizes of
 > `tys` as `uint64_t`s), returns `Some (w', mem', r)` for some `mem'` and
 > `r` such that
@@ -1792,6 +1792,9 @@ argument values, as the interpreter applies it (`call_body`):
 >     the returned scalar (`r = Some` of its `scalar_val`), or is
 >     represented in the return buffer (`r = None`), or (unit type) `r =
 >     None`.
+>
+> Where `E w tys vs = None` nothing is asked of the model: it may return
+> anything there, `None` included.
 >
 > `hmap` gives the pointers of extern handles throughout (so it is a fixed
 > injection shared by all externs).
@@ -1927,10 +1930,11 @@ statement about `E`, and the typing clause of `extern_fun_contract` gives
 it.
 
 *The type arguments (risk 22).* `'w ExternFunc`
-(`interpreter/InterpState.thy`) is a function of the world, the type
-arguments of the call and the argument values:
+(`interpreter/InterpState.thy`) is a partial function of the world, the
+type arguments of the call and the argument values (`None` where the
+function is not defined; "The Core function is partial", below):
 
-    'w ExternFunc = 'w ⇒ CoreType list ⇒ CoreValue list ⇒ 'w × CoreValue list × CoreValue
+    'w ExternFunc = 'w ⇒ CoreType list ⇒ CoreValue list ⇒ ('w × CoreValue list × CoreValue) option
 
 It takes the type arguments because the results of a generic function may
 depend on them. `alloc_array<T>(ref array: T[*], dim: u64)` is the
@@ -1951,16 +1955,26 @@ an extern function can be called from ghost code.
 `codegen_correct` (section 8) and of the well-formedness of the
 interpreter's state that type soundness starts from
 (`MakeInterpStateCorrect.thy`), speaks of the function applied to all
-three. Its typing clause `extern_fun_well_typed` says: for every world,
+three, and each of its clauses of the inputs at which the function is
+defined: like `extern_rep`, each is an implication from the equation `E w
+tys vs = Some (w', refUpds, ret)` and asks nothing where `E w tys vs =
+None`. Its typing clause `extern_fun_well_typed` says: for every world,
 every list `tys` of ground, well-kinded types, one for each type
 parameter, and all values typed at the parameter types instantiated by
-`tys`, the results of `E w tys vs` have the return type and the types of
-the `ref` parameters instantiated by `tys`. The other two clauses (a pure
-function returns the world it was given; a call without the ghost
-arguments, at the same type arguments, gives the same results) are stated
-for all type arguments.
-`extern_rep` is stated for the same application: its `tys` is the
-instantiation that the interpreter passes.
+`tys`, if `E w tys vs = Some (w', refUpds, ret)` then `ret` and `refUpds`
+have the return type and the types of the `ref` parameters instantiated
+by `tys`. The other two clauses are stated for all type arguments. A
+function that is not `impure` returns the world it was given, wherever it
+returns (whether it returns may depend on the world). And where the
+function is defined with its ghost arguments, it is defined without them,
+at the same type arguments, and gives the same results. That clause has
+one direction only: of a function whose `requires` mentions a ghost
+parameter (`f(x: i32, ghost p: int) requires x < p`) the converse is
+false, as without `p` it cannot be undefined where `x < p` fails; the
+direction that is asked is the one that the simulation of ghost erasure
+uses. `extern_rep` is stated for the same application: its `tys` is the
+instantiation that the interpreter passes. The contract does not say
+where a function is defined (section 10).
 
 A Core function with the behaviour of `alloc_array` satisfies the contract:
 `alloc_array_core_contract` (`interpreter/ExternContractExample.thy`), for
@@ -1976,28 +1990,56 @@ under a substitution whose types all have a default value); `dflt_of st
 ty` is its result at the least such fuel, and it has the type
 (`dflt_of_typed`). The state is read only for its datatype tables.
 
-*The Core function is total.* Because the `ExternFunc` is total and
-deterministic in `(w, tys, vs)`, whether an allocation succeeds is decided
-by `w`: `E` returns `false` (and unchanged refs) in exactly the worlds
-where the allocation "fails", and the hypothesis forces `M` to return the
-representation of that same result, so the MiniC extern fails exactly when
-the Core one does and never with `None` on well-represented arguments.
-The hypothesis is asked at every well-typed input. Contracts are erased
-before generation, and `codegen_correct` is about the erased program, so
-the declared `requires` of an extern function is not a premise. A C
-function that is undefined, or aborts, at an input that its `requires`
-excludes therefore has no model with `extern_rep`, although the verifier
-guarantees that it is never called there; and no model has an outcome
-"the program stops". Three functions of that kind are known:
-`Test.c`'s `alloc_array`, which aborts when `calloc` fails and must fail
-when `dim * |T|` is `2^64` or more (no array of that size has a
-representation, so an assumption that the heap is not exhausted, in the
-manner of A6 of section 5.2, would not cover it);
-`Array.c`'s `alloc_array` at `size == 0`, which is outside its `requires`
-and may then store a non-null pointer, where an empty array is
-represented by the null pointer only; and any C function that relies on
-its `requires` (`docs/c-interface.md` lets it). Section 10 lists the
-change that is expected to settle them.
+*The Core function is partial.* `E w tys vs = None` says that the extern
+function is not defined at that world, those type arguments and those
+values. In the interpreter the call is then a `RuntimeError`
+(`call_body`): the error arises where the function is applied, after the
+arguments have been evaluated, the aliasing check has passed and, in a
+program that still has its contracts, the `requires` of the function
+hold; before `apply_ref_updates`. The contract and `extern_rep` ask
+nothing at such an input, so the model may do anything there, return
+`None` (undefined behaviour) included; and `codegen_correct`, which
+starts from a normal Core run, says nothing of a run that reaches such a
+call. For a function that is defined everywhere the interpreter, the
+contract and the hypothesis say what they would say of a total function.
+
+Where `E` is defined it is deterministic in `(w, tys, vs)`, so whether an
+allocation succeeds is decided by `w`: `E` returns `false` (and unchanged
+refs) in exactly the worlds where the allocation "fails", and the
+hypothesis forces `M` to return the representation of that same result,
+so the MiniC extern fails exactly when the Core one does and never with
+`None` on well-represented arguments at which `E` is defined.
+
+The declared `requires` of an extern function is not a premise of the
+hypothesis, and need not be. Contracts are erased before generation, and
+`codegen_correct` is about the erased program; but a Core function that
+is `None` outside its `requires` gives the erased program a
+`RuntimeError` at the call where the full program has one (there the
+false `requires` is the error, `checked_call`, and the function is not
+looked at). So a C function that relies on its `requires`, as
+`docs/c-interface.md` lets it, has an honest pair: the Core function is
+`None` outside the `requires`, which stands for the false `requires`, and
+the model does there what the C function does: it is `None` where the C
+function has undefined behaviour (`incr_both`, below), and it may hand back a
+memory that represents no Core value (`alloc_array` at size 0, below).
+Where a Core function is defined is not tied
+to the declaration, though: it may be defined outside the `requires` (the
+other functions below are defined everywhere) and undefined inside it.
+A model has no outcome "the program stops". A C function that aborts
+(`Test.c`'s `alloc_array` aborts when `calloc` fails, which it must when
+`dim * |T|` is `2^64` or more, a size at which no array has a
+representation) would have a Core function that is `None` where it
+aborts: a Core run that reaches the abort is a `RuntimeError`, and the
+theorem says nothing about it.
+
+What a reader must not conclude: a Core function that is `None`
+everywhere satisfies the contract and is related by `extern_rep` to every
+model. The two hypotheses say that the model does what the Core function
+does where that is defined. That a Core function is defined where it
+should be has to be read off the function itself (for the pairs below,
+the lemmas `.._defined`); and of a particular run it is part of the
+premise that the Core run is normal: every extern function was defined
+at every call of that run.
 
 Externs are called in Core with the caller's `ref` lvalues resolved and
 their updates written back by `apply_ref_updates`; on the MiniC side the
@@ -2007,11 +2049,13 @@ aliasing check, so the two agree.
 *Honest models satisfy it* (`codegen/ExternModels.thy`). A hypothesis that
 asked too much of a model would make the theorem say nothing about the C
 functions that exist, and no proof that uses the hypothesis would show
-it. So for five extern functions, each chosen for a clause, there is a
+it. So for six extern functions, each chosen for a clause, there is a
 `FunInfo`, a Core function with `extern_fun_contract`, a MiniC model that
 does what the C function does, and the lemma that the two are related by
-`extern_rep`, for every environment and every valid encoding. The theory
-is not imported by the simulation.
+`extern_rep`, for every environment and every valid encoding. Since the
+hypothesis asks nothing where the Core function is `None`, each Core
+function also has a lemma that says where it is defined. The theory is
+not imported by the simulation.
 
 | Function | Core function, model | Lemma | The clause it tests |
 | --- | --- | --- | --- |
@@ -2020,21 +2064,55 @@ is not imported by the simulation.
 | `alloc_array<T>(ref arr: T[*], size: u64): bool` of `packages/coretypes` (`Array.b`, `Array.c`) | `alloc_array_oracle env enc ask dflt`, `alloc_array_oracle_model enc ask` | `alloc_array_extern_rep` (any `dflt` whose values are represented by zero bytes), `alloc_array_default_extern_rep` (at `dflt_of st`) | the type argument on the Core side; the world decides; a new block above `MM_Next`, which the update reaches; `default_value_rep_zero` |
 | `fill(ref bytes: u8[])` | `fill_core` (every element 0), `fill_model` (reads the descriptor, zeroes the elements) | `fill_extern_rep` | the piece is the range of the elements, with no block; the descriptor is read and unchanged; the premise that the descriptor is apart from the range is used |
 | `id<T>(x: T): T` | `id_core`, `id_model` (copies `size` bytes to the buffer) | `id_extern_rep` | risk 19: a pointer and a buffer at every `T`; `region_apart` is what shows that the copy does not overwrite what the argument's representation reads |
+| `foo(ref x: i32, y: i32): i32 = "bar"` with `requires x < I32_MAX; requires y < I32_MAX;` (example 3 of `docs/c-interface.md`) | `incr_both_core`, `incr_both_model` | `incr_both_extern_rep` | a C function that relies on its `requires`: the Core function is `None` outside them, and the model is `None` where the C function has undefined behaviour |
+
+Where the Core functions are defined: `print_i32_core`, `free_array_core`,
+`fill_core` and `id_core` at every input (`print_i32_core_defined`,
+`free_array_core_defined`, `fill_core_defined`, `id_core_defined`);
+`alloc_array_oracle` exactly at one type argument, an array with no
+elements and a size that is not 0 (`alloc_array_oracle_defined`);
+`incr_both_core` exactly at two integers below `I32_MAX` (`incr_both_core_defined`),
+which at two values of the type `i32` means that it is undefined exactly
+where one of them is `I32_MAX` (`incr_both_core_undefined_typed`).
 
 The pair for `alloc_array` has an oracle `ask :: 'w ⇒ nat ⇒ bool × 'w` on
 both sides: for a world and a number of bytes, whether the request
 succeeds, and the world after it. The lemmas hold for every oracle, so
-"always succeeds" and real exhaustion are instances. When `size * |T|` is
-`2^64` or more both sides return `false` and leave the array and the
-world as they were, which is what the C function does (`calloc` fails).
-Otherwise the oracle is asked; if it grants, the Core function hands back
-`size` default values of `T` and `true`, and the model allocates a block
-of zero bytes and writes the descriptor. The block that the array had, if
-it was not empty, is not freed: it is a block of the piece, of which the
-hypothesis says nothing. At `size = 0` the pair returns `false`, which
-departs from the C function (above). `print_i32_info` is declared
-`impure`, as a function that changes the world has to be for
-`extern_fun_respects_purity`; the declaration in `Test.b` is not.
+"always succeeds" and real exhaustion are instances. The Core function is
+defined where the two `requires` of the declaration hold (`sizeof(arr) ==
+0`, `size != 0`) and is `None` everywhere else. The model does what the
+code of the C function does at every input, with no special case: at
+`size = 0` it asks for 0 bytes, and if the request is granted it stores
+the address of the block and returns `true` (`calloc(0, ..)` may return a
+pointer that is not null, and an empty array is represented by the null
+pointer only); at an array that is not empty it overwrites the descriptor
+and so drops the block that the array had. Both are outside the
+`requires`, and nothing is asked of the model there. Inside them: when
+`size * |T|` is `2^64` or more both sides return `false` and leave the
+array and the world as they were, which is what the C function does
+(`calloc` fails). Otherwise the oracle is asked; if it grants, the Core
+function hands back `size` default values of `T` and `true`, and the
+model allocates a block of zero bytes and writes the descriptor.
+
+The pair for `incr_both` shows what the partial Core function is for. The C
+function reads the `int32_t` at the pointer, increments it, writes it
+back and returns `y + 1`; where `x` or `y` is `I32_MAX` it has signed
+overflow, which is undefined behaviour, and the `requires` of the
+declaration exclude exactly that. `incr_both_core` is `None` if either number
+is `I32_MAX` or more, and otherwise leaves the world as it is, hands back
+`x + 1` for the `ref` parameter and returns `y + 1`. `incr_both_model` does
+what the C function does: it loads the `int32_t`, is `None` if either
+number is `I32_MAX`, and otherwise stores the incremented number and
+returns `y + 1`. So Core's `None` is the false `requires` and the
+model's `None` is C's undefined behaviour, and `extern_rep` relates the
+two functions without a premise about the `requires`.
+
+`Test.c`'s `alloc_array`, which the tests link, still has no model. An
+honest pair for it would have a Core function that is undefined where the
+C function aborts ("The Core function is partial", above); none is in the
+session. `print_i32_info` is declared `impure`, as a function that
+changes the world has to be for `extern_fun_respects_purity`; the
+declaration in `Test.b` is not.
 
 *Against `docs/c-interface.md`.* The document says how the arguments are
 passed (scalars by value, everything else and every `ref` as a pointer, a
@@ -2050,7 +2128,9 @@ arguments only), and the aliasing rules: the memory reachable from a
 of a by-value argument nor the return buffer, which Babylon guarantees on
 entry and the C function must keep true on exit (so that two values
 handed back through `ref` parameters share no block, as "What an update
-may reach" above asks). Two things that `extern_rep` asks are left
+may reach" above asks). It also says that the compiler verifies the
+`requires` of an extern function at every call site, so that the C
+function may rely on them; `incr_both` is a pair for such a function. Two things that `extern_rep` asks are left
 implicit there: that nothing of the caller's memory is written other than
 the return buffer, the bytes of the `ref` arguments and the blocks that
 they own (the document says what may be written and that a by-value
@@ -2212,7 +2292,11 @@ instantiating `'w` with a trace of calls makes the worlds the traces), and
 returns 0. `externAlloc` is arbitrary: Core's allocation oracle only
 influences which runs are `RuntimeError`s, and the hypothesis is a normal
 result. Non-termination, `TypeError`, `RuntimeError` and
-`InsufficientFuel` of the Core run are out of scope. There is no
+`InsufficientFuel` of the Core run are out of scope. A call of an extern
+function at an input where its Core function is not defined is a
+`RuntimeError` (section 6.2), so the premise that the run is normal also
+says that every extern function was defined at every call of the run.
+There is no
 hypothesis that the match patterns are flat (`core_module_flat m`), and
 none is needed: the lowering of a match fails on a pattern that is not
 flat (`arm_cond`), and every claim of the simulation starts from a
@@ -2248,9 +2332,10 @@ is needed
 for the well-formedness of that state (`state_matches_env`, from which
 the simulation takes it); the call claims are proved from the typing of
 the results that type soundness gives, and do not use the contract
-otherwise. What the hypothesis does not cover (a C function that relies
-on its `requires`, or that aborts) is in section 6.2, "The Core function
-is total".
+otherwise. What the two hypotheses ask where a Core function is not
+defined (nothing), and what that means for a C function that relies on
+its `requires` or that aborts, is in section 6.2, "The Core function is
+partial".
 
 *The mode.* The interpreter's state has a field `IS_Ghost`, and `NotGhost`
 there means that executable code is being run; it is in that mode that
@@ -2348,17 +2433,18 @@ numbers are referred to from elsewhere and do not change.
    requiring `calloc(0, n)` to return null, which C does not promise).
    Nothing but the proofs on the two sides checks a hypothesis. Settled
    on both sides: the two call claims are proved from `extern_rep` for
-   every extern function (section 12.11), so it is not too weak; and five
+   every extern function (section 12.11), so it is not too weak; and six
    models, each for a clause, are proved to satisfy it, an allocating and
    a freeing one among them (`ExternModels.thy`, section 6.2), so it is
    not too strong for those. Both allocation conventions (`Test.c`'s
    `void` one and `Array.c`'s `bool` one) also run correctly against the
-   models of `MiniCExample.thy` (section 11.4). A known limit, not a
-   defect of the proof: the hypothesis is asked at every well-typed
-   input, so a C function that is undefined or aborts outside its
-   `requires` has no model (`Test.c`'s `alloc_array` at impossible sizes,
-   `Array.c`'s at size 0; section 6.2, and the deferred items of section
-   10).
+   models of `MiniCExample.thy` (section 11.4). The hypothesis is asked
+   only where the Core function is defined, so a C function that is
+   undefined outside its `requires` has an honest pair (`incr_both`, and
+   `Array.c`'s `alloc_array`, which may store a pointer that represents
+   no array at size 0; section 6.2). A C function that aborts (`Test.c`'s
+   `alloc_array` at impossible sizes) has no model in the session: its
+   Core function would be undefined where it aborts.
 8. **Integer promotion and `int` width.** Settled: MiniC arithmetic is
    mathematical with a fits check, Core guarantees the fit, and the only
    promotion-sensitive operations (shifts) go through the helpers of
@@ -2684,21 +2770,9 @@ Deferred:
 - The second half of I1 as first stated, that a term that is not an
   lvalue has a complete type, looking under any array cast. Nothing needed
   it (section 12.7).
-- A partial `ExternFunc`. `extern_rep` asks a model to be defined at
-  every well-typed input, because the Core function is total and the
-  declared `requires` is erased (section 6.2). The plan is that an
-  `ExternFunc` returns an option, that `None` is a `RuntimeError` in
-  `call_body`, and that `extern_rep` asks something of the model only
-  where the Core function is defined. A C function that relies on its
-  `requires` then has an honest pair, undefined on both sides outside it:
-  `Test.c`'s `alloc_array` at sizes that have no representation,
-  `Array.c`'s at size 0 (where the model of `ExternModels.thy` departs
-  from the C function), and a C function that aborts, of which a Core run
-  that reaches the abort would be a `RuntimeError`, outside the theorem.
-  No outcome "abort" is to be added to MiniC.
 - Deriving the Core function of an extern from its model (a possible
-  task, after the partial `ExternFunc`). `extern_rep` relates a Core
-  function and a model that are both given. A model alone determines the
+  task). `extern_rep` relates a Core function and a model that are both
+  given. A model alone determines the
   Core function, if it does what a C programmer has to observe anyway
   (`docs/c-interface.md`): it is defined at every represented input
   inside the `requires` and writes only the pieces of the call; its
@@ -2708,8 +2782,9 @@ Deferred:
   memory; and it leaves the world alone if the function is not `impure`.
   The task would be a predicate on the model alone that says this, a Core
   function defined from the model by choice (nothing runs an
-  `ExternFunc`, so it need not be executable; it is defined where the
-  model is defined at every representation of the input), the proof that
+  `ExternFunc`, so it need not be executable; it is `Some` where the
+  model is defined at every representation of the input, and `None`
+  elsewhere), the proof that
   the pair has `extern_rep` and `extern_fun_contract`, and a corollary of
   `codegen_correct` that takes the models only. The converse, that a
   pair with `extern_rep` and the contract satisfies the predicate, would
@@ -2722,6 +2797,18 @@ Deferred:
   array that has no representation (`2^64` bytes or more); it may hand
   back a `ref T[]` argument with other sizes, where the descriptor is not
   written.
+- Where an extern function must be defined. `extern_fun_contract` says
+  what the results of a Core function are like where it has results, and
+  nothing of where it is defined: a function may be undefined inside its
+  declared `requires` (one that aborts when the heap is exhausted would
+  be), and a function that is `None` everywhere has the contract (section
+  6.2). No theorem of the session needs more: the full program checks the
+  `requires` itself, and every theorem starts from a run that succeeded.
+  A theorem that a verified program has no `RuntimeError` (the verifier
+  is future work) would have to assume of every extern function that it
+  is defined wherever its `requires` hold. That would be a predicate of
+  its own beside `extern_fun_contract`, and a function that aborts does
+  not satisfy it.
 - `print_i32` and the other print functions of `Test.b`, and `print` and
   `println` of `Console.b`, are not declared `impure` although they change
   the world. `print_i32_info` of `ExternModels.thy` is, as
@@ -5345,8 +5432,9 @@ of `results_rep` only the clause about the result is used. `ext_frame {}
 with a body: each is evaluated as a writable lvalue and as a term in the
 caller's state, a `ref` argument resolves to a location, and two
 arguments one of which is a `ref` do not alias. Then, in place of the
-body: `E` applied to the world, `map (ity st) tys` and the values gives
-`(w', us, v)`; `apply_ref_updates`, on the caller's state with the world
+body: `E` applied to the world, `map (ity st) tys` and the values is
+defined, since the call returned, and gives `Some (w', us, v)`;
+`apply_ref_updates`, on the caller's state with the world
 `w'`, over the locations of the `ref` arguments in parameter order, gives
 the state `st'` that the call returns; and `v` passes `value_position`.
 The fold of `process_one_arg` succeeds for an extern function too; its
