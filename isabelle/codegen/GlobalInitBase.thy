@@ -3,18 +3,23 @@ theory GlobalInitBase
 begin
 
 (* ========================================================================== *)
-(* Stage 6e: global initialisation                                            *)
+(* Stage 6e: global initialisation, the setting                               *)
 (* (minic/DESIGN.md, sections 3.7 and 12.6)                                   *)
 (* ========================================================================== *)
 
 (* run_program allocates the globals of the generated program, zero-filled,
    and calls the generated main, whose body starts with the statements that
    lower_globals made: the stores of the value of every global constant.
-   This theory proves that the allocation succeeds and that those statements
-   run, without undefined behaviour, to a state in which every global of
-   the module is represented at its type in its own block (global_init, the
-   last theorem). It is the "stores establish the representation" lemma of
-   DESIGN.md section 3.7. *)
+   That the allocation succeeds and that those statements run, without
+   undefined behaviour, to a state in which every global of the module is
+   represented at its type in its own block is global_init (GlobalInit.thy),
+   the "stores establish the representation" lemma of DESIGN.md section 3.7.
+   This theory has what the proof starts from: the allocation
+   (alloc_globals_ok), the globals of the generated program and the sizes of
+   their buffers, the memories of the shape of the allocated one (the locale
+   ginit), the claim about the stores of one value (init_claim) and its
+   sequence lemma (init_seq). GlobalInitValue.thy proves the claim of what
+   init_value returns. *)
 
 section \<open>Lists\<close>
 
