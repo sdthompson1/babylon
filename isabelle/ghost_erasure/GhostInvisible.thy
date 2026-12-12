@@ -1047,10 +1047,10 @@ next
         note decl = ghost_decl_var_ghost[OF tlv tgl]
         show ?thesis
         proof (cases d)
-          case d_zero: 0
+          case d_zero: QZero
           with H CoreStmt_Obtain show ?thesis by simp
         next
-          case d_Suc: (Suc d')
+          case d_Suc: (QSup df)
           from H[symmetric] CoreStmt_Obtain d_Suc obtain witness where
             res_eq: "res = Continue (bind_mutable_local varName witness full)"
             by (auto simp del: bind_mutable_local.simps split: sum.splits)

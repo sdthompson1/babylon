@@ -1,5 +1,5 @@
 theory CoreInterp
-  imports InterpState "../util/NatToString" "../core/ContractNames" "HOL.Bit_Operations"
+  imports InterpState QDepth "../util/NatToString" "../core/ContractNames" "HOL.Bit_Operations"
 begin 
 
 (* ========================================================================== *)
@@ -1377,22 +1377,23 @@ definition map_args ::
    not executable.
 
    The fuel has two levels. The first argument of each function is the
-   depth `d`, the second is the ordinary fuel. Every case passes the depth
-   through unchanged, except Quantifier and Obtain, which spend one unit of
-   depth and in return evaluate each instance of their body at whatever
-   fuel that instance needs.
+   depth `d` (a tree that branches over the values, see QDepth.thy), the
+   second is the ordinary fuel. Every case passes the depth through
+   unchanged, except Quantifier and Obtain, which at depth `QSup df`
+   evaluate the instance of their body at each value v at the depth `df v`
+   and at whatever fuel that instance needs.
 
    "The program terminates with result r" is therefore "there are d and fuel at which
    the interpreter returns r". If this exists, it is independent of the precise
    amount of fuel used (so long as it is sufficient); see CoreInterpFuelMono.thy.
 *)
 
-function interp_term :: "nat \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + CoreValue"
-  and interp_term_list :: "nat \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm list \<Rightarrow> InterpError + CoreValue list"
-  and interp_lvalue :: "nat \<Rightarrow> nat \<Rightarrow> bool \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + nat \<times> LValuePath list"
-  and interp_statement :: "nat \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreStatement \<Rightarrow> InterpError + 'w ExecResult"
-  and interp_statement_list :: "nat \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreStatement list \<Rightarrow> InterpError + 'w ExecResult"
-  and interp_function_call :: "nat \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreTerm list \<Rightarrow> InterpError + ('w InterpState \<times> CoreValue)"
+function interp_term :: "QDepth \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + CoreValue"
+  and interp_term_list :: "QDepth \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm list \<Rightarrow> InterpError + CoreValue list"
+  and interp_lvalue :: "QDepth \<Rightarrow> nat \<Rightarrow> bool \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + nat \<times> LValuePath list"
+  and interp_statement :: "QDepth \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreStatement \<Rightarrow> InterpError + 'w ExecResult"
+  and interp_statement_list :: "QDepth \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreStatement list \<Rightarrow> InterpError + 'w ExecResult"
+  and interp_function_call :: "QDepth \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreTerm list \<Rightarrow> InterpError + ('w InterpState \<times> CoreValue)"
 where
   (* Interpret a term *)
   "interp_term _ 0 _ _ = Inl InsufficientFuel"
@@ -1530,14 +1531,14 @@ where
     | Inr _ \<Rightarrow> Inl TypeError
     | Inl err \<Rightarrow> Inl err)"
 
-  (* Quantifier. This spends one unit of depth. The body is evaluated at every
-     value of the variable's type, each at its own converged fuel, and the
-     results are combined by eval_quantifier. *)
-| "interp_term 0 (Suc _) _ (CoreTm_Quantifier _ _ _ _) = Inl InsufficientFuel"
-| "interp_term (Suc d) (Suc _) state (CoreTm_Quantifier quant varName varTy bodyTm) =
+  (* Quantifier. The body is evaluated at every value v of the variable's type,
+     each at its own depth `df v` and its own converged fuel, and the results
+     are combined by eval_quantifier. *)
+| "interp_term QZero (Suc _) _ (CoreTm_Quantifier _ _ _ _) = Inl InsufficientFuel"
+| "interp_term (QSup df) (Suc _) state (CoreTm_Quantifier quant varName varTy bodyTm) =
     eval_quantifier quant
       (values_of_type state (apply_subst (IS_TyArgs state) varTy))
-      (\<lambda>v. converged (\<lambda>m. interp_term d m (bind_const_local varName v state) bodyTm))"
+      (\<lambda>v. converged (\<lambda>m. interp_term (df v) m (bind_const_local varName v state) bodyTm))"
 
   (* Allocated: evaluate the operand, then delegate to is_allocated. The operand is
      in a place position. *)
@@ -1830,14 +1831,14 @@ where
 
   (* Obtain: brings a new variable into scope, bound to a value of its type
      that satisfies the condition. It is a RuntimeError if there is no such
-     value. Like a Quantifier, this spends one unit of depth, and evaluates the
-     condition at every value of the type, each at its own converged fuel. The
+     value. Like a Quantifier, this evaluates the condition at every value v
+     of the type, each at its own depth `df v` and its own converged fuel. The
      condition is ghost code. *)
-| "interp_statement 0 (Suc _) _ (CoreStmt_Obtain _ _ _) = Inl InsufficientFuel"
-| "interp_statement (Suc d) (Suc _) state (CoreStmt_Obtain varName varTy condTm) =
+| "interp_statement QZero (Suc _) _ (CoreStmt_Obtain _ _ _) = Inl InsufficientFuel"
+| "interp_statement (QSup df) (Suc _) state (CoreStmt_Obtain varName varTy condTm) =
     (case choose_witness
             (values_of_type state (apply_subst (IS_TyArgs state) varTy))
-            (\<lambda>v. converged (\<lambda>m. interp_term d m
+            (\<lambda>v. converged (\<lambda>m. interp_term (df v) m
                                     ((bind_mutable_local varName v state) \<lparr> IS_Ghost := Ghost \<rparr>)
                                     condTm)) of
       Inr witness \<Rightarrow> Inr (Continue (bind_mutable_local varName witness state))
@@ -1918,21 +1919,31 @@ where
 
   by pat_completeness auto
 
-(* Termination: lexicographic order on (depth, fuel). Only the Quantifier and
-   Obtain cases decrease the depth; every other recursive call keeps the depth
-   and decreases the fuel. *)
-termination by (relation "inv_image (less_than <*lex*> less_than) (\<lambda>x. case x of
+(* Termination: lexicographic order on (depth, fuel), with the child relation
+   on depths. Only the Quantifier and Obtain cases go to a child of the depth;
+   every other recursive call keeps the depth and decreases the fuel. *)
+termination
+proof (relation "inv_image (qdepth_child <*lex*> less_than) (\<lambda>x. case x of
     Inl (Inl (d, fuel, _)) \<Rightarrow> (d, fuel)
   | Inl (Inr (Inl (d, fuel, _))) \<Rightarrow> (d, fuel)
   | Inl (Inr (Inr (d, fuel, _))) \<Rightarrow> (d, fuel)
   | Inr (Inl (d, fuel, _)) \<Rightarrow> (d, fuel)
   | Inr (Inr (Inl (d, fuel, _))) \<Rightarrow> (d, fuel)
   | Inr (Inr (Inr (d, fuel, _))) \<Rightarrow> (d, fuel)
-)", auto)
+)")
+  show "wf (inv_image (qdepth_child <*lex*> less_than) (\<lambda>x. case x of
+    Inl (Inl (d, fuel, _)) \<Rightarrow> (d, fuel)
+  | Inl (Inr (Inl (d, fuel, _))) \<Rightarrow> (d, fuel)
+  | Inl (Inr (Inr (d, fuel, _))) \<Rightarrow> (d, fuel)
+  | Inr (Inl (d, fuel, _)) \<Rightarrow> (d, fuel)
+  | Inr (Inr (Inl (d, fuel, _))) \<Rightarrow> (d, fuel)
+  | Inr (Inr (Inr (d, fuel, _))) \<Rightarrow> (d, fuel)))"
+    using wf_qdepth_child by auto
+qed (auto simp: qdepth_child_def)
 
 
 (* An abbreviation for interp_lvalue in writable mode. *)
-abbreviation interp_writable_lvalue :: "nat \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + nat \<times> LValuePath list" where
+abbreviation interp_writable_lvalue :: "QDepth \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + nat \<times> LValuePath list" where
   "interp_writable_lvalue d fuel \<equiv> interp_lvalue d fuel True"
 
 (* Only terms of lvalue_shape succeed under interp_lvalue (others are TypeError). *)

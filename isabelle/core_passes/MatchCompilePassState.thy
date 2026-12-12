@@ -367,7 +367,7 @@ section \<open>Variables as a value environment\<close>
    state: the value of each variable, when it has one. A variable is
    evaluated with one unit of fuel and at any depth. *)
 definition var_env :: "'w InterpState \<Rightarrow> string \<Rightarrow> CoreValue option" where
-  "var_env s x = (case interp_term 0 (Suc 0) s (CoreTm_Var x) of Inr v \<Rightarrow> Some v | Inl _ \<Rightarrow> None)"
+  "var_env s x = (case interp_term QZero (Suc 0) s (CoreTm_Var x) of Inr v \<Rightarrow> Some v | Inl _ \<Rightarrow> None)"
 
 lemma var_env_SomeD:
   "var_env s x = Some v \<Longrightarrow> interp_term d (Suc n) s (CoreTm_Var x) = Inr v"

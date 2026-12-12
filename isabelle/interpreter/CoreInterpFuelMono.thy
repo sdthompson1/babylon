@@ -1220,18 +1220,18 @@ next
       by simp
   qed
 next
-  (* Quantifier, depth = 0: always InsufficientFuel *)
+  (* Quantifier, depth QZero: always InsufficientFuel *)
   case (18 fuel state quant varName varTy bodyTm)
   then show ?case by simp
 next
-  (* Quantifier, depth > 0: the result does not mention the fuel *)
-  case (19 d fuel state quant varName varTy bodyTm)
+  (* Quantifier, depth QSup df: the result does not mention the fuel *)
+  case (19 df fuel state quant varName varTy bodyTm)
   show ?case
   proof (intro allI impI)
     fix f' assume "f' \<ge> Suc fuel"
     then obtain f'' where "f' = Suc f''" using Suc_le_D by auto
-    thus "interp_term (Suc d) f' state (CoreTm_Quantifier quant varName varTy bodyTm)
-            = interp_term (Suc d) (Suc fuel) state (CoreTm_Quantifier quant varName varTy bodyTm)"
+    thus "interp_term (QSup df) f' state (CoreTm_Quantifier quant varName varTy bodyTm)
+            = interp_term (QSup df) (Suc fuel) state (CoreTm_Quantifier quant varName varTy bodyTm)"
       by simp
   qed
 next
@@ -1990,18 +1990,18 @@ next
       by simp
   qed
 next
-  (* Obtain, depth = 0: always InsufficientFuel *)
+  (* Obtain, depth QZero: always InsufficientFuel *)
   case (41 fuel state varName varTy condTm)
   then show ?case by simp
 next
-  (* Obtain, depth > 0: the result does not mention the fuel *)
-  case (42 d fuel state varName varTy condTm)
+  (* Obtain, depth QSup df: the result does not mention the fuel *)
+  case (42 df fuel state varName varTy condTm)
   show ?case
   proof (intro allI impI)
     fix f' assume "f' \<ge> Suc fuel"
     then obtain f'' where "f' = Suc f''" using Suc_le_D by auto
-    thus "interp_statement (Suc d) f' state (CoreStmt_Obtain varName varTy condTm)
-            = interp_statement (Suc d) (Suc fuel) state (CoreStmt_Obtain varName varTy condTm)"
+    thus "interp_statement (QSup df) f' state (CoreStmt_Obtain varName varTy condTm)
+            = interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain varName varTy condTm)"
       by simp
   qed
 next
@@ -2455,7 +2455,8 @@ qed
 (* ========================================================================== *)
 
 (* At a fixed fuel, if an interpreter function returns a non-InsufficientFuel
-   result at some depth d, then it returns the same result at any greater depth. *)
+   result at some depth d, then it returns the same result at any greater depth
+   (in the pointwise order of QDepth.thy). *)
 
 lemma interp_depth_mono:
   shows interp_term_depth_mono:
@@ -2749,43 +2750,43 @@ next
       by simp
   qed
 next
-  (* Quantifier, depth = 0: always InsufficientFuel *)
+  (* Quantifier, depth QZero: always InsufficientFuel *)
   case 18 then show ?case by simp
 next
-  (* Quantifier, depth > 0. No instance of the body is out of fuel, so each
-     instance has the same converged result at the greater depth. *)
-  case (19 d fuel state quant varName varTy bodyTm)
+  (* Quantifier, depth QSup df. No instance of the body is out of fuel, so each
+     instance has the same converged result at its greater depth. *)
+  case (19 df fuel state quant varName varTy bodyTm)
   show ?case
   proof (intro allI impI)
-    fix d' assume "d' \<ge> Suc d"
-    then obtain d'' where d'_eq: "d' = Suc d''" and d''_ge: "d'' \<ge> d"
-      using Suc_le_D by auto
+    fix d' assume "d' \<ge> QSup df"
+    then obtain dg where d'_eq: "d' = QSup dg" and dg_ge: "\<forall>v. df v \<le> dg v"
+      unfolding QSup_le_iff by blast
     let ?vals = "values_of_type state (apply_subst (IS_TyArgs state) varTy)"
-    let ?r = "\<lambda>dd v. converged (\<lambda>m. interp_term dd m (bind_const_local varName v state) bodyTm)"
-    have ne: "eval_quantifier quant ?vals (?r d) \<noteq> Inl InsufficientFuel"
+    let ?r = "\<lambda>dd v. converged (\<lambda>m. interp_term (dd v) m (bind_const_local varName v state) bodyTm)"
+    have ne: "eval_quantifier quant ?vals (?r df) \<noteq> Inl InsufficientFuel"
       using "19.prems" by simp
-    have agree: "?r d'' v = ?r d v" if "?r d v \<noteq> Inl InsufficientFuel" for v
+    have agree: "?r dg v = ?r df v" if "?r df v \<noteq> Inl InsufficientFuel" for v
     proof (rule converged_agree[OF _ _ that])
       fix m
-      assume "interp_term d m (bind_const_local varName v state) bodyTm \<noteq> Inl InsufficientFuel"
-      thus "interp_term d'' m (bind_const_local varName v state) bodyTm
-              = interp_term d m (bind_const_local varName v state) bodyTm"
-        using "19.IH" d''_ge by blast
+      assume "interp_term (df v) m (bind_const_local varName v state) bodyTm \<noteq> Inl InsufficientFuel"
+      thus "interp_term (dg v) m (bind_const_local varName v state) bodyTm
+              = interp_term (df v) m (bind_const_local varName v state) bodyTm"
+        using "19.IH"[of v m] dg_ge[rule_format, of v] by blast
     next
       fix m m'
-      assume "interp_term d'' m (bind_const_local varName v state) bodyTm \<noteq> Inl InsufficientFuel"
+      assume "interp_term (dg v) m (bind_const_local varName v state) bodyTm \<noteq> Inl InsufficientFuel"
         and "m \<le> m'"
-      thus "interp_term d'' m' (bind_const_local varName v state) bodyTm
-              = interp_term d'' m (bind_const_local varName v state) bodyTm"
+      thus "interp_term (dg v) m' (bind_const_local varName v state) bodyTm
+              = interp_term (dg v) m (bind_const_local varName v state) bodyTm"
         using interp_term_fuel_mono by blast
     qed
-    have eq: "eval_quantifier quant ?vals (?r d'') = eval_quantifier quant ?vals (?r d)"
+    have eq: "eval_quantifier quant ?vals (?r dg) = eval_quantifier quant ?vals (?r df)"
     proof (rule eval_quantifier_agree[OF _ ne])
-      fix v assume "?r d v \<noteq> Inl InsufficientFuel"
-      thus "?r d'' v = ?r d v" by (rule agree)
+      fix v assume "?r df v \<noteq> Inl InsufficientFuel"
+      thus "?r dg v = ?r df v" by (rule agree)
     qed
     show "interp_term d' (Suc fuel) state (CoreTm_Quantifier quant varName varTy bodyTm)
-            = interp_term (Suc d) (Suc fuel) state (CoreTm_Quantifier quant varName varTy bodyTm)"
+            = interp_term (QSup df) (Suc fuel) state (CoreTm_Quantifier quant varName varTy bodyTm)"
       using d'_eq eq by simp
   qed
 next
@@ -3313,43 +3314,43 @@ next
   (* ShowHide: a no-op *)
   case 40 then show ?case by simp
 next
-  (* Obtain, depth = 0: always InsufficientFuel *)
+  (* Obtain, depth QZero: always InsufficientFuel *)
   case 41 then show ?case by simp
 next
-  (* Obtain, depth > 0: as for Quantifier *)
-  case (42 d fuel state varName varTy condTm)
+  (* Obtain, depth QSup df: as for Quantifier *)
+  case (42 df fuel state varName varTy condTm)
   show ?case
   proof (intro allI impI)
-    fix d' assume "d' \<ge> Suc d"
-    then obtain d'' where d'_eq: "d' = Suc d''" and d''_ge: "d'' \<ge> d"
-      using Suc_le_D by auto
+    fix d' assume "d' \<ge> QSup df"
+    then obtain dg where d'_eq: "d' = QSup dg" and dg_ge: "\<forall>v. df v \<le> dg v"
+      unfolding QSup_le_iff by blast
     let ?vals = "values_of_type state (apply_subst (IS_TyArgs state) varTy)"
-    let ?r = "\<lambda>dd v. converged (\<lambda>m. interp_term dd m
+    let ?r = "\<lambda>dd v. converged (\<lambda>m. interp_term (dd v) m
                               ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm)"
-    have ne: "choose_witness ?vals (?r d) \<noteq> Inl InsufficientFuel"
+    have ne: "choose_witness ?vals (?r df) \<noteq> Inl InsufficientFuel"
       using "42.prems" by (auto split: sum.splits)
-    have agree: "?r d'' v = ?r d v" if "?r d v \<noteq> Inl InsufficientFuel" for v
+    have agree: "?r dg v = ?r df v" if "?r df v \<noteq> Inl InsufficientFuel" for v
     proof (rule converged_agree[OF _ _ that])
       fix m
-      assume "interp_term d m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm \<noteq> Inl InsufficientFuel"
-      thus "interp_term d'' m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm
-              = interp_term d m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm"
-        using "42.IH" d''_ge by blast
+      assume "interp_term (df v) m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm \<noteq> Inl InsufficientFuel"
+      thus "interp_term (dg v) m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm
+              = interp_term (df v) m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm"
+        using "42.IH"[of v m] dg_ge[rule_format, of v] by blast
     next
       fix m m'
-      assume "interp_term d'' m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm \<noteq> Inl InsufficientFuel"
+      assume "interp_term (dg v) m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm \<noteq> Inl InsufficientFuel"
         and "m \<le> m'"
-      thus "interp_term d'' m' ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm
-              = interp_term d'' m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm"
+      thus "interp_term (dg v) m' ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm
+              = interp_term (dg v) m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm"
         using interp_term_fuel_mono by blast
     qed
-    have eq: "choose_witness ?vals (?r d'') = choose_witness ?vals (?r d)"
+    have eq: "choose_witness ?vals (?r dg) = choose_witness ?vals (?r df)"
     proof (rule choose_witness_agree[OF _ ne])
-      fix v assume "?r d v \<noteq> Inl InsufficientFuel"
-      thus "?r d'' v = ?r d v" by (rule agree)
+      fix v assume "?r df v \<noteq> Inl InsufficientFuel"
+      thus "?r dg v = ?r df v" by (rule agree)
     qed
     show "interp_statement d' (Suc fuel) state (CoreStmt_Obtain varName varTy condTm)
-            = interp_statement (Suc d) (Suc fuel) state (CoreStmt_Obtain varName varTy condTm)"
+            = interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain varName varTy condTm)"
       using d'_eq eq by simp
   qed
 next
@@ -3746,17 +3747,18 @@ lemma interp_function_call_more_depth_fuel:
   using interp_function_call_more_fuel[OF interp_function_call_more_depth[OF assms(1,2,3)] assms(2,4)] .
 
 (* Uniqueness: if two runs differ only in depth and fuel, and neither runs out of fuel,
-   then the results are the same. *)
+   then the results are the same. (Both runs are compared with the run at an upper
+   bound of the two depths.) *)
 
 lemma interp_term_unique:
   assumes "interp_term d1 f1 state tm = r1" and "r1 \<noteq> Inl InsufficientFuel"
     and "interp_term d2 f2 state tm = r2" and "r2 \<noteq> Inl InsufficientFuel"
   shows "r1 = r2"
 proof -
-  have "interp_term (max d1 d2) (max f1 f2) state tm = r1"
-    by (rule interp_term_more_depth_fuel[OF assms(1,2)]) simp_all
-  moreover have "interp_term (max d1 d2) (max f1 f2) state tm = r2"
-    by (rule interp_term_more_depth_fuel[OF assms(3,4)]) simp_all
+  have "interp_term (qsup d1 d2) (max f1 f2) state tm = r1"
+    by (rule interp_term_more_depth_fuel[OF assms(1,2) qsup_ge1]) simp
+  moreover have "interp_term (qsup d1 d2) (max f1 f2) state tm = r2"
+    by (rule interp_term_more_depth_fuel[OF assms(3,4) qsup_ge2]) simp
   ultimately show ?thesis by simp
 qed
 
@@ -3765,10 +3767,10 @@ lemma interp_statement_unique:
     and "interp_statement d2 f2 state stmt = r2" and "r2 \<noteq> Inl InsufficientFuel"
   shows "r1 = r2"
 proof -
-  have "interp_statement (max d1 d2) (max f1 f2) state stmt = r1"
-    by (rule interp_statement_more_depth_fuel[OF assms(1,2)]) simp_all
-  moreover have "interp_statement (max d1 d2) (max f1 f2) state stmt = r2"
-    by (rule interp_statement_more_depth_fuel[OF assms(3,4)]) simp_all
+  have "interp_statement (qsup d1 d2) (max f1 f2) state stmt = r1"
+    by (rule interp_statement_more_depth_fuel[OF assms(1,2) qsup_ge1]) simp
+  moreover have "interp_statement (qsup d1 d2) (max f1 f2) state stmt = r2"
+    by (rule interp_statement_more_depth_fuel[OF assms(3,4) qsup_ge2]) simp
   ultimately show ?thesis by simp
 qed
 
@@ -3777,10 +3779,10 @@ lemma interp_statement_list_unique:
     and "interp_statement_list d2 f2 state stmts = r2" and "r2 \<noteq> Inl InsufficientFuel"
   shows "r1 = r2"
 proof -
-  have "interp_statement_list (max d1 d2) (max f1 f2) state stmts = r1"
-    by (rule interp_statement_list_more_depth_fuel[OF assms(1,2)]) simp_all
-  moreover have "interp_statement_list (max d1 d2) (max f1 f2) state stmts = r2"
-    by (rule interp_statement_list_more_depth_fuel[OF assms(3,4)]) simp_all
+  have "interp_statement_list (qsup d1 d2) (max f1 f2) state stmts = r1"
+    by (rule interp_statement_list_more_depth_fuel[OF assms(1,2) qsup_ge1]) simp
+  moreover have "interp_statement_list (qsup d1 d2) (max f1 f2) state stmts = r2"
+    by (rule interp_statement_list_more_depth_fuel[OF assms(3,4) qsup_ge2]) simp
   ultimately show ?thesis by simp
 qed
 
@@ -3789,10 +3791,10 @@ lemma interp_function_call_unique:
     and "interp_function_call d2 f2 state fnName argTys argTms = r2" and "r2 \<noteq> Inl InsufficientFuel"
   shows "r1 = r2"
 proof -
-  have "interp_function_call (max d1 d2) (max f1 f2) state fnName argTys argTms = r1"
-    by (rule interp_function_call_more_depth_fuel[OF assms(1,2)]) simp_all
-  moreover have "interp_function_call (max d1 d2) (max f1 f2) state fnName argTys argTms = r2"
-    by (rule interp_function_call_more_depth_fuel[OF assms(3,4)]) simp_all
+  have "interp_function_call (qsup d1 d2) (max f1 f2) state fnName argTys argTms = r1"
+    by (rule interp_function_call_more_depth_fuel[OF assms(1,2) qsup_ge1]) simp
+  moreover have "interp_function_call (qsup d1 d2) (max f1 f2) state fnName argTys argTms = r2"
+    by (rule interp_function_call_more_depth_fuel[OF assms(3,4) qsup_ge2]) simp
   ultimately show ?thesis by simp
 qed
 
