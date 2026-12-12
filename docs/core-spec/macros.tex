@@ -271,3 +271,96 @@
 % \castok{Gamma}{ty1}{ty2}
 \newcommand{\castok}[3]{#1 \vdash #2 \rightsquigarrow #3}
 \newcommand{\dimcastok}[2]{#1 \rightsquigarrow #2}
+
+% ---------------------------------------------------------------------
+% Values
+% ---------------------------------------------------------------------
+
+\newcommand{\vBool}[1]{#1}
+\newcommand{\vFiniteInt}[3]{{#3}_{#1,#2}}
+% The same with the type abbreviated: \vI{32}{n}, \vU{64}{n}.
+\newcommand{\vI}[2]{{#2}_{\kw{i#1}}}
+\newcommand{\vU}[2]{{#2}_{\kw{u#1}}}
+\newcommand{\vRecord}[1]{\{#1\}}
+\newcommand{\vVariant}[2]{#1(#2)}
+% \vArray{flag}{sizes}{elements}
+\newcommand{\vArray}[3]{\kw{arr}(#1,\, #2,\, #3)}
+\newcommand{\vInt}[1]{{#1}_{\Int}}
+\newcommand{\vReal}[1]{{#1}_{\Real}}
+% \vExtern{X}{a}{h}
+\newcommand{\vExtern}[3]{\kw{ext}_{#1,#2}(#3)}
+
+% Typing of values: \vty{v}{ty}; the signature is left out.
+\newcommand{\vty}[2]{\vdash #1 : #2}
+
+% ---------------------------------------------------------------------
+% Paths
+% ---------------------------------------------------------------------
+
+\newcommand{\pRecordProj}[1]{.#1}
+\newcommand{\pVariantProj}[1]{{\downarrow}#1}
+\newcommand{\pArrayProj}[1]{[#1]}
+\newcommand{\pArrayCast}[1]{\kw{as}[#1]}
+\newcommand{\pempty}{\epsilon}
+% A path followed by one more step.
+\newcommand{\psnoc}[2]{#1\cdot#2}
+% A step followed by a path.
+\newcommand{\pcons}[2]{#1\cdot#2}
+
+% ---------------------------------------------------------------------
+% States
+% ---------------------------------------------------------------------
+
+\newcommand{\isGlobals}{\fld{IS\_Globals}{globals}}
+\newcommand{\isLocals}{\fld{IS\_Locals}{locals}}
+\newcommand{\isRefs}{\fld{IS\_Refs}{refs}}
+\newcommand{\isStore}{\fld{IS\_Store}{store}}
+\newcommand{\isConstLocals}{\fld{IS\_ConstLocals}{constLocals}}
+\newcommand{\isTyArgs}{\fld{IS\_TyArgs}{tyArgs}}
+\newcommand{\isGhost}{\fld{IS\_Ghost}{ghost}}
+\newcommand{\isDatatypes}{\fld{IS\_Datatypes}{datatypes}}
+\newcommand{\isDataCtors}{\fld{IS\_DataCtors}{dataCtors}}
+\newcommand{\isDataCtorsByType}{\fld{IS\_DataCtorsByType}{dataCtorsByType}}
+\newcommand{\isFunctions}{\fld{IS\_Functions}{functions}}
+\newcommand{\isWorld}{\fld{IS\_World}{world}}
+\newcommand{\isExternAlloc}{\fld{IS\_ExternAlloc}{externAlloc}}
+
+\newcommand{\ifTyArgs}{\fld{IF\_TyArgs}{tyArgs}}
+\newcommand{\ifArgs}{\fld{IF\_Args}{args}}
+\newcommand{\ifBody}{\fld{IF\_Body}{body}}
+\newcommand{\ifImpure}{\fld{IF\_Impure}{impure}}
+\newcommand{\ifGhost}{\fld{IF\_Ghost}{ghost}}
+\newcommand{\ifRequires}{\fld{IF\_Requires}{requires}}
+\newcommand{\ifEnsures}{\fld{IF\_Ensures}{ensures}}
+
+% The state S in mode g: S with ghost := g.
+\newcommand{\inmode}[2]{#1{\downharpoonright}_{#2}}
+% A store typing.
+\newcommand{\storety}{\Psi}
+% \matches{S}{Sigma;Gamma}{Psi}
+\newcommand{\matches}[3]{#1 \models #2 \mathrel{/} #3}
+
+% ---------------------------------------------------------------------
+% Outcomes and evaluation
+% ---------------------------------------------------------------------
+
+\newcommand{\oerror}{\kw{error}}
+\newcommand{\owrong}{\kw{wrong}}
+
+\newcommand{\evsym}{\Downarrow}
+\newcommand{\evvpsym}{\evsym_{\kw{vp}}}
+% \evterm{S}{t}{r}: evaluation of a term.
+\newcommand{\evterm}[3]{#1 \vdash #2 \mathrel{\evsym} #3}
+% The same with the depth shown: \evtermd{d}{S}{t}{r}.
+\newcommand{\evtermd}[4]{#2 \vdash^{#1} #3 \mathrel{\evsym} #4}
+% Evaluation in a value position.
+\newcommand{\evtermvp}[3]{#1 \vdash #2 \mathrel{\evvpsym} #3}
+% Lists of terms (same notation; separate macros so that it can change).
+\newcommand{\evterms}[3]{#1 \vdash #2 \mathrel{\evsym} #3}
+\newcommand{\evtermsvp}[3]{#1 \vdash #2 \mathrel{\evvpsym} #3}
+% \evlval{S}{b}{t}{a}{path}: evaluation of an lvalue; b says whether the
+% place must be writable.
+\newcommand{\evlval}[5]{#1 \vdash #3 \mathrel{\evsym^{#2}_{\kw{lv}}} (#4, #5)}
+\newcommand{\evlvalr}[4]{#1 \vdash #3 \mathrel{\evsym^{#2}_{\kw{lv}}} #4}
+% \evcall{S}{f}{tys}{ts}{S'}{v}: a call (chapter on statements).
+\newcommand{\evcall}[6]{#1 \vdash \callpartnocast{#2}{#3}{#4} \mathrel{\evsym} (#5, #6)}

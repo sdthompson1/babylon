@@ -79,6 +79,68 @@ notation & constant & theory \\
 \corrfn{$\patcompat{p}{\sigma}$}{pattern\_compatible}{\isa{CoreTypecheck}}
 \corrfn{$\fn{is\_writable\_lvalue}(\Gamma, t)$}{is\_writable\_lvalue}{\isa{CoreTypeProps}}
 \corrfn{$\fn{ghost\_lvalue\_ok}(\Gamma, g, t)$}{ghost\_lvalue\_ok}{\isa{CoreTypeProps}}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:values}}} \\
+\corrfn{$v$}{CoreValue}{\isa{CoreValue}; the grammar of
+  \cref{sec:values} gives the constructors}
+\corrfn{$\fn{all\_indices}(\seq{n})$}{all\_indices}{\isa{CoreValue}}
+\corrfn{$\fn{sizes\_valid}(\seq{n})$}{sizes\_valid}{\isa{CoreValue}}
+\corrfn{$\fn{fmap\_matches\_sizes}$}{fmap\_matches\_sizes}{\isa{CoreValue}}
+\corrfn{$\fn{sizes\_match\_dims}(\seq{n}, \seq{d})$}{sizes\_match\_dims}{\isa{CoreValue}}
+\corrfn{$\vty{v}{\tau}$}{value\_has\_type}{\isa{CoreValue}}
+\corrfn{$\pi$}{LValuePath}{\isa{InterpState}}
+\corrfn{$\fn{get\_value\_at\_path}$}{get\_value\_at\_path}{\isa{CoreInterp}}
+\corrfn{$\fn{update\_value\_at\_path}$}{update\_value\_at\_path}{\isa{CoreInterp}}
+\corrfn{$\fn{type\_at\_path}(\tau, \seq{\pi})$}{type\_at\_path}{\isa{CoreInterp}}
+\corrfn{$S$}{InterpState}{\isa{InterpState}}
+\corrfn{$F$}{InterpFun}{\isa{InterpState}}
+\corrfn{$E$}{ExternFunc}{\isa{InterpState}}
+\corrfn{$\fn{alloc\_store}(S, v)$}{alloc\_store}{\isa{CoreInterp}}
+\corrfn{$\fn{bind\_local}(x, v, S)$}{bind\_local}{\isa{CoreInterp}}
+\corrfn{$\fn{bind\_const\_local}$}{bind\_const\_local}{\isa{CoreInterp}}
+\corrfn{$\fn{bind\_mutable\_local}$}{bind\_mutable\_local}{\isa{CoreInterp}}
+\corrfn{$\fn{bind\_ref}(x, (a, \seq{\pi}), S)$}{bind\_ref}{\isa{CoreInterp}}
+\corrfn{$\matches{S}{\Sigma;\Gamma}{\storety}$}{state\_matches\_env}{\isa{StateMatchesEnv};
+  \cref{tab:state-matches-env} names the conjuncts}
+\corrfn{$F$ implements $\phi$}{fun\_info\_matches\_interp\_fun}{\isa{StateMatchesEnv}}
+\corrfn{$\fn{body\_env\_for}$}{body\_env\_for}{\isa{StateMatchesEnv}}
+\corrfn{contract of extern functions}{extern\_fun\_contract}{\isa{ExternContract},
+  with its three conjuncts}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:eval-terms}}} \\
+\corrfn{$\evterm{S}{t}{r}$}{interp\_term}{\isa{CoreInterp}; the relation
+  is \cref{def:evaluation}}
+\corrfn{$\evterms{S}{\seq{t}}{r}$}{interp\_term\_list}{\isa{CoreInterp}}
+\corrfn{$\evlvalr{S}{b}{t}{r}$}{interp\_lvalue}{\isa{CoreInterp}}
+\corrfn{$\oerror$}{RuntimeError}{\isa{CoreInterp}, a constructor of
+  \isa{InterpError}}
+\corrfn{$\owrong$}{TypeError}{\isa{CoreInterp}, a constructor of
+  \isa{InterpError}}
+\corrfn{(no outcome)}{InsufficientFuel}{\isa{CoreInterp}, at every depth
+  and fuel}
+\corrfn{$\fn{is\_allocated}(A, v)$}{is\_allocated}{\isa{CoreInterp}}
+\corrfn{$\fn{value\_position}(S, r)$}{value\_position}{\isa{CoreInterp}}
+\corrfn{$\fn{value\_position\_list}$}{value\_position\_list}{\isa{CoreInterp}}
+\corrfn{$\evtermvp{S}{t}{r}$}{value\_position}{applied to the result of
+  \isa{interp\_term}; for lists, \isa{value\_position\_list}}
+\corrfn{$\fn{make\_1d\_array}(\seq{v})$}{make\_1d\_array}{\isa{CoreInterp}}
+\corrfn{$\fn{cast\_value}(\tau, v)$}{cast\_value}{\isa{CoreInterp}}
+\corrfn{$\fn{eval\_unop}(\unop, v)$}{eval\_unop}{\isa{CoreInterp}}
+\corrfn{$\fn{short\_circuit}(\binop, v)$}{short\_circuit}{\isa{CoreInterp}}
+\corrfn{$\fn{eval\_binop}(\binop, v_1, v_2)$}{eval\_binop}{\isa{CoreInterp};
+  \cref{tab:eval-binop}}
+\corrfn{the five liftings}{generic\_finite\_int\_binop}{\isa{CoreInterp},
+  and the functions after it}
+\corrfn{$\fn{is\_zero}$, $\fn{is\_valid\_shift}$}{is\_zero}{\isa{CoreInterp}}
+\corrfn{$\fn{tdiv}$, $\fn{tmod}$}{tdiv}{\isa{CoreInterp}}
+\corrfn{$\fn{is\_pure\_fun}(S, f)$}{is\_pure\_fun}{\isa{CoreInterp}}
+\corrfn{$\fn{interpret\_index\_vals}$}{interpret\_index\_vals}{\isa{CoreInterp}}
+\corrfn{$\fn{array\_size\_to\_value}$}{array\_size\_to\_value}{\isa{CoreInterp}}
+\corrfn{$v$ matches $p$}{pattern\_matches}{\isa{CoreInterp}}
+\corrfn{$\fn{find\_matching\_arm}$}{find\_matching\_arm}{\isa{CoreInterp}}
+\corrfn{$\fn{default\_value}(S, \tau)$}{default\_value}{\isa{CoreInterp};
+  with the fuel quantified away, see \cref{sec:default-value}}
+\corrfn{$\fn{values\_of\_type}(S, \tau)$}{values\_of\_type}{\isa{CoreInterp}}
+\corrfn{the outcome of a quantifier}{eval\_quantifier}{\isa{CoreInterp},
+  with \isa{instances\_error} and \isa{converged}}
 \end{longtable}
 
 \section{Rules}
@@ -88,7 +150,7 @@ clause, which is named by the constructor that it is about. Where a
 clause gives several rules, the last column says which path through
 the clause the rule is.
 
-\begin{longtable}{@{}lrlp{0.42\textwidth}@{}}
+\begin{longtable}{@{}lrl>{\raggedright\arraybackslash}p{0.37\textwidth}@{}}
 \toprule
 rule & page & constant & clause \\
 \midrule
@@ -122,4 +184,43 @@ rule & page & constant & clause \\
 \corr{T-Match}{core\_term\_type}{\isa{CoreTm\_Match}}
 \corr{T-Allocated}{core\_term\_type}{\isa{CoreTm\_Allocated}, the clause for \isa{Ghost}}
 \corr{T-Default}{core\_term\_type}{\isa{CoreTm\_Default}}
+\multicolumn{4}{@{}l}{\emph{Evaluation of terms (\cref{ch:eval-terms})}} \\
+\corr{E-List-Nil}{interp\_term\_list}{the empty list}
+\corr{E-List-Cons}{interp\_term\_list}{a non-empty list}
+\corr{E-LitBool}{interp\_term}{\isa{CoreTm\_LitBool}}
+\corr{E-LitInt}{interp\_term}{\isa{CoreTm\_LitInt}}
+\corr{E-LitArray}{interp\_term}{\isa{CoreTm\_LitArray}}
+\corr{E-Var-Local}{interp\_term}{\isa{CoreTm\_Var}, found in \isa{IS\_Locals}}
+\corr{E-Var-Ref}{interp\_term}{\isa{CoreTm\_Var}, found in \isa{IS\_Refs}}
+\corr{E-Var-Global}{interp\_term}{\isa{CoreTm\_Var}, found in \isa{IS\_Globals}}
+\corr{E-Cast-Array}{interp\_term}{\isa{CoreTm\_Cast}, \isa{is\_array\_type} true}
+\corr{E-Cast-Numeric}{interp\_term}{\isa{CoreTm\_Cast}, \isa{is\_array\_type} false}
+\corr{E-Unop}{interp\_term}{\isa{CoreTm\_Unop}}
+\corr{E-Binop-Short}{interp\_term}{\isa{CoreTm\_Binop}, \isa{short\_circuit} gives a result}
+\corr{E-Binop}{interp\_term}{\isa{CoreTm\_Binop}, \isa{short\_circuit} gives none}
+\corr{E-Let}{interp\_term}{\isa{CoreTm\_Let}}
+\corr{E-FunctionCall}{interp\_term}{\isa{CoreTm\_FunctionCall}}
+\corr{E-VariantCtor}{interp\_term}{\isa{CoreTm\_VariantCtor}}
+\corr{E-Record}{interp\_term}{\isa{CoreTm\_Record}}
+\corr{E-RecordProj}{interp\_term}{\isa{CoreTm\_RecordProj}}
+\corr{E-VariantProj}{interp\_term}{\isa{CoreTm\_VariantProj}, the names agree}
+\corr{E-VariantProj-Mismatch}{interp\_term}{\isa{CoreTm\_VariantProj}, the names differ}
+\corr{E-ArrayProj}{interp\_term}{\isa{CoreTm\_ArrayProj}, the index is in the map}
+\corr{E-ArrayProj-Bounds}{interp\_term}{\isa{CoreTm\_ArrayProj}, the index is not in the map}
+\corr{E-Sizeof}{interp\_term}{\isa{CoreTm\_Sizeof}}
+\corr{E-Match}{interp\_term}{\isa{CoreTm\_Match}, an arm is found}
+\corr{E-Match-NoArm}{interp\_term}{\isa{CoreTm\_Match}, \isa{find\_matching\_arm} fails}
+\corr{E-Allocated}{interp\_term}{\isa{CoreTm\_Allocated}}
+\corr{E-Default}{interp\_term}{\isa{CoreTm\_Default}}
+\corr{E-Quantifier}{interp\_term}{\isa{CoreTm\_Quantifier}, \isa{instances\_error} gives none}
+\corr{E-Quantifier-Error}{interp\_term}{\isa{CoreTm\_Quantifier}, \isa{instances\_error} gives \isa{RuntimeError}}
+\corr{L-Var-Local}{interp\_lvalue}{\isa{CoreTm\_Var}, found in \isa{IS\_Locals}}
+\corr{L-Var-Ref}{interp\_lvalue}{\isa{CoreTm\_Var}, found in \isa{IS\_Refs}}
+\corr{L-RecordProj}{interp\_lvalue}{\isa{CoreTm\_RecordProj}}
+\corr{L-VariantProj}{interp\_lvalue}{\isa{CoreTm\_VariantProj}}
+\corr{L-ArrayProj}{interp\_lvalue}{\isa{CoreTm\_ArrayProj}}
+\corr{L-Cast}{interp\_lvalue}{\isa{CoreTm\_Cast} to an array type}
 \end{longtable}
+
+The clauses of the interpreter that return \isa{TypeError} have no
+rules; \cref{tab:wrong-terms} lists them.

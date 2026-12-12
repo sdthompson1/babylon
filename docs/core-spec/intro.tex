@@ -56,7 +56,9 @@ own, and \cref{app:correspondence} gives the constant behind each.
 
 \paragraph{Rules.}
 A rule is named after the constructor of the syntax that it is about:
-\rref{T-Let} is the typing rule for the constructor \isa{CoreTm\_Let}.
+\rref{T-Let} is the typing rule for the constructor \isa{CoreTm\_Let},
+\rref{E-Let} its evaluation rule, and the rules for the evaluation of
+lvalues begin with \textsc{L}.
 When the clause of the theory for one constructor can succeed in
 several ways, there is a rule for each, and the name says which.
 The premises of a rule are in the order in which the clause makes its
@@ -116,6 +118,48 @@ other way that is known.
 \item \emph{Lists, maps and options.} The theories use lists, finite
   maps and finite sets. The document uses the notation of the next
   section.
+
+\item \emph{Notation for values and paths.} Like the syntax, the
+  values and the paths of \cref{ch:values} have constructors only in
+  the theories, and the notation is invented here.
+
+\item \emph{A relation for the interpreter, without the fuel.} The
+  dynamic semantics of the theories is an interpreter, a function
+  that takes two numbers, a depth and a fuel, which bound how long it
+  runs. The document has an evaluation relation instead, defined from
+  the interpreter by quantifying the fuel away
+  (\cref{def:evaluation}); two theorems of the theories justify this.
+  The depth stays, as an index of the relation that only the rules
+  for quantifiers show (\cref{sec:eval-quantifiers} says why it cannot
+  be removed as well). An evaluation that does not terminate has no
+  outcome, and the definition says nothing more about it.
+
+\item \emph{The names of the outcomes.} The failures
+  \isa{RuntimeError} and \isa{TypeError} of the interpreter are the
+  outcomes $\oerror$ and $\owrong$. The failure
+  \isa{InsufficientFuel} is not an outcome: a term for which the
+  interpreter returns it at every depth and fuel has none.
+
+\item \emph{No rules for $\owrong$, and no rules for propagation.} The
+  interpreter writes out, in every clause, what happens when a
+  subterm fails and when a value is of the wrong kind. The document
+  has rules for the outcomes that are values and for the places where
+  $\oerror$ originates, and two conventions for the rest
+  (\cref{sec:outcomes}). A table lists the places where $\owrong$
+  originates (\cref{tab:wrong-terms}).
+
+\item \emph{The notation for value positions.} The interpreter wraps
+  the evaluation of a subterm that is in a value position in a call
+  of the function \isa{value\_position}. The document writes such a
+  premise with the arrow $\evvpsym$ (\cref{sec:value-position-eval}).
+
+\item \emph{Helper functions as tables.} The helper functions of the
+  interpreter that are defined by cases on a value or a type are given
+  as tables or as definitions by cases, under their own names. Those
+  that can fail return an outcome. The function
+  \isa{default\_value}, which has a fuel argument of its own in the
+  theories, is presented as a partial function
+  (\cref{sec:default-value}).
 \end{enumerate}
 
 \section{Notation}\label{sec:notation}
@@ -145,4 +189,8 @@ undefined; the theories have \texttt{None} there.
 $\tau$ and $\sigma$ are types, $d$ a dimension, $a$ an alloc level,
 $p$ a pattern, $t$ and $u$ terms, $s$ a statement, $\theta$ a type
 substitution, $\phi$ the signature of a function, $n$, $m$, $i$ and
-$j$ integers, and $b$ a boolean.
+$j$ integers, and $b$ a boolean. From \cref{ch:values} on, $v$ and
+$u$ are values, $\pi$ is a step of a path, $S$ a state, $F$ the
+definition of a function, $r$ an outcome, and $a$ is also used for an
+address of the store, $d$ for the depth of an evaluation and $m$ for
+the map of the elements of an array; the context tells them apart.

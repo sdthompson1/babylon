@@ -1,3 +1,1131 @@
 \chapter{Evaluation of Terms}\label{ch:eval-terms}
 
-\emph{This chapter is not written yet.}
+This chapter says what a term evaluates to in a state. Terms are pure:
+the evaluation of a term yields a value and no new state. Statements
+and calls, which change the state, are the subject of
+\cref{ch:exec-statements}; the two chapters define one relation, since
+a term can call a function and the body of a function is a list of
+statements.
+
+\section{The evaluation relation}\label{sec:eval-relation}
+
+In the theories the dynamic semantics of Core is an interpreter: six
+functions, defined by mutual recursion in the theory \isa{CoreInterp}.
+Three of them concern this chapter. \isa{interp\_term} evaluates a
+term, \isa{interp\_term\_list} a list of terms, and
+\isa{interp\_lvalue} evaluates an lvalue to the place that it denotes.
+Each takes a state and what is to be evaluated, and returns a result
+or fails in one of three ways, which the theories call
+\isa{TypeError}, \isa{RuntimeError} and \isa{InsufficientFuel}.
+
+The third failure is an artefact of the way the interpreter is
+defined. Isabelle accepts only functions that terminate, and the
+evaluation of a Core program need not terminate. The interpreter
+therefore takes two further arguments, natural numbers called the
+\emph{depth} and the \emph{fuel}. Every recursive call of the
+interpreter is made with less fuel, and at fuel $0$ the interpreter
+gives up with \isa{InsufficientFuel}. The depth is passed on unchanged
+by every clause but two: a quantifier and the statement $\kw{obtain}$
+evaluate their body once for each value of a type, and they do so at a
+smaller depth and with as much fuel as each of these evaluations needs
+(\cref{sec:eval-quantifiers}).
+
+This document does not show the fuel. Its evaluation relation is the
+interpreter with the fuel quantified away:
+
+\begin{definition}[Evaluation]\label{def:evaluation}
+An \emph{outcome} $r$ of the evaluation of a term is a value $v$, or
+$\oerror$, or $\owrong$. For a depth $d$, a state $S$ and a term $t$,
+\[
+\evtermd{d}{S}{t}{r}
+\]
+holds if there is a fuel $k$ such that
+\isa{interp\_term} $d$ $k$ $S$ $t$ is the result $v$ (if $r$ is a
+value $v$), or \isa{RuntimeError} (if $r = \oerror$), or
+\isa{TypeError} (if $r = \owrong$). We write $\evterm{S}{t}{r}$, and
+say that $t$ \emph{evaluates to} $r$ in $S$, if
+$\evtermd{d}{S}{t}{r}$ for some $d$. If there is no such $r$, the term
+has \emph{no outcome} in $S$.
+
+The relations for lists of terms and for lvalues are defined in the
+same way from \isa{interp\_term\_list} and \isa{interp\_lvalue}:
+\[
+\evterms{S}{\seq{t}}{r}
+\qquad\qquad
+\evlvalr{S}{b}{t}{r}
+\]
+where the outcome $r$ is $\oerror$, $\owrong$, or a list of values
+$\seq{v}$ for a list of terms and a pair $(a, \seq{\pi})$ of an
+address and a path for an lvalue. The boolean $b$ says whether the
+place is required to be writable (\cref{sec:eval-lvalues}).
+\end{definition}
+
+That the fuel can be left out is justified by two theorems of the
+theories, which say that a result other than \isa{InsufficientFuel}
+does not change when the fuel or the depth is increased.
+
+\begin{theorem}[\isain{interp\_fuel\_mono}{CoreInterpFuelMono}]
+\label{thm:fuel-mono}
+If \isa{interp\_term} $d$ $k$ $S$ $t$ is not \isa{InsufficientFuel},
+then \isa{interp\_term} $d$ $k'$ $S$ $t$ $=$
+\isa{interp\_term} $d$ $k$ $S$ $t$ for every $k' \ge k$. The same holds
+of the other five functions of the interpreter.
+\end{theorem}
+
+\begin{theorem}[\isain{interp\_depth\_mono}{CoreInterpFuelMono}]
+\label{thm:depth-mono}
+If \isa{interp\_term} $d$ $k$ $S$ $t$ is not \isa{InsufficientFuel},
+then \isa{interp\_term} $d'$ $k$ $S$ $t$ $=$
+\isa{interp\_term} $d$ $k$ $S$ $t$ for every $d' \ge d$. The same holds
+of the other five functions of the interpreter.
+\end{theorem}
+
+Two consequences are used throughout. First, evaluation is
+deterministic: a term has at most one outcome in a state, whatever the
+depth (\isa{interp\_term\_unique}; any two runs can be compared at the
+larger depth and the larger fuel). Second, an outcome at the depth $d$
+is the outcome at every greater depth. So $\evterm{S}{t}{r}$ may be
+read as ``$t$ evaluates to $r$'' without qualification, and the depth
+is a technical index. It is the same in the premises and in the
+conclusion of every rule of this chapter but those of
+\cref{sec:eval-quantifiers}, and it is left out of the others, as the
+signature is left out of the typing rules.
+
+\paragraph{What this presentation cannot say.}
+A term without an outcome is one whose evaluation does not terminate.
+The definition gives such an evaluation no meaning at all: there is no
+trace of what the program did before it failed to terminate, and for a
+statement no record of its effects on the world. This is a property of
+the Isabelle definition, which is an interpreter that returns a result,
+and not of the way it is presented here.
+
+\section{Outcomes, and how to read the rules}\label{sec:outcomes}
+
+Of the three outcomes, a value is the normal one. The outcome
+$\oerror$ is the undefined behaviour of Core: a division by zero, an
+index outside an array, an arithmetic overflow, a condition of a
+contract that does not hold. A program that evaluates to $\oerror$ is
+a program with a bug, and it is the task of a verifier, not of the type
+system, to show that it does not happen. The outcome $\owrong$ is what
+the type system excludes: an operator applied to a value of the wrong
+kind, a variable that does not exist. Type soundness
+(\cref{ch:properties}) is the statement that a well-typed term does not
+evaluate to $\owrong$. It may well evaluate to $\oerror$, or have no
+outcome.
+
+The rules of this chapter are not the definition of the relation;
+\cref{def:evaluation} is. They transcribe the clauses of the
+interpreter, and each of them is a true statement about the relation.
+There is a rule for every way in which a clause produces a value, and
+for every way in which the clause itself produces $\oerror$. The
+premises of a rule are in the order in which the clause works, from
+left to right and from the top line to the bottom. The rules are to be
+read with the following two conventions, and together with them they
+determine the outcome of every term.
+
+\paragraph{Propagation.}
+A premise that is an evaluation is written with a value, or a value of
+a particular form, as its outcome. If the premises before it hold, and
+the evaluation has the outcome $\oerror$ or $\owrong$ instead, then
+that is the outcome of the conclusion. For example, by the rule
+\rref{E-Binop} below, if $t_1$ evaluates to a value that does not
+decide the operation and $t_2$ evaluates to $\oerror$, then
+$\tmBinop{\binop}{t_1}{t_2}$ evaluates to $\oerror$; and if $t_1$
+evaluates to $\oerror$ then so does the whole term, whatever $t_2$
+does. The first premise that fails decides.
+
+\paragraph{The outcome $\owrong$.}
+There are no rules for $\owrong$. If, at a depth $d$, neither a rule
+nor propagation gives a term an outcome, then one of two things is the
+case. Either some rule for the form of the term has premises that hold
+up to an evaluation that has no outcome at the depth $d$; then the term
+has no outcome at $d$ either. Or there is no such rule, and then the
+outcome of the term is $\owrong$. \Cref{tab:wrong-terms} at the end of
+the chapter lists the situations in which this happens, form by form;
+each is a place where a clause of the interpreter returns
+\isa{TypeError}.
+
+\paragraph{Helper functions.}
+Much of the work of evaluation is done by functions on values that the
+interpreter calls: for the operators, for casts, for paths. They are
+defined in this chapter under the names that they have in the
+theories. Several of them can fail, and have an outcome as their
+result. Where a rule ends with a premise of the form
+$\fn{f}(\dots) = r$ and has $r$ in its conclusion, the outcome of the
+function, be it a value, $\oerror$ or $\owrong$, is the outcome of the
+term.
+
+\paragraph{The exceptions.}
+The quantifier (\cref{sec:eval-quantifiers}) does not decide its
+outcome from left to right, and neither does the statement
+$\kw{obtain}$ (\cref{ch:exec-statements}), which works in the same
+way. The two conventions do not apply to them, and the text says in
+full what their outcomes are.
+
+\section{Allocated values}\label{sec:allocated}
+
+Some values own storage: an allocatable array that is not empty owns
+the memory of its elements, and a handle of an extern type may own
+something outside the program. In compiled code such a value contains
+a pointer to a block of memory that it alone is responsible for. Core
+calls these values \emph{allocated}, and the function
+$\fn{is\_allocated}(A, v)$ says whether the value $v$ is allocated,
+given an allocation oracle $A$ (\cref{sec:extern}). It is defined by
+recursion on the value.
+
+\begin{center}
+\begin{tabular}{@{}l@{\quad}p{0.68\textwidth}@{}}
+\toprule
+$v$ & $\fn{is\_allocated}(A, v)$ holds if \\
+\midrule
+$\vBool{\true}$, $\vBool{\false}$, $\vFiniteInt{\sg}{w}{n}$,
+$\vInt{n}$, $\vReal{r}$ & never \\
+$\vRecord{l_1 = v_1, \dots, l_n = v_n}$ &
+  $\fn{is\_allocated}(A, v_i)$ for some $i$ \\
+$\vVariant{C}{v}$ & $\fn{is\_allocated}(A, v)$ \\
+$\vArray{\true}{\seq{n}}{m}$ & every size $n_j$ is different from $0$ \\
+$\vArray{\false}{\seq{n}}{m}$ &
+  $\fn{is\_allocated}(A, m(\seq{\imath}))$ for some index list
+  $\seq{\imath}$ of $\fn{all\_indices}(\seq{n})$ that is in the domain
+  of $m$ \\
+$\vExtern{X}{\allocNever}{h}$ & never \\
+$\vExtern{X}{\allocIfNotDefault}{h}$ & $h \neq 0$ and $A(X, \allocIfNotDefault, h)$ \\
+$\vExtern{X}{\allocUnknown}{h}$ & $A(X, \allocUnknown, h)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+An array with the allocatable flag is allocated if it has elements at
+all, whatever the elements are. Any other array, a record and a
+variant are allocated if one of their parts is. Numbers and booleans
+are never allocated. For a handle of an extern type the oracle
+decides, except where the alloc level of the type has decided already:
+a type of level $\allocNever$ has no allocated values, and the default
+handle $0$ of a type of level $\allocIfNotDefault$ is not allocated.
+The function needs no type: the flag of an array value says whether
+its type is allocatable.
+
+The function is defined on every value, also on a view of an array,
+although the question is asked only of values of complete types in a
+well-typed program (rule \rref{T-Allocated}, and the typing of value
+positions).
+
+\section{Value positions}\label{sec:value-position-eval}
+
+Copying an allocated value would give two owners to one block of
+memory. Core therefore distinguishes the positions of a term or a
+statement in which a subterm is only looked at, the \emph{place
+positions}, from those in which its value is needed, to be stored
+somewhere else or to be computed with: the \emph{value positions}
+(\cref{sec:value-positions}). The definition has four rules about
+them, which the theories number R1 to R4. All four apply to executable
+code only, that is, in a state $S$ with
+$\sel{S}{\isGhost} = \NotGhost$. Ghost code may copy what it likes.
+\begin{description}[nosep]
+\item[R1.] A value in a value position must not be allocated.
+\item[R2.] A term in a value position must not have an incomplete
+  type.
+\item[R3.] The term $\tmDefault{\tau}$ must not produce an allocated
+  value, whatever position it is in.
+\item[R4.] A function called by executable code must not return an
+  allocated value, whether its body is written in Core or is an extern
+  function.
+\end{description}
+R2 is the static rule; it is the condition $\completeif{g}{\tau}$ of
+the typing rules. The other three are dynamic: a violation is the
+outcome $\oerror$. They are enforced by one function
+(\isa{value\_position}), which takes a state and an outcome:
+\[
+\fn{value\_position}(S, r) =
+\begin{cases}
+\oerror & \text{if $r$ is a value $v$, }
+          \sel{S}{\isGhost} = \NotGhost \text{ and} \\
+        & \fn{is\_allocated}(\sel{S}{\isExternAlloc}, v) \\
+r & \text{otherwise}
+\end{cases}
+\]
+The function $\fn{value\_position\_list}(S, r)$ is the same for an
+outcome that is a list of values: it is $\oerror$ if
+$\sel{S}{\isGhost} = \NotGhost$ and some value of the list is
+allocated.
+
+A premise that evaluates a term in a value position is written with a
+decorated arrow:
+\[
+\evtermvp{S}{t}{r}
+\quad\defeq\quad
+\evterm{S}{t}{r'} \text{ and } r = \fn{value\_position}(S, r')
+\text{ for some outcome } r' ,
+\]
+and likewise $\evtermsvp{S}{\seq{t}}{r}$ for a list of terms, with
+$\fn{value\_position\_list}$. So $\evtermvp{S}{t}{v}$ says that $t$
+evaluates to $v$ and that, if the state is in executable mode, $v$ is
+not allocated; and when $t$ evaluates to an allocated value in
+executable mode, the outcome of the premise is $\oerror$, which
+propagates. For a list, all the terms are evaluated before any of the
+values is looked at.
+
+Which positions are value positions is part of the definition, and
+can be read off the rules: they are the premises with the arrow
+$\evvpsym$, and the uses of the function $\fn{value\_position}$.
+\Cref{tab:value-positions-terms} collects those of terms.
+
+
+The operands of operators, the indices and the operand of a numeric
+cast are booleans and numbers in a well-typed program, so that the
+check cannot fail for them; the interpreter makes it all the same.
+For the other value positions of the table the typing rules demand a
+complete type (\cref{sec:value-positions}). The result of a call is
+subject to R4, which is enforced where the call returns
+(\cref{ch:exec-statements}).
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{@{}lll@{}}
+\toprule
+form & value positions & place positions \\
+\midrule
+$\tmLitArray{\tau}{\seq{t}}$ & the elements & \\
+$\tmCast{\tau}{t}$, $\tau$ an array type & & the operand \\
+$\tmCast{\tau}{t}$, $\tau$ any other type & the operand & \\
+$\tmUnop{\unop}{t}$, $\tmBinop{\binop}{t_1}{t_2}$ & the operands & \\
+$\tmLet{x}{t_1}{t_2}$ & the body $t_2$ & the bound term $t_1$ \\
+$\tmFunctionCall{f}{\seq{\tau}}{\seq{t}}$ & & the arguments \\
+$\tmVariantCtor{C}{\seq{\tau}}{t}$ & the payload & \\
+$\tmRecord{\seq{l = t}}$ & the fields & \\
+$\tmRecordProj{t}{l}$, $\tmVariantProj{t}{C}$ & & the operand \\
+$\tmArrayProj{t}{\seq{u}}$ & the indices $\seq{u}$ & the array $t$ \\
+$\tmMatch{t}{\seq{\arm{p}{t}}}$ & the arm that is chosen & the scrutinee \\
+$\tmSizeof{t}$, $\tmAllocated{t}$ & & the operand \\
+$\tmDefault{\tau}$ & the default value itself (R3) & \\
+\bottomrule
+\end{tabular}
+\caption{The value positions and the place positions of terms.}
+\label{tab:value-positions-terms}
+\end{table}
+
+\section{Lists of terms}\label{sec:eval-lists}
+
+\begin{mathpar}
+\Rule{E-List-Nil}
+  { }
+  {\evterms{S}{\cdot}{\cdot}}
+\and
+\Rule{E-List-Cons}
+  {\evterm{S}{t}{v} \\
+   \evterms{S}{\seq{t}}{\seq{v}}}
+  {\evterms{S}{t, \seq{t}}{v, \seq{v}}}
+\end{mathpar}
+
+A list of terms is evaluated from left to right, in one state, and the
+first term that does not evaluate to a value decides the outcome of the
+list. The empty list is written $\cdot$ here.
+
+\section{Literals and variables}\label{sec:eval-literals}
+
+\begin{mathpar}
+\Rule{E-LitBool}
+  { }
+  {\evterm{S}{\tmLitBool{b}}{\vBool{b}}}
+\and
+\Rule{E-LitInt}
+  {\fn{get\_type\_for\_int}(n) = (\sg, w)}
+  {\evterm{S}{\tmLitInt{n}}{\vFiniteInt{\sg}{w}{n}}}
+\and
+\Rule{E-LitArray}
+  {\evtermsvp{S}{t_1, \dots, t_n}{v_1, \dots, v_n}}
+  {\evterm{S}{\tmLitArray{\tau}{t_1,\dots,t_n}}{\fn{make\_1d\_array}(v_1,\dots,v_n)}}
+\and
+\Rule{E-Var-Local}
+  {\sel{S}{\isLocals}(x) = a}
+  {\evterm{S}{\tmVar{x}}{\sel{S}{\isStore}(a)}}
+\and
+\Rule{E-Var-Ref}
+  {x \notin \dom(\sel{S}{\isLocals}) \\
+   \sel{S}{\isRefs}(x) = (a, \seq{\pi}) \\
+   \fn{get\_value\_at\_path}(\sel{S}{\isStore}(a), \seq{\pi}) = r}
+  {\evterm{S}{\tmVar{x}}{r}}
+\and
+\Rule{E-Var-Global}
+  {x \notin \dom(\sel{S}{\isLocals}) \\
+   x \notin \dom(\sel{S}{\isRefs}) \\
+   \sel{S}{\isGlobals}(x) = v}
+  {\evterm{S}{\tmVar{x}}{v}}
+\end{mathpar}
+
+An integer literal evaluates to a finite integer of the type that the
+typing rule gives it (\rref{T-LitInt}). An array literal evaluates its
+elements, which are in value positions, and builds an array of one
+dimension that is not allocatable:
+\[
+\fn{make\_1d\_array}(v_1, \dots, v_n) =
+\vArray{\false}{(n)}{m}
+\]
+where $m$ maps the index list $(i)$ to $v_{i+1}$, for $0 \le i < n$.
+The element type that the literal carries plays no part.
+
+A variable is looked up among the local variables with a cell, then
+among the references, then among the global constants. The value of a
+reference is read through its path, and reading can fail
+(\cref{sec:paths}): this is where a dangling reference becomes an
+$\oerror$. In the theories the store is a list and
+$\sel{S}{\isStore}(a)$ is the element at position $a$; for an address
+beyond the end of the store the theories leave the value unspecified.
+In a state that agrees with an environment, every address that a
+variable is mapped to is within the store
+(\cref{tab:state-matches-env}, condition 1).
+
+\section{Casts}\label{sec:cast-value}
+
+\begin{mathpar}
+\Rule{E-Cast-Array}
+  {\tau \text{ is an array type} \\
+   \evterm{S}{t}{v} \\
+   \fn{cast\_value}(\tau, v) = r}
+  {\evterm{S}{\tmCast{\tau}{t}}{r}}
+\and
+\Rule{E-Cast-Numeric}
+  {\tau \text{ is not an array type} \\
+   \evtermvp{S}{t}{v} \\
+   \fn{cast\_value}(\tau, v) = r}
+  {\evterm{S}{\tmCast{\tau}{t}}{r}}
+\end{mathpar}
+
+The two rules differ in the position of the operand. An array cast
+makes a view of an array and copies nothing, so its operand is in a
+place position; the operand of any other cast is in a value position.
+The cast itself is the function $\fn{cast\_value}(\tau, v)$:
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+$\tau$ & $v$ & $\fn{cast\_value}(\tau, v)$ \\
+\midrule
+$\tyFiniteInt{\sg}{w}$ & $\vFiniteInt{\sg'}{w'}{n}$ or $\vInt{n}$
+  & $\vFiniteInt{\sg}{w}{n}$ if $\fn{int\_fits}(\sg, w, n)$; otherwise $\oerror$ \\
+$\tyFiniteInt{\sg}{w}$ & $\vReal{x}$
+  & $\vFiniteInt{\sg}{w}{\lfloor x \rfloor}$ if
+    $\fn{int\_fits}(\sg, w, \lfloor x \rfloor)$; otherwise $\oerror$ \\
+$\tyMathInt$ & $\vFiniteInt{\sg'}{w'}{n}$ or $\vInt{n}$ & $\vInt{n}$ \\
+$\tyMathInt$ & $\vReal{x}$ & $\vInt{\lfloor x \rfloor}$ \\
+$\tyMathReal$ & $\vFiniteInt{\sg'}{w'}{n}$ or $\vInt{n}$ & $\vReal{n}$ \\
+$\tyMathReal$ & $\vReal{x}$ & $\vReal{x}$ \\
+$\tyArray{\sigma}{\seq{d}}$ & $\vArray{b}{\seq{n}}{m}$
+  & $\owrong$ if $\fn{allocatable\_dims}(\seq{d})$ and $b = \false$; \\
+ & & otherwise
+     $\vArray{\fn{allocatable\_dims}(\seq{d})}{\seq{n}}{m}$
+     if $\fn{sizes\_match\_dims}(\seq{n}, \seq{d})$; \\
+ & & otherwise $\oerror$ \\
+\multicolumn{2}{@{}l}{every other combination} & $\owrong$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A numeric cast keeps the number, and is an error if the number does
+not fit a finite target type. A real number is rounded down, towards
+minus infinity, before it is converted to an integer of any kind. An
+array cast changes the allocatable flag of the array to that of the
+target type and leaves the sizes and the elements alone; it is an
+error if the target type has a fixed dimension that is not the size of
+the array. The element type of the target is not looked at. The array
+case of the function is the same computation as the step
+$\pArrayCast{\seq{d}}$ of $\fn{get\_value\_at\_path}$
+(\cref{sec:paths}).
+
+\section{Operators}\label{sec:eval-operators}
+
+\begin{mathpar}
+\Rule{E-Unop}
+  {\evtermvp{S}{t}{v} \\
+   \fn{eval\_unop}(\unop, v) = r}
+  {\evterm{S}{\tmUnop{\unop}{t}}{r}}
+\and
+\Rule{E-Binop-Short}
+  {\evtermvp{S}{t_1}{v_1} \\
+   \fn{short\_circuit}(\binop, v_1) = v}
+  {\evterm{S}{\tmBinop{\binop}{t_1}{t_2}}{v}}
+\and
+\Rule{E-Binop}
+  {\evtermvp{S}{t_1}{v_1} \\
+   \fn{short\_circuit}(\binop, v_1) = \none \\\\
+   \evtermvp{S}{t_2}{v_2} \\
+   \fn{eval\_binop}(\binop, v_1, v_2) = r}
+  {\evterm{S}{\tmBinop{\binop}{t_1}{t_2}}{r}}
+\end{mathpar}
+
+The left operand of a binary operator is evaluated first. The three
+logical operators do not evaluate their right operand if the left one
+decides the result:
+\[
+\fn{short\_circuit}(\binop, v) =
+\begin{cases}
+\vBool{\false} & \text{if $\binop$ is $\opAnd$ and } v = \vBool{\false} \\
+\vBool{\true} & \text{if $\binop$ is $\opOr$ and } v = \vBool{\true} \\
+\vBool{\true} & \text{if $\binop$ is $\opImplies$ and } v = \vBool{\false} \\
+\none & \text{in every other case}
+\end{cases}
+\]
+
+\paragraph{Unary operators.}
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+$\unop$ & $v$ & $\fn{eval\_unop}(\unop, v)$ \\
+\midrule
+$\opNegate$ & $\vFiniteInt{\sg}{w}{n}$
+  & $\vFiniteInt{\sg}{w}{(-n)}$ if $\fn{int\_fits}(\sg, w, -n)$;
+    otherwise $\oerror$ \\
+$\opNegate$ & $\vInt{n}$ & $\vInt{(-n)}$ \\
+$\opNegate$ & $\vReal{x}$ & $\vReal{(-x)}$ \\
+$\opComplement$ & $\vFiniteInt{\Signed}{w}{n}$
+  & $\vFiniteInt{\Signed}{w}{(-n-1)}$ \\
+$\opComplement$ & $\vFiniteInt{\Unsigned}{w}{n}$
+  & $\vFiniteInt{\Unsigned}{w}{(2^w - 1 - n)}$ \\
+$\opNot$ & $\vBool{b}$ & $\vBool{\neg b}$ \\
+\multicolumn{2}{@{}l}{every other combination} & $\owrong$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The complement of a finite integer is the complement of its bits; the
+theory computes it by the two formulas of the table
+(\isa{int\_complement}).
+
+\paragraph{Binary operators.}
+The binary operators are defined through five functions that lift an
+operation on numbers or booleans to values. In the following, $f$ is a
+function on integers and $f'$ one on real numbers.
+\begin{itemize}
+\item $\fn{generic\_finite\_int\_binop}(f, v_1, v_2)$: if
+  $v_1 = \vFiniteInt{\sg}{w}{n_1}$ and $v_2 = \vFiniteInt{\sg}{w}{n_2}$,
+  two finite integers of the same signedness and width, the result is
+  $\vFiniteInt{\sg}{w}{n}$ with $n = f(n_1, n_2)$ if
+  $\fn{int\_fits}(\sg, w, n)$, and $\oerror$ if not. In every other
+  case it is $\owrong$.
+\item $\fn{generic\_integer\_binop}(f, v_1, v_2)$: if
+  $v_1 = \vInt{n_1}$ and $v_2 = \vInt{n_2}$, the result is
+  $\vInt{f(n_1, n_2)}$. In every other case it is
+  $\fn{generic\_finite\_int\_binop}(f, v_1, v_2)$.
+\item $\fn{generic\_numeric\_binop}(f, f', v_1, v_2)$: if
+  $v_1 = \vReal{x_1}$ and $v_2 = \vReal{x_2}$, the result is
+  $\vReal{f'(x_1, x_2)}$. In every other case it is
+  $\fn{generic\_integer\_binop}(f, v_1, v_2)$.
+\item $\fn{generic\_numeric\_cmp\_binop}(R, R', v_1, v_2)$, for a
+  relation $R$ on integers and $R'$ on real numbers: the result is the
+  boolean $n_1 \mathrel{R} n_2$ if $v_1 = \vInt{n_1}$ and
+  $v_2 = \vInt{n_2}$, or if $v_1 = \vFiniteInt{\sg}{w}{n_1}$ and
+  $v_2 = \vFiniteInt{\sg}{w}{n_2}$; it is the boolean
+  $x_1 \mathrel{R'} x_2$ if $v_1 = \vReal{x_1}$ and $v_2 = \vReal{x_2}$;
+  and it is $\owrong$ in every other case. (The case of two finite
+  integers is the function \isa{generic\_finite\_int\_cmp\_binop} of
+  the theories.)
+\item $\fn{generic\_bool\_binop}(g, v_1, v_2)$, for an operation $g$
+  on booleans: the result is $\vBool{g(b_1, b_2)}$ if
+  $v_1 = \vBool{b_1}$ and $v_2 = \vBool{b_2}$, and $\owrong$ otherwise.
+\end{itemize}
+The operands of an arithmetic operation must be of the same kind, and
+two finite integers of the same signedness and width; the result is of
+that kind, and for finite integers it is an error if the result does
+not fit the type.
+
+\Cref{tab:eval-binop} defines $\fn{eval\_binop}$ with these. It uses
+the following auxiliary notions. A value is zero, $\fn{is\_zero}(v)$,
+if it is $\vFiniteInt{\sg}{w}{0}$, $\vInt{0}$ or $\vReal{0}$.
+Division and remainder on integers truncate towards zero, as in C:
+\[
+\fn{tdiv}(n_1, n_2) = \mathrm{sgn}(n_1) \cdot \mathrm{sgn}(n_2) \cdot
+   \lfloor |n_1| / |n_2| \rfloor
+\qquad\qquad
+\fn{tmod}(n_1, n_2) = \mathrm{sgn}(n_1) \cdot (|n_1| \bmod |n_2|)
+\]
+so that the remainder has the sign of the dividend. A shift is valid,
+$\fn{is\_valid\_shift}(v_1, v_2)$, if $v_1 = \vFiniteInt{\sg}{w}{n_1}$
+and $v_2 = \vFiniteInt{\sg'}{w'}{n_2}$ with $0 \le n_2 < w$: the shift
+count is not negative and is less than the width of the value that is
+shifted. The bitwise operations on integers are those of the
+two's-complement representation of unbounded width.
+
+\begin{table}[t]
+\centering
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.78\textwidth}@{}}
+\toprule
+$\binop$ & $\fn{eval\_binop}(\binop, v_1, v_2)$ \\
+\midrule
+$\opAdd$, $\opSubtract$, $\opMultiply$ &
+  $\fn{generic\_numeric\_binop}(f, f', v_1, v_2)$, with $f$ and $f'$
+  the addition, subtraction or multiplication of integers and of real
+  numbers \\
+$\opDivide$ &
+  $\oerror$ if $\fn{is\_zero}(v_2)$; otherwise
+  $\fn{generic\_numeric\_binop}(\fn{tdiv}, f', v_1, v_2)$ with $f'$ the
+  division of real numbers \\
+$\opModulo$ &
+  $\oerror$ if $\fn{is\_zero}(v_2)$; otherwise, if
+  $\fn{generic\_integer\_binop}(\fn{tdiv}, v_1, v_2)$ is $\oerror$ or
+  $\owrong$, then that; otherwise
+  $\fn{generic\_integer\_binop}(\fn{tmod}, v_1, v_2)$ \\
+$\opBitAnd$, $\opBitOr$, $\opBitXor$ &
+  $\fn{generic\_finite\_int\_binop}(f, v_1, v_2)$, with $f$ the
+  bitwise and, or, exclusive or of integers \\
+$\opShiftLeft$ &
+  $\oerror$ if not $\fn{is\_valid\_shift}(v_1, v_2)$; otherwise
+  $\fn{generic\_finite\_int\_binop}(f, v_1, v_2)$ with
+  $f(n_1, n_2) = n_1 \cdot 2^{n_2}$ \\
+$\opShiftRight$ &
+  $\oerror$ if not $\fn{is\_valid\_shift}(v_1, v_2)$; otherwise
+  $\fn{generic\_finite\_int\_binop}(f, v_1, v_2)$ with
+  $f(n_1, n_2) = \lfloor n_1 / 2^{n_2} \rfloor$ \\
+$\opEqual$ & $\vBool{\true}$ if $v_1$ and $v_2$ are the same value,
+  $\vBool{\false}$ if not \\
+$\opNotEqual$ & $\vBool{\false}$ if $v_1$ and $v_2$ are the same value,
+  $\vBool{\true}$ if not \\
+$\opLess$, $\opLessEqual$, $\opGreater$, $\opGreaterEqual$ &
+  $\fn{generic\_numeric\_cmp\_binop}(R, R', v_1, v_2)$, with $R$ and
+  $R'$ the order relation on integers and on real numbers \\
+$\opAnd$, $\opOr$, $\opImplies$ &
+  $\fn{generic\_bool\_binop}(g, v_1, v_2)$, with $g$ the conjunction,
+  disjunction or implication of booleans \\
+\bottomrule
+\end{tabular}
+\caption{The function \isa{eval\_binop}.}
+\label{tab:eval-binop}
+\end{table}
+
+Some points of the table deserve a remark.
+\begin{itemize}
+\item Overflow is an error for every arithmetic operation on finite
+  integers, signed or unsigned; nothing wraps around. This includes
+  the left shift: the result of $n_1 \cdot 2^{n_2}$ must fit the type.
+  A right shift of a negative number rounds towards minus infinity.
+\item The remainder is an error whenever the quotient would be: for
+  $\tyI{32}$, the remainder of $-2^{31}$ by $-1$ is an error, because
+  the quotient $2^{31}$ does not fit.
+\item The tests for a zero divisor and for a valid shift are made
+  before the kinds of the operands are compared. A division whose
+  operands are of different kinds and whose divisor is zero is
+  therefore $\oerror$ and not $\owrong$, and so is a shift of
+  something that is not a finite integer. Neither occurs in a
+  well-typed term.
+\item Both operands of a shift must have the same signedness and
+  width, since the shift is lifted like the other operations on finite
+  integers; the typing rule \rref{T-Binop-Bitwise} asks the same.
+\item Equality compares any two values, as mathematical objects. Two
+  arrays are equal if they have the same flag, the same sizes and the
+  same elements. For values of extern types it compares the handles.
+\end{itemize}
+
+\section{Local bindings and calls}\label{sec:eval-let}
+
+\begin{mathpar}
+\Rule{E-Let}
+  {\evterm{S}{t_1}{v_1} \\
+   S' = \fn{bind\_const\_local}(x, v_1, S) \\
+   \evtermvp{S'}{t_2}{v}}
+  {\evterm{S}{\tmLet{x}{t_1}{t_2}}{v}}
+\and
+\Rule{E-FunctionCall}
+  {\fn{is\_pure\_fun}(S, f) \\
+   \evcall{S}{f}{\seq{\tau}}{\seq{t}}{S'}{v}}
+  {\evterm{S}{\tmFunctionCall{f}{\seq{\tau}}{\seq{t}}}{v}}
+\end{mathpar}
+
+The bound term of a $\kw{let}$ is in a place position: its value is
+put into a new cell of the store without a check, even if it is
+allocated. The variable is a constant. The body is evaluated in the
+extended state and is in a value position, checked in that state. The
+extended state is not part of the outcome: when the $\kw{let}$ has
+been evaluated the cell is gone.
+
+The second premise of \rref{E-FunctionCall} is the evaluation of a
+call, which is defined in \cref{ch:exec-statements}, because it
+involves the execution of the body of the function. Its outcome is a
+state and a value, or $\oerror$, or $\owrong$. A term can call only a
+function that is pure in the sense of the state
+(\isa{is\_pure\_fun}):
+$\fn{is\_pure\_fun}(S, f)$ holds if $\sel{S}{\isFunctions}(f) = F$
+for some $F$, no parameter of $F$ is passed by reference, and
+$\sel{F}{\ifImpure}$ is false.
+The state $S'$ after the call is dropped; the theories remark that a
+pure function does not change the state. What a call can change is
+bounded by two theorems that are stated in \cref{ch:properties}
+(\isa{interp\_function\_call\_frame} and
+\isa{pure\_function\_call\_keeps\_world}): the variables of the
+caller and the length of the store are as before, a cell of the store
+can differ only if it was passed by reference, and a function that is
+not impure leaves the world alone. The arguments of the call are in
+place positions; how they are evaluated is part of the rule for
+calls.
+
+\section{Datatypes, records and arrays}\label{sec:eval-data}
+
+\begin{mathpar}
+\Rule{E-VariantCtor}
+  {\evtermvp{S}{t}{v}}
+  {\evterm{S}{\tmVariantCtor{C}{\seq{\tau}}{t}}{\vVariant{C}{v}}}
+\and
+\Rule{E-Record}
+  {\evtermsvp{S}{t_1, \dots, t_n}{v_1, \dots, v_n}}
+  {\evterm{S}{\tmRecord{l_1 = t_1, \dots, l_n = t_n}}
+          {\vRecord{l_1 = v_1, \dots, l_n = v_n}}}
+\and
+\Rule{E-RecordProj}
+  {\evterm{S}{t}{\vRecord{l_1 = v_1, \dots, l_n = v_n}} \\
+   j \text{ is the first index with } l_j = l}
+  {\evterm{S}{\tmRecordProj{t}{l}}{v_j}}
+\and
+\Rule{E-VariantProj}
+  {\evterm{S}{t}{\vVariant{C}{v}}}
+  {\evterm{S}{\tmVariantProj{t}{C}}{v}}
+\and
+\Rule{E-VariantProj-Mismatch}
+  {\evterm{S}{t}{\vVariant{C'}{v}} \\
+   C' \neq C}
+  {\evterm{S}{\tmVariantProj{t}{C}}{\oerror}}
+\and
+\Rule{E-ArrayProj}
+  {\evterm{S}{t}{\vArray{b}{\seq{n}}{m}} \\
+   \evtermsvp{S}{\seq{u}}{\seq{v}} \\\\
+   \fn{interpret\_index\_vals}(\seq{v}) = \seq{\imath} \\
+   \seq{\imath} \in \dom(m)}
+  {\evterm{S}{\tmArrayProj{t}{\seq{u}}}{m(\seq{\imath})}}
+\and
+\Rule{E-ArrayProj-Bounds}
+  {\evterm{S}{t}{\vArray{b}{\seq{n}}{m}} \\
+   \evtermsvp{S}{\seq{u}}{\seq{v}} \\\\
+   \fn{interpret\_index\_vals}(\seq{v}) = \seq{\imath} \\
+   \seq{\imath} \notin \dom(m)}
+  {\evterm{S}{\tmArrayProj{t}{\seq{u}}}{\oerror}}
+\and
+\Rule{E-Sizeof}
+  {\evterm{S}{t}{\vArray{b}{\seq{n}}{m}}}
+  {\evterm{S}{\tmSizeof{t}}{\fn{array\_size\_to\_value}(\seq{n})}}
+\end{mathpar}
+
+The type arguments of a constructor application play no part in its
+evaluation. The operand of a projection is in a place position: taking
+a part of an allocated value copies nothing. Projecting the payload of
+a constructor other than the one the value was built with is an error,
+and so is an index that is not an index of the array.
+
+In \rref{E-ArrayProj} the array is evaluated before the indices, and
+if its value is not an array the outcome is $\owrong$ whatever the
+indices do. The index values are turned into integers by
+\[
+\fn{interpret\_index\_vals}(v_1, \dots, v_k) = (n_1, \dots, n_k)
+\quad\text{if } v_j = \vU{64}{(n_j)} \text{ for every } j ,
+\]
+which is undefined, making the outcome $\owrong$, if some index value
+is not of that form. The number of indices is not compared with the
+number of dimensions; an index list of the wrong length is not in the
+domain of $m$, and gives $\oerror$.
+
+The size of an array is a number if the array has one dimension and a
+tuple (\cref{sec:tuples}) if not, in agreement with the function
+$\fn{sizeof\_type}$ of the typing rule \rref{T-Sizeof}:
+\[
+\fn{array\_size\_to\_value}(n_1, \dots, n_k) =
+\begin{cases}
+\vU{64}{(n_1)} & \text{if } k = 1 \\
+\vRecord{\texttt{"0"} = \vU{64}{(n_1)}, \dots,
+         \texttt{"}k{-}1\texttt{"} = \vU{64}{(n_k)}} & \text{otherwise}
+\end{cases}
+\]
+
+\section{Matching}\label{sec:eval-match}
+
+\begin{mathpar}
+\Rule{E-Match}
+  {\evterm{S}{t}{v} \\
+   \fn{find\_matching\_arm}(v, \seq{\arm{p}{t}}) = t_j \\
+   \evtermvp{S}{t_j}{v'}}
+  {\evterm{S}{\tmMatch{t}{\arm{p_1}{t_1} \armsep \dots \armsep \arm{p_n}{t_n}}}{v'}}
+\and
+\Rule{E-Match-NoArm}
+  {\evterm{S}{t}{v} \\
+   \fn{find\_matching\_arm}(v, \seq{\arm{p}{t}}) = \oerror}
+  {\evterm{S}{\tmMatch{t}{\arm{p_1}{t_1} \armsep \dots \armsep \arm{p_n}{t_n}}}{\oerror}}
+\end{mathpar}
+
+The scrutinee is in a place position. The arms are tried in order:
+$\fn{find\_matching\_arm}(v, \seq{\arm{p}{t}})$ is the body $t_j$ of
+the first arm whose pattern $p_j$ the value $v$ matches, and $\oerror$
+if $v$ matches none of the patterns. Only the body of that arm is
+evaluated, in a value position. Since patterns bind no variables, the
+state is not extended.
+
+Whether a value matches a pattern (\isa{pattern\_matches}) is defined
+by recursion on the pattern:
+\begin{center}
+\begin{tabular}{@{}l@{\qquad}p{0.66\textwidth}@{}}
+\toprule
+$p$ & $v$ matches $p$ if \\
+\midrule
+$\patWildcard$ & always \\
+$\patBool{b}$ & $v = \vBool{b}$ \\
+$\patInt{n}$ & $v = \vFiniteInt{\sg}{w}{n}$ for some $\sg$ and $w$ \\
+$\patVariant{C}{p'}$ & $v = \vVariant{C}{v'}$ and $v'$ matches $p'$ \\
+$\patRecord{l_1 = p_1, \dots, l_n = p_n}$ &
+  $v = \vRecord{l_1 = v_1, \dots, l_n = v_n}$, a record with the same
+  names in the same order, and $v_i$ matches $p_i$ for every $i$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+A value of a kind that does not fit the pattern does not match it;
+this is never $\owrong$. In particular an integer pattern is not
+matched by a mathematical integer $\vInt{n}$, which agrees with the
+typing of patterns (\cref{sec:typing-match}).
+
+\section{Allocation tests and default values}\label{sec:default-value}
+
+\begin{mathpar}
+\Rule{E-Allocated}
+  {\evterm{S}{t}{v} \\
+   b = \fn{is\_allocated}(\sel{S}{\isExternAlloc}, v)}
+  {\evterm{S}{\tmAllocated{t}}{\vBool{b}}}
+\and
+\Rule{E-Default}
+  {\fn{default\_value}(S, \applysubst{\sel{S}{\isTyArgs}}{\tau}) = r}
+  {\evterm{S}{\tmDefault{\tau}}{\fn{value\_position}(S, r)}}
+\end{mathpar}
+
+The term $\tmAllocated{t}$ makes the notion of \cref{sec:allocated}
+available to ghost code; its operand is in a place position.
+
+The type of a default value may mention the type parameters of the
+function that is being executed. The state knows what they stand for,
+and the default value is computed for the type after the substitution
+$\sel{S}{\isTyArgs}$. The result is subject to the check of value
+positions wherever the term occurs: this is rule R3.
+
+The function $\fn{default\_value}(S, \tau)$ depends on the state for
+the tables of datatypes. Its result is a value or $\owrong$, and it is
+a partial function.
+
+\begin{center}
+\small
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.62\textwidth}@{}}
+\toprule
+$\tau$ & $\fn{default\_value}(S, \tau)$ \\
+\midrule
+$\tyBool$ & $\vBool{\false}$ \\
+$\tyFiniteInt{\sg}{w}$ & $\vFiniteInt{\sg}{w}{0}$ \\
+$\tyMathInt$ & $\vInt{0}$ \\
+$\tyMathReal$ & $\vReal{0}$ \\
+$\tyExtern{X}{a}$ & $\vExtern{X}{a}{0}$ \\
+$\tyRecord{l_1 : \tau_1, \dots, l_n : \tau_n}$ &
+  $\vRecord{l_1 = v_1, \dots, l_n = v_n}$ where
+  $v_i = \fn{default\_value}(S, \tau_i)$ \\
+$\tyDatatype{D}{\seq{\tau}}$ &
+  $\vVariant{C}{v}$, where $C$ is the first constructor of the list
+  $\sel{S}{\isDataCtorsByType}(D)$,
+  $\sel{S}{\isDataCtors}(C) = (D', \seq{\alpha}, \sigma)$ with
+  $\len{\seq{\alpha}} = \len{\seq{\tau}}$, and
+  $v = \fn{default\_value}(S,
+  \applysubst{\substof{\seq{\alpha}}{\seq{\tau}}}{\sigma})$;
+  $\owrong$ if $D$ has no list of constructors, or the list is empty,
+  or $C$ has no entry, or the lengths differ \\
+$\tyArray{\sigma}{\dimFixed{n_1},\dots,\dimFixed{n_k}}$ &
+  $\vArray{\false}{(n_1,\dots,n_k)}{m}$, where $m$ maps every index
+  list of $\fn{all\_indices}(n_1,\dots,n_k)$ to
+  $\fn{default\_value}(S, \sigma)$ \\
+$\tyArray{\sigma}{\seq{d}}$, some $d_j$ not fixed &
+  $\vArray{\fn{allocatable\_dims}(\seq{d})}{(0,\dots,0)}{\emptyset}$,
+  with one size $0$ for each dimension \\
+$\tyVar{\alpha}$ & $\owrong$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Where the function is
+applied to parts of the type, in the cases of a record, a datatype and
+an array of fixed dimensions, a part whose default value is $\owrong$
+makes the result $\owrong$, and a part at which the function is
+undefined makes it undefined; the fields of a record are taken from
+left to right and the first that is not a value decides. An array of
+fixed dimensions computes the default value of its element type even
+if it has no elements.
+
+So the default value of a number is zero, of a boolean
+$\vBool{\false}$, of an extern type the handle $0$, of a datatype its
+first constructor applied to the default value of the payload, of an
+array of fixed size the array of default values, and of every other
+array the empty array, with all sizes $0$. A type variable has no
+default value, but none is left after the substitution if the state
+agrees with an environment (\cref{tab:state-matches-env},
+condition 9).
+
+The function is partial because the recursion goes through the payload
+types of datatypes and need not end: if the first constructor of a
+datatype $D$ has a payload whose default value needs the default value
+of $D$ again, the equations have no solution, and
+$\fn{default\_value}$ is undefined. The term $\tmDefault{\tau}$ then
+has no outcome, like a loop that does not terminate. The theories
+define the function with a fuel argument, and it is to be read here
+as the interpreter is in \cref{def:evaluation}: it has the result $r$
+if the function of the theories returns $r$ for some fuel, and the
+result is then the same for all greater fuels
+(\isa{default\_value\_fuel\_mono}). \Cref{app:limitations} comes back
+to datatypes without a default value.
+
+In executable mode a default value is not allocated for most types:
+the default arrays of allocatable type are empty, and the default
+handle of an extern type of level $\allocNever$ or
+$\allocIfNotDefault$ is not allocated. The exception is an extern type
+of level $\allocUnknown$, for which the oracle is asked about the
+handle $0$. For such a type, and for types that contain it, R3 can
+make $\tmDefault{\tau}$ an $\oerror$.
+
+\section{Quantifiers}\label{sec:eval-quantifiers}
+
+A quantifier ranges over all the values of a type. The set of values
+of a ground type $\tau$ in a state $S$ is
+\[
+\fn{values\_of\_type}(S, \tau) = \{\, v \mid \vty{v}{\tau} \,\}
+\]
+where the typing of values (\cref{sec:value-typing}) is relative to
+the tables $\sel{S}{\isDatatypes}$ and $\sel{S}{\isDataCtors}$ of the
+state. The set is infinite for most types, and the premise of the
+following rules is infinitary: the body is evaluated once for every
+value of the set.
+
+These are the two rules of the chapter in which the depth changes, and
+they show it. Let
+$V = \fn{values\_of\_type}(S, \applysubst{\sel{S}{\isTyArgs}}{\tau})$,
+and for $v \in V$ let $S_v = \fn{bind\_const\_local}(x, v, S)$.
+
+\begin{mathpar}
+\Rule{E-Quantifier}
+  {\evtermd{d}{S_v}{t}{\vBool{b_v}} \text{ for every } v \in V \\
+   b = \mathop{Q}_{v \in V} b_v}
+  {\evtermd{d+1}{S}{\tmQuantifier{Q}{x}{\tau}{t}}{\vBool{b}}}
+\and
+\Rule{E-Quantifier-Error}
+  {\evtermd{d}{S_v}{t}{r_v} \text{ for every } v \in V \\\\
+   \text{every $r_v$ is a boolean or $\oerror$} \\
+   r_v = \oerror \text{ for some } v \in V}
+  {\evtermd{d+1}{S}{\tmQuantifier{Q}{x}{\tau}{t}}{\oerror}}
+\end{mathpar}
+
+In \rref{E-Quantifier} every instance evaluates to a boolean $b_v$,
+and $b$ is their conjunction if $Q$ is $\qForall$ (true if $b_v$ is
+true for every $v \in V$) and their disjunction if $Q$ is $\qExists$
+(true if $b_v$ is true for some $v \in V$).
+
+The outcome of a quantifier is not decided from left to right; there
+is no order in which the instances are evaluated. Given that every
+instance has an outcome $r_v$ at the depth $d$, the outcome of the
+quantifier at the depth $d + 1$ is
+\begin{enumerate}[nosep]
+\item $\owrong$, if some $r_v$ is $\owrong$ or is a value that is not
+  a boolean;
+\item otherwise $\oerror$, if some $r_v$ is $\oerror$;
+\item otherwise the boolean of rule \rref{E-Quantifier}.
+\end{enumerate}
+So $\owrong$ wins over $\oerror$, and an $\oerror$ in one instance
+makes the quantifier an $\oerror$ even if another instance would have
+decided it: $\tmQuantifier{\qExists}{x}{\tau}{t}$ is an $\oerror$ if
+$t$ is an $\oerror$ for one value of $x$ and true for another. The
+theories compute the three cases with the functions
+\isa{instances\_error} and \isa{eval\_quantifier}. The body is not in a
+value position, and it is evaluated in the mode of the state; that a
+quantifier occurs in ghost code only is a matter of typing
+(\rref{T-Quantifier}).
+
+If some instance has no outcome at the depth $d$, the quantifier has
+no outcome at the depth $d + 1$, whatever the other instances are; and
+no quantifier has an outcome at the depth $0$. The theories say this
+through the function \isa{converged}, which gives each instance the
+least fuel at which it has an outcome.
+
+\paragraph{Why the depth is needed.}
+With the fuel alone, a quantifier could not be evaluated: its
+instances are infinitely many and no finite fuel is enough for all of
+them. The interpreter therefore lets every instance have the fuel that
+it needs, and bounds the nesting of this device by the depth. The
+depth cannot be removed from the rules as the fuel can. If every
+instance of a quantifier has an outcome, but the instances need
+depths without a bound, then there is no depth at which they all have
+one, and the quantifier has no outcome. Nothing in the definition of
+the interpreter excludes this: it is what happens if the body calls a
+recursive function that itself evaluates quantifiers, to a nesting
+that grows with the value of the quantified variable. A rule that
+concluded the outcome of the quantifier from $\evterm{S_v}{t}{r_v}$
+for every $v$, without the depth, would not be a true statement about
+the interpreter for such a term.
+
+\section{Lvalues}\label{sec:eval-lvalues}
+
+An lvalue (\cref{sec:syntax-terms}) evaluates, as a term, to the value
+that is at a place. Statements that write to a place, and calls that
+pass one by reference, need the place itself. The relation
+\[
+\evlval{S}{b}{t}{a}{\seq{\pi}}
+\]
+(\isa{interp\_lvalue}) evaluates the lvalue $t$ to an address $a$ and
+a path $\seq{\pi}$: the place is the part at the path $\seq{\pi}$ of
+the value in the cell $a$. The boolean $b$ is $\true$ when the place
+is going to be written, and then the variable at the root of the
+lvalue must not be a constant.
+
+\begin{mathpar}
+\Rule{L-Var-Local}
+  {\text{not } (b \text{ and } x \in \sel{S}{\isConstLocals}) \\
+   \sel{S}{\isLocals}(x) = a}
+  {\evlval{S}{b}{\tmVar{x}}{a}{\pempty}}
+\and
+\Rule{L-Var-Ref}
+  {\text{not } (b \text{ and } x \in \sel{S}{\isConstLocals}) \\
+   x \notin \dom(\sel{S}{\isLocals}) \\
+   \sel{S}{\isRefs}(x) = (a, \seq{\pi})}
+  {\evlval{S}{b}{\tmVar{x}}{a}{\seq{\pi}}}
+\and
+\Rule{L-RecordProj}
+  {\evlval{S}{b}{t}{a}{\seq{\pi}}}
+  {\evlval{S}{b}{\tmRecordProj{t}{l}}{a}{\psnoc{\seq{\pi}}{\pRecordProj{l}}}}
+\and
+\Rule{L-VariantProj}
+  {\evlval{S}{b}{t}{a}{\seq{\pi}}}
+  {\evlval{S}{b}{\tmVariantProj{t}{C}}{a}{\psnoc{\seq{\pi}}{\pVariantProj{C}}}}
+\and
+\Rule{L-ArrayProj}
+  {\evlval{S}{b}{t}{a}{\seq{\pi}} \\
+   \evtermsvp{S}{\seq{u}}{\seq{v}} \\
+   \fn{interpret\_index\_vals}(\seq{v}) = \seq{\imath}}
+  {\evlval{S}{b}{\tmArrayProj{t}{\seq{u}}}{a}{\psnoc{\seq{\pi}}{\pArrayProj{\seq{\imath}}}}}
+\and
+\Rule{L-Cast}
+  {\evlval{S}{b}{t}{a}{\seq{\pi}}}
+  {\evlval{S}{b}{\tmCast{\tyArray{\sigma}{\seq{d}}}{t}}{a}{\psnoc{\seq{\pi}}{\pArrayCast{\seq{d}}}}}
+\end{mathpar}
+
+A variable with a cell of its own is the place at the empty path of
+that cell; a reference is the place that it was bound to. Each
+projection and each array cast adds a step to the path. The index
+terms of an array projection are evaluated, in value positions, when
+the lvalue is evaluated, and the place is fixed from then on: later
+changes of the variables in the index terms do not move it.
+
+Some properties of the relation that are not obvious from the rules:
+\begin{itemize}
+\item The evaluation of an lvalue does not look at the value in the
+  store. It does not check that the path can be followed: a field that
+  does not exist, a constructor that the value was not built with and
+  an index outside the array are discovered when the path is used,
+  by $\fn{get\_value\_at\_path}$ or $\fn{update\_value\_at\_path}$
+  (\cref{sec:paths}). The statements and calls that evaluate an lvalue
+  therefore often evaluate it as a term as well
+  (\cref{ch:exec-statements}).
+\item A global constant has no address. An lvalue whose root is a
+  global constant has the outcome $\owrong$, also when $b$ is
+  $\false$.
+\item No $\oerror$ originates in these rules; an lvalue evaluates to
+  $\oerror$ only if one of its index terms does, by propagation.
+\item A place that is found with $b = \true$ is found, and is the
+  same, with $b = \false$ (\isa{interp\_lvalue\_writable\_Inr}).
+\end{itemize}
+
+\section{Where $\owrong$ originates}\label{sec:wrong-terms}
+
+\Cref{tab:wrong-terms} lists, for each form of term, the situations in
+which the outcome is $\owrong$ without a subterm having that outcome.
+It is the catch-all convention of \cref{sec:outcomes} spelt out for
+the rules of this chapter, and it corresponds to the places where the
+clauses of \isa{interp\_term} and \isa{interp\_lvalue} return
+\isa{TypeError}. The forms that are not in the table (boolean and
+array literals, $\kw{let}$, constructor application, records,
+$\kw{match}$, $\kw{allocated}$) never originate $\owrong$.
+
+\begin{table}[t]
+\centering
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.7\textwidth}@{}}
+\toprule
+form & the outcome is $\owrong$ if \\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Terms}} \\
+$\tmLitInt{n}$ & $\fn{get\_type\_for\_int}(n)$ is undefined \\
+$\tmVar{x}$ & $x$ is in none of $\dom(\sel{S}{\isLocals})$,
+  $\dom(\sel{S}{\isRefs})$, $\dom(\sel{S}{\isGlobals})$; or
+  $\fn{get\_value\_at\_path}$ is $\owrong$ \\
+$\tmCast{\tau}{t}$ & $\fn{cast\_value}$ is $\owrong$ \\
+$\tmUnop{\unop}{t}$, $\tmBinop{\binop}{t_1}{t_2}$ &
+  $\fn{eval\_unop}$ or $\fn{eval\_binop}$ is $\owrong$ \\
+$\tmFunctionCall{f}{\seq{\tau}}{\seq{t}}$ &
+  not $\fn{is\_pure\_fun}(S, f)$; or the call is $\owrong$
+  (\cref{ch:exec-statements}) \\
+$\tmRecordProj{t}{l}$ & the value of $t$ is not a record, or is a
+  record without a field $l$ \\
+$\tmVariantProj{t}{C}$ & the value of $t$ is not a variant \\
+$\tmArrayProj{t}{\seq{u}}$ & the value of $t$ is not an array; or
+  some index value is not of the form $\vU{64}{n}$ \\
+$\tmSizeof{t}$ & the value of $t$ is not an array \\
+$\tmQuantifier{Q}{x}{\tau}{t}$ & some instance is $\owrong$ or
+  evaluates to a value that is not a boolean
+  (\cref{sec:eval-quantifiers}) \\
+$\tmDefault{\tau}$ & $\fn{default\_value}$ is $\owrong$ \\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Lvalues}} \\
+$\tmVar{x}$ & $b$ is $\true$ and $x \in \sel{S}{\isConstLocals}$; or
+  $x$ is in neither $\dom(\sel{S}{\isLocals})$ nor
+  $\dom(\sel{S}{\isRefs})$ \\
+$\tmArrayProj{t}{\seq{u}}$ & some index value is not of the form
+  $\vU{64}{n}$ \\
+$\tmCast{\tau}{t}$ & $\tau$ is not an array type \\
+any other term & always: the term is not of the shape of an lvalue \\
+\bottomrule
+\end{tabular}
+\caption{The situations in which $\owrong$ originates in the
+evaluation of a term or of an lvalue.}
+\label{tab:wrong-terms}
+\end{table}
+
+\section{An example}\label{sec:eval-example}
+
+Take the term of \cref{sec:typing-example},
+\[
+\tmLet{v}{\tmCast{\tyArray{\tyI{32}}{\dimUnknown}}{a}}
+      {\tmRecord{\mathit{first} = \tmArrayProj{v}{z},\;
+                 \mathit{big} = \tmBinop{\opLess}{10}{\tmArrayProj{v}{z}}}}
+\]
+with $z$ standing for $\tmCast{\tyU{64}}{0}$, and a state $S$ in
+executable mode in which $\sel{S}{\isLocals}(a) = 0$, the store has
+the one cell $\sel{S}{\isStore}(0) = A$, and
+\[
+A = \vArray{\false}{(4)}{m}, \qquad
+m = \{(0) \mapsto \vI{32}{7},\; (1) \mapsto \vI{32}{8},\;
+      (2) \mapsto \vI{32}{9},\; (3) \mapsto \vI{32}{10}\} .
+\]
+\begin{enumerate}[nosep]
+\item $\evterm{S}{a}{A}$ by \rref{E-Var-Local}.
+\item $\evterm{S}{\tmCast{\tyArray{\tyI{32}}{\dimUnknown}}{a}}{A}$ by
+  \rref{E-Cast-Array}. The operand is in a place position. The target
+  type is not allocatable and its one dimension agrees with every
+  size, so $\fn{cast\_value}$ returns the array with the flag
+  $\false$, which is $A$ itself.
+\item Let $S' = \fn{bind\_const\_local}(v, A, S)$. Its store has a
+  second cell, $\sel{S'}{\isStore}(1) = A$, with
+  $\sel{S'}{\isLocals}(v) = 1$ and $v \in \sel{S'}{\isConstLocals}$.
+\item $\evterm{S'}{0}{\vI{32}{0}}$ by \rref{E-LitInt}, and
+  $\evterm{S'}{z}{\vU{64}{0}}$ by \rref{E-Cast-Numeric}: a number is
+  not allocated, and $0$ fits $\tyU{64}$.
+\item $\evterm{S'}{\tmArrayProj{v}{z}}{\vI{32}{7}}$ by
+  \rref{E-ArrayProj}: $v$ evaluates to $A$, the list of indices to
+  $\vU{64}{0}$, the index list is $(0)$, and $m((0)) = \vI{32}{7}$.
+\item $\evterm{S'}{\tmBinop{\opLess}{10}{\tmArrayProj{v}{z}}}{\vBool{\false}}$
+  by \rref{E-Binop}: the operands evaluate to $\vI{32}{10}$ and
+  $\vI{32}{7}$, the operator is not a logical one, and
+  $\fn{eval\_binop}$ compares two finite integers of the same type.
+\item The record evaluates to
+  $\vRecord{\mathit{first} = \vI{32}{7},\; \mathit{big} = \vBool{\false}}$
+  by \rref{E-Record}; neither field is allocated.
+\item The body of the $\kw{let}$ is in a value position; the record is
+  not allocated, and by \rref{E-Let} the whole term evaluates to it
+  in $S$.
+\end{enumerate}
+The array was never in a value position, although it was bound to a
+variable. Now let $a$ be an allocatable array instead, of type
+$\tyArray{\tyI{32}}{\dimAllocatable}$, with the same elements and the
+flag $\true$, and consider $\tmLet{v}{a}{v}$ in executable mode. The
+term is well-typed, since its type is complete. The body $v$
+evaluates to the array, which is allocated, in a value position, and
+the outcome of the term is $\oerror$ by R1: the term would copy an
+array that owns its storage. Typing rules out copies of views; that
+allocated values are not copied is a property that a program must be
+shown to have.
