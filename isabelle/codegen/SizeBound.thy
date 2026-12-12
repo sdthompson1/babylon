@@ -24,7 +24,13 @@ begin
       (size_fits) at B_f: the parameter and return types, the type of every
       subterm of the body, the type of every variable declaration, the type
       arguments and the instantiated return type of every call, and the
-      cast types; and every global's type fits.
+      cast types; every global's type fits; and so does the fixed array
+      type of every data buffer of a global's value (buffer_types: where
+      the value has an array at an array type whose dimensions are not all
+      fixed, the type T[n1, .., nd] with the value's sizes). A function
+      needs no such check: its storage is declared at complete types, which
+      are among its types; the storage of a constant of type T[] is made by
+      the generator from the value.
 
    The soundness lemmas (static part):
      (a) sizeable_call_bound: at every call site f<tys> in g, |tyi| at any
@@ -32,6 +38,8 @@ begin
      (b) sizeable_fun_type_fits: every checked type of g fits at any
          assignment bounded by B_g;
      (c) sizeable_global_fits: every global's type fits;
+         sizeable_global_buffer_fits: so does the type of every data buffer
+         of a global's value;
      (d) sizeable_acyclic: the datatypes are acyclic.
    The dynamic part ("IS_TyArgs of the running function is bounded by B_f")
    is an induction over the interpreter that the simulation proof of stage 6
@@ -612,6 +620,97 @@ definition global_types :: "CoreModule \<Rightarrow> (string \<times> CoreType) 
   "global_types m = sorted_list_of_fmap (TE_GlobalVars (CM_TyEnv m))"
 
 
+section \<open>The data buffers of a global's value\<close>
+
+(* The fixed array types of the data buffers of a value at a type: where
+   the value has an array at an array type whose dimensions are not all
+   fixed, the type with the sizes of the value. It is the type that the
+   array had before its conversion, and the layout of the data buffer that
+   the generator makes for it (init_value, CodeGen.thy). The elements are
+   taken from the entries of the element map (all_indices of the sizes can
+   be long when there is no element). *)
+lemma sorted_list_of_fmap_lookup:
+  "(k, v) \<in> set (sorted_list_of_fmap M) \<Longrightarrow> fmlookup M k = Some v"
+  by (auto simp: sorted_list_of_fmap_def fmlookup_dom_iff image_iff)
+
+function buffer_types :: "CoreTyEnv \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> CoreType list" where
+  "buffer_types env ty (CV_Record fvs) =
+    (case ty of
+       CoreTy_Record fldTys \<Rightarrow>
+         concat (map (\<lambda>(f, v). case map_of fldTys f of
+                                 Some fty \<Rightarrow> buffer_types env fty v
+                               | None \<Rightarrow> []) fvs)
+     | _ \<Rightarrow> [])"
+| "buffer_types env ty (CV_Variant c p) =
+    (case ty of
+       CoreTy_Datatype dtName args \<Rightarrow>
+         (case fmlookup (TE_DataCtors env) c of
+            Some (_, tyvars, payloadTy) \<Rightarrow>
+              buffer_types env (apply_subst (fmap_of_list (zip tyvars args)) payloadTy) p
+          | None \<Rightarrow> [])
+     | _ \<Rightarrow> [])"
+| "buffer_types env ty (CV_Array al sizes elems) =
+    (case ty of
+       CoreTy_Array elemTy dims \<Rightarrow>
+         (if dims_all_fixed dims then [] else [CoreTy_Array elemTy (map CoreDim_Fixed sizes)])
+         @ concat (map (\<lambda>(idx, v). buffer_types env elemTy v) (sorted_list_of_fmap elems))
+     | _ \<Rightarrow> [])"
+| "buffer_types env ty (CV_Bool b) = []"
+| "buffer_types env ty (CV_FiniteInt s b i) = []"
+| "buffer_types env ty (CV_Int i) = []"
+| "buffer_types env ty (CV_Real r) = []"
+| "buffer_types env ty (CV_Extern n l h) = []"
+  by pat_completeness auto
+
+termination
+  by (relation "measure (\<lambda>(env, ty, v). size v)")
+     (auto dest!: size_record_field sorted_list_of_fmap_lookup size_array_lookup)
+
+(* The data buffers of a component are among those of the whole. *)
+lemma buffer_types_field:
+  "(f, v) \<in> set fvs \<Longrightarrow> map_of fldTys f = Some fty
+   \<Longrightarrow> set (buffer_types env fty v) \<subseteq> set (buffer_types env (CoreTy_Record fldTys) (CV_Record fvs))"
+  by force
+
+lemma buffer_types_payload:
+  "fmlookup (TE_DataCtors env) c = Some (dt, tyvars, payloadTy)
+   \<Longrightarrow> buffer_types env (CoreTy_Datatype dtName args) (CV_Variant c p)
+       = buffer_types env (apply_subst (fmap_of_list (zip tyvars args)) payloadTy) p"
+  by simp
+
+lemma buffer_types_elem:
+  "fmlookup elems idx = Some v
+   \<Longrightarrow> set (buffer_types env elemTy v) \<subseteq> set (buffer_types env (CoreTy_Array elemTy dims) (CV_Array al sizes elems))"
+  by (force simp: sorted_list_of_fmap_def fmlookup_dom_iff image_iff)
+
+lemma buffer_types_array:
+  "\<not> dims_all_fixed dims
+   \<Longrightarrow> CoreTy_Array elemTy (map CoreDim_Fixed sizes)
+       \<in> set (buffer_types env (CoreTy_Array elemTy dims) (CV_Array al sizes elems))"
+  by simp
+
+(* What it says of such a type that it fits: the rule for a fixed array
+   type, with the sizes of the value. *)
+lemma size_fits_fixed_of_sizes:
+  "size_fits env P sz (CoreTy_Array elemTy (map CoreDim_Fixed sizes))
+   \<longleftrightarrow> sizes_count sizes < u64_max \<and> type_size env P sz elemTy * sizes_count sizes < u64_max
+       \<and> size_fits env P sz elemTy"
+proof -
+  have f: "dims_all_fixed (map CoreDim_Fixed sizes)" by (induction sizes) (simp_all add: dims_all_fixed_def)
+  have c: "dims_count (map CoreDim_Fixed sizes) = sizes_count sizes"
+    by (simp add: dims_count_def sizes_count_def comp_def)
+  show ?thesis unfolding size_fits_def type_size_def by (simp add: f c)
+qed
+
+(* The data buffers of the values of the globals, each with its global. *)
+definition global_buffer_types :: "CoreModule \<Rightarrow> (string \<times> CoreType) list" where
+  "global_buffer_types m =
+    concat (map (\<lambda>(g, v). case fmlookup (TE_GlobalVars (CM_TyEnv m)) g of
+                             Some ty \<Rightarrow> map (Pair g) (buffer_types (CM_TyEnv m) ty v)
+                           | None \<Rightarrow> [])
+                (sorted_list_of_fmap (CM_GlobalVars m)))"
+
+
 section \<open>The check\<close>
 
 datatype SizeError =
@@ -622,6 +721,8 @@ datatype SizeError =
   | SE_SizeTooLarge string CoreType "(string \<times> nat) list"
       \<comment> \<open>function, type, and the bounds of the type parameters at which its size exceeds 2^64 - 1\<close>
   | SE_GlobalTooLarge string CoreType   \<comment> \<open>global and its type, whose size exceeds 2^64 - 1\<close>
+  | SE_GlobalValueTooLarge string CoreType
+      \<comment> \<open>global and the type of a data buffer of its value, whose size exceeds 2^64 - 1\<close>
 
 (* The bound of a function as an assignment. *)
 definition fun_bound :: "nat \<Rightarrow> CoreModule \<Rightarrow> string \<Rightarrow> string \<Rightarrow> nat" where
@@ -647,7 +748,10 @@ definition check_global_sizes :: "nat \<Rightarrow> CoreModule \<Rightarrow> Siz
   "check_global_sizes P m =
     (case find (\<lambda>(g, ty). \<not> size_fits (CM_TyEnv m) P (\<lambda>_. 0) ty) (global_types m) of
        Some (g, ty) \<Rightarrow> Some (SE_GlobalTooLarge g ty)
-     | None \<Rightarrow> None)"
+     | None \<Rightarrow>
+         (case find (\<lambda>(g, ty). \<not> size_fits (CM_TyEnv m) P (\<lambda>_. 0) ty) (global_buffer_types m) of
+            Some (g, ty) \<Rightarrow> Some (SE_GlobalValueTooLarge g ty)
+          | None \<Rightarrow> None))"
 
 (* The first error of a list of checks. *)
 fun first_error :: "SizeError option list \<Rightarrow> SizeError option" where
@@ -738,6 +842,24 @@ proof -
   ultimately have fits: "size_fits (CM_TyEnv m) P (\<lambda>_. 0) ty"
     by (auto simp: check_global_sizes_def find_None_iff split: option.splits)
   show ?thesis by (rule size_fits_anti_mono[OF _ assms(3) fits]) simp
+qed
+
+(* (c), for the value: the fixed array type of every data buffer of a
+   global's value fits. *)
+theorem sizeable_global_buffer_fits:
+  assumes "core_module_sizeable P m"
+    and "fmlookup (TE_GlobalVars (CM_TyEnv m)) g = Some ty" and "fmlookup (CM_GlobalVars m) g = Some v"
+    and "bty \<in> set (buffer_types (CM_TyEnv m) ty v)" and "P' \<le> P"
+  shows "size_fits (CM_TyEnv m) P' (\<lambda>_. 0) bty"
+proof -
+  have "check_global_sizes P m = None" by (rule sizeable_parts(4)[OF assms(1)])
+  moreover have "(g, v) \<in> set (sorted_list_of_fmap (CM_GlobalVars m))"
+    using assms(3) by (simp add: sorted_list_of_fmap_def fmlookup_dom_iff image_iff)
+  then have "(g, bty) \<in> set (global_buffer_types m)"
+    unfolding global_buffer_types_def using assms(2,4) by force
+  ultimately have fits: "size_fits (CM_TyEnv m) P (\<lambda>_. 0) bty"
+    by (auto simp: check_global_sizes_def find_None_iff split: option.splits)
+  show ?thesis by (rule size_fits_anti_mono[OF _ assms(5) fits]) simp
 qed
 
 (* (a): at every call site f<tys> in g, the size of each type argument at

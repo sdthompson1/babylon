@@ -66,6 +66,9 @@ fun size_error_to_strings :: "SizeError \<Rightarrow> string list" where
 | "size_error_to_strings (SE_GlobalTooLarge g ty) =
      [''the type '' @ quote (core_type_to_string ty) @ '' of the global '' @ quote g
       @ '' needs more than 18446744073709551615 bytes'']"
+| "size_error_to_strings (SE_GlobalValueTooLarge g ty) =
+     [''in the value of the global '' @ quote g @ '', the type '' @ quote (core_type_to_string ty)
+      @ '' may need more than 18446744073709551615 bytes'']"
 
 (* The code generator's errors in the user's terms (CodeGen.thy, section
    3.9 of minic/DESIGN.md). *)
@@ -88,6 +91,9 @@ fun cg_error_to_strings :: "CGError \<Rightarrow> string list" where
      [''internal compiler error: function '' @ quote f @ '': parameter names and signature disagree'']"
 | "cg_error_to_strings (CGE_GlobalHandle g) =
      [''the global '' @ quote g @ '' holds a non-null value of an extern type'']"
+| "cg_error_to_strings (CGE_GlobalAllocated g) =
+     [''not implemented: the global '' @ quote g
+      @ '' holds an array with elements at a type with an allocatable dimension'']"
 | "cg_error_to_strings (CGE_Ghost f) =
      [''internal compiler error: a ghost construct survived erasure in function '' @ quote f]"
 | "cg_error_to_strings (CGE_RefCast f x) =

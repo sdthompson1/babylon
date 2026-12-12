@@ -18,21 +18,22 @@ What exists:
   lemmas (section 4), and the hypothesis about extern functions,
   `extern_rep` (section 6.2), with five models that are proved to satisfy
   it.
-- The step of the simulation proof (section 12): the fuel-free execution
-  layer of MiniC, the relation between a Core state and a MiniC state, the
-  claims of the simulation, and the proof of every claim at a fuel from
-  the claims at lower fuel: terms (`term_step`), statements (`stmt_step`),
-  and the call of every function of the module, with a body or extern
-  (`call_step_all`, `call_stmt_step_all`).
+- The simulation theorem `codegen_correct`: when the Core interpreter runs
+  `main` to a normal result, the generated program terminates without
+  undefined behaviour, in the same world, returning 0. Proved (section 8).
+- Its proof (section 12): the fuel-free execution layer of MiniC, the
+  relation between a Core state and a MiniC state, the claims of the
+  simulation, the proof of every claim at a fuel from the claims at lower
+  fuel (terms, `term_step`; statements, `stmt_step`; the call of every
+  function of the module, with a body or extern, `call_step_all` and
+  `call_stmt_step_all`), the induction on the fuel (`sim_all`), global
+  initialisation (`global_init`) and the relation of the first frame
+  (`init_frame`).
 
-What does not exist: the end of the simulation proof (global
-initialisation, the generated `main`, the induction on the fuel) and with
-it the theorem `codegen_correct`, which says that the generated program
-does what the Core interpreter does. Section 8 states it as it is expected
-to be proved. In the project's plan the proof is "stage 6"; this document
-calls it the simulation proof. Section 9 lists what it has to establish,
-section 10 the rules of Core that exist because of it, and section 12
-describes the proof as far as it goes.
+In the project's plan the simulation proof is "stage 6". Section 8 has the
+two theorems, section 9 what the simulation proof had to establish and
+where each point stands, section 10 the rules of Core that exist because
+of it and what is deferred, and section 12 the proof.
 
 Each of sections 3.1 to 3.9 describes a part of the compilation scheme and
 ends with an "As definitions" paragraph that names the functions which
@@ -64,7 +65,7 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/CoreLayout.thy` | tag sizes and constructor tags, dimensions and Fortran-order element offsets, the descriptor layout, `type_size` (fuelled `tsz`) with its congruence, substitution and monotonicity lemmas |
 | `codegen/DatatypeAcyclic.thy` | the datatype dependency graph, `datatypes_acyclic` (SCCs by `KosarajuMain`) and its soundness: the datatype equation of `type_size` |
 | `codegen/SizeExpr.thy` | `size_expr`, `field_offset_expr`, `elem_offset_expr`, `size_fits`, and the evaluation lemmas (`size_expr_eval`, ...); `field_offset` |
-| `codegen/SizeBound.thy` | the call graph and its order, the per-function bounds, `core_module_sizeable P m` and its static soundness |
+| `codegen/SizeBound.thy` | the call graph and its order, the per-function bounds, the data buffers of a global's value (`buffer_types`), `core_module_sizeable P m` and its static soundness |
 | `codegen/RepVal.thy` | `scalar_ty`/`scalar_val`, `rep_val`, the length, scalar, reachable-block and frame lemmas, variant junk |
 | `codegen/RepValPath.thy` | `PathLoc`, `path_step`/`path_loc`, `val_owned`, the projection and update lemmas |
 | `codegen/RepValDefault.thy` | `default_value_rep_zero` |
@@ -92,6 +93,11 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/SimTermBase.thy`, `SimTermStore.thy`, `SimPlace.thy`, `SimPlaceCast.thy` | steps common to the term cases: declarations, scopes, stores into temporaries, the address computations as steps of `place_of` |
 | `codegen/SimTerm1.thy`, `SimTermVar.thy`, `SimTermProj.thy`, `SimTermCast.thy`, `SimTermCtl.thy`, `SimTermMatch.thy`, `SimTermLet.thy`, `SimTermCall.thy`, `SimTermAgg.thy`, `SimTermArr.thy`, `SimTermAddr.thy` | the term cases, one lemma per equation of `lower_term` and `lower_addr` (section 12.5) |
 | `codegen/SimTermStep.thy` | `term_step`, the term part of the induction step (section 12.1) |
+| `codegen/SimAll.thy` | `sim_all`: the eight claims at every fuel (section 12.6) |
+| `codegen/SizeFitsPayload.thy` | `size_fits_payload`: the instantiated payload type of a constructor of a datatype that fits also fits |
+| `codegen/GlobalInitBase.thy`, `GlobalInitValue.thy`, `GlobalInit.thy` | global initialisation: the allocation of the globals, the claim about the stores of one value (`init_value_claim`), and `global_init` (section 12.6) |
+| `codegen/InitFrame.thy` | the relation of the first frame, `init_frame` (section 12.6) |
+| `codegen/CodeGenCorrect.thy` | `codegen_correct` (section 8) |
 
 The theories of the statement cases and of the call cases are listed where
 the cases are described, in sections 12.8 to 12.11.
@@ -442,9 +448,19 @@ finite set `CS_Used` of every MiniC name in use in the current function.
 Every failure is a value of the structured type `CGError`
 (`CGE_MainMissing`, `CGE_MainWrongType`, `CGE_FunctionNamedMain`,
 `CGE_DollarName`, `CGE_NameIsFunction`, `CGE_GlobalIsFunction`,
-`CGE_DuplicateParam`, `CGE_ParamCount`, `CGE_GlobalHandle`, `CGE_Ghost`,
-`CGE_RefCast f x`, `CGE_Internal f msg`), which `cg_error_to_strings` in `CodeExport.thy`
-turns into a message in the user's terms. The lowering functions are
+`CGE_DuplicateParam`, `CGE_ParamCount`, `CGE_GlobalHandle`,
+`CGE_GlobalAllocated`, `CGE_Ghost`, `CGE_RefCast f x`, `CGE_Internal f
+msg`), which `cg_error_to_strings` in `CodeExport.thy` turns into a
+message in the user's terms. What is a `CGError` and what is not: a
+`CGError` is an internal error that is not expected to happen
+(`CGE_Internal`, `CGE_Ghost`, `CGE_ParamCount`), a refusal of Core that
+Babylon cannot express (`CGE_RefCast`, section 3.5; `CGE_GlobalAllocated`
+and `CGE_GlobalHandle`, section 3.7), or an error about the shape of the
+program that has nothing to do with sizes (the errors about `main` and
+about names, sections 3.8 and 3.9). A program that a user can write and
+that is refused because a size which the generated code computes does not
+fit in 64 bits is refused by the size check, with a `SizeError` (section
+3.2), never by the generator. The lowering functions are
 `lower_term`, `lower_addr` and `lower_call` (mutually recursive,
 `CodeGenTerm.thy`; `lower_addr` gives the address of a term: of the lvalue
 for an lvalue, the place for a non-lvalue aggregate, and a fresh temporary
@@ -527,7 +543,8 @@ establishes over the Core module:
    generator emits in the body of `f` (sections 3.3 to 3.6), evaluated at
    `B_f`, is below `2^64`, and so is the size of the type of every global
    (typedefs are expanded by the elaborator, so a tower of record typedefs
-   is one type and is covered here).
+   is one type and is covered here), and the size of every data buffer of
+   a global's value (below).
 
 This is an over-approximation (a function called as `f<big, small>` and
 `f<small, big>` is bounded by `(big, big)` and could be rejected although
@@ -536,10 +553,38 @@ and it is linear in the size of the program; the exact alternative,
 enumerating every instantiation reachable from `main`, can be exponential
 in the call depth, like monomorphisation.
 
+**The data buffers of a global's value.** The type of a global is not
+all that the generated code computes a size of. A constant of incomplete
+array type has its elements in a data buffer that the generator makes
+from the value (section 3.7), and the size of the buffer, `|T| * count`,
+is in no type of the module: the size of `T[]` is that of its descriptor,
+and `size_fits` of a descriptor type does not even ask that `T` fits. In
+
+    extern type H;
+    datatype D = A | B(H[1152921504606846976]);   // 2^60 handles
+    const g: D[] = [A, A];
+
+`D` fits (`2^63 + 1` bytes at pointer size 8) and the value has three
+nodes, but the buffer has `2 * |D|` bytes. So the checker also walks the
+value of every global along its declared type, and **wherever the value
+has an array at an array type whose dimensions are not all fixed, the
+fixed array type `T[n1, .., nd]` with the value's sizes must fit**. That
+type is the one the array had before its conversion and the layout of its
+data buffer, and the rule is the one for a fixed array type of a local
+(the count is below `2^64`, `|T| * count` is below `2^64`, and `T` fits).
+It also refuses an empty array whose element type does not fit, for which
+no buffer is made; there is no exemption. A function needs no such check:
+an executable local has a complete type, so an incomplete type in a
+function is a view of storage that was declared as a fixed array, whose
+type is one of the function's types, or that an extern function allocated
+at run time; in a constant the conversion from `D[2]` to `D[]` is
+evaluated at compile time and only the value at type `D[]` is left in the
+module.
+
 **The pointer size bound `P`.** `type_size` depends on the pointer size,
 which is a parameter of the memory model (`enc_ptr_size enc`), so the
 checker evaluates every size at a pointer size `P`, and the simulation
-theorem is to take `enc_ptr_size enc ≤ P` as a hypothesis (section 8):
+theorem takes `enc_ptr_size enc ≤ P` as a hypothesis (section 8):
 sizes are monotone in the pointer size (`type_size_mono`), so `P` bounds
 every smaller pointer size, and the soundness lemmas below are stated for
 every `P' ≤ P`. The checker and the lemmas take `P` as a variable; the
@@ -560,7 +605,17 @@ element count and the element size of a fixed array) for every type of a
 function's body (`fun_types`: parameter and return types, the types of all
 subterms, declared types, cast types, the type arguments of variant
 constructors, the type arguments and instantiated return types of calls,
-`term_types`/`stmt_types`) at the bounds, and for every global's type.
+`term_types`/`stmt_types`) at the bounds, for every global's type
+(`SE_GlobalTooLarge`), and for every type of `buffer_types env ty v`, for
+a global with value `v` and declared type `ty` (`SE_GlobalValueTooLarge`,
+whose message names the global and the type `T[n]`, as the message for a
+local does). `buffer_types` walks a value along its type: the fields of a
+record at their types, the payload of a variant at the instantiated
+payload type, and at `CoreTy_Array elemTy dims` the type `CoreTy_Array
+elemTy (map CoreDim_Fixed sizes)` when the dimensions are not all fixed,
+and in every case the elements at `elemTy`. It goes over the entries of
+the element map and not over `all_indices` of the sizes, which can be long
+for an array without elements (sizes `[2^60, 0]`).
 `datatypes_acyclic` (`codegen/DatatypeAcyclic.thy`: SCCs of the datatype
 dependency graph, self-loops included) is checked first by `sizeable_check`,
 with `SE_DatatypeCycle`; `SE_TooManyCtors` rejects a datatype with more than
@@ -573,32 +628,33 @@ every function `g`, every call site in `g` of `f` with type arguments
 at most `B_f(Ti)` (`sizeable_call_bound`, by monotonicity); (b) every type
 of `g`'s body fits under any assignment bounded by `B_g`
 (`sizeable_fun_type_fits`); (c) the type of every global fits
-(`sizeable_global_fits`); (d) `datatypes_acyclic` holds
+(`sizeable_global_fits`), and so does every type of `buffer_types` of its
+value (`sizeable_global_buffer_fits`); (d) `datatypes_acyclic` holds
 (`sizeable_acyclic`), and every datatype has at most `2^32` constructors
 (`sizeable_tags_fit`). "Fits" is `size_fits`, which is slightly more than
 a size below `2^64`: every size the expression computes on the way must
 be below `2^64` too (a fixed array with no elements has size 0 whatever
 its element type, but the expression still computes the element size).
 
-**Dynamic part (it belongs to the simulation proof, whose relation
+**Dynamic part (proved, as part of the simulation proof, whose relation
 carries the bound as the clause `sizes_rel`, section 12.3; its one
-interesting case, the call of a function with a body, is proved, sections
-12.9 and 12.10; an extern function has no frame; and the induction itself
-is stage 6e):** "in
+interesting case, the call of a function with a body, is in sections 12.9
+and 12.10; an extern function has no frame; the first frame, that of
+`main`, has no type parameter):** "in
 every state of a Core run from `main`, `IS_TyArgs` of the running function
 `f` is bounded by `B_f`" is an induction over the interpreter whose only
 interesting case is the call (`calleeTyArgsMap` in `interp_function_call`):
 the callee's instantiation is the call site's syntactic type arguments
 under the caller's instantiation, so (a) gives the bound. The simulation
-proof performs that induction anyway and is to carry the bound as part of
+proof performs that induction anyway and carries the bound as part of
 its invariant (there is no "current function" in `InterpState`, so the
 lemma cannot be stated without an invariant of that shape). With (b),
 every type whose size the generated code computes then fits under the
 actual assignment, and `size_expr_eval` (`SizeExpr.thy`) applies: for a
 valid encoding, at its pointer size, if the type-variable expressions
 evaluate to the assignment and `size_fits` holds, `size_expr` evaluates to
-`type_size`, with no undefined step. The theorem of section 8 can thus
-have a single conclusion, "corresponds", with no trap or abort anywhere.
+`type_size`, with no undefined step. The theorem of section 8 thus
+has a single conclusion, "corresponds", with no trap or abort anywhere.
 
 *Rejected alternative:* run-time overflow guards on every size
 computation, with `abort()` on overflow and a theorem concluding
@@ -1026,23 +1082,48 @@ generated `main` begins with statements that store its value:
 - scalars: an `MS_Store` of the literal at the address of `g`;
 - records, variants, fixed arrays: stores of the scalar leaves at their
   offsets (variant tag included; unused payload bytes stay zero);
-- a `CV_Array` at an allocatable or incomplete array type (a hoisted string
-  literal `Mod.str@@n` has the fixed type `u8[N]`, but a constant declared
-  at type `u8[]` has an incomplete type and the same kind of value): the
-  element data goes into a separate global buffer `g$data$k` (one per
-  occurrence, initialised like a fixed array), and the descriptor part of
-  `g` is filled with `MS_Store CharPtr (ME_AddrOf g$data$k)` and the sizes.
-  The pointer is an address of a global, which is why these constants
-  cannot be byte literals; if the array has no elements (some size is
-  zero) no data buffer is made and the pointer stays null;
+- a `CV_Array` at an incomplete array type (a hoisted string literal
+  `Mod.str@@n` has the fixed type `u8[N]`, but a constant declared at type
+  `u8[]` has an incomplete type and the same kind of value): the element
+  data goes into a separate global buffer `g$data$k` (one per occurrence,
+  initialised like a fixed array), and the descriptor part of `g` is
+  filled with `MS_Store CharPtr (ME_AddrOf g$data$k)` and the sizes. The
+  pointer is an address of a global, which is why these constants cannot
+  be byte literals; if the array has no elements (some size is zero) no
+  data buffer is made and the pointer stays null;
+- a `CV_Array` at a type with an allocatable dimension has no elements
+  (the rule below): the sizes are stored and the pointer stays null;
 - `CV_Extern _ _ 0` is null; a non-zero handle cannot occur in a
   compile-time value (the generator rejects it);
 - `CV_Int`/`CV_Real` cannot occur (ghost-free).
 
 Storing a literal is not a copy of an allocated value, so no ownership
-question arises; the data buffers are static and never freed (a constant of
-allocatable type with a non-empty value would be an "allocated" constant,
-which Babylon's verifier rejects; the design handles it anyway).
+question arises; the data buffers are static and never freed.
+
+**An array of allocatable type in a global must be empty.** Wherever
+`init_value` meets an array value at a type with an allocatable dimension
+(`T[*]`, `T[*,*]`, ...), as the value of a global or anywhere inside it (a
+field, an element, a payload), the array must have no elements; otherwise
+the generator fails with `CGE_GlobalAllocated`, which names the global. A
+global of incomplete array type (`T[]`) is not touched by the rule and
+keeps its data buffer. The decision is by the type (`allocatable_dims`, as
+`rep_val` decides) and not by the flag of the value, which `init_value`
+does not read, nor by `allocated`, which is not defined at an incomplete
+array type; for an array at an allocatable type "has elements" and
+"allocated" agree. The reason: for an array with elements at an
+allocatable type, `rep_val` asks that the data pointer point to the start
+of a block whose bytes are exactly the data (`data_region_ok` with `owned
+= True`, section 4). A data buffer has at least one byte, so for elements
+of size 0 (`{}[*]` with three elements) the representation could not hold,
+although the generated program would be right. The rule refuses more than
+that corner because it is simple to state. It is a refusal of Core that
+Babylon is believed not to express: both compilers reject a non-empty
+constant of allocatable type, and no compile-time expression allocates;
+that the elaborator never produces such a global is not proved (section
+10). With the rule, `data_region_ok` with `owned = True` never has to be
+established by the initialisation: data buffers remain for arrays of
+incomplete type, where nothing is asked of the block but that the bytes
+can be read.
 
 Constants are initialised at program start rather than by the lazily
 initialised accessor functions of `docs/c-interface.md` ("Accessing Babylon
@@ -1050,9 +1131,10 @@ Constants from C"). Reasons: the output is one `.c` file and no external C
 code reads Babylon constants, so the accessor convention buys nothing; a
 plain global with static initialisation in `main` is one statement form
 (`MS_Store`) the generator already has, needs no `static` locals or
-function-level laziness in MiniC, and its correctness is to be an ordinary
-"stores establish the representation" lemma (not proved yet; `globals_rep`
-of section 4 is what it has to establish). Static initialiser lists
+function-level laziness in MiniC, and its correctness is an ordinary
+"stores establish the representation" lemma (`global_init`, section 12.6;
+it gives `globals_rep` of section 4 for the state in which `main` is
+called). Static initialiser lists
 (`= {10, 0, 0, 0}`) are out, since they would fix the byte order. The cost
 is that a C program that calls into the generated code without going
 through its `main` sees zeroed constants; such programs are not supported.
@@ -1068,12 +1150,24 @@ every function, global and other data buffer; `lower_globals` runs it for
 every entry of `CM_GlobalVars` in name order with `base = ME_AddrOf g`. Two
 checks beyond the scheme: the instantiated payload type of a variant value,
 and the element type and element count of a descriptor-array value, must fit
-(`size_fits` at the zero assignment), because the offsets and the data
-buffer's size are literals, which `program_wf` requires to fit `uint64_t`.
-On `core_module_sizeable` input they are expected always to pass, which is
-not proved; the checks exist so that the typing theorem needs no hypothesis
-about global *values*. A non-null extern handle is `CGE_GlobalHandle`; a
-math value is an internal error.
+(`size_fits` at pointer size 0 and the zero assignment), because the
+offsets and the data buffer's size are literals, which `program_wf`
+requires to fit `uint64_t`. The checks exist so that the typing theorem
+needs no hypothesis about global *values*; a failure is an internal error.
+On `core_module_sizeable` input and a well-typed value they cannot fail:
+every type that `init_value` reaches fits at the bound `P`, hence at
+pointer size 0 (`size_fits_anti_mono`), the payload by `size_fits_payload`
+and the array because the size check asks that `T[sizes]` fits wherever
+the value has an array at a type whose dimensions are not all fixed
+(section 3.2). That is an argument and not a lemma about `init_value`; the
+simulation does not need it, since it starts from a successful run of the
+generator. The array check is not what the run needs: at pointer size 0 a
+handle and a descriptor have fewer bytes than they really have, so the
+size of a data buffer could pass it and still overflow; what the
+initialisation proof uses is the size check at `P`
+(`sizeable_global_buffer_fits`). A non-null extern handle is
+`CGE_GlobalHandle`, an array with elements at a type with an allocatable
+dimension `CGE_GlobalAllocated`; a math value is an internal error.
 
 ### 3.8 The generated `main`
 
@@ -1946,17 +2040,24 @@ departs from the C function (above). `print_i32_info` is declared
 passed (scalars by value, everything else and every `ref` as a pointer, a
 generic `T` as a pointer, the return buffer first, one size for each type
 parameter), that a by-value aggregate is not written, that the descriptor
-of a `ref T[]` is not written, and that the result is not allocated. It
-does not say: that nothing else of the caller's memory is written than
+of a `ref T[]` is not written and only its elements may be, that the
+result is not allocated, that an array with no elements has a null
+pointer and any other a pointer to allocated heap memory, what `impure`
+means for a C function (a function that is not `impure` does no input or
+output, reads and changes no global state, and its results depend on its
+arguments only), and the aliasing rules: the memory reachable from a
+`ref` argument overlaps neither that of another `ref` argument nor that
+of a by-value argument nor the return buffer, which Babylon guarantees on
+entry and the C function must keep true on exit (so that two values
+handed back through `ref` parameters share no block, as "What an update
+may reach" above asks). Two things that `extern_rep` asks are left
+implicit there: that nothing of the caller's memory is written other than
 the return buffer, the bytes of the `ref` arguments and the blocks that
-they own, and through a `ref T[]` only the elements; what a value handed
-back through a `ref` parameter may point to (the paragraph "What an
-update may reach" above, and that an allocatable array with no elements
-has a null pointer); that the `ref` arguments overlap neither each other
-nor what the by-value arguments let the function read, which is a
-guarantee to the author of the C function; and what `impure` means for a
-C function (only an `impure` function may change the world, that is, do
-input or output).
+they own (the document says what may be written and that a by-value
+argument is read-only, not that this is all); and that a pointer stored
+into a descriptor points to the start of a block which is either one that
+a `ref` argument owned or a new one (the document says "allocated heap
+memory").
 
 
 ## 7. The example (`MiniCExample.thy`)
@@ -2015,18 +2116,17 @@ printed, compiled and run.
 
 ## 8. The two target theorems
 
-The typing theorem is proved (`codegen/CodeGenTyping.thy`). The simulation
-theorem is not; it is written out below as it is expected to be stated,
-and section 12 describes the part of its proof that exists (the relation
-between the two states, the claims, and the step of the induction: every
-claim at a fuel from the claims at lower fuel).
+Both are proved: the typing theorem in `codegen/CodeGenTyping.thy`, the
+simulation theorem in `codegen/CodeGenCorrect.thy`. Section 12 describes
+the proof of the second (the relation between the two states, the claims,
+the step of the induction, and the start: section 12.6).
 `rep_val`, `extern_rep` and `hmap` are those of sections 4 and 6.2;
 `datatypes_acyclic` (every datatype is non-recursive) and
 `core_module_sizeable P m` are those of section 3.2 (the static size bound
 at pointer size `P`, which includes acyclicity of the call graph and of the
 datatypes, the tag-size bound, and the facts that every closed type of the
-program and every type of a body has a byte size below `2^64` at the
-bounds). `sizeable_check` in `run_compiler` establishes
+program, every type of a body and every data buffer of a global's value
+has a byte size below `2^64` at the bounds). `sizeable_check` in `run_compiler` establishes
 `core_module_sizeable codegen_ptr_size_bound m`, and `enc_ptr_size enc ≤ P`
 is the hypothesis that connects it to the encoding. The aliasing condition
 is a `RuntimeError` of the Core check (section 3.4), so it is covered by
@@ -2087,7 +2187,7 @@ typing only. `CodeGenTyping.thy` does the module: the global values, the
 invariant at the start of a function body (`fun_cg_ok`), the functions
 (`lower_function_ok`) and the generated `main`.
 
-    theorem codegen_correct:                      (* not proved *)
+    theorem codegen_correct:                      (* proved *)
       fixes w :: 'w and coreExterns :: "(string, 'w ExternFunc) fmap"
         and minicExterns :: "(string, 'w MExtern) fmap" and enc :: MEncoding
       assumes (the hypotheses of codegen_well_typed)
@@ -2112,10 +2212,27 @@ instantiating `'w` with a trace of calls makes the worlds the traces), and
 returns 0. `externAlloc` is arbitrary: Core's allocation oracle only
 influences which runs are `RuntimeError`s, and the hypothesis is a normal
 result. Non-termination, `TypeError`, `RuntimeError` and
-`InsufficientFuel` of the Core run are out of scope. The match patterns
-must be flat for the simulation; whether that is a hypothesis
-(`core_module_flat m`) or follows from another one is for the proof to
-settle.
+`InsufficientFuel` of the Core run are out of scope. There is no
+hypothesis that the match patterns are flat (`core_module_flat m`), and
+none is needed: the lowering of a match fails on a pattern that is not
+flat (`arm_cond`), and every claim of the simulation starts from a
+successful lowering, so a module with such a pattern has no `prog`. The hypothesis
+about extern functions quantifies over every name of `coreExterns` that
+has a signature, which is the form that `make_interp_state_matches_env`
+takes; `make_interp_state` consults `coreExterns` only for the functions
+of the module without a body, so a user of the theorem can leave every
+other entry out. `main` itself may be an extern function (`check_main`
+does not look at the body); the theorem covers that.
+
+*How it is proved* (section 12.6 has the details). The locale of the
+simulation is interpreted at the context that `run_program` builds. The
+allocation of the globals succeeds and their initialisation runs
+(`global_init`), to a state of which the relation of the first frame
+holds, with the state that `make_interp_state` built (`init_frame`). The
+call of the Core `main` is then an instance of the call claim `call_sim`,
+which holds at every fuel (`sim_all`): it gives the run of the call
+statement and the equality of the worlds. The generated `main` returns 0
+and its frame, in which nothing was declared, is left.
 
 *The extern functions.* The hypothesis about them is `extern_rep` of
 section 6.2, with the model looked up under the Babylon name of the
@@ -2124,9 +2241,10 @@ relation: `funs_rel` (section 12.3) says of every function of the module
 without a body that the `ExternFunc` which the interpreter's state has
 for it and the model which the MiniC context has for it are related by
 `extern_rep`. The interpreter's state never changes its functions, so the
-clause has to be established once, for the state that `make_interp_state`
-builds, from this hypothesis; that is stage 6e, and only the functions of
-the module without a body matter to it. `extern_fun_contract` is needed
+clause is established once, for the state that `make_interp_state`
+builds, from this hypothesis (`st_funs_rel`, `InitFrame.thy`); only the
+functions of the module without a body matter to it. `extern_fun_contract`
+is needed
 for the well-formedness of that state (`state_matches_env`, from which
 the simulation takes it); the call claims are proved from the typing of
 the results that type soundness gives, and do not use the contract
@@ -2174,17 +2292,19 @@ numbers are referred to from elsewhere and do not change.
    huge type. The static bound `core_module_sizeable` is checked by an
    executable function over the module (`SizeBound.thy`), and its static
    soundness is proved (the bounds are consistent along every call site,
-   every type fits at the bounds). Open: the dynamic part, that every
-   instantiation a Core run performs respects the bounds. The relation
-   carries it (`sizes_rel`, section 12.3), and the case that has to
-   establish it, the call, is proved for a function with a body (sections
-   12.9 and 12.10: the size premise of every claim includes the bound of
-   each call site, `callok`, which the step theorems derive for the
-   callee's body from `sizeable_call_bound`). An extern function has no
-   frame; its call passes the sizes of the instantiated type arguments,
+   every type fits at the bounds). Settled also in its dynamic part, that
+   every instantiation a Core run performs respects the bounds. The
+   relation carries it (`sizes_rel`, section 12.3), and the case that has
+   to establish it, the call, is proved for a function with a body
+   (sections 12.9 and 12.10: the size premise of every claim includes the
+   bound of each call site, `callok`, which the step theorems derive for
+   the callee's body from `sizeable_call_bound`). An extern function has
+   no frame; its call passes the sizes of the instantiated type arguments,
    which are below `2^64` by the premise of the caller (section 12.11).
-   What is left is the induction over the run (stage 6e), which has to
-   give the premise for `main`.
+   The premise for `main` is trivial: it has no type parameter and its
+   call no type argument (section 12.6). One size was outside the bound
+   until the size check was extended to it: the data buffer of a global's
+   value (section 3.2).
 3. **Sharing between const cells and their origins** (sections 3.5, 4). The
    representation relation cannot be a plain injection from cells to
    regions. The relation of the simulation constrains the mutable cells
@@ -2576,12 +2696,56 @@ Deferred:
   from the C function), and a C function that aborts, of which a Core run
   that reaches the abort would be a `RuntimeError`, outside the theorem.
   No outcome "abort" is to be added to MiniC.
+- Deriving the Core function of an extern from its model (a possible
+  task, after the partial `ExternFunc`). `extern_rep` relates a Core
+  function and a model that are both given. A model alone determines the
+  Core function, if it does what a C programmer has to observe anyway
+  (`docs/c-interface.md`): it is defined at every represented input
+  inside the `requires` and writes only the pieces of the call; its
+  results represent well-typed Core values; the new world and the values
+  that the results represent depend only on the world and the Core
+  values of the arguments, not on addresses, padding bytes or other
+  memory; and it leaves the world alone if the function is not `impure`.
+  The task would be a predicate on the model alone that says this, a Core
+  function defined from the model by choice (nothing runs an
+  `ExternFunc`, so it need not be executable; it is defined where the
+  model is defined at every representation of the input), the proof that
+  the pair has `extern_rep` and `extern_fun_contract`, and a corollary of
+  `codegen_correct` that takes the models only. The converse, that a
+  pair with `extern_rep` and the contract satisfies the predicate, would
+  show that the predicate does not ask too much, and would give it for
+  the models of `ExternModels.thy`. It needs a lemma that does not exist
+  yet: at a type, bytes and a memory represent at most one well-typed
+  value. The other direction does not hold: a Core function with
+  `extern_fun_contract` need not have a model. It may inspect its type
+  arguments, of which the model gets only the sizes; it may hand back an
+  array that has no representation (`2^64` bytes or more); it may hand
+  back a `ref T[]` argument with other sizes, where the descriptor is not
+  written.
 - `print_i32` and the other print functions of `Test.b`, and `print` and
   `println` of `Console.b`, are not declared `impure` although they change
   the world. `print_i32_info` of `ExternModels.thy` is, as
   `extern_fun_respects_purity` needs.
-- `docs/c-interface.md` does not say everything that `extern_rep` asks of
-  a C function (section 6.2, "Against `docs/c-interface.md`").
+- `docs/c-interface.md` and `extern_rep` are not compared point by point
+  anywhere but in section 6.2 ("Against `docs/c-interface.md`"), which
+  lists the two things that the document leaves implicit.
+- That the elaborator never produces a global with a non-empty array at a
+  type with an allocatable dimension is believed and not proved. If it
+  holds, the refusal `CGE_GlobalAllocated` (section 3.7) never fires on a
+  Babylon program. None of the single-file programs of `test/cases`
+  triggers it.
+- The C compiler has no size check. It accepts a constant whose data
+  buffer does not fit (the program of section 3.2) and emits a static
+  array of that size, where the Isabelle compiler reports a size error;
+  the same holds of the other errors of `sizeable_check`.
+- `codegen_correct` is about the generator alone. Composing it with the
+  simulation theorems of ghost erasure and match compilation, and with the
+  elaborator, is not done; `match_compile_simulation_call` and
+  `make_interp_state_match_compile` have the same form of hypothesis, so
+  nothing in its statement stands in the way. The printer from MiniC to C
+  is not verified (section 11).
+- `check_main` accepts a `main` without a body (an extern function). The
+  theorem covers it; whether the front end should reject it is undecided.
 - That the generated program does not leak. The relation holds the heap
   blocks as a set (`FM_Heap`, section 12.3) with an inclusion and not an
   equation; a block that an extern function allocated and that no `ref`
@@ -2902,7 +3066,7 @@ work is in five parts:
 | 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
 | 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form for the two call statements, `call_stmt_sim` (section 12.4), is proved for every function that has a body too: `call_stmt_step` (section 12.10); the two statements are proved from it (section 12.8), so that `stmt_step` is about every statement |
 | 6d | extern calls, with `extern_rep` restated (risks 19 and 21) | proved: the hypothesis `extern_rep` as section 6.2 has it, with five models that satisfy it; the relation carries it for every function without a body (`funs_rel`, section 12.3); both call claims are proved for an extern function (`call_step_extern`, `call_stmt_step_extern`, section 12.11), and so for every function of the module: `call_step_all`, `call_stmt_step_all` |
-| 6e | global initialisation, the generated `main`, the induction on the fuel, `codegen_correct` | not started |
+| 6e | the induction on the fuel, global initialisation, the first frame, the generated `main`, `codegen_correct` | proved: `sim_all`, `global_init`, `init_frame` (section 12.6) and `codegen_correct` (section 8); for it the generator refuses an array with elements at an allocatable type in a global (section 3.7) and the size check covers the data buffers of a global's value (section 3.2) |
 
 What 6a proves is the theorem `term_step` (`SimTermStep.thy`):
 
@@ -3013,8 +3177,21 @@ the module (`SimCallExtStmt.thy`):
           and "fmlookup (CM_Functions m) f = Some cf"
       shows "call_stmt_sim n f tys args"
 
-So the step of the induction of stage 6e is there: `term_step`,
-`stmt_step` and these two.
+`term_step`, `stmt_step` and these two are the step of the induction. The
+induction itself is a strong induction on the fuel with no base case of
+its own (`SimAll.thy`, in the same locale):
+
+    theorem sim_all:
+      shows "term_sim n tm" and "terms_sim n tms"
+        and "place_sim n tm" and "lvalue_sim n tm"
+        and "stmt_sim n stmt" and "stmts_sim n stmts"
+        and "call_sim n f tys args" and "call_stmt_sim n f tys args"
+
+The two call claims for a name `f` that is not a function of the module
+hold vacuously (`call_sim_not_fun`, `call_stmt_sim_not_fun`): a claim has
+the premise that `f` has a signature in the typing context, whose
+function table is the module's (`fr_tables`), and a closed module has a
+function for every signature.
 
 ### 12.2 The execution layer (`MiniCExec.thy`)
 
@@ -3965,33 +4142,135 @@ How the cases go:
   temporary by `temp_store` whatever its type, and since the body of a
   `Let` is a value position, the copy reaches no block.
 
-### 12.6 What is not proved: tying the knot
+### 12.6 Tying the knot: the induction, global initialisation, the first frame, the call of `main`
 
 Every statement case is proved (section 12.8), the two statements with a
-call from the claim `call_stmt_sim` (section 12.4); and both call claims
-are proved for every function of the module (sections 12.9 to 12.11). What
-is left is the induction itself, with the initial state. This is a
-sketch, against the definitions of sections 12.3 and 12.4.
+call from the claim `call_stmt_sim` (section 12.4), and both call claims
+are proved for every function of the module (sections 12.9 to 12.11). The
+induction on the fuel is `sim_all` (section 12.1). What this section
+describes is the start of the run, where the relation is established for
+the first time, and the end of the proof of `codegen_correct` (section
+8).
 
-*Tying the knot* (stage 6e). The induction on the fuel uses `term_step`,
-`stmt_step` and the call part of the step for both call claims,
-`call_step_all` and `call_stmt_step_all` (section 12.1), for the function
-that the typing of the call gives. The call of the Core
-`main` from the generated `main` is expected to be an instance of
-`call_sim`, for a frame map that has the globals and no cell: `check_main`
-gives `main` no parameter, no type parameter and the unit return type, so
-the premise that every parameter is by value and the size premises hold
-trivially.
+| Theory | Contents |
+| --- | --- |
+| `SimAll.thy` | the call claims for a name that is not a function; `sim_all` |
+| `SizeFitsPayload.thy` | `size_fits_payload` (the variant case of the initialisation needs the fit of the instantiated payload type at the real pointer size) |
+| `GlobalInitBase.thy` | `alloc_globals_ok`; the globals of the generated program (`globals_parts`, `gvs_typed`, `gvs_buffers_fit`, `globals_sizes`, `globals_names`); the locale `ginit` with the memories of the shape of the allocated one (`shaped`), `base_at`, `inblock`, `upd_in`, `zero_on`, `fresh_bufs`, `rep_in`, `store_run`; the claim `init_claim` and its sequence lemma `init_seq` |
+| `GlobalInitValue.thy` | one lemma for each form of value (`claim_scalar`, `claim_extern`, `claim_variant`, `claim_record`, `claim_fixed_array`, `claim_desc_empty`, `claim_desc_data`) and `init_value_claim` |
+| `GlobalInit.thy` | `global_block`, `globals_run`, `global_init` |
+| `InitFrame.thy` | the locale `codegen_start`, the frame map `init_fm`, `init_frame` |
+| `CodeGenCorrect.thy` | `codegen_correct` |
 
-*The initial state.* The relation has to be established for the state
-that `make_interp_state` builds and the MiniC state after the globals
-are initialised. Its clause about the functions (`funs_rel`, section
-12.3) needs, for every function of the module without a body, that the
-`ExternFunc` which `make_interp_state` was given for it and the model
-which the MiniC context has for it are related by `extern_rep`: that is
-the hypothesis of `codegen_correct` about extern functions (section 8).
-The set of heap blocks (`FM_Heap`) is empty at the start; extern calls
-are what changes it (section 12.11).
+**Global initialisation** (`global_init`, in the locale `codegen_sim`).
+For the globals and the initialisation statements `init` of the generated
+program: `alloc_globals` succeeds, and from the state in which `call_fun`
+starts the generated `main` (the allocated memory and globals, no locals,
+an empty stack, the world `w`) the statements `init` run normally to a
+state `ms0` that has the same globals, locals, stack and world and a
+well-formed memory, in which every name of the global environment is in
+`fun_used`, and in which every global of the module is bound as
+`global_decl` says, to a block of its own, where its value is represented
+at its type (`cell_rep`). Nothing else about how `ms0` was made is used
+afterwards.
+
+- *The allocation* (`alloc_globals_ok`). `alloc_globals` gives the k-th
+  entry of the list the k-th new block, zero-filled, of the width of the
+  scalar type or of the size that the buffer's expression has, and fails
+  only when a size expression has no value or the value 0. A buffer has
+  `buf_size` of its size, which is at least one byte; that the size
+  expression of the buffer of a global has a value follows from the fit
+  of the global's type (`sizeable_global_fits`), and that of a data
+  buffer, `|T| * count`, from the fit of the fixed array type of the
+  buffer (`sizeable_global_buffer_fits`, section 3.2;
+  `init_value_bufs_gen`). The types of globals are closed and every
+  offset is a literal, so the size lemmas underneath the relation's
+  interface are used (`size_expr_eval` at the zero assignment), not those
+  that need `frame_rel`, which does not hold yet.
+- *The setting* (the locale `ginit`). The stores never change which
+  blocks exist or how long they are, so every state of the initialisation
+  is `gstate mem` for a memory `mem` of the shape of the allocated one
+  (`shaped`), and the block of a global is a function of its name
+  (`gblk`). `base_at e b off` says that the pointer expression `e` denotes
+  the address `(b, off)` in every such state; `upd_in mem mem' W B` that
+  `mem'` differs from `mem` only in the bytes of `W` and the blocks of
+  `B`; `zero_on` that a range is still zero; `fresh_bufs` that data
+  buffers are as the allocation left them.
+- *The claim about one value*, `init_claim ty v b off gs S`: from any
+  memory of the shape in which the `|ty|` bytes at `(b, off)` are zero
+  and the data buffers `gs` are fresh, the statements `S` run, change
+  only those bytes and the blocks of `gs`, and afterwards the bytes
+  represent `v` at `ty` (`rep_val`), which reaches only blocks of `gs`.
+  `init_value_claim` proves it of what `init_value` returns, for a value
+  typed at a type that fits, the types of whose data buffers fit, by the
+  induction rule of `init_value`. The bytes that are not stored stay zero
+  and are what the relation wants: the bytes after a variant's payload
+  are unconstrained, a null data pointer and a null handle are encoded as
+  zero bytes (`hmap 0 = MP_Null`). A record and an array are sequences of
+  claims at disjoint ranges of one block (`init_seq`, `seq_in_block`);
+  the representation of an earlier component survives the stores of a
+  later one because they write neither its bytes nor a block that it
+  reaches (`rep_val_frame`). An array at a type with an allocatable
+  dimension has no elements, since the generator refused every other
+  (section 3.7), so its descriptor is the sizes and a pointer that stays
+  null (`claim_desc_empty`). An array with elements at an incomplete type
+  has its elements in a data buffer, which is another block, and its
+  descriptor holds the address of the buffer (`claim_desc_data`); the
+  buffer may be longer than the data (one byte for no data), which
+  `data_region_ok` with `owned = False` allows.
+- *All the globals* (`globals_run`): `init_seq` once more, over the
+  globals of the module, each in its own block from offset 0.
+
+**The first frame** (`init_frame`, in the locale `codegen_start`, which
+extends `codegen_sim` by the state `st` with `make_interp_state w
+coreExterns externAlloc m = Inr st` and by the hypothesis of the theorem
+about extern functions, for the models of the context). For a state `ms0`
+as `global_init` gives it:
+
+    frame_rel (par_cg mainName cf info 0) (init_fm ms0) st ms0
+    names_ok ms0 ⦇CS_Counter = 0, CS_Used = fun_used⦈
+
+The environment `par_cg mainName cf info 0` (section 12.9) is that of a
+function of `main`'s signature before any parameter is bound: the globals
+as `global_reps`, the typing context of the body with no local. The frame
+map `init_fm ms0` has no cell, no target and no heap block; the region of
+a global is the block of its MiniC variable; the footprint is every block
+that exists and `FM_Base` the first block after them. Clause by clause
+(the numbers of section 12.3): the environment (1) is that of
+`frame_rel_enter0`; `state_matches_env` (2) is
+`make_interp_state_matches_env`, whose premise is the contract half of
+the hypothesis about extern functions, moved to the typing context of the
+body by `cleared_state_matches_partial_env_zero`; the mode and the type
+arguments (3) and the world (4) are read off `make_interp_state`;
+`mem_wf` (5) and `globals_rep` (6) are `global_init`'s; what a global
+reaches is below `MM_Next` (`rep_val_reach_below`), hence in the footprint
+(7) and below `FM_Base` (12); the clauses about cells (8, 13, 16) are
+empty; `vars_rel` (9) has the globals only; `sizes_rel` (10) is empty
+because `main` has no type parameter; `funs_rel` (14) says that the
+functions of the state are the module's (`build_interp_funs`) and that
+each function without a body has `extern_ok`, which is the other half of
+the hypothesis, instantiated at the function (`st_funs_rel`); `gvars_ok`
+(15) is `global_init`'s.
+
+**The call of `main` and the end.** `check_main` gives the Core `main` no
+type parameter, no parameter and the unit return type, so `lower_call`
+of it with no arguments is `[MS_Call None mainName []]` by computation,
+the statement that the generated `main` has after the initialisation, and
+the premises of `call_sim fuel mainName [] []` other than the relation
+are about empty lists. Its conclusion gives the run of the call from
+`ms0`, the equality of the worlds and `ext_frame {} {}`: the stack after
+the call is that of `ms0`, which is empty, extended by live blocks. Then
+`MS_Return (Some 0)`; `calls_fun` for the generated `main`, with
+`check_return` at `int32_t` and the exit of a scope whose blocks are
+live; and `run_program_def`.
+
+**What the start found.** Two things, both about the value of a global.
+An array with elements at an allocatable type cannot be represented when
+its elements have size 0, which is the reason for the refusal of section
+3.7. And the size of a data buffer was checked nowhere at the real
+pointer size: the theorem as first stated was false, with a Babylon
+program as a counterexample, and the size check was extended (section
+3.2).
 
 ### 12.7 What the term proof found
 

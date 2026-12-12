@@ -31,7 +31,8 @@ section \<open>Errors\<close>
    reported as internal compiler errors. CGE_RefCast is a known gap of the
    generator: the Core program is not wrong, the generator has no correct
    code for it (CodeGen.thy, casts_alloc); the elaborator does not produce
-   such Core. *)
+   such Core. CGE_GlobalAllocated is a refusal of the same kind (CodeGen.thy,
+   init_value). *)
 datatype CGError =
     CGE_MainMissing string                 \<comment> \<open>the main function does not exist\<close>
   | CGE_MainWrongType string               \<comment> \<open>main has type parameters, parameters or a non-unit return type\<close>
@@ -42,6 +43,7 @@ datatype CGError =
   | CGE_DuplicateParam string string       \<comment> \<open>function, parameter declared twice\<close>
   | CGE_ParamCount string                  \<comment> \<open>the parameter names and the signature disagree in number\<close>
   | CGE_GlobalHandle string                \<comment> \<open>a global holds a non-null extern handle\<close>
+  | CGE_GlobalAllocated string             \<comment> \<open>a global holds an array with elements at a type with an allocatable dimension (not implemented)\<close>
   | CGE_Ghost string                       \<comment> \<open>function: a ghost construct survived erasure\<close>
   | CGE_RefCast string string              \<comment> \<open>function, variable: a ref through a cast of an array with an allocatable dimension (not implemented)\<close>
   | CGE_Internal string string             \<comment> \<open>function (or global), message\<close>

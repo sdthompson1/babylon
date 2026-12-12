@@ -329,6 +329,7 @@ next
   have unf: "init_value env g ty (CV_Array al sizes elems) base =
       (if dims_all_fixed dims then cg_bind (?initElems base) (\<lambda>rs. cg_return (concat (map fst rs), concat (map snd rs)))
        else if \<not> ?chk then cg_fail (CGE_Internal g ''global array value too large'')
+       else if allocatable_dims dims \<and> sizes_count sizes \<noteq> 0 then cg_fail (CGE_GlobalAllocated g)
        else if sizes_count sizes = 0 then cg_return ([], ?dimStores)
        else cg_bind (fresh_name g (g @ [dollar] @ ''data'')) (\<lambda>data.
             cg_bind (?initElems (ME_AddrOf data)) (\<lambda>rs.
@@ -401,11 +402,12 @@ next
       show ?thesis unfolding S by (rule dims_ok)
     next
       case nz: False
+      have na: "\<not> allocatable_dims dims" using 5(2)[unfolded unf] False chk nz by (auto simp: cg_fail_def split: if_splits)
       from 5(2)[unfolded unf] obtain data st1 rs where fr: "fresh_name g (g @ [dollar] @ ''data'') st = Inr (data, st1)"
         and ie: "?initElems (ME_AddrOf data) st1 = Inr (rs, st')"
         and gs: "gs = (data, MG_Buf (buf_size (e_mul ?esz (u64_lit (sizes_count sizes))))) # concat (map fst rs)"
         and S: "S = MS_Store CTy_CharPtr base (ME_AddrOf data) # ?dimStores @ concat (map snd rs)"
-        using False chk nz by (auto simp: cg_return_def elim!: cg_bind_InrE)
+        using False chk nz na by (auto simp: cg_return_def elim!: cg_bind_InrE)
       have dE: "fmlookup E data = Some VT_Buf"
         using 5(7)[of data "MG_Buf (buf_size (e_mul ?esz (u64_lit (sizes_count sizes))))"] unfolding gs
         by (simp add: global_var_ty_def)
@@ -504,6 +506,7 @@ next
   have unf: "init_value env g ty (CV_Array al sizes elems) base =
       (if dims_all_fixed dims then cg_bind (?initElems base) (\<lambda>rs. cg_return (concat (map fst rs), concat (map snd rs)))
        else if \<not> ?chk then cg_fail (CGE_Internal g ''global array value too large'')
+       else if allocatable_dims dims \<and> sizes_count sizes \<noteq> 0 then cg_fail (CGE_GlobalAllocated g)
        else if sizes_count sizes = 0 then cg_return ([], ?dimStores)
        else cg_bind (fresh_name g (g @ [dollar] @ ''data'')) (\<lambda>data.
             cg_bind (?initElems (ME_AddrOf data)) (\<lambda>rs.
@@ -553,10 +556,11 @@ next
       then show ?thesis by simp
     next
       case nz: False
+      have na: "\<not> allocatable_dims dims" using 5(2)[unfolded unf] False chk nz by (auto simp: cg_fail_def split: if_splits)
       from 5(2)[unfolded unf] obtain data st1 rs where fr: "fresh_name g (g @ [dollar] @ ''data'') st = Inr (data, st1)"
         and ie: "?initElems (ME_AddrOf data) st1 = Inr (rs, st')"
         and gs: "gs = (data, MG_Buf (buf_size (e_mul ?esz (u64_lit (sizes_count sizes))))) # concat (map fst rs)"
-        using False chk nz by (auto simp: cg_return_def elim!: cg_bind_InrE)
+        using False chk nz na by (auto simp: cg_return_def elim!: cg_bind_InrE)
       note fn = fresh_name_Inr[OF fr]
       have ul: "used_le st st1" using fn(2) by (auto simp: used_le_def less_eq_fset.rep_eq)
       have buf: "expr_is_int fmempty (buf_size (e_mul ?esz (u64_lit (sizes_count sizes))))"
