@@ -2020,7 +2020,7 @@ looked at). So a C function that relies on its `requires`, as
 `docs/c-interface.md` lets it, has an honest pair: the Core function is
 `None` outside the `requires`, which stands for the false `requires`, and
 the model does there what the C function does: it is `None` where the C
-function has undefined behaviour (`bar`, below), and it may hand back a
+function has undefined behaviour (`incr_both`, below), and it may hand back a
 memory that represents no Core value (`alloc_array` at size 0, below).
 Where a Core function is defined is not tied
 to the declaration, though: it may be defined outside the `requires` (the
@@ -2064,16 +2064,16 @@ not imported by the simulation.
 | `alloc_array<T>(ref arr: T[*], size: u64): bool` of `packages/coretypes` (`Array.b`, `Array.c`) | `alloc_array_oracle env enc ask dflt`, `alloc_array_oracle_model enc ask` | `alloc_array_extern_rep` (any `dflt` whose values are represented by zero bytes), `alloc_array_default_extern_rep` (at `dflt_of st`) | the type argument on the Core side; the world decides; a new block above `MM_Next`, which the update reaches; `default_value_rep_zero` |
 | `fill(ref bytes: u8[])` | `fill_core` (every element 0), `fill_model` (reads the descriptor, zeroes the elements) | `fill_extern_rep` | the piece is the range of the elements, with no block; the descriptor is read and unchanged; the premise that the descriptor is apart from the range is used |
 | `id<T>(x: T): T` | `id_core`, `id_model` (copies `size` bytes to the buffer) | `id_extern_rep` | risk 19: a pointer and a buffer at every `T`; `region_apart` is what shows that the copy does not overwrite what the argument's representation reads |
-| `foo(ref x: i32, y: i32): i32 = "bar"` with `requires x < I32_MAX; requires y < I32_MAX;` (example 3 of `docs/c-interface.md`) | `bar_core`, `bar_model` | `bar_extern_rep` | a C function that relies on its `requires`: the Core function is `None` outside them, and the model is `None` where the C function has undefined behaviour |
+| `foo(ref x: i32, y: i32): i32 = "bar"` with `requires x < I32_MAX; requires y < I32_MAX;` (example 3 of `docs/c-interface.md`) | `incr_both_core`, `incr_both_model` | `incr_both_extern_rep` | a C function that relies on its `requires`: the Core function is `None` outside them, and the model is `None` where the C function has undefined behaviour |
 
 Where the Core functions are defined: `print_i32_core`, `free_array_core`,
 `fill_core` and `id_core` at every input (`print_i32_core_defined`,
 `free_array_core_defined`, `fill_core_defined`, `id_core_defined`);
 `alloc_array_oracle` exactly at one type argument, an array with no
 elements and a size that is not 0 (`alloc_array_oracle_defined`);
-`bar_core` exactly at two integers below `I32_MAX` (`bar_core_defined`),
+`incr_both_core` exactly at two integers below `I32_MAX` (`incr_both_core_defined`),
 which at two values of the type `i32` means that it is undefined exactly
-where one of them is `I32_MAX` (`bar_core_undefined_typed`).
+where one of them is `I32_MAX` (`incr_both_core_undefined_typed`).
 
 The pair for `alloc_array` has an oracle `ask :: 'w ⇒ nat ⇒ bool × 'w` on
 both sides: for a world and a number of bytes, whether the request
@@ -2094,13 +2094,13 @@ array and the world as they were, which is what the C function does
 function hands back `size` default values of `T` and `true`, and the
 model allocates a block of zero bytes and writes the descriptor.
 
-The pair for `bar` shows what the partial Core function is for. The C
+The pair for `incr_both` shows what the partial Core function is for. The C
 function reads the `int32_t` at the pointer, increments it, writes it
 back and returns `y + 1`; where `x` or `y` is `I32_MAX` it has signed
 overflow, which is undefined behaviour, and the `requires` of the
-declaration exclude exactly that. `bar_core` is `None` if either number
+declaration exclude exactly that. `incr_both_core` is `None` if either number
 is `I32_MAX` or more, and otherwise leaves the world as it is, hands back
-`x + 1` for the `ref` parameter and returns `y + 1`. `bar_model` does
+`x + 1` for the `ref` parameter and returns `y + 1`. `incr_both_model` does
 what the C function does: it loads the `int32_t`, is `None` if either
 number is `I32_MAX`, and otherwise stores the incremented number and
 returns `y + 1`. So Core's `None` is the false `requires` and the
@@ -2130,7 +2130,7 @@ entry and the C function must keep true on exit (so that two values
 handed back through `ref` parameters share no block, as "What an update
 may reach" above asks). It also says that the compiler verifies the
 `requires` of an extern function at every call site, so that the C
-function may rely on them; `bar` is a pair for such a function. Two things that `extern_rep` asks are left
+function may rely on them; `incr_both` is a pair for such a function. Two things that `extern_rep` asks are left
 implicit there: that nothing of the caller's memory is written other than
 the return buffer, the bytes of the `ref` arguments and the blocks that
 they own (the document says what may be written and that a by-value
@@ -2440,7 +2440,7 @@ numbers are referred to from elsewhere and do not change.
    `void` one and `Array.c`'s `bool` one) also run correctly against the
    models of `MiniCExample.thy` (section 11.4). The hypothesis is asked
    only where the Core function is defined, so a C function that is
-   undefined outside its `requires` has an honest pair (`bar`, and
+   undefined outside its `requires` has an honest pair (`incr_both`, and
    `Array.c`'s `alloc_array`, which may store a pointer that represents
    no array at size 0; section 6.2). A C function that aborts (`Test.c`'s
    `alloc_array` at impossible sizes) has no model in the session: its

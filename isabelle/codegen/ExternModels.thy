@@ -16,7 +16,7 @@ begin
 
    The hypothesis asks nothing where the Core function is not defined. For
    each Core function a lemma says where it is defined (.._defined): four
-   of them everywhere, alloc_array and bar where their `requires` hold.
+   of them everywhere, alloc_array and incr_both where their `requires` hold.
 
    The theory is not imported by the simulation. *)
 
@@ -1392,7 +1392,7 @@ proof (intro allI impI)
     using M fk nx wf' res by blast
 qed
 
-section \<open>bar: a function that relies on its `requires`\<close>
+section \<open>incr_both: a function that relies on its `requires`\<close>
 
 (* Example 3 of docs/c-interface.md:
 
@@ -1418,8 +1418,8 @@ section \<open>bar: a function that relies on its `requires`\<close>
 
    The signature is that of the erased program (no contract), as the others
    in this theory. *)
-definition bar_info :: FunInfo where
-  "bar_info = \<lparr> FI_TyArgs = [],
+definition incr_both_info :: FunInfo where
+  "incr_both_info = \<lparr> FI_TyArgs = [],
                 FI_TmArgs = [(CoreTy_FiniteInt Signed IntBits_32, Ref, NotGhost),
                              (CoreTy_FiniteInt Signed IntBits_32, Var, NotGhost)],
                 FI_ReturnType = CoreTy_FiniteInt Signed IntBits_32, FI_Ghost = NotGhost, FI_Impure = False,
@@ -1428,8 +1428,8 @@ definition bar_info :: FunInfo where
 definition i32_max :: int where
   "i32_max = 2147483647"
 
-definition bar_core :: "'w ExternFunc" where
-  "bar_core w tys vs =
+definition incr_both_core :: "'w ExternFunc" where
+  "incr_both_core w tys vs =
     (case vs of
        [CV_FiniteInt _ _ x, CV_FiniteInt _ _ y] \<Rightarrow>
          if x < i32_max \<and> y < i32_max
@@ -1437,8 +1437,8 @@ definition bar_core :: "'w ExternFunc" where
          else None
      | _ \<Rightarrow> None)"
 
-definition bar_model :: "MEncoding \<Rightarrow> 'w MExtern" where
-  "bar_model enc w mem args =
+definition incr_both_model :: "MEncoding \<Rightarrow> 'w MExtern" where
+  "incr_both_model enc w mem args =
     (case args of
        [MV_Ptr xp, MV_Int Signed IntBits_32 y] \<Rightarrow>
          (case mem_load enc mem CTy_I32 xp of
@@ -1453,17 +1453,17 @@ definition bar_model :: "MEncoding \<Rightarrow> 'w MExtern" where
 
 (* The function is defined exactly at two integers below I32_MAX (the two
    `requires` of the declaration). *)
-lemma bar_core_defined:
-  "bar_core w tys vs \<noteq> None
+lemma incr_both_core_defined:
+  "incr_both_core w tys vs \<noteq> None
    \<longleftrightarrow> (\<exists>s b x s' b' y. vs = [CV_FiniteInt s b x, CV_FiniteInt s' b' y] \<and> x < i32_max \<and> y < i32_max)"
-  unfolding bar_core_def by (auto split: list.splits CoreValue.splits)
+  unfolding incr_both_core_def by (auto split: list.splits CoreValue.splits)
 
 (* At two values of the type i32: it is undefined exactly where one of them
    is I32_MAX. *)
-lemma bar_core_undefined_typed:
+lemma incr_both_core_undefined_typed:
   assumes "value_has_type env vx (CoreTy_FiniteInt Signed IntBits_32)"
     and "value_has_type env vy (CoreTy_FiniteInt Signed IntBits_32)"
-  shows "bar_core w tys [vx, vy] = None
+  shows "incr_both_core w tys [vx, vy] = None
          \<longleftrightarrow> vx = CV_FiniteInt Signed IntBits_32 i32_max \<or> vy = CV_FiniteInt Signed IntBits_32 i32_max"
 proof -
   from assms(1) obtain x where vx: "vx = CV_FiniteInt Signed IntBits_32 x" and xfit: "int_fits Signed IntBits_32 x"
@@ -1471,74 +1471,74 @@ proof -
   from assms(2) obtain y where vy: "vy = CV_FiniteInt Signed IntBits_32 y" and yfit: "int_fits Signed IntBits_32 y"
     by (cases vy) auto
   show ?thesis
-    unfolding bar_core_def vx vy using xfit yfit by (auto simp: int_fits.simps i32_max_def)
+    unfolding incr_both_core_def vx vy using xfit yfit by (auto simp: int_fits.simps i32_max_def)
 qed
 
-lemma bar_contract: "extern_fun_contract env bar_info (bar_core :: 'w ExternFunc)"
+lemma incr_both_contract: "extern_fun_contract env incr_both_info (incr_both_core :: 'w ExternFunc)"
   unfolding extern_fun_contract_def
 proof (intro conjI)
   let ?i32 = "CoreTy_FiniteInt Signed IntBits_32"
-  show "extern_fun_well_typed env bar_info (bar_core :: 'w ExternFunc)"
+  show "extern_fun_well_typed env incr_both_info (incr_both_core :: 'w ExternFunc)"
     unfolding extern_fun_well_typed_def Let_def
   proof (intro allI impI, elim conjE)
     fix world newWorld :: 'w and tys :: "CoreType list" and vals refUpdates :: "CoreValue list"
       and retVal :: CoreValue
     assume vals_ok: "list_all2 (value_has_type env) vals
-                      (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs bar_info) tys)) ty) (FI_TmArgs bar_info))"
-      and call: "bar_core world tys vals = Some (newWorld, refUpdates, retVal)"
+                      (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs incr_both_info) tys)) ty) (FI_TmArgs incr_both_info))"
+      and call: "incr_both_core world tys vals = Some (newWorld, refUpdates, retVal)"
     from vals_ok obtain vx vy where vals: "vals = [vx, vy]"
       and xt: "value_has_type env vx ?i32" and yt: "value_has_type env vy ?i32"
-      by (auto simp: bar_info_def list_all2_Cons2)
+      by (auto simp: incr_both_info_def list_all2_Cons2)
     from xt obtain x where vx: "vx = CV_FiniteInt Signed IntBits_32 x" and xfit: "int_fits Signed IntBits_32 x"
       by (cases vx) auto
     from yt obtain y where vy: "vy = CV_FiniteInt Signed IntBits_32 y" and yfit: "int_fits Signed IntBits_32 y"
       by (cases vy) auto
-    from call[unfolded bar_core_def vals vx vy] have lt: "x < i32_max" "y < i32_max"
+    from call[unfolded incr_both_core_def vals vx vy] have lt: "x < i32_max" "y < i32_max"
       and r: "refUpdates = [CV_FiniteInt Signed IntBits_32 (x + 1)]" "retVal = CV_FiniteInt Signed IntBits_32 (y + 1)"
       by (auto split: if_splits)
     from xfit yfit lt have "int_fits Signed IntBits_32 (x + 1)" "int_fits Signed IntBits_32 (y + 1)"
       by (simp_all add: int_fits.simps i32_max_def)
     then show "value_has_type env retVal
-            (apply_subst (fmap_of_list (zip (FI_TyArgs bar_info) tys)) (FI_ReturnType bar_info)) \<and>
+            (apply_subst (fmap_of_list (zip (FI_TyArgs incr_both_info) tys)) (FI_ReturnType incr_both_info)) \<and>
           list_all2 (value_has_type env) refUpdates
-            (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs bar_info) tys)) ty)
-                 (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs bar_info)))"
-      unfolding r by (simp add: bar_info_def)
+            (map (\<lambda>(ty, _). apply_subst (fmap_of_list (zip (FI_TyArgs incr_both_info) tys)) ty)
+                 (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs incr_both_info)))"
+      unfolding r by (simp add: incr_both_info_def)
   qed
-  show "extern_fun_respects_purity bar_info (bar_core :: 'w ExternFunc)"
+  show "extern_fun_respects_purity incr_both_info (incr_both_core :: 'w ExternFunc)"
     unfolding extern_fun_respects_purity_def
-    by (auto simp: bar_core_def split: list.splits CoreValue.splits if_splits)
-  show "extern_fun_ghost_independent bar_info (bar_core :: 'w ExternFunc)"
+    by (auto simp: incr_both_core_def split: list.splits CoreValue.splits if_splits)
+  show "extern_fun_ghost_independent incr_both_info (incr_both_core :: 'w ExternFunc)"
     by (rule ghost_independentI)
-       (auto simp: bar_info_def bar_core_def split: list.splits CoreValue.splits if_splits)
+       (auto simp: incr_both_info_def incr_both_core_def split: list.splits CoreValue.splits if_splits)
 qed
 
-lemma bar_extern_rep:
+lemma incr_both_extern_rep:
   assumes venc: "valid_encoding enc"
-  shows "extern_rep env enc hmap bar_info (bar_core :: 'w ExternFunc) (bar_model enc)"
+  shows "extern_rep env enc hmap incr_both_info (incr_both_core :: 'w ExternFunc) (incr_both_model enc)"
   unfolding extern_rep_def
 proof (intro allI impI)
   fix w w' :: 'w and tys vs mem retArgs argVals refUpds ret
-  assume tl: "length tys = length (FI_TyArgs bar_info)"
-    and T: "list_all2 (value_has_type env) vs (map fst (inst_param_types bar_info tys))"
+  assume tl: "length tys = length (FI_TyArgs incr_both_info)"
+    and T: "list_all2 (value_has_type env) vs (map fst (inst_param_types incr_both_info tys))"
     and wf: "mem_wf mem"
-    and A: "args_rep env enc hmap bar_info tys vs mem retArgs argVals"
-    and call: "bar_core w tys vs = Some (w', refUpds, ret)"
+    and A: "args_rep env enc hmap incr_both_info tys vs mem retArgs argVals"
+    and call: "incr_both_core w tys vs = Some (w', refUpds, ret)"
   let ?i32 = "CoreTy_FiniteInt Signed IntBits_32"
-  have tys: "tys = []" using tl by (simp add: bar_info_def)
-  have tm: "FI_TmArgs bar_info = [(?i32, Ref, NotGhost), (?i32, Var, NotGhost)]" by (simp add: bar_info_def)
-  have ptys: "inst_param_types bar_info tys = [(?i32, Ref), (?i32, Var)]"
-    by (simp add: inst_param_types_def bar_info_def)
-  have rk: "ret_kind (FI_ReturnType bar_info) = RK_Scalar CTy_I32" by (simp add: bar_info_def ret_kind_def)
-  have rp: "ref_params bar_info = [0]" by (simp add: ref_params_def bar_info_def)
+  have tys: "tys = []" using tl by (simp add: incr_both_info_def)
+  have tm: "FI_TmArgs incr_both_info = [(?i32, Ref, NotGhost), (?i32, Var, NotGhost)]" by (simp add: incr_both_info_def)
+  have ptys: "inst_param_types incr_both_info tys = [(?i32, Ref), (?i32, Var)]"
+    by (simp add: inst_param_types_def incr_both_info_def)
+  have rk: "ret_kind (FI_ReturnType incr_both_info) = RK_Scalar CTy_I32" by (simp add: incr_both_info_def ret_kind_def)
+  have rp: "ref_params incr_both_info = [0]" by (simp add: ref_params_def incr_both_info_def)
   have sz: "gsz env enc ?i32 = 4" by simp
   have bp: "param_by_ptr ?i32 Ref" by (simp add: param_by_ptr_def)
   have nbp: "\<not> param_by_ptr ?i32 Var" by (simp add: param_by_ptr_def)
-  define pcs where "pcs = call_pieces env enc bar_info tys vs mem retArgs argVals"
+  define pcs where "pcs = call_pieces env enc incr_both_info tys vs mem retArgs argVals"
   from A have lv: "length vs = 2" and la: "length argVals = 2" and ra: "retArgs = []"
     and ar: "\<forall>i < 2. arg_rep env enc hmap (pieces_R pcs) (pieces_X pcs) mem
-               (fst (FI_TmArgs bar_info ! i)) (fst (snd (FI_TmArgs bar_info ! i)))
-               (fst (inst_param_types bar_info tys ! i)) (vs ! i) (argVals ! i)"
+               (fst (FI_TmArgs incr_both_info ! i)) (fst (snd (FI_TmArgs incr_both_info ! i)))
+               (fst (inst_param_types incr_both_info tys ! i)) (vs ! i) (argVals ! i)"
     unfolding args_rep_def Let_def rk pcs_def[symmetric] by (auto simp: tm)
   from lv obtain vx vy where vs: "vs = [vx, vy]" by (auto simp: length_Suc_conv numeral_2_eq_2)
   from la obtain a ay where av: "argVals = [a, ay]" by (auto simp: length_Suc_conv numeral_2_eq_2)
@@ -1559,16 +1559,16 @@ proof (intro allI impI)
     unfolding vs ptys by (cases vy) auto
   from sv have ay: "ay = MV_Int Signed IntBits_32 y" unfolding vy by simp
   \<comment> \<open>the Core function is defined: neither number is I32_MAX\<close>
-  from call[unfolded bar_core_def vs vx vy] have xlt: "x < i32_max" and ylt: "y < i32_max"
+  from call[unfolded incr_both_core_def vs vx vy] have xlt: "x < i32_max" and ylt: "y < i32_max"
     and E: "w' = w" "refUpds = [CV_FiniteInt Signed IntBits_32 (x + 1)]"
            "ret = CV_FiniteInt Signed IntBits_32 (y + 1)"
     by (auto split: if_splits)
   have x1fit: "int_fits Signed IntBits_32 (x + 1)" and y1fit: "int_fits Signed IntBits_32 (y + 1)"
     using xfit yfit xlt ylt by (simp_all add: int_fits.simps i32_max_def)
   \<comment> \<open>the piece of the call: the four bytes of x, and no block\<close>
-  have rt0: "ref_ty bar_info tys 0 = ?i32" by (simp add: ref_ty_def ptys rp)
-  have rv0: "ref_val bar_info vs 0 = vx" by (simp add: ref_val_def rp vs)
-  have rq0: "ref_ptr bar_info argVals 0 = MP_Addr b off" by (simp add: ref_ptr_def rp av a)
+  have rt0: "ref_ty incr_both_info tys 0 = ?i32" by (simp add: ref_ty_def ptys rp)
+  have rv0: "ref_val incr_both_info vs 0 = vx" by (simp add: ref_val_def rp vs)
+  have rq0: "ref_ptr incr_both_info argVals 0 = MP_Addr b off" by (simp add: ref_ptr_def rp av a)
   have pp: "ptr_piece env enc mem ?i32 vx (MP_Addr b off) = ((MP_Addr b off, 4), {})"
     unfolding ptr_piece_def rd0 option.case piece_range_def piece_reach_def vx
     by (simp add: empty_array_def)
@@ -1592,9 +1592,9 @@ proof (intro allI impI)
     unfolding m2_def using lkb bnd lnew by (simp add: mem_write_def)
   have st: "mem_store enc mem CTy_I32 (MP_Addr b off) (MV_Int Signed IntBits_32 (x + 1)) = Some m2"
     unfolding mem_store_def using wr x1fit by (simp add: new_def)
-  have M: "bar_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+  have M: "incr_both_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
            = Some (w, m2, Some (MV_Int Signed IntBits_32 (y + 1)))"
-    unfolding bar_model_def ra tys av a ay using ld st xlt ylt by simp
+    unfolding incr_both_model_def ra tys av a ay using ld st xlt ylt by simp
   have rd2: "mem_read m2 (MP_Addr b off) 4 = Some new"
     using mem_read_mem_write[OF wr] by (simp add: lnew)
   have fk: "frame_kept (pieces_R pcs) (pieces_X pcs) mem m2"
@@ -1620,17 +1620,17 @@ proof (intro allI impI)
   \<comment> \<open>the new value of x is represented where x was\<close>
   have rep2: "rep_val env enc hmap m2 ?i32 (CV_FiniteInt Signed IntBits_32 (x + 1)) new"
     unfolding rep_val_FiniteInt_iff new_def using x1fit by simp
-  have res: "results_rep env enc hmap bar_info tys vs mem m2 retArgs argVals
+  have res: "results_rep env enc hmap incr_both_info tys vs mem m2 retArgs argVals
                [CV_FiniteInt Signed IntBits_32 (x + 1)] (CV_FiniteInt Signed IntBits_32 (y + 1))
                (Some (MV_Int Signed IntBits_32 (y + 1)))"
     unfolding results_rep_def rp rk using rd2 rep2
     by (simp add: rt0 rv0 rq0 piece_reach_def)
-  show "\<exists>mem' r. bar_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
+  show "\<exists>mem' r. incr_both_model enc w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals)
                    = Some (w', mem', r)
-           \<and> frame_kept (pieces_R (call_pieces env enc bar_info tys vs mem retArgs argVals))
-                        (pieces_X (call_pieces env enc bar_info tys vs mem retArgs argVals)) mem mem'
+           \<and> frame_kept (pieces_R (call_pieces env enc incr_both_info tys vs mem retArgs argVals))
+                        (pieces_X (call_pieces env enc incr_both_info tys vs mem retArgs argVals)) mem mem'
            \<and> MM_Next mem \<le> MM_Next mem' \<and> mem_wf mem'
-           \<and> results_rep env enc hmap bar_info tys vs mem mem' retArgs argVals refUpds ret r"
+           \<and> results_rep env enc hmap incr_both_info tys vs mem mem' retArgs argVals refUpds ret r"
     unfolding E pcs_def[symmetric]
     using M fk res mem_wf_write[OF wf wr]
     by (intro exI[of _ m2] exI[of _ "Some (MV_Int Signed IntBits_32 (y + 1))"]) (simp add: m2_def)
