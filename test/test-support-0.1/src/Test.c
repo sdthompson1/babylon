@@ -205,3 +205,18 @@ void print_string_unit(void *str)
 {
     print_string(str);
 }
+
+// Used in codegen/ExternRefView.b.
+// On the Babylon side the parameter is "ref bytes: u8[]". On the C side
+// that is a pointer to a descriptor: the pointer to the elements,
+// followed by the number of elements (a uint64_t).
+void fill_bytes(char *desc)
+{
+    char *data;
+    uint64_t n;
+    memcpy(&data, desc, sizeof(data));
+    memcpy(&n, desc + sizeof(data), sizeof(n));
+    for (uint64_t i = 0; i < n; i++) {
+        data[i] = (char)(i + 1);
+    }
+}
