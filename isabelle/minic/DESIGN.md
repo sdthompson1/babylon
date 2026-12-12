@@ -2019,8 +2019,10 @@ false `requires` is the error, `checked_call`, and the function is not
 looked at). So a C function that relies on its `requires`, as
 `docs/c-interface.md` lets it, has an honest pair: the Core function is
 `None` outside the `requires`, which stands for the false `requires`, and
-the model is `None` where the C function has undefined behaviour (`bar`
-and `alloc_array`, below). Where a Core function is defined is not tied
+the model does there what the C function does: it is `None` where the C
+function has undefined behaviour (`bar`, below), and it may hand back a
+memory that represents no Core value (`alloc_array` at size 0, below).
+Where a Core function is defined is not tied
 to the declaration, though: it may be defined outside the `requires` (the
 other functions below are defined everywhere) and undefined inside it.
 A model has no outcome "the program stops". A C function that aborts
