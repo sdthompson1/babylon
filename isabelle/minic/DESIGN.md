@@ -2696,6 +2696,32 @@ Deferred:
   from the C function), and a C function that aborts, of which a Core run
   that reaches the abort would be a `RuntimeError`, outside the theorem.
   No outcome "abort" is to be added to MiniC.
+- Deriving the Core function of an extern from its model (a possible
+  task, after the partial `ExternFunc`). `extern_rep` relates a Core
+  function and a model that are both given. A model alone determines the
+  Core function, if it does what a C programmer has to observe anyway
+  (`docs/c-interface.md`): it is defined at every represented input
+  inside the `requires` and writes only the pieces of the call; its
+  results represent well-typed Core values; the new world and the values
+  that the results represent depend only on the world and the Core
+  values of the arguments, not on addresses, padding bytes or other
+  memory; and it leaves the world alone if the function is not `impure`.
+  The task would be a predicate on the model alone that says this, a Core
+  function defined from the model by choice (nothing runs an
+  `ExternFunc`, so it need not be executable; it is defined where the
+  model is defined at every representation of the input), the proof that
+  the pair has `extern_rep` and `extern_fun_contract`, and a corollary of
+  `codegen_correct` that takes the models only. The converse, that a
+  pair with `extern_rep` and the contract satisfies the predicate, would
+  show that the predicate does not ask too much, and would give it for
+  the models of `ExternModels.thy`. It needs a lemma that does not exist
+  yet: at a type, bytes and a memory represent at most one well-typed
+  value. The other direction does not hold: a Core function with
+  `extern_fun_contract` need not have a model. It may inspect its type
+  arguments, of which the model gets only the sizes; it may hand back an
+  array that has no representation (`2^64` bytes or more); it may hand
+  back a `ref T[]` argument with other sizes, where the descriptor is not
+  written.
 - `print_i32` and the other print functions of `Test.b`, and `print` and
   `println` of `Console.b`, are not declared `impure` although they change
   the world. `print_i32_info` of `ExternModels.thy` is, as
