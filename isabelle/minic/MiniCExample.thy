@@ -273,17 +273,17 @@ section \<open>Models of the extern functions\<close>
    in Test.c write to stdout (print_i32 and print_u64 print the number and a
    newline; print_bool prints `true` or `false` and a newline; print_string
    prints the bytes of the string, without a newline). *)
-type_synonym World = string
+type_synonym ExampleWorld = string
 
 (* print_i32 / print_u64: the decimal number, then a newline. *)
-definition print_int_model :: "World MExtern" where
+definition print_int_model :: "ExampleWorld MExtern" where
   "print_int_model w m args =
     (case args of
        [MV_Int _ _ i] \<Rightarrow> Some (w @ int_to_string i @ newline, m, None)
      | _ \<Rightarrow> None)"
 
 (* print_bool: `true` for a non-zero argument, else `false`, then a newline. *)
-definition print_bool_model :: "World MExtern" where
+definition print_bool_model :: "ExampleWorld MExtern" where
   "print_bool_model w m args =
     (case args of
        [MV_Int _ _ i] \<Rightarrow> Some (w @ (if i \<noteq> 0 then ''true'' else ''false'') @ newline, m, None)
@@ -304,7 +304,7 @@ fun read_cstring :: "nat \<Rightarrow> MEncoding \<Rightarrow> MMem \<Rightarrow
 
 (* print_string(s): s points to a u8[] descriptor; print the bytes of the
    string its data pointer points to, up to the null terminator. *)
-definition print_string_model :: "MEncoding \<Rightarrow> World MExtern" where
+definition print_string_model :: "MEncoding \<Rightarrow> ExampleWorld MExtern" where
   "print_string_model enc w m args =
     (case args of
        [MV_Ptr s] \<Rightarrow>
@@ -319,7 +319,7 @@ definition print_string_model :: "MEncoding \<Rightarrow> World MExtern" where
 (* alloc_array(size$T, arr, n), the Test.c version (always succeeds): allocate
    a zero-filled block of n * size$T bytes (none if n = 0: the pointer stays
    null, as Test.c does) and write the descriptor (pointer, then n). *)
-definition alloc_array_model :: "MEncoding \<Rightarrow> World MExtern" where
+definition alloc_array_model :: "MEncoding \<Rightarrow> ExampleWorld MExtern" where
   "alloc_array_model enc w m args =
     (case args of
        [MV_Int Unsigned IntBits_64 sz, MV_Ptr arr, MV_Int Unsigned IntBits_64 n] \<Rightarrow>
@@ -339,7 +339,7 @@ definition alloc_array_model :: "MEncoding \<Rightarrow> World MExtern" where
 
 (* free_array(size$T, arr): free the block the descriptor points to (nothing
    if null), then zero the descriptor. *)
-definition free_array_model :: "MEncoding \<Rightarrow> World MExtern" where
+definition free_array_model :: "MEncoding \<Rightarrow> ExampleWorld MExtern" where
   "free_array_model enc w m args =
     (case args of
        [MV_Int Unsigned IntBits_64 sz, MV_Ptr arr] \<Rightarrow>
@@ -355,7 +355,7 @@ definition free_array_model :: "MEncoding \<Rightarrow> World MExtern" where
           | _ \<Rightarrow> None)
      | _ \<Rightarrow> None)"
 
-definition example_externs :: "MEncoding \<Rightarrow> (string, World MExtern) fmap" where
+definition example_externs :: "MEncoding \<Rightarrow> (string, ExampleWorld MExtern) fmap" where
   "example_externs enc = fmap_of_list
      [ (''print_i32'', print_int_model),
        (''print_u64'', print_int_model),
@@ -379,11 +379,11 @@ section \<open>Running it\<close>
      hi     the string "hi" (no newline)
      142    K + v
    each number and boolean on its own line, and returns 0. *)
-definition example_expected :: World where
+definition example_expected :: ExampleWorld where
   "example_expected =
     unlines [''35'', ''27'', ''6'', ''42'', ''30'', ''3'', ''0'', ''true''] @ ''hi'' @ unlines [''142'']"
 
-definition example_result :: "MErr + (World \<times> MMem \<times> MVal)" where
+definition example_result :: "MErr + (ExampleWorld \<times> MMem \<times> MVal)" where
   "example_result = run_program 100000 le_encoding (example_externs le_encoding) example_prog []"
 
 lemma example_run:
@@ -417,7 +417,7 @@ definition undef_copy_prog :: MProgram where
                    MF_Extern = None \<rparr> ] \<rparr>"
 
 lemma undef_copy_run:
-  "case run_program 100 le_encoding fmempty undef_copy_prog ([] :: World) of
+  "case run_program 100 le_encoding fmempty undef_copy_prog ([] :: ExampleWorld) of
      Inr (w, m, v) \<Rightarrow> v = MV_Int Signed IntBits_32 7
    | Inl _ \<Rightarrow> False"
   by eval
@@ -464,7 +464,7 @@ lemma example_prog_array_extern_clashes: "extern_clashes example_prog_array = []
 
 (* Array.c's alloc_array: as Test.c's, but n = 0 is outside the precondition
    and the result is true (1). *)
-definition alloc_array_bool_model :: "MEncoding \<Rightarrow> World MExtern" where
+definition alloc_array_bool_model :: "MEncoding \<Rightarrow> ExampleWorld MExtern" where
   "alloc_array_bool_model enc w m args =
     (case args of
        [_, _, MV_Int Unsigned IntBits_64 n] \<Rightarrow>
@@ -474,14 +474,14 @@ definition alloc_array_bool_model :: "MEncoding \<Rightarrow> World MExtern" whe
                | None \<Rightarrow> None)
      | _ \<Rightarrow> None)"
 
-definition example_array_externs :: "MEncoding \<Rightarrow> (string, World MExtern) fmap" where
+definition example_array_externs :: "MEncoding \<Rightarrow> (string, ExampleWorld MExtern) fmap" where
   "example_array_externs enc = fmupd ''alloc_array'' (alloc_array_bool_model enc) (example_externs enc)"
 
-definition example_array_expected :: World where
+definition example_array_expected :: ExampleWorld where
   "example_array_expected =
     unlines [''35'', ''27'', ''6'', ''42'', ''true'', ''30'', ''3'', ''0'', ''true''] @ ''hi'' @ unlines [''142'']"
 
-definition example_array_result :: "MErr + (World \<times> MMem \<times> MVal)" where
+definition example_array_result :: "MErr + (ExampleWorld \<times> MMem \<times> MVal)" where
   "example_array_result =
      run_program 100000 le_encoding (example_array_externs le_encoding) example_prog_array []"
 

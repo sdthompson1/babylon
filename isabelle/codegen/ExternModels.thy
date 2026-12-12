@@ -116,7 +116,7 @@ definition print_i32_info :: FunInfo where
                       FI_ReturnType = CoreTy_Record [], FI_Ghost = NotGhost, FI_Impure = True,
                       FI_Requires = [], FI_Ensures = [] \<rparr>"
 
-definition print_i32_core :: "World ExternFunc" where
+definition print_i32_core :: "ExampleWorld ExternFunc" where
   "print_i32_core w tys vs =
     (case vs of [CV_FiniteInt _ _ i] \<Rightarrow> (w @ int_to_string i @ newline, [], CV_Record [])
      | _ \<Rightarrow> (w, [], CV_Record []))"
@@ -251,10 +251,10 @@ qed
 
 lemma free_array_extern_rep:
   assumes venc: "valid_encoding enc"
-  shows "extern_rep env enc hmap free_array_info (free_array_core :: World ExternFunc) (free_array_model enc)"
+  shows "extern_rep env enc hmap free_array_info (free_array_core :: ExampleWorld ExternFunc) (free_array_model enc)"
   unfolding extern_rep_def
 proof (intro allI impI)
-  fix w :: World and tys vs mem retArgs argVals
+  fix w :: ExampleWorld and tys vs mem retArgs argVals
   assume tl: "length tys = length (FI_TyArgs free_array_info)"
     and tyok: "\<forall>ty \<in> set tys. type_tyvars ty = {} \<and> is_well_kinded env ty \<and> is_complete_type ty \<and> math_free ty
                                \<and> gsz env enc ty < u64_max"
