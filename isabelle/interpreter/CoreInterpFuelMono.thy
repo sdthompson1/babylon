@@ -4,7 +4,8 @@ begin
 
 (* Fuel monotonicity for the interpreter: if an interpreter function returns a
    non-InsufficientFuel result at some depth and/or fuel, then it returns the
-   same result at any greater depth and/or fuel.
+   same result at any greater depth and/or fuel. (Depths are compared in the
+   pointwise order of QDepth.thy.)
 
    Also, non-InsufficientFuel results are unique: if two interpreter runs differ
    only in the depth and/or fuel used, and both give a non-InsufficientFuel result,

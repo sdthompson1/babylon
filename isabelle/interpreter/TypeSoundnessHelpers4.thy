@@ -384,7 +384,7 @@ next
         show ?thesis
         proof (cases d)
           case d_zero: QZero
-          \<comment> \<open>No depth left: the interpreter reports InsufficientFuel. \<close>
+          \<comment> \<open>At the depth QZero the interpreter reports InsufficientFuel. \<close>
           with CoreTm_Quantifier show ?thesis by simp
         next
           case d_Suc: (QSup df)
@@ -1740,7 +1740,7 @@ next
         show ?thesis
         proof (cases d)
           case d_zero: QZero
-          \<comment> \<open>No depth left: the interpreter reports InsufficientFuel. \<close>
+          \<comment> \<open>At the depth QZero the interpreter reports InsufficientFuel. \<close>
           with CoreStmt_Obtain show ?thesis by simp
         next
           case d_Suc: (QSup df)
