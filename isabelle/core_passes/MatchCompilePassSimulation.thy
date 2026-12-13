@@ -341,7 +341,8 @@ proof -
                  \<longrightarrow> IF_Requires f = [] \<and> IF_Ensures f = []
                    \<and> (\<forall>body. IF_Body f = Inl body
                               \<longrightarrow> core_statement_list_ghost_free body
-                                \<and> core_statement_list_match_scrutinees_ok body)"
+                                \<and> core_statement_list_match_scrutinees_ok body)
+                   \<and> IF_Decreases f = None"
     proof (intro allI impI)
     fix name f assume lk: "fmlookup (IS_Functions state) name = Some f"
     from build_interp_funs_lookup_inv[OF bif lk[unfolded fs]] obtain info cf body where
@@ -364,11 +365,14 @@ proof -
       with gf ok cf_lk show ?thesis
         unfolding core_module_ghost_free_def core_module_match_scrutinees_ok_iff by blast
     qed
+    from gf cf_lk have decr: "CF_Decreases cf = None"
+      unfolding core_module_ghost_free_def by blast
     show "IF_Requires f = [] \<and> IF_Ensures f = []
           \<and> (\<forall>body. IF_Body f = Inl body
                      \<longrightarrow> core_statement_list_ghost_free body
-                       \<and> core_statement_list_match_scrutinees_ok body)"
-      using req ens bodies by (simp add: f_eq make_interp_fun_def)
+                       \<and> core_statement_list_match_scrutinees_ok body)
+          \<and> IF_Decreases f = None"
+      using req ens bodies decr by (simp add: f_eq make_interp_fun_def)
     qed
   qed
 qed

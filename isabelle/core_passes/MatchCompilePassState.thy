@@ -26,14 +26,18 @@ begin
 
 section \<open>The compiled state\<close>
 
-(* Compile the body of a function of the interpreter's function table. *)
+(* Compile the body and the decreases-term of a function of the interpreter's
+   function table. *)
 definition mc_interp_fun :: "'w InterpFun \<Rightarrow> 'w InterpFun" where
-  "mc_interp_fun f = f \<lparr> IF_Body := map_sum match_compile_statement_list id (IF_Body f) \<rparr>"
+  "mc_interp_fun f =
+     f \<lparr> IF_Body := map_sum match_compile_statement_list id (IF_Body f),
+         IF_Decreases := map_option match_compile_term (IF_Decreases f) \<rparr>"
 
 lemma mc_interp_fun_simps [simp]:
   "IF_TyArgs (mc_interp_fun f) = IF_TyArgs f"
   "IF_Args (mc_interp_fun f) = IF_Args f"
   "IF_Body (mc_interp_fun f) = map_sum match_compile_statement_list id (IF_Body f)"
+  "IF_Decreases (mc_interp_fun f) = map_option match_compile_term (IF_Decreases f)"
   "IF_Impure (mc_interp_fun f) = IF_Impure f"
   "IF_Ghost (mc_interp_fun f) = IF_Ghost f"
   "IF_Requires (mc_interp_fun f) = IF_Requires f"
@@ -58,6 +62,7 @@ lemma mc_state_simps [simp]:
   "IS_Functions (mc_state s) = fmmap mc_interp_fun (IS_Functions s)"
   "IS_World (mc_state s) = IS_World s"
   "IS_Ghost (mc_state s) = IS_Ghost s"
+  "IS_Decreases (mc_state s) = IS_Decreases s"
   "IS_ExternAlloc (mc_state s) = IS_ExternAlloc s"
   by (simp_all add: mc_state_def)
 
@@ -74,6 +79,7 @@ lemma mc_state_update_simps [simp]:
   "mc_state (s \<lparr> IS_TyArgs := t \<rparr>) = (mc_state s) \<lparr> IS_TyArgs := t \<rparr>"
   "mc_state (s \<lparr> IS_Ghost := gm \<rparr>) = (mc_state s) \<lparr> IS_Ghost := gm \<rparr>"
   "mc_state (s \<lparr> IS_World := w \<rparr>) = (mc_state s) \<lparr> IS_World := w \<rparr>"
+  "mc_state (s \<lparr> IS_Decreases := ds \<rparr>) = (mc_state s) \<lparr> IS_Decreases := ds \<rparr>"
   by (simp_all add: mc_state_def)
 
 (* The scope and binding operations commute with mc_state. *)
@@ -189,7 +195,8 @@ section \<open>The function table\<close>
    signatures in the type environment, genv):
     - no function is ghost and no parameter is ghost, so that every call is
       typed in NotGhost mode and no ghost code is ever evaluated;
-    - no function has a contract, so that a call is just its body;
+    - no function has a contract or a decreases-term, so that a call is just
+      its body;
     - every function body is ghost-free and has variable scrutinees.
    All of this holds of the state built from a ghost-free module that
    satisfies core_module_match_scrutinees_ok (see the end of
@@ -202,7 +209,8 @@ definition funs_match_compilable :: "CoreTyEnv \<Rightarrow> (string, 'w InterpF
                 \<longrightarrow> IF_Requires f = [] \<and> IF_Ensures f = []
                   \<and> (\<forall>body. IF_Body f = Inl body
                              \<longrightarrow> core_statement_list_ghost_free body
-                               \<and> core_statement_list_match_scrutinees_ok body))"
+                               \<and> core_statement_list_match_scrutinees_ok body)
+                  \<and> IF_Decreases f = None)"
 
 lemma funs_match_compilable_info:
   "funs_match_compilable genv funs \<Longrightarrow> fmlookup (TE_Functions genv) name = Some info
@@ -214,7 +222,8 @@ lemma funs_match_compilable_fun:
    \<Longrightarrow> IF_Requires f = [] \<and> IF_Ensures f = []
        \<and> (\<forall>body. IF_Body f = Inl body
                   \<longrightarrow> core_statement_list_ghost_free body
-                    \<and> core_statement_list_match_scrutinees_ok body)"
+                    \<and> core_statement_list_match_scrutinees_ok body)
+       \<and> IF_Decreases f = None"
   unfolding funs_match_compilable_def by blast
 
 
