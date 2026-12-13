@@ -796,19 +796,28 @@ definition funs_rel :: "'w InterpState \<Rightarrow> bool" where
      (\<forall>f cf. fmlookup (CM_Functions m) f = Some cf \<longrightarrow>
         (\<exists>ifn. fmlookup (IS_Functions st) f = Some ifn \<and> map fst (IF_Args ifn) = CF_Args cf
            \<and> (case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body
-               | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E))))"
+               | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E))
+           \<and> IF_Decreases ifn = CF_Decreases cf))"
 
+(* The last fact: the module is ghost-free, so no function has a
+   decreases-term, and a call is not checked (see
+   interp_function_call_no_decreases_InrE). *)
 lemma funs_relD:
   assumes "funs_rel st" and "fmlookup (CM_Functions m) f = Some cf"
   obtains ifn where "fmlookup (IS_Functions st) f = Some ifn" and "map fst (IF_Args ifn) = CF_Args cf"
     and "\<And>body. CF_Body cf = Some body \<Longrightarrow> IF_Body ifn = Inl body"
     and "CF_Body cf = None \<Longrightarrow> \<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E"
+    and "IF_Decreases ifn = None"
 proof -
   from assms obtain ifn where a: "fmlookup (IS_Functions st) f = Some ifn" "map fst (IF_Args ifn) = CF_Args cf"
     and b: "case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body
             | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E)"
+    and c: "IF_Decreases ifn = CF_Decreases cf"
     unfolding funs_rel_def by blast
-  show thesis by (rule that[OF a]) (use b in \<open>simp_all split: option.splits\<close>)
+  from gf assms(2) have "CF_Decreases cf = None"
+    unfolding core_module_ghost_free_def by blast
+  with c have dn: "IF_Decreases ifn = None" by simp
+  show thesis by (rule that[OF a _ _ dn]) (use b in \<open>simp_all split: option.splits\<close>)
 qed
 
 lemma funs_rel_cong: "funs_rel st \<Longrightarrow> IS_Functions st' = IS_Functions st \<Longrightarrow> funs_rel st'"

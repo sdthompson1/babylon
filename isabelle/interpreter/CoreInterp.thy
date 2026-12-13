@@ -1009,17 +1009,12 @@ fun call_decreases_error :: "DecreasesEntry option \<Rightarrow> CoreValue \<Rig
 | "call_decreases_error (Some (DE_Value u)) v =
     (if decreases_lt v u then None else Some RuntimeError)"
 
-(* The decreases check of a call of the function fnName, whose decreases-term
-   is decr, in the state st in which the arguments have been bound. The result
-   is the value of the term, or None for a function without one, which is not
-   checked.
-
-   The term is ghost code. While it is evaluated the entry of fnName is
-   DE_Bottom, and a call that finds that entry is refused before its own term
-   is evaluated: a function cannot be called from its own decreases-term.
-
-   (The term is looked at whatever the kind of body. A well-typed extern
-   function has none.) *)
+(* The decreases check of a call of fnName, in the state st in which the
+   arguments are bound: the value of the term, or None for a function without
+   one, which is not checked. While the term is evaluated (in Ghost mode) the
+   entry of fnName is DE_Bottom, and a call that finds that entry is refused
+   before its own term is evaluated. (The kind of body is not looked at; a
+   well-typed extern function has no term.) *)
 definition call_decreases ::
     "('w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + CoreValue) \<Rightarrow> string \<Rightarrow> CoreTerm option
      \<Rightarrow> 'w InterpState \<Rightarrow> InterpError + CoreValue option" where
@@ -1374,7 +1369,8 @@ lemma checked_call_no_contract:
     - tyArgs: the actual type arguments of the call (ground types, one per type parameter of f)
     - refResults, valResults: term arguments (already evaluated)
     - preCallState: the state at the start of the call body (i.e. 'state', but with the caller's
-        local variables removed, and the callee's argument variables bound instead)
+        local variables removed, the callee's argument variables bound instead, and the
+        callee's decreases-entry set, if it has a decreases-term)
    
    Returns: new state (after the function has returned) and return value; or an error.
    (This is the "bodyResult" that is passed to checked_call.)
