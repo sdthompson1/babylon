@@ -200,7 +200,7 @@ fun core_statement_bound_vars :: "CoreStatement \<Rightarrow> string fset" where
   "core_statement_bound_vars (CoreStmt_VarDecl _ varName _ _ _) = {|varName|}"
 | "core_statement_bound_vars (CoreStmt_VarDeclCall _ varName _ _ _ _ _) = {|varName|}"
 | "core_statement_bound_vars (CoreStmt_Fix varName _) = {|varName|}"
-| "core_statement_bound_vars (CoreStmt_Obtain varName _ _) = {|varName|}"
+| "core_statement_bound_vars (CoreStmt_Obtain _ varName _ _) = {|varName|}"
 | "core_statement_bound_vars _ = {||}"
 
 (* Free variables of a statement, and of a statement list. In a statement
@@ -212,7 +212,7 @@ and core_statement_list_free_vars :: "CoreStatement list \<Rightarrow> string fs
 | "core_statement_free_vars (CoreStmt_VarDeclCall _ _ _ _ _ _ argTms) =
     ffUnion (fset_of_list (map core_term_free_vars argTms))"
 | "core_statement_free_vars (CoreStmt_Fix _ _) = {||}"
-| "core_statement_free_vars (CoreStmt_Obtain varName _ condTm) =
+| "core_statement_free_vars (CoreStmt_Obtain _ varName _ condTm) =
     core_term_free_vars condTm |-| {|varName|}"
 | "core_statement_free_vars (CoreStmt_Use witnessTm) = core_term_free_vars witnessTm"
 | "core_statement_free_vars (CoreStmt_Assign _ lhsTm rhsTm) =

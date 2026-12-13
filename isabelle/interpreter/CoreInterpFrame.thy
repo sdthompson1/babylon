@@ -826,7 +826,7 @@ next
       next
         case (CoreStmt_Fix _ _) with H show ?thesis by simp
       next
-        case (CoreStmt_Obtain varName varTy condTm)
+        case (CoreStmt_Obtain obLoc varName varTy condTm)
         show ?thesis
         proof (cases d)
           case d_zero: QZero

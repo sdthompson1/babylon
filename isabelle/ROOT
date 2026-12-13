@@ -19,7 +19,6 @@ session Babylon = "HOL-Library" +
     (* bab *)
     "bab/BabNames"
     "bab/BabSyntax"
-    "bab/Location"
 
     (* bab_loader *)
     "bab_loader/BabLexer"
@@ -167,6 +166,7 @@ session Babylon = "HOL-Library" +
     "util/FmapDisjointUnion"
     "util/IntRange"
     "util/ListExtras"
+    "util/Location"
     "util/NatToString"
     "util/Quantifier"
 

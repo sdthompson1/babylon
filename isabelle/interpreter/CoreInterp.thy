@@ -841,34 +841,23 @@ definition eval_quantifier ::
                Quant_Forall \<Rightarrow> (\<forall>v \<in> vals. r v = Inr (CV_Bool True))
              | Quant_Exists \<Rightarrow> (\<exists>v \<in> vals. r v = Inr (CV_Bool True)))))"
 
-(* Choose a value satisfying the condition of an Obtain, given the result of
-   the condition at each value of the domain. It is a RuntimeError if there is
-   no such value.
+(* Choose a value satisfying the condition of an Obtain, given the tag of the
+   Obtain and the result of the condition at each value of the domain. It is a
+   RuntimeError if there is no such value.
 
-   TODO: currently this produces the same value whenever the type and condition are
-   the same. For example, after "obtain x:i32 x>0" and "obtain y:i32 y>0", it would be
-   provable that x==y. I think this is undesirable. I think the correct semantics should be
-   that if the *same* obtain statement is run twice (with equivalent conditions) then the
-   same value is obtained, but if *different* obtain statements are run, then they might
-   give different values. For example, in the above example with x and y, we would then be
-   able to prove neither x==y, nor x!=y. However, in an example like "ghost function f(): i32
-   { obtain x:i32 x>0; return x; }", f() would still be a pure function - so all calls to f()
-   would give the same result - as would be expected for any pure function.
-
-   To implement that, we would need to add some kind of unique tag (the source code location
-   would do) to CoreStmt_Obtain, and then use the tag in the SOME, as in:
-     SOME (loc,v). v \<in> vals \<and> r v = Inr (CV_Bool True) \<and> loc = (location from the CoreStmt).
-
-   This is left as future work.
-*)
+   The value chosen depends only on the tag and on the set of values that
+   satisfy the condition. So an Obtain that runs twice with equivalent
+   conditions gives the same value, but two Obtains with different tags may
+   give different values, even when their types and conditions are the same. *)
 definition choose_witness ::
-    "CoreValue set \<Rightarrow> (CoreValue \<Rightarrow> InterpError + CoreValue) \<Rightarrow> InterpError + CoreValue" where
-  "choose_witness vals r =
+    "Location \<Rightarrow> CoreValue set \<Rightarrow> (CoreValue \<Rightarrow> InterpError + CoreValue)
+      \<Rightarrow> InterpError + CoreValue" where
+  "choose_witness loc vals r =
     (case instances_error vals r of
       Some err \<Rightarrow> Inl err
     | None \<Rightarrow>
         if \<exists>v \<in> vals. r v = Inr (CV_Bool True)
-        then Inr (SOME v. v \<in> vals \<and> r v = Inr (CV_Bool True))
+        then Inr (snd (SOME (l, v). l = loc \<and> v \<in> vals \<and> r v = Inr (CV_Bool True)))
         else Inl RuntimeError)"
 
 (* Given the values of a list of conditions (the invariants of a loop, or the
@@ -1834,9 +1823,9 @@ where
      value. Like a Quantifier, this evaluates the condition at every value v
      of the type, each at its own depth `df v` and its own converged fuel. The
      condition is ghost code. *)
-| "interp_statement QZero (Suc _) _ (CoreStmt_Obtain _ _ _) = Inl InsufficientFuel"
-| "interp_statement (QSup df) (Suc _) state (CoreStmt_Obtain varName varTy condTm) =
-    (case choose_witness
+| "interp_statement QZero (Suc _) _ (CoreStmt_Obtain _ _ _ _) = Inl InsufficientFuel"
+| "interp_statement (QSup df) (Suc _) state (CoreStmt_Obtain obLoc varName varTy condTm) =
+    (case choose_witness obLoc
             (values_of_type state (apply_subst (IS_TyArgs state) varTy))
             (\<lambda>v. converged (\<lambda>m. interp_term (df v) m
                                     ((bind_mutable_local varName v state) \<lparr> IS_Ghost := Ghost \<rparr>)

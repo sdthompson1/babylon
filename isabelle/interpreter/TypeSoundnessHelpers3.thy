@@ -4027,18 +4027,20 @@ qed
    values, unless there is a sound error. *)
 lemma choose_witness_sound:
   assumes "\<forall>v \<in> vals. r v \<noteq> Inl TypeError \<and> (\<forall>w. r v = Inr w \<longrightarrow> (\<exists>b. w = CV_Bool b))"
-  shows "choose_witness vals r \<noteq> Inl TypeError
-         \<and> (\<forall>w. choose_witness vals r = Inr w \<longrightarrow> w \<in> vals)"
+  shows "choose_witness loc vals r \<noteq> Inl TypeError
+         \<and> (\<forall>w. choose_witness loc vals r = Inr w \<longrightarrow> w \<in> vals)"
 proof -
   have nt: "instances_error vals r \<noteq> Some TypeError"
     using assms unfolding instances_error_def by auto
   have wit: "(\<exists>v \<in> vals. r v = Inr (CV_Bool True))
-              \<longrightarrow> (SOME v. v \<in> vals \<and> r v = Inr (CV_Bool True)) \<in> vals"
+              \<longrightarrow> snd (SOME (l, v). l = loc \<and> v \<in> vals \<and> r v = Inr (CV_Bool True)) \<in> vals"
   proof
     assume "\<exists>v \<in> vals. r v = Inr (CV_Bool True)"
-    then have "\<exists>v. v \<in> vals \<and> r v = Inr (CV_Bool True)" by blast
-    from someI_ex[OF this] show "(SOME v. v \<in> vals \<and> r v = Inr (CV_Bool True)) \<in> vals"
-      by simp
+    then have "\<exists>p. case p of (l, v) \<Rightarrow> l = loc \<and> v \<in> vals \<and> r v = Inr (CV_Bool True)"
+      by auto
+    from someI_ex[OF this]
+    show "snd (SOME (l, v). l = loc \<and> v \<in> vals \<and> r v = Inr (CV_Bool True)) \<in> vals"
+      by (simp add: split_def)
   qed
   show ?thesis
     unfolding choose_witness_def using nt wit by (auto split: option.splits if_splits)
@@ -4178,9 +4180,9 @@ lemma type_soundness_obtain:
                 tyenv_well_formed env' \<Longrightarrow>
                 core_term_type env' (IS_Ghost state') tm' = Some ty' \<Longrightarrow>
                 sound_term_result state' env' ty' (interp_term (df dv) fuel' state' tm')"
-    and typing: "core_statement_type env ghost (CoreStmt_Obtain var varTy condTm) = Some env'"
+    and typing: "core_statement_type env ghost (CoreStmt_Obtain obLoc var varTy condTm) = Some env'"
   shows "sound_statement_result env env' storeTyping
-           (interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain var varTy condTm))"
+           (interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain obLoc var varTy condTm))"
 proof -
   let ?envO = "env \<lparr> TE_LocalVars := fmupd var varTy (TE_LocalVars env),
                      TE_GhostLocals := finsert var (TE_GhostLocals env),
@@ -4200,8 +4202,8 @@ proof -
                          ((bind_mutable_local var v state) \<lparr> IS_Ghost := Ghost \<rparr>) condTm)"
 
   have interp_eq:
-    "interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain var varTy condTm)
-       = (case choose_witness ?vals ?r of
+    "interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain obLoc var varTy condTm)
+       = (case choose_witness obLoc ?vals ?r of
             Inr witness \<Rightarrow> Inr (Continue (bind_mutable_local var witness state))
           | Inl err \<Rightarrow> Inl err)"
     by (simp del: bind_mutable_local.simps)
@@ -4262,10 +4264,10 @@ proof -
       then show ?thesis by (simp del: bind_mutable_local.simps)
     qed
   qed
-  note cw = choose_witness_sound[OF inst]
+  note cw = choose_witness_sound[OF inst, where loc = obLoc]
 
   show ?thesis
-  proof (cases "choose_witness ?vals ?r")
+  proof (cases "choose_witness obLoc ?vals ?r")
     case (Inl err)
     with cw have "err \<noteq> TypeError" by auto
     then show ?thesis

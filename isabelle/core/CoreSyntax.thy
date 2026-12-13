@@ -1,5 +1,5 @@
 theory CoreSyntax
-  imports "../util/IntRange" "../util/Quantifier"
+  imports "../util/IntRange" "../util/Quantifier" "../util/Location"
 begin
 
 (* Abstract syntax for the "Core" language *)
@@ -155,8 +155,10 @@ datatype CoreStatement =
   (* Fix: introduce a universally quantified variable in a proof. *)
   | CoreStmt_Fix string CoreType
   
-  (* Obtain: create a ghost variable of the given type, satisfying the given boolean condition. *)
-  | CoreStmt_Obtain string CoreType CoreTerm
+  (* Obtain: create a ghost variable of the given type, satisfying the given boolean condition.
+     The Location is a tag: Obtains with different tags may obtain different values.
+     (Tags need not be unique; Obtains with equal tags act as copies of one statement.) *)
+  | CoreStmt_Obtain Location string CoreType CoreTerm
   
   (* Use: specify a witness for an existential variable in a proof. *)
   | CoreStmt_Use CoreTerm

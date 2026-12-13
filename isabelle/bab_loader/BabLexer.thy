@@ -1,5 +1,5 @@
 theory BabLexer
-  imports Main "../bab/Location" "BabToken" "BasicParser"
+  imports Main "../util/Location" "BabToken" "BasicParser"
 begin
 
 (* Character constants *)

@@ -134,7 +134,7 @@ next
     case (CoreStmt_Fix x ty)
     show ?thesis unfolding CoreStmt_Fix by (rule sim_not_ghost_free) simp
   next
-    case (CoreStmt_Obtain x ty cond)
+    case (CoreStmt_Obtain obLoc x ty cond)
     show ?thesis unfolding CoreStmt_Obtain by (rule sim_not_ghost_free) simp
   next
     case (CoreStmt_Use tm')
