@@ -47,7 +47,7 @@ and core_statement_list_ghost_free :: "CoreStatement list \<Rightarrow> bool" wh
 
 | "core_statement_ghost_free (CoreStmt_Block body) = core_statement_list_ghost_free body"
 
-| "core_statement_ghost_free (CoreStmt_Obtain _ _ _) = False"
+| "core_statement_ghost_free (CoreStmt_Obtain _ _ _ _) = False"
 | "core_statement_ghost_free (CoreStmt_Assert _ _) = False"
 | "core_statement_ghost_free (CoreStmt_Assume _) = False"
 | "core_statement_ghost_free (CoreStmt_ShowHide _ _) = False"

@@ -3950,7 +3950,7 @@ next
             = Inr (coreTm, condTy, next_mv')" and
     unif: "unify ?is_flex condTy CoreTy_Bool = Some subst" and
     inf: "term_inferred env (apply_subst_to_term subst coreTm)" and
-    cs_eq: "coreStmt = CoreStmt_Obtain varName coreTy (apply_subst_to_term subst coreTm)" and
+    cs_eq: "coreStmt = CoreStmt_Obtain loc varName coreTy (apply_subst_to_term subst coreTm)" and
     env'_eq: "env' = vardecl_add_local env Ghost varName coreTy"
     by (auto simp: Let_def split: sum.splits prod.splits option.splits if_splits)
   \<comment> \<open>coreTy is well-kinded (Ghost-mode elaboration of the annotation).\<close>

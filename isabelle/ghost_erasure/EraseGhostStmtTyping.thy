@@ -551,7 +551,7 @@ next
     by (auto split: option.splits CoreTerm.splits Quantifier.splits if_splits)
   thus ?case by blast
 next
-  case (CoreStmt_Obtain varName varTy condTm)
+  case (CoreStmt_Obtain obLoc varName varTy condTm)
   note rel = CoreStmt_Obtain.prems(3)
   from CoreStmt_Obtain.prems(1) have e:
     "env' = env \<lparr> TE_LocalVars := fmupd varName varTy (TE_LocalVars env),

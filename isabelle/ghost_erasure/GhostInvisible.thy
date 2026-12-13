@@ -1039,7 +1039,7 @@ next
       next
         case (CoreStmt_Fix _ _) with H show ?thesis by simp
       next
-        case (CoreStmt_Obtain varName varTy condTm)
+        case (CoreStmt_Obtain obLoc varName varTy condTm)
         from T CoreStmt_Obtain
         have tlv: "TE_LocalVars env' = fmupd varName varTy (TE_LocalVars env)"
           and tgl: "TE_GhostLocals env' = finsert varName (TE_GhostLocals env)"
@@ -1494,7 +1494,7 @@ next
   with T show ?thesis
     by (auto split: option.splits CoreTerm.splits Quantifier.splits if_splits)
 next
-  case (CoreStmt_Obtain varName varTy condTm)
+  case (CoreStmt_Obtain obLoc varName varTy condTm)
   with T show ?thesis by simp
 next
   case (CoreStmt_Use witnessTm)

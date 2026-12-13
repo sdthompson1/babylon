@@ -874,7 +874,7 @@ where
                   | Some subst \<Rightarrow>
                       if \<not> term_inferred env (apply_subst_to_term subst coreTm)
                       then Inl [TyErr_CannotInferType loc]
-                      else Inr (CoreStmt_Obtain varName coreTy (apply_subst_to_term subst coreTm),
+                      else Inr (CoreStmt_Obtain loc varName coreTy (apply_subst_to_term subst coreTm),
                                 env', next_mv'))))"
 
   (* Use: Supply a witness for an enclosing existential TE_ProofGoal. *)

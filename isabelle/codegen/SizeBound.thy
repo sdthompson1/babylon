@@ -77,7 +77,7 @@ and stmts_calls :: "CoreStatement list \<Rightarrow> (string \<times> CoreType l
   "stmt_calls (CoreStmt_VarDecl _ _ _ _ tm) = term_calls tm"
 | "stmt_calls (CoreStmt_VarDeclCall _ _ _ _ f tys args) = (f, tys) # concat (map term_calls args)"
 | "stmt_calls (CoreStmt_Fix _ _) = []"
-| "stmt_calls (CoreStmt_Obtain _ _ tm) = term_calls tm"
+| "stmt_calls (CoreStmt_Obtain _ _ _ tm) = term_calls tm"
 | "stmt_calls (CoreStmt_Use tm) = term_calls tm"
 | "stmt_calls (CoreStmt_Assign _ lhs rhs) = term_calls lhs @ term_calls rhs"
 | "stmt_calls (CoreStmt_AssignCall _ lhs _ f tys args) = (f, tys) # term_calls lhs @ concat (map term_calls args)"

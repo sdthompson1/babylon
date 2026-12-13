@@ -288,7 +288,7 @@ where
      CoreStmt_VarDecl with declGhost = Ghost). The type T must be well-kinded and the
       predicate P must typecheck to Bool in the env extended with x. The resulting 
       env keeps x in scope. *)
-| "core_statement_type env ghost (CoreStmt_Obtain varName varTy condTm) =
+| "core_statement_type env ghost (CoreStmt_Obtain _ varName varTy condTm) =
     (if is_well_kinded env varTy
      then let env' = env \<lparr> TE_LocalVars := fmupd varName varTy (TE_LocalVars env),
                             TE_GhostLocals := finsert varName (TE_GhostLocals env),

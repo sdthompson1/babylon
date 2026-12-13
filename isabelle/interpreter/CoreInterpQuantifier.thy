@@ -148,12 +148,12 @@ qed
 
 lemma choose_witness_cong:
   assumes "\<And>v. v \<in> vals \<Longrightarrow> r v = r' v"
-  shows "choose_witness vals r = choose_witness vals r'"
+  shows "choose_witness loc vals r = choose_witness loc vals r'"
 proof -
   have ie: "instances_error vals r = instances_error vals r'"
     by (rule instances_error_cong) (rule assms)
-  have some: "(SOME v. v \<in> vals \<and> r v = Inr (CV_Bool True))
-                = (SOME v. v \<in> vals \<and> r' v = Inr (CV_Bool True))"
+  have some: "(SOME (l, v). l = loc \<and> v \<in> vals \<and> r v = Inr (CV_Bool True))
+                = (SOME (l, v). l = loc \<and> v \<in> vals \<and> r' v = Inr (CV_Bool True))"
     using assms by (simp cong: conj_cong)
   have ex: "(\<exists>v \<in> vals. r v = Inr (CV_Bool True)) = (\<exists>v \<in> vals. r' v = Inr (CV_Bool True))"
     using assms by simp
@@ -173,7 +173,7 @@ lemma eval_quantifier_fuel_iff:
   by (simp split: option.splits)
 
 lemma choose_witness_fuel_iff:
-  "choose_witness vals r = Inl InsufficientFuel
+  "choose_witness loc vals r = Inl InsufficientFuel
      \<longleftrightarrow> (\<exists>v \<in> vals. r v = Inl InsufficientFuel)"
   unfolding choose_witness_def instances_error_fuel_iff[symmetric]
   by (simp split: option.splits)
@@ -619,33 +619,34 @@ end
 
 (* The outcome of an Obtain, given the outcomes r of the instances of its
    condition: the state with the variable bound to the witness that
-   choose_witness picks, or the error of choose_witness. *)
+   choose_witness picks (for the tag of the Obtain), or the error of
+   choose_witness. *)
 definition obtain_result ::
-    "'w InterpState \<Rightarrow> string \<Rightarrow> CoreValue set \<Rightarrow> (CoreValue \<Rightarrow> InterpError + CoreValue)
-       \<Rightarrow> InterpError + 'w ExecResult" where
-  "obtain_result state varName vals r =
-    (case choose_witness vals r of
+    "'w InterpState \<Rightarrow> Location \<Rightarrow> string \<Rightarrow> CoreValue set
+       \<Rightarrow> (CoreValue \<Rightarrow> InterpError + CoreValue) \<Rightarrow> InterpError + 'w ExecResult" where
+  "obtain_result state loc varName vals r =
+    (case choose_witness loc vals r of
        Inr w \<Rightarrow> Inr (Continue (bind_mutable_local varName w state))
      | Inl err \<Rightarrow> Inl err)"
 
 lemma obtain_result_witness:
-  "choose_witness vals r = Inr w
-     \<Longrightarrow> obtain_result state varName vals r = Inr (Continue (bind_mutable_local varName w state))"
+  "choose_witness loc vals r = Inr w
+     \<Longrightarrow> obtain_result state loc varName vals r = Inr (Continue (bind_mutable_local varName w state))"
   by (simp add: obtain_result_def)
 
 lemma obtain_result_error:
-  "choose_witness vals r = Inl err \<Longrightarrow> obtain_result state varName vals r = Inl err"
+  "choose_witness loc vals r = Inl err \<Longrightarrow> obtain_result state loc varName vals r = Inl err"
   by (simp add: obtain_result_def)
 
 lemma obtain_result_fuel_iff:
-  "obtain_result state varName vals r = Inl InsufficientFuel
+  "obtain_result state loc varName vals r = Inl InsufficientFuel
      \<longleftrightarrow> (\<exists>v \<in> vals. r v = Inl InsufficientFuel)"
-  unfolding choose_witness_fuel_iff[symmetric] obtain_result_def
+  unfolding choose_witness_fuel_iff[where loc = loc, symmetric] obtain_result_def
   by (simp split: sum.splits)
 
 context
-  fixes state :: "'w InterpState" and varName :: string and varTy :: CoreType
-    and condTm :: CoreTerm
+  fixes state :: "'w InterpState" and obLoc :: Location and varName :: string
+    and varTy :: CoreType and condTm :: CoreTerm
 begin
 
 (* The values of the variable, and "the instance of the condition at v (in
@@ -659,8 +660,8 @@ private abbreviation (input) "cond v r \<equiv>
    gives for them. *)
 theorem obtain_outcomeI:
   assumes cond: "\<And>v. v \<in> wvals \<Longrightarrow> cond v (r v)"
-  shows "statement_outcome state (CoreStmt_Obtain varName varTy condTm)
-           (obtain_result state varName wvals r)"
+  shows "statement_outcome state (CoreStmt_Obtain obLoc varName varTy condTm)
+           (obtain_result state obLoc varName wvals r)"
 proof -
   from instance_depths[of wvals "\<lambda>v. (bind_mutable_local varName v state) \<lparr> IS_Ghost := Ghost \<rparr>"
                           condTm r, OF cond]
@@ -668,35 +669,35 @@ proof -
       converged (\<lambda>m. interp_term (df v) m
                        ((bind_mutable_local varName v state) \<lparr> IS_Ghost := Ghost \<rparr>) condTm) = r v"
     by blast
-  have cw: "choose_witness wvals
+  have cw: "choose_witness obLoc wvals
               (\<lambda>v. converged (\<lambda>m. interp_term (df v) m
                        ((bind_mutable_local varName v state) \<lparr> IS_Ghost := Ghost \<rparr>) condTm))
-              = choose_witness wvals r"
+              = choose_witness obLoc wvals r"
     by (rule choose_witness_cong) (rule df[rule_format])
-  have run: "interp_statement (QSup df) (Suc 0) state (CoreStmt_Obtain varName varTy condTm)
-               = obtain_result state varName wvals r"
+  have run: "interp_statement (QSup df) (Suc 0) state (CoreStmt_Obtain obLoc varName varTy condTm)
+               = obtain_result state obLoc varName wvals r"
     unfolding interp_statement.simps cw obtain_result_def by (rule refl)
   have "r v \<noteq> Inl InsufficientFuel" if "v \<in> wvals" for v
     using cond[OF that] by (auto simp: term_outcome_def)
-  hence ne: "obtain_result state varName wvals r \<noteq> Inl InsufficientFuel"
+  hence ne: "obtain_result state obLoc varName wvals r \<noteq> Inl InsufficientFuel"
     unfolding obtain_result_fuel_iff by blast
   show ?thesis by (rule statement_outcomeI[OF run ne])
 qed
 
 (* The converse. *)
 theorem obtain_outcomeD:
-  assumes out: "statement_outcome state (CoreStmt_Obtain varName varTy condTm) res"
-  shows "\<exists>r. (\<forall>v \<in> wvals. cond v (r v)) \<and> res = obtain_result state varName wvals r"
+  assumes out: "statement_outcome state (CoreStmt_Obtain obLoc varName varTy condTm) res"
+  shows "\<exists>r. (\<forall>v \<in> wvals. cond v (r v)) \<and> res = obtain_result state obLoc varName wvals r"
 proof -
   from out obtain d fuel where
-    run: "interp_statement d fuel state (CoreStmt_Obtain varName varTy condTm) = res"
+    run: "interp_statement d fuel state (CoreStmt_Obtain obLoc varName varTy condTm) = res"
     and ne: "res \<noteq> Inl InsufficientFuel"
     unfolding statement_outcome_def by blast
   from run ne obtain fuel' where fuel: "fuel = Suc fuel'" by (cases fuel) auto
   from run ne fuel obtain df where d: "d = QSup df" by (cases d) auto
   let ?st = "\<lambda>v. (bind_mutable_local varName v state) \<lparr> IS_Ghost := Ghost \<rparr>"
   let ?r = "\<lambda>v. converged (\<lambda>m. interp_term (df v) m (?st v) condTm)"
-  have res: "res = obtain_result state varName wvals ?r"
+  have res: "res = obtain_result state obLoc varName wvals ?r"
     using run unfolding fuel d interp_statement.simps obtain_result_def
     by (rule sym)
   have all: "\<forall>v \<in> wvals. cond v (?r v)"
@@ -711,17 +712,17 @@ qed
 
 (* Both directions as one rule. *)
 theorem obtain_outcome_iff:
-  "statement_outcome state (CoreStmt_Obtain varName varTy condTm) res
-     \<longleftrightarrow> (\<exists>r. (\<forall>v \<in> wvals. cond v (r v)) \<and> res = obtain_result state varName wvals r)"
+  "statement_outcome state (CoreStmt_Obtain obLoc varName varTy condTm) res
+     \<longleftrightarrow> (\<exists>r. (\<forall>v \<in> wvals. cond v (r v)) \<and> res = obtain_result state obLoc varName wvals r)"
 proof
-  assume "statement_outcome state (CoreStmt_Obtain varName varTy condTm) res"
-  thus "\<exists>r. (\<forall>v \<in> wvals. cond v (r v)) \<and> res = obtain_result state varName wvals r"
+  assume "statement_outcome state (CoreStmt_Obtain obLoc varName varTy condTm) res"
+  thus "\<exists>r. (\<forall>v \<in> wvals. cond v (r v)) \<and> res = obtain_result state obLoc varName wvals r"
     by (rule obtain_outcomeD)
 next
-  assume "\<exists>r. (\<forall>v \<in> wvals. cond v (r v)) \<and> res = obtain_result state varName wvals r"
+  assume "\<exists>r. (\<forall>v \<in> wvals. cond v (r v)) \<and> res = obtain_result state obLoc varName wvals r"
   then obtain r where r: "\<forall>v \<in> wvals. cond v (r v)"
-    and res: "res = obtain_result state varName wvals r" by blast
-  show "statement_outcome state (CoreStmt_Obtain varName varTy condTm) res"
+    and res: "res = obtain_result state obLoc varName wvals r" by blast
+  show "statement_outcome state (CoreStmt_Obtain obLoc varName varTy condTm) res"
     unfolding res by (rule obtain_outcomeI) (rule r[rule_format])
 qed
 

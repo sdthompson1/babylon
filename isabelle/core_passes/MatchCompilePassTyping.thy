@@ -750,7 +750,7 @@ next
   case (CoreStmt_Fix varName varTy)
   then show ?case by (simp add: core_statement_list_type_single)
 next
-  case (CoreStmt_Obtain varName varTy condTm)
+  case (CoreStmt_Obtain obLoc varName varTy condTm)
   let ?env' = "env \<lparr> TE_LocalVars := fmupd varName varTy (TE_LocalVars env),
                      TE_GhostLocals := finsert varName (TE_GhostLocals env),
                      TE_ConstLocals := fminus (TE_ConstLocals env) {|varName|} \<rparr>"

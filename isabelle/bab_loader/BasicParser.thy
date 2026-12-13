@@ -1,5 +1,5 @@
 theory BasicParser
-  imports Main "../bab/Location" "HOL-Library.Monad_Syntax"
+  imports Main "../util/Location" "HOL-Library.Monad_Syntax"
 begin
 
 (* Basic parser state contains:

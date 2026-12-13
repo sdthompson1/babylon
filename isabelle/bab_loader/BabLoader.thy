@@ -1,5 +1,5 @@
 theory BabLoader
-  imports "HOL-Library.FSet" "../bab/Location" "../bab/BabSyntax" "BabLexer" "BabParser"
+  imports "HOL-Library.FSet" "../util/Location" "../bab/BabSyntax" "BabLexer" "BabParser"
 begin
 
 (*-----------------------------------------------------------------------------*)

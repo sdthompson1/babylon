@@ -21,8 +21,8 @@ and apply_subst_to_statement_list :: "TypeSubst \<Rightarrow> CoreStatement list
                          fnName (map (apply_subst subst) tyArgs) (map (apply_subst_to_term subst) argTms)"
 | "apply_subst_to_statement subst (CoreStmt_Fix varName ty) =
     CoreStmt_Fix varName (apply_subst subst ty)"
-| "apply_subst_to_statement subst (CoreStmt_Obtain varName ty condTm) =
-    CoreStmt_Obtain varName (apply_subst subst ty) (apply_subst_to_term subst condTm)"
+| "apply_subst_to_statement subst (CoreStmt_Obtain obLoc varName ty condTm) =
+    CoreStmt_Obtain obLoc varName (apply_subst subst ty) (apply_subst_to_term subst condTm)"
 | "apply_subst_to_statement subst (CoreStmt_Use witnessTm) =
     CoreStmt_Use (apply_subst_to_term subst witnessTm)"
 | "apply_subst_to_statement subst (CoreStmt_Assign ghost lhsTm rhsTm) =
