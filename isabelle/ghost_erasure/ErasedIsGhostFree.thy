@@ -28,7 +28,7 @@ next
   case (CoreStmt_Fix varName varTy)
   show ?case by simp
 next
-  case (CoreStmt_Obtain varName varTy condTm)
+  case (CoreStmt_Obtain obLoc varName varTy condTm)
   show ?case by simp
 next
   case (CoreStmt_Use witnessTm)

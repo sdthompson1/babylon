@@ -728,7 +728,7 @@ lemma ls_fail:
   "ls_ok prog cg (CoreStmt_VarDecl Ghost a b c d)" "ls_ok prog cg (CoreStmt_VarDeclCall Ghost a1 b1 c1 d1 e1 f1)"
   "ls_ok prog cg (CoreStmt_Assign Ghost a2 b2)" "ls_ok prog cg (CoreStmt_AssignCall Ghost a3 b3 c3 d3 e3)"
   "ls_ok prog cg (CoreStmt_Swap Ghost a4 b4)" "ls_ok prog cg (CoreStmt_While Ghost a5 b5 c5 d5)"
-  "ls_ok prog cg (CoreStmt_Match Ghost a6 b6)" "ls_ok prog cg (CoreStmt_Fix a7 b7)" "ls_ok prog cg (CoreStmt_Obtain a8 b8 c8)"
+  "ls_ok prog cg (CoreStmt_Match Ghost a6 b6)" "ls_ok prog cg (CoreStmt_Fix a7 b7)" "ls_ok prog cg (CoreStmt_Obtain a8 b8 c8 d8)"
   "ls_ok prog cg (CoreStmt_Use a9)" "ls_ok prog cg (CoreStmt_Assert a10 b10)" "ls_ok prog cg (CoreStmt_Assume a11)"
   "ls_ok prog cg (CoreStmt_ShowHide a12 b12)"
   by (simp_all add: ls_ok_def lower_stmt.simps cg_fail_def)

@@ -2617,7 +2617,7 @@ next
     using gh cond_subst invs_subst decr_subst body_subst out_eq by simp
 next
   \<comment> \<open>Obtain: adds a ghost local; the condition is checked in the extended env.\<close>
-  case (13 env ghost varName varTy condTm)
+  case (13 env ghost obLoc varName varTy condTm)
   note wf = "13.prems"(2) and ok = "13.prems"(3)
   let ?me = "apply_subst_to_module_env subst targetEnv env"
   let ?envX = "env \<lparr> TE_LocalVars := fmupd varName varTy (TE_LocalVars env),

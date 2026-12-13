@@ -1,5 +1,5 @@
 theory BabParser
-  imports "../bab/Location" "../bab/BabSyntax" "BabToken" "BasicParser"
+  imports "../util/Location" "../bab/BabSyntax" "BabToken" "BasicParser"
 begin
 
 (* Specializing BasicParser for our parser *)

@@ -1,5 +1,5 @@
 theory BabRenamer
-  imports "HOL-Library.List_Lexorder" "HOL-Library.FSet" "HOL-Library.Finite_Map" "../bab/Location" "../bab/BabSyntax"
+  imports "HOL-Library.List_Lexorder" "HOL-Library.FSet" "HOL-Library.Finite_Map" "../util/Location" "../bab/BabSyntax"
 begin
 
 (*-----------------------------------------------------------------------------*)

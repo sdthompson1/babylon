@@ -973,7 +973,7 @@ next
         case (CoreStmt_Fix fixName fixTy)
         with E show ?thesis by simp
       next
-        case (CoreStmt_Obtain obName obTy condTm)
+        case (CoreStmt_Obtain obLoc obName obTy condTm)
         with E show ?thesis by simp
       next
         case (CoreStmt_Use witnessTm)

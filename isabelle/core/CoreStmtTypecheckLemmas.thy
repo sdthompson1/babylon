@@ -522,7 +522,7 @@ next
     by (rule tyenv_well_formed_TE_ProofGoal_irrelevant
                [OF tyenv_well_formed_declare_ghost[OF assms(2) wk]])
 next
-  case (CoreStmt_Obtain varName varTy condTm)
+  case (CoreStmt_Obtain obLoc varName varTy condTm)
   from assms CoreStmt_Obtain have wk: "is_well_kinded env varTy"
     by (auto simp: Let_def split: if_splits)
   from tyenv_well_formed_declare_ghost[OF assms(2) wk]
@@ -930,7 +930,7 @@ next
     by (simp add: env'_eq)
 next
   \<comment> \<open>Obtain: adds a ghost local; condTm checked under the extended env.\<close>
-  case (13 env ghost varName varTy condTm)
+  case (13 env ghost obLoc varName varTy condTm)
   let ?ext = "\<lambda>e :: CoreTyEnv.
                 e \<lparr> TE_TypeVars := TE_TypeVars e |\<union>| extraTV,
                     TE_RuntimeTypeVars := TE_RuntimeTypeVars e |\<union>| extraRT \<rparr>"

@@ -288,7 +288,7 @@ where
    }"
 
 | "lower_stmt cg (CoreStmt_Fix _ _) = cg_fail (CGE_Ghost (CG_Fun cg))"
-| "lower_stmt cg (CoreStmt_Obtain _ _ _) = cg_fail (CGE_Ghost (CG_Fun cg))"
+| "lower_stmt cg (CoreStmt_Obtain _ _ _ _) = cg_fail (CGE_Ghost (CG_Fun cg))"
 | "lower_stmt cg (CoreStmt_Use _) = cg_fail (CGE_Ghost (CG_Fun cg))"
 | "lower_stmt cg (CoreStmt_Assert _ _) = cg_fail (CGE_Ghost (CG_Fun cg))"
 | "lower_stmt cg (CoreStmt_Assume _) = cg_fail (CGE_Ghost (CG_Fun cg))"

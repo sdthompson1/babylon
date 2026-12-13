@@ -142,7 +142,7 @@ and erase_ghost_statement_list ::
 | "erase_ghost_statement funs (CoreStmt_Block body) =
     [CoreStmt_Block (erase_ghost_statement_list funs body)]"
 
-| "erase_ghost_statement funs (CoreStmt_Obtain _ _ _) = []"
+| "erase_ghost_statement funs (CoreStmt_Obtain _ _ _ _) = []"
 | "erase_ghost_statement funs (CoreStmt_Assert _ _) = []"
 | "erase_ghost_statement funs (CoreStmt_Assume _) = []"
 | "erase_ghost_statement funs (CoreStmt_ShowHide _ _) = []"

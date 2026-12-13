@@ -1,5 +1,5 @@
 theory TypeError
-  imports "../bab/Location" "../bab/BabSyntax" "../core/CoreSyntax"
+  imports "../util/Location" "../bab/BabSyntax" "../core/CoreSyntax"
     "../interpreter/CoreInterp"  (* for InterpError *)
 begin
 

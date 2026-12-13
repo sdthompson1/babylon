@@ -29,7 +29,7 @@ section \<open>The statements that are not lowered\<close>
 lemma stmt_sim_Fix: "stmt_sim n (CoreStmt_Fix x ty)"
   by (rule stmt_simI) (simp add: lower_stmt.simps cg_fail_def)
 
-lemma stmt_sim_Obtain: "stmt_sim n (CoreStmt_Obtain x ty c)"
+lemma stmt_sim_Obtain: "stmt_sim n (CoreStmt_Obtain obLoc x ty c)"
   by (rule stmt_simI) (simp add: lower_stmt.simps cg_fail_def)
 
 lemma stmt_sim_Use: "stmt_sim n (CoreStmt_Use t)"
@@ -101,7 +101,7 @@ next
       case (CoreStmt_Fix x ty)
       show ?thesis unfolding CoreStmt_Fix by (rule stmt_sim_Fix)
     next
-      case (CoreStmt_Obtain x ty c)
+      case (CoreStmt_Obtain obLoc x ty c)
       show ?thesis unfolding CoreStmt_Obtain by (rule stmt_sim_Obtain)
     next
       case (CoreStmt_Use t)

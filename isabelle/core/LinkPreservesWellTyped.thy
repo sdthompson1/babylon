@@ -208,7 +208,7 @@ next
   case (3 s1 varName ty)
   show ?case by (simp add: "3.prems")
 next
-  case (4 s1 varName ty condTm)
+  case (4 s1 obLoc varName ty condTm)
   show ?case
     by (simp add: "4.prems" apply_subst_to_term_cong_subst[OF "4.prems"])
 next

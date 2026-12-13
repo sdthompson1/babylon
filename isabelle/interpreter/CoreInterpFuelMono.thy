@@ -1992,17 +1992,17 @@ next
   qed
 next
   (* Obtain, depth QZero: always InsufficientFuel *)
-  case (41 fuel state varName varTy condTm)
+  case (41 fuel state obLoc varName varTy condTm)
   then show ?case by simp
 next
   (* Obtain, depth QSup df: the result does not mention the fuel *)
-  case (42 df fuel state varName varTy condTm)
+  case (42 df fuel state obLoc varName varTy condTm)
   show ?case
   proof (intro allI impI)
     fix f' assume "f' \<ge> Suc fuel"
     then obtain f'' where "f' = Suc f''" using Suc_le_D by auto
-    thus "interp_statement (QSup df) f' state (CoreStmt_Obtain varName varTy condTm)
-            = interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain varName varTy condTm)"
+    thus "interp_statement (QSup df) f' state (CoreStmt_Obtain obLoc varName varTy condTm)
+            = interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain obLoc varName varTy condTm)"
       by simp
   qed
 next
@@ -2432,8 +2432,8 @@ qed
 
 lemma choose_witness_agree:
   assumes agree: "\<And>v. r v \<noteq> Inl InsufficientFuel \<Longrightarrow> r' v = r v"
-    and ne: "choose_witness vals r \<noteq> Inl InsufficientFuel"
-  shows "choose_witness vals r' = choose_witness vals r"
+    and ne: "choose_witness loc vals r \<noteq> Inl InsufficientFuel"
+  shows "choose_witness loc vals r' = choose_witness loc vals r"
 proof -
   have ie_ne: "instances_error vals r \<noteq> Some InsufficientFuel"
     using ne by (auto simp: choose_witness_def)
@@ -2443,8 +2443,8 @@ proof -
     by (simp add: instances_error_def eq cong: if_cong)
   have ex: "(\<exists>v \<in> vals. r' v = Inr (CV_Bool True)) = (\<exists>v \<in> vals. r v = Inr (CV_Bool True))"
     by (simp add: eq)
-  have some: "(SOME v. v \<in> vals \<and> r' v = Inr (CV_Bool True))
-                = (SOME v. v \<in> vals \<and> r v = Inr (CV_Bool True))"
+  have some: "(SOME (l, v). l = loc \<and> v \<in> vals \<and> r' v = Inr (CV_Bool True))
+                = (SOME (l, v). l = loc \<and> v \<in> vals \<and> r v = Inr (CV_Bool True))"
     by (simp add: eq cong: conj_cong)
   show ?thesis
     unfolding choose_witness_def ie ex some by (rule refl)
@@ -3319,7 +3319,7 @@ next
   case 41 then show ?case by simp
 next
   (* Obtain, depth QSup df: as for Quantifier *)
-  case (42 df fuel state varName varTy condTm)
+  case (42 df fuel state obLoc varName varTy condTm)
   show ?case
   proof (intro allI impI)
     fix d' assume "d' \<ge> QSup df"
@@ -3328,7 +3328,7 @@ next
     let ?vals = "values_of_type state (apply_subst (IS_TyArgs state) varTy)"
     let ?r = "\<lambda>dd v. converged (\<lambda>m. interp_term (dd v) m
                               ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm)"
-    have ne: "choose_witness ?vals (?r df) \<noteq> Inl InsufficientFuel"
+    have ne: "choose_witness obLoc ?vals (?r df) \<noteq> Inl InsufficientFuel"
       using "42.prems" by (auto split: sum.splits)
     have agree: "?r dg v = ?r df v" if "?r df v \<noteq> Inl InsufficientFuel" for v
     proof (rule converged_agree[OF _ _ that])
@@ -3345,13 +3345,13 @@ next
               = interp_term (dg v) m ((bind_mutable_local varName v state) \<lparr>IS_Ghost := Ghost\<rparr>) condTm"
         using interp_term_fuel_mono by blast
     qed
-    have eq: "choose_witness ?vals (?r dg) = choose_witness ?vals (?r df)"
+    have eq: "choose_witness obLoc ?vals (?r dg) = choose_witness obLoc ?vals (?r df)"
     proof (rule choose_witness_agree[OF _ ne])
       fix v assume "?r df v \<noteq> Inl InsufficientFuel"
       thus "?r dg v = ?r df v" by (rule agree)
     qed
-    show "interp_statement d' (Suc fuel) state (CoreStmt_Obtain varName varTy condTm)
-            = interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain varName varTy condTm)"
+    show "interp_statement d' (Suc fuel) state (CoreStmt_Obtain obLoc varName varTy condTm)
+            = interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain obLoc varName varTy condTm)"
       using d'_eq eq by simp
   qed
 next

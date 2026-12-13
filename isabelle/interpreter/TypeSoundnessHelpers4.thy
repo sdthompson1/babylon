@@ -1736,7 +1736,7 @@ next
         from typing CoreStmt_Fix no_goal show ?thesis
           by simp
       next
-        case (CoreStmt_Obtain varName varTy condTm)
+        case (CoreStmt_Obtain obLoc varName varTy condTm)
         show ?thesis
         proof (cases d)
           case d_zero: QZero
@@ -1755,7 +1755,7 @@ next
                 sound_term_result state0 env0 ty0 (interp_term (df dv) fuel' state0 tm0)"
             by (rule depth_IH[rule_format, OF child])
           from typing CoreStmt_Obtain
-          have o_typing: "core_statement_type env ghost (CoreStmt_Obtain varName varTy condTm) = Some env'"
+          have o_typing: "core_statement_type env ghost (CoreStmt_Obtain obLoc varName varTy condTm) = Some env'"
             by simp
           show ?thesis
             unfolding CoreStmt_Obtain d_Suc

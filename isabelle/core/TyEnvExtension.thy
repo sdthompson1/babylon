@@ -1203,7 +1203,7 @@ next
 next
   \<comment> \<open>Obtain: adds a ghost local; the condition is a term checked in the
       extended-by-x env, so the term-level lemma applies there.\<close>
-  case (13 env ghost varName varTy condTm)
+  case (13 env ghost obLoc varName varTy condTm)
   note ext = "13.prems"(2) and cons = "13.prems"(3)
   let ?envX = "\<lambda>e :: CoreTyEnv.
                  e \<lparr> TE_LocalVars := fmupd varName varTy (TE_LocalVars e),
@@ -1222,7 +1222,7 @@ next
     using cons unfolding tyenv_ctors_consistent_def by simp
   have cond2: "core_term_type (?envX env2) Ghost condTm = Some CoreTy_Bool"
     using core_term_type_tyenv_extends[OF ext_X cons_X cond] .
-  have res: "core_statement_type env2 ghost (CoreStmt_Obtain varName varTy condTm)
+  have res: "core_statement_type env2 ghost (CoreStmt_Obtain obLoc varName varTy condTm)
                = Some (?envX env2)"
     using wk2 cond2 by (simp add: Let_def)
   from res ext_X show ?case using out_eq by blast

@@ -1,5 +1,5 @@
 theory BabSyntax
-  imports "../util/IntRange" "../util/Quantifier" Location "HOL-Library.Finite_Map"
+  imports "../util/IntRange" "../util/Quantifier" "../util/Location" "HOL-Library.Finite_Map"
     "HOL-Library.Char_ord"
 begin
 
