@@ -123,16 +123,15 @@ other way that is known.
   values and the paths of \cref{ch:values} have constructors only in
   the theories, and the notation is invented here.
 
-\item \emph{A relation for the interpreter, without the fuel.} The
-  dynamic semantics of the theories is an interpreter, a function
-  that takes two numbers, a depth and a fuel, which bound how long it
-  runs. The document has an evaluation relation instead, defined from
-  the interpreter by quantifying the fuel away
-  (\cref{def:evaluation}); two theorems of the theories justify this.
-  The depth stays, as an index of the relation that only the rules
-  for quantifiers show (\cref{sec:eval-quantifiers} says why it cannot
-  be removed as well). An evaluation that does not terminate has no
-  outcome, and the definition says nothing more about it.
+\item \emph{A relation for the interpreter, without the depth and the
+  fuel.} The dynamic semantics of the theories is an interpreter, a
+  function that takes two further arguments, a depth and a fuel, which
+  bound how long it runs. The document has an evaluation relation
+  instead, defined from the interpreter by quantifying both away
+  (\cref{def:evaluation}); two theorems of the theories justify this,
+  and a third does so for the rules of the quantifier
+  (\cref{sec:eval-quantifiers}). An evaluation that does not terminate
+  has no outcome, and the definition says nothing more about it.
 
 \item \emph{The names of the outcomes.} The failures
   \isa{RuntimeError} and \isa{TypeError} of the interpreter are the
@@ -192,5 +191,5 @@ substitution, $\phi$ the signature of a function, $n$, $m$, $i$ and
 $j$ integers, and $b$ a boolean. From \cref{ch:values} on, $v$ and
 $u$ are values, $\pi$ is a step of a path, $S$ a state, $F$ the
 definition of a function, $r$ an outcome, and $a$ is also used for an
-address of the store, $d$ for the depth of an evaluation and $m$ for
+address of the store, $d$ for a depth of the interpreter and $m$ for
 the map of the elements of an array; the context tells them apart.

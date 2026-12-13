@@ -107,7 +107,10 @@ notation & constant & theory \\
   with its three conjuncts}
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:eval-terms}}} \\
 \corrfn{$\evterm{S}{t}{r}$}{interp\_term}{\isa{CoreInterp}; the relation
-  is \cref{def:evaluation}}
+  is \cref{def:evaluation}, in the theories \isa{term\_outcome}
+  (\isa{CoreInterpQuantifier})}
+\corrfn{a depth $d$}{QDepth}{\isa{QDepth}, with its order and the
+  upper bound \isa{qsup}}
 \corrfn{$\evterms{S}{\seq{t}}{r}$}{interp\_term\_list}{\isa{CoreInterp}}
 \corrfn{$\evlvalr{S}{b}{t}{r}$}{interp\_lvalue}{\isa{CoreInterp}}
 \corrfn{$\oerror$}{RuntimeError}{\isa{CoreInterp}, a constructor of
@@ -212,8 +215,8 @@ rule & page & constant & clause \\
 \corr{E-Match-NoArm}{interp\_term}{\isa{CoreTm\_Match}, \isa{find\_matching\_arm} fails}
 \corr{E-Allocated}{interp\_term}{\isa{CoreTm\_Allocated}}
 \corr{E-Default}{interp\_term}{\isa{CoreTm\_Default}}
-\corr{E-Quantifier}{interp\_term}{\isa{CoreTm\_Quantifier}, \isa{instances\_error} gives none}
-\corr{E-Quantifier-Error}{interp\_term}{\isa{CoreTm\_Quantifier}, \isa{instances\_error} gives \isa{RuntimeError}}
+\corr{E-Quantifier}{interp\_term}{\isa{CoreTm\_Quantifier}, \isa{instances\_error} gives none; without the depth by \cref{thm:quantifier-outcome}}
+\corr{E-Quantifier-Error}{interp\_term}{\isa{CoreTm\_Quantifier}, \isa{instances\_error} gives \isa{RuntimeError}; without the depth by \cref{thm:quantifier-outcome}}
 \corr{L-Var-Local}{interp\_lvalue}{\isa{CoreTm\_Var}, found in \isa{IS\_Locals}}
 \corr{L-Var-Ref}{interp\_lvalue}{\isa{CoreTm\_Var}, found in \isa{IS\_Refs}}
 \corr{L-RecordProj}{interp\_lvalue}{\isa{CoreTm\_RecordProj}}

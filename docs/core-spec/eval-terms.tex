@@ -21,31 +21,40 @@ or fails in one of three ways, which the theories call
 The third failure is an artefact of the way the interpreter is
 defined. Isabelle accepts only functions that terminate, and the
 evaluation of a Core program need not terminate. The interpreter
-therefore takes two further arguments, natural numbers called the
-\emph{depth} and the \emph{fuel}. Every recursive call of the
-interpreter is made with less fuel, and at fuel $0$ the interpreter
-gives up with \isa{InsufficientFuel}. The depth is passed on unchanged
-by every clause but two: a quantifier and the statement $\kw{obtain}$
-evaluate their body once for each value of a type, and they do so at a
-smaller depth and with as much fuel as each of these evaluations needs
-(\cref{sec:eval-quantifiers}).
+therefore takes two further arguments, the \emph{depth} and the
+\emph{fuel}.
 
-This document does not show the fuel. Its evaluation relation is the
-interpreter with the fuel quantified away:
+The fuel is a natural number. Every recursive call of the interpreter
+is made with less fuel, and at fuel $0$ the interpreter gives up with
+\isa{InsufficientFuel}.
+
+The depth is there for two constructs. A quantifier and the statement
+$\kw{obtain}$ evaluate their body once for each value of a type, and
+no fuel is enough for infinitely many evaluations. A depth is a
+well-founded tree that branches over the values (the type
+\isa{QDepth}): it is either the depth \isa{QZero}, or a family of
+depths $(d_v)_v$ with one member for every value $v$ (\isa{QSup}). At
+the depth \isa{QZero} a quantifier and an $\kw{obtain}$ give up with
+\isa{InsufficientFuel}. At a depth $(d_v)_v$ they evaluate the instance
+of their body at the value $v$ at the depth $d_v$, with as much fuel
+as that evaluation needs (\cref{sec:eval-quantifiers}). Every other
+clause of the interpreter passes the depth on unchanged.
+
+This document shows neither the fuel nor the depth. Its evaluation
+relation is the interpreter with both quantified away:
 
 \begin{definition}[Evaluation]\label{def:evaluation}
 An \emph{outcome} $r$ of the evaluation of a term is a value $v$, or
-$\oerror$, or $\owrong$. For a depth $d$, a state $S$ and a term $t$,
+$\oerror$, or $\owrong$. For a state $S$ and a term $t$,
 \[
-\evtermd{d}{S}{t}{r}
+\evterm{S}{t}{r}
 \]
-holds if there is a fuel $k$ such that
+holds if there are a depth $d$ and a fuel $k$ such that
 \isa{interp\_term} $d$ $k$ $S$ $t$ is the result $v$ (if $r$ is a
 value $v$), or \isa{RuntimeError} (if $r = \oerror$), or
-\isa{TypeError} (if $r = \owrong$). We write $\evterm{S}{t}{r}$, and
-say that $t$ \emph{evaluates to} $r$ in $S$, if
-$\evtermd{d}{S}{t}{r}$ for some $d$. If there is no such $r$, the term
-has \emph{no outcome} in $S$.
+\isa{TypeError} (if $r = \owrong$). We say that $t$ \emph{evaluates
+to} $r$ in $S$. If there is no such $r$, the term has \emph{no
+outcome} in $S$.
 
 The relations for lists of terms and for lvalues are defined in the
 same way from \isa{interp\_term\_list} and \isa{interp\_lvalue}:
@@ -60,9 +69,17 @@ address and a path for an lvalue. The boolean $b$ says whether the
 place is required to be writable (\cref{sec:eval-lvalues}).
 \end{definition}
 
-That the fuel can be left out is justified by two theorems of the
-theories, which say that a result other than \isa{InsufficientFuel}
-does not change when the fuel or the depth is increased.
+For terms, this relation is the constant
+\isain{term\_outcome}{CoreInterpQuantifier} of the theories.
+
+That the fuel and the depth can be left out is justified by two
+theorems of the theories, which say that a result other than
+\isa{InsufficientFuel} does not change when the fuel or the depth is
+increased. Depths are compared member by member: \isa{QZero} is below
+every depth, a family $(d_v)_v$ is below a family $(d'_v)_v$ if
+$d_v \le d'_v$ for every value $v$, and no family is below
+\isa{QZero}. This order is not linear, but any two depths have an
+upper bound (\isa{qsup}).
 
 \begin{theorem}[\isain{interp\_fuel\_mono}{CoreInterpFuelMono}]
 \label{thm:fuel-mono}
@@ -81,15 +98,16 @@ of the other five functions of the interpreter.
 \end{theorem}
 
 Two consequences are used throughout. First, evaluation is
-deterministic: a term has at most one outcome in a state, whatever the
-depth (\isa{interp\_term\_unique}; any two runs can be compared at the
-larger depth and the larger fuel). Second, an outcome at the depth $d$
-is the outcome at every greater depth. So $\evterm{S}{t}{r}$ may be
-read as ``$t$ evaluates to $r$'' without qualification, and the depth
-is a technical index. It is the same in the premises and in the
-conclusion of every rule of this chapter but those of
-\cref{sec:eval-quantifiers}, and it is left out of the others, as the
-signature is left out of the typing rules.
+deterministic: a term has at most one outcome in a state
+(\isa{interp\_term\_unique}; any two runs can be compared at an upper
+bound of their depths and the larger of their fuels). Second,
+evaluations can be put together: if each of finitely many evaluations
+has an outcome, there are one depth and one fuel at which the
+interpreter returns all of these outcomes. This is what makes a rule
+with several evaluations among its premises a statement about the
+relation, and why no rule needs to show the depth or the fuel. The
+rules for quantifiers have infinitely many evaluations among their
+premises, and \cref{sec:eval-quantifiers} says why they hold too.
 
 \paragraph{What this presentation cannot say.}
 A term without an outcome is one whose evaluation does not terminate.
@@ -135,12 +153,12 @@ evaluates to $\oerror$ then so does the whole term, whatever $t_2$
 does. The first premise that fails decides.
 
 \paragraph{The outcome $\owrong$.}
-There are no rules for $\owrong$. If, at a depth $d$, neither a rule
-nor propagation gives a term an outcome, then one of two things is the
-case. Either some rule for the form of the term has premises that hold
-up to an evaluation that has no outcome at the depth $d$; then the term
-has no outcome at $d$ either. Or there is no such rule, and then the
-outcome of the term is $\owrong$. \Cref{tab:wrong-terms} at the end of
+There are no rules for $\owrong$. If neither a rule nor propagation
+gives a term an outcome, then one of two things is the case. Either
+some rule for the form of the term has premises that hold up to an
+evaluation that has no outcome; then the term has no outcome either.
+Or there is no such rule, and then the outcome of the term is
+$\owrong$. \Cref{tab:wrong-terms} at the end of
 the chapter lists the situations in which this happens, form by form;
 each is a place where a clause of the interpreter returns
 \isa{TypeError}.
@@ -886,22 +904,21 @@ state. The set is infinite for most types, and the premise of the
 following rules is infinitary: the body is evaluated once for every
 value of the set.
 
-These are the two rules of the chapter in which the depth changes, and
-they show it. Let
+Let
 $V = \fn{values\_of\_type}(S, \applysubst{\sel{S}{\isTyArgs}}{\tau})$,
 and for $v \in V$ let $S_v = \fn{bind\_const\_local}(x, v, S)$.
 
 \begin{mathpar}
 \Rule{E-Quantifier}
-  {\evtermd{d}{S_v}{t}{\vBool{b_v}} \text{ for every } v \in V \\
+  {\evterm{S_v}{t}{\vBool{b_v}} \text{ for every } v \in V \\
    b = \mathop{Q}_{v \in V} b_v}
-  {\evtermd{d+1}{S}{\tmQuantifier{Q}{x}{\tau}{t}}{\vBool{b}}}
+  {\evterm{S}{\tmQuantifier{Q}{x}{\tau}{t}}{\vBool{b}}}
 \and
 \Rule{E-Quantifier-Error}
-  {\evtermd{d}{S_v}{t}{r_v} \text{ for every } v \in V \\\\
+  {\evterm{S_v}{t}{r_v} \text{ for every } v \in V \\\\
    \text{every $r_v$ is a boolean or $\oerror$} \\
    r_v = \oerror \text{ for some } v \in V}
-  {\evtermd{d+1}{S}{\tmQuantifier{Q}{x}{\tau}{t}}{\oerror}}
+  {\evterm{S}{\tmQuantifier{Q}{x}{\tau}{t}}{\oerror}}
 \end{mathpar}
 
 In \rref{E-Quantifier} every instance evaluates to a boolean $b_v$,
@@ -911,8 +928,7 @@ true for every $v \in V$) and their disjunction if $Q$ is $\qExists$
 
 The outcome of a quantifier is not decided from left to right; there
 is no order in which the instances are evaluated. Given that every
-instance has an outcome $r_v$ at the depth $d$, the outcome of the
-quantifier at the depth $d + 1$ is
+instance has an outcome $r_v$, the outcome of the quantifier is
 \begin{enumerate}[nosep]
 \item $\owrong$, if some $r_v$ is $\owrong$ or is a value that is not
   a boolean;
@@ -929,27 +945,53 @@ value position, and it is evaluated in the mode of the state; that a
 quantifier occurs in ghost code only is a matter of typing
 (\rref{T-Quantifier}).
 
-If some instance has no outcome at the depth $d$, the quantifier has
-no outcome at the depth $d + 1$, whatever the other instances are; and
-no quantifier has an outcome at the depth $0$. The theories say this
-through the function \isa{converged}, which gives each instance the
-least fuel at which it has an outcome.
+If some instance has no outcome, the quantifier has no outcome,
+whatever the other instances are.
 
-\paragraph{Why the depth is needed.}
-With the fuel alone, a quantifier could not be evaluated: its
-instances are infinitely many and no finite fuel is enough for all of
-them. The interpreter therefore lets every instance have the fuel that
-it needs, and bounds the nesting of this device by the depth. The
-depth cannot be removed from the rules as the fuel can. If every
-instance of a quantifier has an outcome, but the instances need
-depths without a bound, then there is no depth at which they all have
-one, and the quantifier has no outcome. Nothing in the definition of
-the interpreter excludes this: it is what happens if the body calls a
-recursive function that itself evaluates quantifiers, to a nesting
-that grows with the value of the quantified variable. A rule that
-concluded the outcome of the quantifier from $\evterm{S_v}{t}{r_v}$
-for every $v$, without the depth, would not be a true statement about
-the interpreter for such a term.
+\paragraph{The rules and the interpreter.}
+The clause of the interpreter for a quantifier is where the depth is
+used (\cref{sec:eval-relation}). At a depth $(d_v)_v$ it evaluates the
+instance at each $v \in V$ at the depth $d_v$ and at the least fuel at
+which that instance has an outcome there (the function
+\isa{converged}), and it combines the results as described above; at
+the depth \isa{QZero} it gives up. The rules of this section are
+therefore not read off the clause as the other rules of the chapter
+are. That they hold of the relation of \cref{def:evaluation} is a
+theorem of the theories:
+
+\begin{theorem}[\isain{quantifier\_outcome\_iff}{CoreInterpQuantifier}]
+\label{thm:quantifier-outcome}
+$\evterm{S}{\tmQuantifier{Q}{x}{\tau}{t}}{r}$ holds if and only if
+there are outcomes $r_v$, one for every $v \in V$, such that
+$\evterm{S_v}{t}{r_v}$ for every $v \in V$ and
+$r = \fn{eval\_quantifier}(Q, V, (r_v)_{v \in V})$, the outcome that
+the three cases above give.
+\end{theorem}
+
+The theorem has no hypothesis about the typing of the term or about
+the functions of the state. From the instances to the quantifier
+(\isa{quantifier\_outcomeI}): if the instance at each $v \in V$ has its
+outcome at a depth $d_v$, the quantifier has its outcome at a depth
+$(d_v)_v$ with these members. The depths $d_v$ need not be bounded in
+any way, and this is why a depth is a tree and not a number. In the theory
+\isa{RecursiveQuantifierExample} the body of a quantifier over the
+integers calls a recursive function that evaluates a quantifier in
+each of its calls, with as many nested calls as the quantified
+variable says; every instance evaluates to true, and so does the
+quantifier (\isa{forall\_f\_true}), although the interpreter returns
+this outcome at no depth that is a tree of finite height
+(\isa{forall\_f\_no\_bounded\_depth}). From the quantifier to the
+instances (\isa{quantifier\_outcomeD}): a quantifier that has an
+outcome has it from outcomes of all its instances, which is the
+statement that it has none if some instance has none.
+
+The rules and the cases are instances of the theorem, and the theories
+state them separately. Rule \rref{E-Quantifier} is, read in both
+directions, the four theorems \isa{forall\_True\_iff},
+\isa{forall\_False\_iff}, \isa{exists\_True\_iff} and
+\isa{exists\_False\_iff}; rule \rref{E-Quantifier-Error} is
+\isa{quantifier\_RuntimeErrorI}, and the first of the three cases is
+\isa{quantifier\_TypeErrorI}.
 
 \section{Lvalues}\label{sec:eval-lvalues}
 
