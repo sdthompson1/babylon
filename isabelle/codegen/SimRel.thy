@@ -435,7 +435,7 @@ section \<open>The setting\<close>
 locale codegen_sim =
   fixes m :: CoreModule and cnames :: "(string, string) fmap" and mainName :: string
     and prog :: MProgram and enc :: MEncoding and P :: nat and hmap :: "nat \<Rightarrow> MPtr"
-    and d :: nat and ctx :: "'w MContext"
+    and d :: QDepth and ctx :: "'w MContext"
   assumes wt: "core_module_well_typed m" and closed: "core_module_closed m"
     and gf: "core_module_ghost_free m" and norm: "CM_TypeSubst m = fmempty"
     and sizeable: "core_module_sizeable P m"

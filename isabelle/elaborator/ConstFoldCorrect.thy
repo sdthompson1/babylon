@@ -927,7 +927,7 @@ qed
    into agreement for a term whose interp clause spends one Suc and then
    evaluates the subterm(s) at the decremented fuel. The `step` premise is
    the per-clause computation, discharged by simp at each use site.
-   The depth `d` is the same throughout: none of these clauses spends depth. *)
+   The depth `d` is the same throughout: none of these clauses changes the depth. *)
 
 lemma agree_leafI:
   fixes st :: "'w InterpState"

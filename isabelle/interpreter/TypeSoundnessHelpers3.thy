@@ -4094,22 +4094,22 @@ proof -
     by (rule tyenv_well_formed_declare_ghost[OF wf_env wk])
 qed
 
-(* Type soundness for a quantifier at a positive depth. The body is run at the
-   depth below, at every value of the bound variable's type, so depth_IH covers
-   every instance. *)
+(* Type soundness for a quantifier at a depth QSup df. The body is run at every
+   value v of the bound variable's type, at the depth df v, so depth_IH (for
+   every child of the depth) covers every instance. *)
 lemma type_soundness_quantifier:
   fixes state :: "'w InterpState"
   assumes state_env: "state_matches_env state env storeTyping"
     and wf_env: "tyenv_well_formed env"
-    and depth_IH: "\<And>fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
+    and depth_IH: "\<And>dv fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
                 state_matches_env state' env' storeTyping' \<Longrightarrow>
                 tyenv_well_formed env' \<Longrightarrow>
                 core_term_type env' (IS_Ghost state') tm' = Some ty' \<Longrightarrow>
-                sound_term_result state' env' ty' (interp_term d fuel' state' tm')"
+                sound_term_result state' env' ty' (interp_term (df dv) fuel' state' tm')"
     and mode: "IS_Ghost state = Ghost"
     and typing: "core_term_type env Ghost (CoreTm_Quantifier quant var varTy body) = Some ty"
   shows "sound_term_result state env ty
-           (interp_term (Suc d) (Suc fuel) state (CoreTm_Quantifier quant var varTy body))"
+           (interp_term (QSup df) (Suc fuel) state (CoreTm_Quantifier quant var varTy body))"
 proof -
   let ?env' = "env \<lparr> TE_LocalVars := fmupd var varTy (TE_LocalVars env),
                      TE_GhostLocals := finsert var (TE_GhostLocals env),
@@ -4120,10 +4120,10 @@ proof -
     by (auto simp: Let_def split: if_splits option.splits CoreType.splits)
   let ?gty = "apply_subst (IS_TyArgs state) varTy"
   let ?vals = "values_of_type state ?gty"
-  let ?r = "\<lambda>v. converged (\<lambda>m. interp_term d m (bind_const_local var v state) body)"
+  let ?r = "\<lambda>v. converged (\<lambda>m. interp_term (df v) m (bind_const_local var v state) body)"
 
   have interp_eq:
-    "interp_term (Suc d) (Suc fuel) state (CoreTm_Quantifier quant var varTy body)
+    "interp_term (QSup df) (Suc fuel) state (CoreTm_Quantifier quant var varTy body)
        = eval_quantifier quant ?vals ?r"
     by (simp del: bind_const_local.simps)
 
@@ -4140,21 +4140,21 @@ proof -
       by (rule bind_const_local_sound(2)[OF state_env wf_env wk v_typed])
     have body_typing': "core_term_type ?env' (IS_Ghost ?st) body = Some CoreTy_Bool"
       using body_typing mode by (simp add: Let_def)
-    have each: "sound_term_result ?st ?env' CoreTy_Bool (interp_term d m ?st body)" for m
+    have each: "sound_term_result ?st ?env' CoreTy_Bool (interp_term (df v) m ?st body)" for m
       by (rule depth_IH[OF sme wf' body_typing'])
-    from converged_cases[of "\<lambda>m. interp_term d m ?st body"]
+    from converged_cases[of "\<lambda>m. interp_term (df v) m ?st body"]
     show "?r v \<noteq> Inl TypeError \<and> (\<forall>w. ?r v = Inr w \<longrightarrow> (\<exists>b. w = CV_Bool b))"
     proof
-      assume "\<exists>m. converged (\<lambda>m. interp_term d m ?st body) = interp_term d m ?st body"
-      then obtain m where c: "converged (\<lambda>m. interp_term d m ?st body) = interp_term d m ?st body"
+      assume "\<exists>m. converged (\<lambda>m. interp_term (df v) m ?st body) = interp_term (df v) m ?st body"
+      then obtain m where c: "converged (\<lambda>m. interp_term (df v) m ?st body) = interp_term (df v) m ?st body"
         by blast
       from each[of m] show ?thesis
         unfolding c
-        by (cases "interp_term d m ?st body")
+        by (cases "interp_term (df v) m ?st body")
            (auto simp del: bind_const_local.simps
                  simp: sound_error_result_iff dest: value_has_type_Bool)
     next
-      assume "converged (\<lambda>m. interp_term d m ?st body) = Inl InsufficientFuel"
+      assume "converged (\<lambda>m. interp_term (df v) m ?st body) = Inl InsufficientFuel"
       then show ?thesis by (simp del: bind_const_local.simps)
     qed
   qed
@@ -4166,21 +4166,21 @@ proof -
        (auto simp del: bind_const_local.simps simp: sound_error_result_iff)
 qed
 
-(* Type soundness for Obtain at a positive depth. The condition is run at the
-   depth below, at every value of the variable's type, and the witness is then
+(* Type soundness for Obtain at a depth QSup df. The condition is run at every
+   value v of the variable's type, at the depth df v, and the witness is then
    bound as for a variable declaration. *)
 lemma type_soundness_obtain:
   fixes state :: "'w InterpState"
   assumes state_env: "state_matches_env state env storeTyping"
     and wf_env: "tyenv_well_formed env"
-    and depth_IH: "\<And>fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
+    and depth_IH: "\<And>dv fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
                 state_matches_env state' env' storeTyping' \<Longrightarrow>
                 tyenv_well_formed env' \<Longrightarrow>
                 core_term_type env' (IS_Ghost state') tm' = Some ty' \<Longrightarrow>
-                sound_term_result state' env' ty' (interp_term d fuel' state' tm')"
+                sound_term_result state' env' ty' (interp_term (df dv) fuel' state' tm')"
     and typing: "core_statement_type env ghost (CoreStmt_Obtain var varTy condTm) = Some env'"
   shows "sound_statement_result env env' storeTyping
-           (interp_statement (Suc d) (Suc fuel) state (CoreStmt_Obtain var varTy condTm))"
+           (interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain var varTy condTm))"
 proof -
   let ?envO = "env \<lparr> TE_LocalVars := fmupd var varTy (TE_LocalVars env),
                      TE_GhostLocals := finsert var (TE_GhostLocals env),
@@ -4196,11 +4196,11 @@ proof -
   let ?gty = "apply_subst (IS_TyArgs state) varTy"
   let ?vals = "values_of_type state ?gty"
   \<comment> \<open>The condition is evaluated in ghost mode.\<close>
-  let ?r = "\<lambda>v. converged (\<lambda>m. interp_term d m
+  let ?r = "\<lambda>v. converged (\<lambda>m. interp_term (df v) m
                          ((bind_mutable_local var v state) \<lparr> IS_Ghost := Ghost \<rparr>) condTm)"
 
   have interp_eq:
-    "interp_statement (Suc d) (Suc fuel) state (CoreStmt_Obtain var varTy condTm)
+    "interp_statement (QSup df) (Suc fuel) state (CoreStmt_Obtain var varTy condTm)
        = (case choose_witness ?vals ?r of
             Inr witness \<Rightarrow> Inr (Continue (bind_mutable_local var witness state))
           | Inl err \<Rightarrow> Inl err)"
@@ -4243,22 +4243,22 @@ proof -
       using bound[OF v_typed] by (simp del: bind_mutable_local.simps)
     have cond_typing': "core_term_type ?envO (IS_Ghost ?st) condTm = Some CoreTy_Bool"
       using cond_typing by (simp del: bind_mutable_local.simps)
-    have each: "sound_term_result ?st ?envO CoreTy_Bool (interp_term d m ?st condTm)" for m
+    have each: "sound_term_result ?st ?envO CoreTy_Bool (interp_term (df v) m ?st condTm)" for m
       by (rule depth_IH[OF sme_st wf' cond_typing'])
-    from converged_cases[of "\<lambda>m. interp_term d m ?st condTm"]
+    from converged_cases[of "\<lambda>m. interp_term (df v) m ?st condTm"]
     show "?r v \<noteq> Inl TypeError \<and> (\<forall>w. ?r v = Inr w \<longrightarrow> (\<exists>b. w = CV_Bool b))"
     proof
-      assume "\<exists>m. converged (\<lambda>m. interp_term d m ?st condTm) = interp_term d m ?st condTm"
+      assume "\<exists>m. converged (\<lambda>m. interp_term (df v) m ?st condTm) = interp_term (df v) m ?st condTm"
       then obtain m where
-        c: "converged (\<lambda>m. interp_term d m ?st condTm) = interp_term d m ?st condTm"
+        c: "converged (\<lambda>m. interp_term (df v) m ?st condTm) = interp_term (df v) m ?st condTm"
         by blast
       from each[of m] show ?thesis
         unfolding c
-        by (cases "interp_term d m ?st condTm")
+        by (cases "interp_term (df v) m ?st condTm")
            (auto simp del: bind_mutable_local.simps
                  simp: sound_error_result_iff dest: value_has_type_Bool)
     next
-      assume "converged (\<lambda>m. interp_term d m ?st condTm) = Inl InsufficientFuel"
+      assume "converged (\<lambda>m. interp_term (df v) m ?st condTm) = Inl InsufficientFuel"
       then show ?thesis by (simp del: bind_mutable_local.simps)
     qed
   qed
