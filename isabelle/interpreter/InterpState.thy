@@ -18,6 +18,12 @@ type_synonym 'w ExternFunc =
   "'w \<Rightarrow> CoreType list \<Rightarrow> CoreValue list \<Rightarrow> ('w \<times> CoreValue list \<times> CoreValue) option"
 
 
+(* The decreases-entry of a function that has an active call: the value of the
+   decreases-term of its innermost active call, or DE_Bottom while that term is
+   being evaluated. No value is below DE_Bottom. *)
+datatype DecreasesEntry = DE_Bottom | DE_Value CoreValue
+
+
 (* Function info for the interpreter *)
 record 'w InterpFun =
   (* Type arguments *)
@@ -30,6 +36,10 @@ record 'w InterpFun =
   (* The function body: Inl for a Babylon body (list of statements), or
      Inr for an external function. *)
   IF_Body :: "CoreStatement list + 'w ExternFunc"
+
+  (* The function's decreases-term, if it has one (CF_Decreases). It refers to
+     the parameters by their own names, as the body does. *)
+  IF_Decreases :: "CoreTerm option"
 
   (* Whether the function is marked "impure" (i.e. is allowed to read or
      write to the external world). *)
@@ -87,6 +97,10 @@ record 'world InterpState =
      IS_Ghost changes from NotGhost to Ghost when the interpreter encounters a ghost
      construct (e.g. an Assert statement), and changes back again afterwards. *)
   IS_Ghost :: GhostOrNot
+
+  (* The decreases-entry of each function that has a decreases-term and an
+     active call. A call of such a function must go below its entry. *)
+  IS_Decreases :: "(string, DecreasesEntry) fmap"
 
   (* The datatypes of the program (name to number of type parameters), their
      data constructors (constructor name to datatype name, type parameters and

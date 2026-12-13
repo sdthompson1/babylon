@@ -148,7 +148,12 @@ definition fun_info_matches_interp_fun :: "CoreTyEnv \<Rightarrow> FunInfo \<Rig
            (body_env_for env (map fst (IF_Args interpFun)) funInfo)
            (FI_Ghost funInfo) bodyStmts \<noteq> None
      | Inr externFun \<Rightarrow>
-         extern_fun_contract env funInfo externFun))"
+         extern_fun_contract env funInfo externFun) \<and>
+    \<comment> \<open>The decreases-term, if there is one, is a Ghost term of a valid
+        decreases type in the body env. An extern function has none.\<close>
+    has_valid_decreases_type
+      (body_env_for env (map fst (IF_Args interpFun)) funInfo) (IF_Decreases interpFun) \<and>
+    (\<forall>externFun. IF_Body interpFun = Inr externFun \<longrightarrow> IF_Decreases interpFun = None))"
 
 (* Lemma: extern_fun_contract does not depend on TE_ProofGoal. *)
 lemma extern_fun_contract_TE_ProofGoal_irrelevant [simp]:
@@ -379,6 +384,26 @@ lemma state_matches_env_IS_Ghost_irrelevant [simp]:
         tables_match_def
         local_var_in_state_with_type_def global_var_in_state_with_type_def
         split: option.splits)
+
+(* Lemma: state_matches_env does not depend on IS_Decreases: the decreases-entries
+   of the active calls need not be typed. *)
+lemma state_matches_env_IS_Decreases_irrelevant [simp]:
+  "state_matches_env (state \<lparr> IS_Decreases := decs \<rparr>) env storeTyping
+     = state_matches_env state env storeTyping"
+  by (simp add: state_matches_env_def
+        local_vars_exist_in_state_def global_vars_exist_in_state_def
+        no_extra_local_vars_def no_extra_global_vars_def
+        funs_exist_in_state_def no_extra_funs_def
+        const_locals_match_def
+        store_well_typed_def ty_args_well_formed_def
+        tables_match_def
+        local_var_in_state_with_type_def global_var_in_state_with_type_def
+        split: option.splits)
+
+lemma state_matches_env_set_decreases [simp]:
+  "state_matches_env (set_decreases fnName m state) env storeTyping
+     = state_matches_env state env storeTyping"
+  by (cases m) simp_all
 
 (* body_env_for preserves tyenv_well_formed, given that funInfo is one of env's
    functions, and that there is one name for each parameter.

@@ -4,7 +4,8 @@ begin
 
 (* The interpreter never changes IS_Globals, IS_Functions or the datatype
    tables (IS_DataCtors, IS_DataCtorsByType), and a statement or a function
-   call hands back the IS_TyArgs and the IS_Ghost it was started with. *)
+   call hands back the IS_TyArgs, the IS_Ghost and the IS_Decreases it was
+   started with. *)
 
 
 (* ========================================================================== *)
@@ -22,6 +23,7 @@ lemma alloc_store_preserves_globals_funs:
   "IS_DataCtors (fst (alloc_store state v)) = IS_DataCtors state"
   "IS_ExternAlloc (fst (alloc_store state v)) = IS_ExternAlloc state"
   "IS_Ghost (fst (alloc_store state v)) = IS_Ghost state"
+  "IS_Decreases (fst (alloc_store state v)) = IS_Decreases state"
   by (simp_all add: Let_def)
 
 lemma process_one_arg_preserves_globals_funs:
@@ -32,7 +34,8 @@ lemma process_one_arg_preserves_globals_funs:
          IS_DataCtorsByType state' = IS_DataCtorsByType state \<and>
          IS_DataCtors state' = IS_DataCtors state \<and>
          IS_ExternAlloc state' = IS_ExternAlloc state \<and>
-         IS_Ghost state' = IS_Ghost state"
+         IS_Ghost state' = IS_Ghost state \<and>
+         IS_Decreases state' = IS_Decreases state"
 proof -
   obtain name vr gh refRes valRes where arg_eq: "arg = ((name, vr, gh), refRes, valRes)"
     by (cases arg) auto
@@ -58,6 +61,7 @@ proof -
            "IS_DataCtors (fst ?alloc) = IS_DataCtors state"
            "IS_ExternAlloc (fst ?alloc) = IS_ExternAlloc state"
            "IS_Ghost (fst ?alloc) = IS_Ghost state"
+           "IS_Decreases (fst ?alloc) = IS_Decreases state"
         by (simp_all add: alloc_store_preserves_globals_funs)
       with state'_eq show ?thesis by simp
     qed
@@ -95,7 +99,8 @@ lemma fold_process_one_arg_preserves_globals_funs:
          IS_DataCtorsByType state' = IS_DataCtorsByType state \<and>
          IS_DataCtors state' = IS_DataCtors state \<and>
          IS_ExternAlloc state' = IS_ExternAlloc state \<and>
-         IS_Ghost state' = IS_Ghost state"
+         IS_Ghost state' = IS_Ghost state \<and>
+         IS_Decreases state' = IS_Decreases state"
   using assms
 proof (induction args arbitrary: state)
   case Nil
@@ -117,7 +122,8 @@ next
                 IS_DataCtorsByType state1 = IS_DataCtorsByType state \<and>
                 IS_DataCtors state1 = IS_DataCtors state \<and>
                 IS_ExternAlloc state1 = IS_ExternAlloc state \<and>
-                IS_Ghost state1 = IS_Ghost state" by simp
+                IS_Ghost state1 = IS_Ghost state \<and>
+                IS_Decreases state1 = IS_Decreases state" by simp
     from Inr Cons.prems have "fold process_one_arg args (Inr state1) = Inr state'"
       by simp
     from Cons.IH[OF this] step show ?thesis by simp
@@ -132,7 +138,8 @@ lemma apply_ref_updates_preserves_globals_funs:
          IS_DataCtorsByType state' = IS_DataCtorsByType state \<and>
          IS_DataCtors state' = IS_DataCtors state \<and>
          IS_ExternAlloc state' = IS_ExternAlloc state \<and>
-         IS_Ghost state' = IS_Ghost state"
+         IS_Ghost state' = IS_Ghost state \<and>
+         IS_Decreases state' = IS_Decreases state"
   using assms
 proof (induction state lvs vs arbitrary: state' rule: apply_ref_updates.induct)
   case (1 state)
@@ -160,7 +167,8 @@ lemma perform_swap_preserves_globals_funs:
          IS_DataCtorsByType state' = IS_DataCtorsByType state \<and>
          IS_DataCtors state' = IS_DataCtors state \<and>
          IS_ExternAlloc state' = IS_ExternAlloc state \<and>
-         IS_Ghost state' = IS_Ghost state"
+         IS_Ghost state' = IS_Ghost state \<and>
+         IS_Decreases state' = IS_Decreases state"
 proof -
   obtain addr1 path1 where lv1_eq: "lv1 = (addr1, path1)" by (cases lv1)
   obtain addr2 path2 where lv2_eq: "lv2 = (addr2, path2)" by (cases lv2)
@@ -174,6 +182,7 @@ lemma restore_scope_preserves_globals_funs:
   "IS_Functions (restore_scope old_state new_state) = IS_Functions new_state"
   "IS_TyArgs (restore_scope old_state new_state) = IS_TyArgs old_state"
   "IS_Ghost (restore_scope old_state new_state) = IS_Ghost old_state"
+  "IS_Decreases (restore_scope old_state new_state) = IS_Decreases old_state"
   by simp_all
 
 
@@ -181,8 +190,8 @@ lemma restore_scope_preserves_globals_funs:
 (* The relation between two states *)
 (* ========================================================================== *)
 
-(* state' has the same globals, functions, type arguments, datatype tables
-   and ghost mode as state. *)
+(* state' has the same globals, functions, type arguments, datatype tables,
+   ghost mode and decreases-entries as state. *)
 definition static_parts_eq :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
   "static_parts_eq state state' \<equiv>
     IS_Globals state' = IS_Globals state \<and>
@@ -191,7 +200,8 @@ definition static_parts_eq :: "'w InterpState \<Rightarrow> 'w InterpState \<Rig
     IS_DataCtorsByType state' = IS_DataCtorsByType state \<and>
     IS_DataCtors state' = IS_DataCtors state \<and>
     IS_ExternAlloc state' = IS_ExternAlloc state \<and>
-    IS_Ghost state' = IS_Ghost state"
+    IS_Ghost state' = IS_Ghost state \<and>
+    IS_Decreases state' = IS_Decreases state"
 
 lemma static_parts_eqD:
   assumes "static_parts_eq state state'"
@@ -202,6 +212,7 @@ lemma static_parts_eqD:
     and "IS_DataCtors state' = IS_DataCtors state"
     and "IS_ExternAlloc state' = IS_ExternAlloc state"
     and "IS_Ghost state' = IS_Ghost state"
+    and "IS_Decreases state' = IS_Decreases state"
   using assms by (simp_all add: static_parts_eq_def)
 
 lemma static_parts_eq_refl:
@@ -213,8 +224,8 @@ lemma static_parts_eq_trans:
   shows "static_parts_eq s1 s3"
   using assms by (simp add: static_parts_eq_def)
 
-(* Leaving a scope puts the type arguments and the ghost mode of the outer
-   state back, and keeps everything else. *)
+(* Leaving a scope puts the type arguments, the ghost mode and the
+   decreases-entries of the outer state back, and keeps everything else. *)
 lemma static_parts_eq_restore_scope:
   assumes "static_parts_eq state state'"
   shows "static_parts_eq state (restore_scope state state')"
@@ -612,7 +623,7 @@ next
           so the body's result is the call's result. \<close>
       let ?refResults = "\<lambda>f. map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms"
       let ?valResults = "\<lambda>f. map_args (interp_term d fuel) state (IF_Args f) argTms"
-      from interp_function_call_InrE[OF H0] obtain f preCallState where
+      from interp_function_call_InrE[OF H0] obtain f preCallState m where
         f_lookup: "fmlookup (IS_Functions state) fnName = Some f" and
         len_eq: "length argTms = length (IF_Args f)" and
         tyLen_eq: "length argTys = length (IF_TyArgs f)" and
@@ -624,7 +635,8 @@ next
                   = Inr preCallState" and
         body: "call_body (interp_statement_list d fuel) state f
                  (map (apply_subst (IS_TyArgs state)) argTys)
-                 (?refResults f) (?valResults f) preCallState = Inr (state', retVal)"
+                 (?refResults f) (?valResults f) (set_decreases fnName m preCallState)
+               = Inr (state', retVal)"
         by blast
       \<comment> \<open>Binding the arguments installs the callee's type arguments, so IS_TyArgs
           is not preserved at this point; restore_scope puts the caller's back. \<close>
@@ -635,6 +647,9 @@ next
                     IS_DataCtors preCallState = IS_DataCtors state \<and>
                     IS_ExternAlloc preCallState = IS_ExternAlloc state"
         by simp
+      \<comment> \<open>The body runs with the decreases-entry of the function set; restore_scope
+          puts the caller's entries back as well. \<close>
+      let ?enterState = "set_decreases fnName m preCallState"
 
       show "static_parts_eq state state'"
       proof (cases "IF_Body f")
@@ -642,8 +657,8 @@ next
         \<comment> \<open>Babylon body. \<close>
         from body Inl
         obtain bodyRes where bodyEval:
-          "interp_statement_list d fuel preCallState bodyStmts = Inr bodyRes"
-          by (cases "interp_statement_list d fuel preCallState bodyStmts")
+          "interp_statement_list d fuel ?enterState bodyStmts = Inr bodyRes"
+          by (cases "interp_statement_list d fuel ?enterState bodyStmts")
              (simp_all add: call_body_def)
         show ?thesis
         proof (cases bodyRes)
@@ -653,8 +668,8 @@ next
         next
           case (Return postCallState bodyRetVal)
           from IH_stmt_list bodyEval
-          have "static_parts_eq preCallState (result_state bodyRes)" by blast
-          with Return have body_eq: "static_parts_eq preCallState postCallState" by simp
+          have "static_parts_eq ?enterState (result_state bodyRes)" by blast
+          with Return have body_eq: "static_parts_eq ?enterState postCallState" by simp
           from body Inl bodyEval Return
           have state'_eq: "state' = restore_scope state postCallState"
             by (simp add: call_body_def split: sum.splits)

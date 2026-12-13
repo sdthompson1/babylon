@@ -1762,6 +1762,14 @@ proof -
   then show ?thesis by (auto simp: conditions_error_def)
 qed
 
+(* Setting a decreases-entry does not change whether the arguments were bound
+   soundly. *)
+lemma sound_arg_processing_result_set_decreases [simp]:
+  "sound_arg_processing_result env names info tySubst storeTyping
+     (map_sum id (set_decreases fnName m) r)
+   = sound_arg_processing_result env names info tySubst storeTyping r"
+  by (cases r) (simp_all add: sound_arg_processing_result_def)
+
 (* Checking a function's preconditions or postconditions is not a TypeError,
    if binding the positional names is sound (it gives a state matching the body
    env of the contract signature), and evaluating the conditions in a ghost-mode
@@ -1819,17 +1827,19 @@ qed
 lemma checked_call_sound:
   assumes body_sound: "sound_function_call_result state env storeTyping retTy b"
     and pre_ok: "check_conditions ev (IF_Requires f) (contract_pre_args (IF_Args f) rr vr)
-                   (st \<lparr> IS_Ghost := Ghost \<rparr>)
+                   (set_decreases fn m (st \<lparr> IS_Ghost := Ghost \<rparr>))
                    \<noteq> Some TypeError"
     and post_ok: "\<And>newState retVal. b = Inr (newState, retVal) \<Longrightarrow>
                     check_conditions ev (IF_Ensures f) (contract_post_args (IF_Args f) rr vr retVal)
-                      (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
-                                  IS_ConstLocals := {||}, IS_TyArgs := ta,
-                                  IS_Ghost := Ghost \<rparr>)
+                      (set_decreases fn m
+                         (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
+                                     IS_ConstLocals := {||}, IS_TyArgs := ta,
+                                     IS_Ghost := Ghost \<rparr>))
                     \<noteq> Some TypeError"
-  shows "sound_function_call_result state env storeTyping retTy (checked_call ev f rr vr ta st b)"
+  shows "sound_function_call_result state env storeTyping retTy
+           (checked_call ev fn m f rr vr ta st b)"
 proof (cases "check_conditions ev (IF_Requires f) (contract_pre_args (IF_Args f) rr vr)
-                (st \<lparr> IS_Ghost := Ghost \<rparr>)")
+                (set_decreases fn m (st \<lparr> IS_Ghost := Ghost \<rparr>))")
   case (Some err)
   with pre_ok have "err \<noteq> TypeError" by simp
   then have "sound_error_result err" by (cases err) simp_all
@@ -1844,9 +1854,10 @@ next
     case (Inr p)
     obtain newState retVal where p: "p = (newState, retVal)" by (cases p)
     let ?post = "check_conditions ev (IF_Ensures f) (contract_post_args (IF_Args f) rr vr retVal)
-                   (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
-                               IS_ConstLocals := {||}, IS_TyArgs := ta,
-                               IS_Ghost := Ghost \<rparr>)"
+                   (set_decreases fn m
+                      (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
+                                  IS_ConstLocals := {||}, IS_TyArgs := ta,
+                                  IS_Ghost := Ghost \<rparr>))"
     show ?thesis
     proof (cases ?post)
       case (Some err)
@@ -1968,6 +1979,74 @@ next
   have "addr < length (IS_Store s')" using a len_st len_st' st'_eq by simp
   moreover have "st' ! addr = st ! addr" using a len_st st'_eq by (simp add: nth_append)
   ultimately show ?thesis using Inr ap t tyargs by simp
+qed
+
+
+(* Checking the value of a decreases-term is not a TypeError when the value
+   has a valid decreases type: its finite integers fit their types. (It can
+   still be a RuntimeError: a mathematical integer in it can be negative.) *)
+lemma decreases_value_error_sound:
+  shows "value_has_type env v ty \<Longrightarrow> is_valid_decreases_type ty
+         \<Longrightarrow> decreases_value_error v \<noteq> Some TypeError"
+    and "list_all2 (\<lambda>(n1, fv) (n2, ft). n1 = n2 \<and> value_has_type env fv ft) flds fldTys
+         \<Longrightarrow> list_all (\<lambda>(_, t). is_valid_decreases_type t) fldTys
+         \<Longrightarrow> decreases_fields_error flds \<noteq> Some TypeError"
+proof (induction v and flds arbitrary: ty and fldTys
+       rule: decreases_value_error_decreases_fields_error.induct)
+  case (1 b)
+  then show ?case by simp
+next
+  case (2 sign bits i)
+  then show ?case by auto
+next
+  case (3 i)
+  then show ?case by simp
+next
+  case (4 flds)
+  from "4.prems"(1) obtain fldTys where
+    ty_eq: "ty = CoreTy_Record fldTys" and
+    all2: "list_all2 (\<lambda>(n1, fv) (n2, ft). n1 = n2 \<and> value_has_type env fv ft) flds fldTys"
+    by (cases ty) auto
+  from "4.prems"(2) ty_eq have "list_all (\<lambda>(_, t). is_valid_decreases_type t) fldTys"
+    by simp
+  from "4.IH"[OF all2 this] show ?case by simp
+next
+  case (5 ctor payload)
+  from "5.prems" show ?case by (cases ty) (auto split: option.splits)
+next
+  case (6 sizes elems)
+  from "6.prems" show ?case by (cases ty) auto
+next
+  case (7 r)
+  from "7.prems" show ?case by (cases ty) auto
+next
+  case 8
+  then show ?case by simp
+next
+  case (9 n v flds)
+  from "9.prems"(1) obtain n2 t fldTys' where
+    tys_eq: "fldTys = (n2, t) # fldTys'" and
+    vt: "value_has_type env v t" and
+    rest: "list_all2 (\<lambda>(n1, fv) (n2, ft). n1 = n2 \<and> value_has_type env fv ft) flds fldTys'"
+    by (cases fldTys) auto
+  from "9.prems"(2) tys_eq have
+    t_valid: "is_valid_decreases_type t" and
+    rest_valid: "list_all (\<lambda>(_, t). is_valid_decreases_type t) fldTys'"
+    by simp_all
+  have hd: "decreases_value_error v \<noteq> Some TypeError"
+    by (rule "9.IH"(1)[OF vt t_valid])
+  show ?case
+  proof (cases "decreases_value_error v")
+    case None
+    from "9.IH"(2)[OF None rest rest_valid] None show ?thesis by simp
+  next
+    case (Some err)
+    with hd show ?thesis by simp
+  qed
+next
+  \<comment> \<open>An extern value: its type is an extern type, which is not a decreases type. \<close>
+  case (10 n l k)
+  from "10.prems" show ?case by (cases ty) auto
 qed
 
 
@@ -2140,9 +2219,13 @@ proof -
             (case call_args_alias (IF_Args f) (map_args (interp_lvalue d fuel False) state (IF_Args f) argTms) of
                Some err \<Rightarrow> Inl err
              | None \<Rightarrow>
-                 checked_call (interp_term_list d fuel) f ?refResults ?valResults
-                   tySubst ?clearedState
-                   (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState)))"
+                 (case call_decreases (interp_term d fuel) fnName (IF_Decreases f) preCallState of
+                    Inl err \<Rightarrow> Inl err
+                  | Inr m \<Rightarrow>
+                      checked_call (interp_term_list d fuel) fnName m f ?refResults ?valResults
+                        tySubst ?clearedState
+                        (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults
+                           (set_decreases fnName m preCallState)))))"
     using f_lookup len_argTms len_tyArgs tySubst_def tyargs_eq
     by (simp add: Let_def ngh cong: sum.case_cong option.case_cong)
 
@@ -2239,10 +2322,91 @@ proof -
     have wf_bodyEnv: "tyenv_well_formed (body_env_for env (map fst (IF_Args f)) funInfo)"
       using body_env_for_well_formed[OF wf_env fn_lookup abs_empty len_names] .
 
+    \<comment> \<open>The decreases check. The term is typed in the body env (fi_match), at a
+        valid decreases type, and it is evaluated in a ghost-mode state that
+        matches that env; so the check is not a TypeError. \<close>
+    let ?bodyEnv = "body_env_for env (map fst (IF_Args f)) funInfo"
+    let ?decrState = "preCallState \<lparr> IS_Ghost := Ghost,
+                        IS_Decreases := fmupd fnName DE_Bottom (IS_Decreases preCallState) \<rparr>"
+    from fi_match have decr_ok: "has_valid_decreases_type ?bodyEnv (IF_Decreases f)"
+      unfolding fun_info_matches_interp_fun_def by simp
+    have decr_term_sound:
+      "sound_term_result ?decrState ?bodyEnv decrTy (interp_term d fuel ?decrState decrTm)"
+      if decr_ty: "core_term_type ?bodyEnv Ghost decrTm = Some decrTy" for decrTm decrTy
+    proof -
+      have sme_d: "state_matches_env ?decrState ?bodyEnv bodyStoreTyping"
+        using sme_body by simp
+      have dty: "core_term_type ?bodyEnv (IS_Ghost ?decrState) decrTm = Some decrTy"
+        using decr_ty by simp
+      show ?thesis by (rule IH_term[OF sme_d wf_bodyEnv dty])
+    qed
+    have decr_sound: "sound_error_result err"
+      if ev: "call_decreases (interp_term d fuel) fnName (IF_Decreases f) preCallState = Inl err"
+      for err
+      using call_decreases_InlD[OF ev]
+    proof (elim disjE exE conjE)
+      assume "err = RuntimeError"
+      then show ?thesis by simp
+    next
+      \<comment> \<open>The term itself failed. \<close>
+      fix decrTm
+      assume d_eq: "IF_Decreases f = Some decrTm"
+        and il: "interp_term d fuel ?decrState decrTm = Inl err"
+      from decr_ok d_eq obtain decrTy where
+        decr_ty: "core_term_type ?bodyEnv Ghost decrTm = Some decrTy"
+        by (auto split: option.splits)
+      from decr_term_sound[OF decr_ty] il show ?thesis by simp
+    next
+      \<comment> \<open>The term has a value, which was refused. \<close>
+      fix decrTm v
+      assume d_eq: "IF_Decreases f = Some decrTm"
+        and ir: "interp_term d fuel ?decrState decrTm = Inr v"
+        and dve: "decreases_value_error v = Some err"
+      from decr_ok d_eq obtain decrTy where
+        decr_ty: "core_term_type ?bodyEnv Ghost decrTm = Some decrTy" and
+        decr_valid: "is_valid_decreases_type decrTy"
+        by (auto split: option.splits)
+      from decr_term_sound[OF decr_ty] ir
+      have "value_has_type ?bodyEnv v (apply_subst (IS_TyArgs ?decrState) decrTy)"
+        by simp
+      hence "value_has_type ?bodyEnv v decrTy"
+        by (simp add: is_valid_decreases_type_apply_subst[OF decr_valid])
+      from decreases_value_error_sound(1)[OF this decr_valid] dve
+      have "err \<noteq> TypeError" by auto
+      thus ?thesis by (cases err) simp_all
+    qed
+
+    show ?thesis
+    proof (cases "call_decreases (interp_term d fuel) fnName (IF_Decreases f) preCallState")
+      case decr_Inl: (Inl derr)
+      \<comment> \<open>The check failed: the call is that error, or the error of the aliasing
+          check, which comes first. \<close>
+      show ?thesis
+      proof (cases "call_args_alias (IF_Args f) (map_args (interp_lvalue d fuel False) state (IF_Args f) argTms)")
+        case (Some err)
+        have "sound_error_result err"
+          using call_args_alias_Some_sound[OF Some] by auto
+        moreover have "interp_function_call d (Suc fuel) state fnName tyArgs argTms = Inl err"
+          unfolding interp_eq using fold_Inr Some by simp
+        ultimately show ?thesis by simp
+      next
+        case None
+        have "interp_function_call d (Suc fuel) state fnName tyArgs argTms = Inl derr"
+          unfolding interp_eq using fold_Inr None decr_Inl by simp
+        with decr_sound[OF decr_Inl] show ?thesis by simp
+      qed
+    next
+      case Meas: (Inr m)
+    \<comment> \<open>The check passed. The body runs in the pre call state with the entry
+        of the function set, which matches the body env as well. \<close>
+    let ?enterState = "set_decreases fnName m preCallState"
+    have sme_enter: "state_matches_env ?enterState ?bodyEnv bodyStoreTyping"
+      using sme_body by simp
+
     \<comment> \<open>First, the body (or extern function) is sound; then so is the call,
         which wraps the contract checks around it. \<close>
     have call_sound: "sound_function_call_result state env storeTyping retTy
-                        (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState)"
+                        (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState)"
     proof (cases "IF_Body f")
       case body_babylon: (Inl bodyStmts)
       \<comment> \<open>Babylon body. The fi_match assumption certifies that bodyStmts
@@ -2261,23 +2425,23 @@ proof -
         by (simp add: body_env_for_def)
       \<comment> \<open>The body runs in the mode of the call, and executable code does not
           call a ghost function. \<close>
-      have mode_body: "IS_Ghost preCallState = NotGhost
+      have mode_body: "IS_Ghost ?enterState = NotGhost
                          \<longrightarrow> TE_FunctionGhost (body_env_for env (map fst (IF_Args f)) funInfo) = NotGhost"
         using fold_process_one_arg_preserves_globals_funs[OF fold_Inr] callee_mode
         by (simp add: body_env_for_def)
-      from IH_stmts[OF sme_body wf_bodyEnv no_goal_body mode_body body_ty]
+      from IH_stmts[OF sme_enter wf_bodyEnv no_goal_body mode_body body_ty]
       have body_sound: "sound_statement_result (body_env_for env (map fst (IF_Args f)) funInfo) bodyEnv'
                           bodyStoreTyping
-                          (interp_statement_list d fuel preCallState bodyStmts)"
+                          (interp_statement_list d fuel ?enterState bodyStmts)"
         by simp
 
       show ?thesis
-      proof (cases "interp_statement_list d fuel preCallState bodyStmts")
+      proof (cases "interp_statement_list d fuel ?enterState bodyStmts")
         case body_Inl: (Inl err)
         \<comment> \<open>Body errored. Sound by body_sound. \<close>
         from body_sound body_Inl have err_sound: "sound_error_result err" by simp
         from body_babylon body_Inl
-        have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inl err"
+        have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState = Inl err"
           by (simp add: call_body_def)
         thus ?thesis using err_sound by simp
       next
@@ -2287,7 +2451,7 @@ proof -
           case (Continue contState)
           \<comment> \<open>Body reached end without Return — interpreter returns RuntimeError. \<close>
           from body_babylon body_Inr Continue
-          have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inl RuntimeError"
+          have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState = Inl RuntimeError"
             by (simp add: call_body_def)
           thus ?thesis by simp
         next
@@ -2314,7 +2478,7 @@ proof -
             case error
             \<comment> \<open>The function returned an allocated value: a RuntimeError. \<close>
             from body_babylon body_Inr Return error
-            have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
+            have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState
                     = Inl RuntimeError"
               by (simp add: call_body_def)
             thus ?thesis by simp
@@ -2324,7 +2488,7 @@ proof -
           \<comment> \<open>Concrete form of the body result. \<close>
           from body_babylon body_Inr Return ok
           have interp_result:
-            "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
+            "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState
                = Inr (restore_scope state postCallState, retVal)"
             by (simp add: call_body_def)
 
@@ -2341,11 +2505,11 @@ proof -
           \<comment> \<open>postCallState inherits IS_Globals / IS_Functions from preCallState
               (statement-list execution preserves them). \<close>
           from body_Inr Return have body_list_eq:
-            "interp_statement_list d fuel preCallState bodyStmts
+            "interp_statement_list d fuel ?enterState bodyStmts
                = Inr (Return postCallState retVal)"
             by simp
           from interp_statement_list_static[OF body_list_eq]
-          have static_post: "static_parts_eq preCallState postCallState" by simp
+          have static_post: "static_parts_eq ?enterState postCallState" by simp
           have post_globals: "IS_Globals postCallState = IS_Globals state"
             using static_parts_eqD(1)[OF static_post] pre_globals
             by simp
@@ -2901,7 +3065,7 @@ proof -
       proof (cases "externFun (IS_World state) ?tys ?vals")
         case None
         with body_extern
-        have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
+        have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState
                 = Inl RuntimeError"
           by (simp add: call_body_def)
         thus ?thesis by simp
@@ -3007,7 +3171,7 @@ proof -
         \<comment> \<open>Compute the concrete interp result and discharge sound_function_call_result. \<close>
         from body_extern ext_call
         have interp_result:
-          "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
+          "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState
              = (case apply_ref_updates ?stateW ?refs refUpdates of
                   Inr finalState \<Rightarrow>
                     (case value_position state (Inr retVal) of
@@ -3022,7 +3186,7 @@ proof -
           \<comment> \<open>apply_ref_updates errored — sound. \<close>
           from apply_refs_sound Inl have "sound_error_result err" by simp
           moreover from interp_result Inl have
-            "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inl err" by simp
+            "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState = Inl err" by simp
           ultimately show ?thesis by simp
         next
           case (Inr finalState)
@@ -3133,16 +3297,18 @@ proof -
       using ctr req_eq unfolding contracts_typed_in_def by simp
     have pre_ok: "check_conditions (interp_term_list d fuel) (IF_Requires f)
                     (contract_pre_args (IF_Args f) ?refResults ?valResults)
-                    (?clearedState \<lparr> IS_Ghost := Ghost \<rparr>)
+                    (set_decreases fnName m (?clearedState \<lparr> IS_Ghost := Ghost \<rparr>))
                   \<noteq> Some TypeError"
       unfolding pre_args_eq
     proof (rule check_conditions_sound[where names = "contract_arg_names ?n" and info = funInfo
                                          and tySubst = tySubst and storeTyping = storeTyping])
       show "sound_arg_processing_result env (contract_arg_names ?n) funInfo tySubst storeTyping
-              (fold process_one_arg (zip ?preIf (zip ?refResults ?valResults)) (Inr ?ghostCleared))"
-        using pre_fold_sound unfolding map_fst_pre .
+              (fold process_one_arg (zip ?preIf (zip ?refResults ?valResults))
+                 (Inr (set_decreases fnName m ?ghostCleared)))"
+        using pre_fold_sound unfolding map_fst_pre
+        by (simp add: fold_process_one_arg_set_decreases)
     next
-      show "IS_Ghost ?ghostCleared = Ghost" by simp
+      show "IS_Ghost (set_decreases fnName m ?ghostCleared) = Ghost" by simp
     next
       fix s :: "'w InterpState" and st'
       assume sme: "state_matches_env s (body_env_for env (contract_arg_names ?n) funInfo) st'"
@@ -3156,16 +3322,17 @@ proof -
     \<comment> \<open>The postconditions, after a successful body. \<close>
     have post_ok:
       "\<And>newState retVal.
-         call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState = Inr (newState, retVal) \<Longrightarrow>
+         call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState = Inr (newState, retVal) \<Longrightarrow>
          check_conditions (interp_term_list d fuel) (IF_Ensures f)
            (contract_post_args (IF_Args f) ?refResults ?valResults retVal)
-           (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
-                       IS_ConstLocals := {||}, IS_TyArgs := tySubst,
-                       IS_Ghost := Ghost \<rparr>)
+           (set_decreases fnName m
+              (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
+                          IS_ConstLocals := {||}, IS_TyArgs := tySubst,
+                          IS_Ghost := Ghost \<rparr>))
          \<noteq> Some TypeError"
     proof -
       fix newState retVal
-      assume res: "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState
+      assume res: "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState
                      = Inr (newState, retVal)"
       from call_sound res obtain storeTyping' where
         sme_new: "state_matches_env newState env storeTyping'"
@@ -3302,9 +3469,10 @@ proof -
         using ctr ens_eq unfolding contracts_typed_in_def by simp
       show "check_conditions (interp_term_list d fuel) (IF_Ensures f)
               (contract_post_args (IF_Args f) ?refResults ?valResults retVal)
-              (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
-                          IS_ConstLocals := {||}, IS_TyArgs := tySubst,
-                       IS_Ghost := Ghost \<rparr>)
+              (set_decreases fnName m
+                 (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
+                             IS_ConstLocals := {||}, IS_TyArgs := tySubst,
+                             IS_Ghost := Ghost \<rparr>))
             \<noteq> Some TypeError"
         unfolding post_args_eq
       proof (rule check_conditions_sound[where names = "contract_post_names ?n"
@@ -3313,14 +3481,17 @@ proof -
         show "sound_arg_processing_result env (contract_post_names ?n) (post_funinfo funInfo)
                 tySubst storeTyping'
                 (fold process_one_arg (zip ?postIf (zip ?postRefs ?postVals))
-                   (Inr (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
-                                    IS_ConstLocals := {||}, IS_TyArgs := tySubst,
-                       IS_Ghost := Ghost \<rparr>)))"
-          using post_fold_sound unfolding map_fst_post .
+                   (Inr (set_decreases fnName m
+                           (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
+                                       IS_ConstLocals := {||}, IS_TyArgs := tySubst,
+                                       IS_Ghost := Ghost \<rparr>))))"
+          using post_fold_sound unfolding map_fst_post
+          by (simp add: fold_process_one_arg_set_decreases)
       next
-        show "IS_Ghost (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
-                                  IS_ConstLocals := {||}, IS_TyArgs := tySubst,
-                                  IS_Ghost := Ghost \<rparr>) = Ghost" by simp
+        show "IS_Ghost (set_decreases fnName m
+                          (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
+                                      IS_ConstLocals := {||}, IS_TyArgs := tySubst,
+                                      IS_Ghost := Ghost \<rparr>)) = Ghost" by simp
       next
         fix s :: "'w InterpState" and st'
         assume sme: "state_matches_env s
@@ -3346,11 +3517,13 @@ proof -
       case None
       have call_eq:
         "interp_function_call d (Suc fuel) state fnName tyArgs argTms
-           = checked_call (interp_term_list d fuel) f ?refResults ?valResults tySubst ?clearedState
-               (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults preCallState)"
-        unfolding interp_eq using fold_Inr None by simp
+           = checked_call (interp_term_list d fuel) fnName m f ?refResults ?valResults tySubst
+               ?clearedState
+               (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState)"
+        unfolding interp_eq using fold_Inr None Meas by simp
       show ?thesis
         unfolding call_eq by (rule checked_call_sound[OF call_sound pre_ok post_ok])
+    qed
     qed
   qed
 qed
