@@ -59,11 +59,12 @@ next
   case (Suc n)
   show ?thesis
   proof (rule interp_function_call_InrE[OF assms(1)[unfolded Suc]])
-    fix f preCallState
+    fix f preCallState m
     assume "call_body (interp_statement_list d n) state f
               (map (apply_subst (IS_TyArgs state)) tyArgs)
               (map_args (interp_writable_lvalue d n) state (IF_Args f) argTms)
-              (map_args (interp_term d n) state (IF_Args f) argTms) preCallState = Inr (state', v)"
+              (map_args (interp_term d n) state (IF_Args f) argTms)
+              (update_decreases_entry fnName m preCallState) = Inr (state', v)"
     from call_body_value_position[OF this] assms(2) show ?thesis
       by (auto simp: value_position_Inr_iff)
   qed

@@ -102,10 +102,13 @@ proof (intro allI impI)
     have "extern_ok f E" unfolding extern_ok_def using info M er by blast
     then show ?thesis using None body by (simp add: make_interp_fun_def)
   qed
+  have dcr: "IF_Decreases (make_interp_fun info cf body) = CF_Decreases cf"
+    by (simp add: make_interp_fun_def)
   show "\<exists>ifn. fmlookup (IS_Functions st) f = Some ifn \<and> map fst (IF_Args ifn) = CF_Args cf
            \<and> (case CF_Body cf of Some body \<Rightarrow> IF_Body ifn = Inl body
-               | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E))"
-    unfolding isf using lk args bdy by blast
+               | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E))
+           \<and> IF_Decreases ifn = CF_Decreases cf"
+    unfolding isf using lk args bdy dcr by blast
 qed
 
 

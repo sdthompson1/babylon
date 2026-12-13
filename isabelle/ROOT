@@ -144,6 +144,7 @@ session Babylon = "HOL-Library" +
     "interpreter/CoreInterpPreservation"
     "interpreter/CoreInterpQuantifier"
     "interpreter/CoreInterpWorld"
+    "interpreter/DecreasesOrder"
     "interpreter/DeepUnallocated"
     "interpreter/ExternContract"
     "interpreter/ExternContractExample"

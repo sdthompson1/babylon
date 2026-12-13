@@ -166,12 +166,13 @@ definition erase_ghost_funinfo :: "FunInfo \<Rightarrow> FunInfo" where
            FI_Ensures := [] \<rparr>"
 
 (* Ghost-erase the definition of the function `name`: remove the names of
-   its ghost parameters, and ghost-erase its body. *)
+   its ghost parameters and its decreases-term, and ghost-erase its body. *)
 definition erase_ghost_function ::
     "(string, FunInfo) fmap \<Rightarrow> string \<Rightarrow> CoreFunction \<Rightarrow> CoreFunction" where
   "erase_ghost_function funs name f =
     f \<lparr> CF_Args := erase_ghost_args funs name (CF_Args f),
-        CF_Body := map_option (erase_ghost_statement_list funs) (CF_Body f) \<rparr>"
+        CF_Body := map_option (erase_ghost_statement_list funs) (CF_Body f),
+        CF_Decreases := None \<rparr>"
 
 lemma erase_ghost_funinfo_simps [simp]:
   "FI_TyArgs (erase_ghost_funinfo info) = FI_TyArgs info"
@@ -192,6 +193,7 @@ lemma erase_ghost_function_simps [simp]:
   "CF_Args (erase_ghost_function funs name f) = erase_ghost_args funs name (CF_Args f)"
   "CF_Body (erase_ghost_function funs name f)
      = map_option (erase_ghost_statement_list funs) (CF_Body f)"
+  "CF_Decreases (erase_ghost_function funs name f) = None"
   by (simp_all add: erase_ghost_function_def)
 
 

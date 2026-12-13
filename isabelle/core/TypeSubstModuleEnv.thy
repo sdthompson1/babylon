@@ -3480,5 +3480,28 @@ lemma core_term_type_ghost_bool_subst_module_env:
                         (apply_subst_to_term subst tm) = Some CoreTy_Bool"
   using core_term_type_subst_module_env[OF typed wf ok _ cp] by simp
 
+(* An optional decreases-term (of a loop or a function): its type has no type
+   variables, so it is valid after the substitution too. *)
+lemma has_valid_decreases_type_subst_module_env:
+  assumes decr: "has_valid_decreases_type env decr"
+      and wf: "tyenv_binders_distinct env"
+      and ok: "module_env_subst_ok subst targetEnv env"
+      and cp: "\<forall>ty' \<in> fmran' subst. is_complete_type ty'"
+  shows "has_valid_decreases_type (apply_subst_to_module_env subst targetEnv env)
+           (map_option (apply_subst_to_term subst) decr)"
+proof (cases decr)
+  case None
+  then show ?thesis by simp
+next
+  case (Some tm)
+  from decr Some obtain decrTy where
+    t: "core_term_type env Ghost tm = Some decrTy" and
+    v: "is_valid_decreases_type decrTy"
+    by (auto split: option.splits)
+  from core_term_type_subst_module_env[OF t wf ok _ cp]
+       is_valid_decreases_type_apply_subst[OF v] v Some
+  show ?thesis by simp
+qed
+
 
 end

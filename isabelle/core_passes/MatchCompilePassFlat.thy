@@ -608,7 +608,7 @@ theorem match_compile_module_flat:
   assumes "core_module_ghost_free m"
   shows "core_module_flat (match_compile_module m)"
   unfolding core_module_flat_iff
-proof (intro allI impI, elim conjE)
+proof (intro conjI allI impI; elim conjE)
   fix name f body
   assume lk: "fmlookup (CM_Functions (match_compile_module m)) name = Some f"
     and b: "CF_Body f = Some body"
@@ -622,6 +622,17 @@ proof (intro allI impI, elim conjE)
     unfolding core_module_ghost_free_def by blast
   thus "core_statement_list_flat body"
     unfolding body by (rule match_compile_statement_list_flat)
+next
+  \<comment> \<open>A ghost-free module has no decreases-terms.\<close>
+  fix name f tm
+  assume lk: "fmlookup (CM_Functions (match_compile_module m)) name = Some f"
+    and d: "CF_Decreases f = Some tm"
+  from lk obtain f0 where lk0: "fmlookup (CM_Functions m) name = Some f0"
+    and f: "f = match_compile_function f0"
+    by (auto simp: match_compile_module_fun_lookup)
+  from assms lk0 have "CF_Decreases f0 = None"
+    unfolding core_module_ghost_free_def by blast
+  with d f show "core_term_flat tm" by simp
 qed
 
 
@@ -760,9 +771,19 @@ proof -
       unfolding core_module_ghost_free_def by blast
     thus ?thesis unfolding body by (rule match_compile_statement_list_ghost_free)
   qed
+  have decr: "CF_Decreases f = None"
+    if lk: "fmlookup (CM_Functions (match_compile_module m)) name = Some f" for name f
+  proof -
+    from lk obtain f0 where lk0: "fmlookup (CM_Functions m) name = Some f0"
+      and f: "f = match_compile_function f0"
+      by (auto simp: match_compile_module_fun_lookup)
+    from assms lk0 have "CF_Decreases f0 = None"
+      unfolding core_module_ghost_free_def by blast
+    with f show ?thesis by simp
+  qed
   from assms show ?thesis
     unfolding core_module_ghost_free_def match_compile_module_simps(1)
-    using bodies by blast
+    using bodies decr by blast
 qed
 
 theorem match_compile_module_closed:

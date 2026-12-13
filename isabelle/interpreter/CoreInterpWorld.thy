@@ -533,7 +533,7 @@ next
               from CoreStmt_While H cv CV_Bool True body Continue
               obtain decrVal' where
                 dv': "eval_decreases (interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr = Inr decrVal'" and
-                de: "decreases_error decrVal decrVal' = None"
+                de: "decreases_error (map_option DE_Value decrVal) decrVal' = None"
                 by (auto split: sum.splits option.splits)
               \<comment> \<open>The loop runs again from the restored state. \<close>
               from CoreStmt_While H cv CV_Bool True body Continue dv' de
@@ -673,7 +673,7 @@ next
       \<comment> \<open>Take the call apart: the function, the state with the arguments bound, and
           the body's result. The contract checks passed and did not change the world
           (or any of the state), so the body's result is the call's result. \<close>
-      from interp_function_call_InrE[OF H0] obtain f preCallState where
+      from interp_function_call_InrE[OF H0] obtain f preCallState m where
         f_lookup: "fmlookup (IS_Functions state) fnName = Some f" and
         len_eq: "length argTms = length (IF_Args f)" and
         tyLen_eq: "length argTys = length (IF_TyArgs f)" and
@@ -689,14 +689,17 @@ next
         body: "call_body (interp_statement_list d fuel) state f
                  (map (apply_subst (IS_TyArgs state)) argTys)
                  (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
-                 (map_args (interp_term d fuel) state (IF_Args f) argTms) preCallState
+                 (map_args (interp_term d fuel) state (IF_Args f) argTms)
+                 (update_decreases_entry fnName m preCallState)
                  = Inr (state', retVal)"
         by blast
+      \<comment> \<open>The body runs with the decreases-entry of the function set. \<close>
+      let ?enterState = "update_decreases_entry fnName m preCallState"
       let ?refResults = "map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms"
       let ?valResults = "map_args (interp_term d fuel) state (IF_Args f) argTms"
       have pre_w: "IS_World preCallState = IS_World state"
         using fold_process_one_arg_world[OF fold_eq] by simp
-      have pre_funs: "IS_Functions preCallState = funs"
+      have pre_funs: "IS_Functions ?enterState = funs"
         using fold_process_one_arg_preserves_globals_funs[OF fold_eq] funs_eq by simp
 
       \<comment> \<open>What the function table says about this function. \<close>
@@ -724,8 +727,8 @@ next
           using bi np by simp
         from body Inl
         obtain bodyRes where bodyEval:
-          "interp_statement_list d fuel preCallState bodyStmts = Inr bodyRes"
-          by (cases "interp_statement_list d fuel preCallState bodyStmts")
+          "interp_statement_list d fuel ?enterState bodyStmts = Inr bodyRes"
+          by (cases "interp_statement_list d fuel ?enterState bodyStmts")
              (simp_all add: call_body_def)
         note w = IH_list[OF bf pre_funs okb bt bodyEval]
         show ?thesis

@@ -3476,8 +3476,10 @@ The clauses, with the reason for each:
     base's value, and its type the type there.
 14. `funs_rel`: the functions of the Core state are those of the module.
     For every function `f` of `CM_Functions m`, `IS_Functions st` has an
-    entry with the parameter names of the module's function and, if the
-    function has a body, with that body. If it has none, the entry is an
+    entry with the parameter names and the decreases-term of the module's
+    function (the term is `None`: the module is ghost free, `funs_relD`)
+    and, if the function has a body, with that body. If it has none, the
+    entry is an
     `ExternFunc` `E` with `extern_ok f E`: the module has a `FunInfo`
     `info` for `f`, the MiniC context has a model `M` for `f`
     (`MC_Externs ctx`, under the Babylon name, as `call_fun` looks it up),
@@ -4803,7 +4805,10 @@ the `MS_Call`, from any state after the declaration.
 interpreter's function the body and the parameter names of the module's.
 The module is ghost free, so no parameter is ghost and every argument is
 evaluated in the caller's state itself (`arg_state` is the identity), the
-function has no contract and `checked_call` is `call_body`. A successful
+function has no decreases-term, so that nothing is checked for one and the
+body starts in the state with the arguments bound
+(`interp_function_call_no_decreases_InrE`), and it has no contract, so that
+`checked_call` is `call_body`. A successful
 call therefore is: every argument evaluates, in the caller's state `st`, to
 a value; `process_one_arg` folded over the cleared state gives the state
 `stn` that the body starts in; the body runs to `Return post v`; `v` passes

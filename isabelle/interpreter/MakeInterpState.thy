@@ -39,7 +39,8 @@ datatype InterpStateError =
 
 (* The state before globals and functions are installed: everything empty
    except the datatype tables, the world and the extern allocation oracle.
-   The mode is NotGhost (executable code). *)
+   The mode is NotGhost (executable code), and no function has an active
+   call (IS_Decreases is empty). *)
 definition base_interp_state ::
   "CoreTyEnv \<Rightarrow> 'w \<Rightarrow> (string \<Rightarrow> CoreAllocLevel \<Rightarrow> nat \<Rightarrow> bool)
    \<Rightarrow> 'w InterpState" where
@@ -51,6 +52,7 @@ definition base_interp_state ::
        IS_ConstLocals = {||},
        IS_TyArgs = fmempty,
        IS_Ghost = NotGhost,
+       IS_Decreases = fmempty,
        IS_Datatypes = TE_Datatypes env,
        IS_DataCtors = TE_DataCtors env,
        IS_DataCtorsByType = TE_DataCtorsByType env,
@@ -64,15 +66,16 @@ definition base_interp_state ::
 (* ========================================================================== *)
 
 (* The InterpFun for one function: type parameters, argument Var/Ref tags and
-   ghost flags, the impure flag and the contract come from the FunInfo; argument names from
-   the CoreFunction; the body is supplied by the caller (the Core body, or the
-   ExternFunc for an extern function). *)
+   ghost flags, the impure flag and the contract come from the FunInfo; argument names
+   and the decreases-term from the CoreFunction; the body is supplied by the caller
+   (the Core body, or the ExternFunc for an extern function). *)
 definition make_interp_fun ::
   "FunInfo \<Rightarrow> CoreFunction \<Rightarrow> (CoreStatement list + 'w ExternFunc) \<Rightarrow> 'w InterpFun" where
   "make_interp_fun info f body =
      \<lparr> IF_TyArgs = FI_TyArgs info,
        IF_Args = zip (CF_Args f) (map snd (FI_TmArgs info)),
        IF_Body = body,
+       IF_Decreases = CF_Decreases f,
        IF_Impure = FI_Impure info,
        IF_Ghost = FI_Ghost info,
        IF_Requires = FI_Requires info,

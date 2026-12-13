@@ -160,7 +160,11 @@ proof (rule call_simI)
   \<comment> \<open>Take the original call apart.\<close>
   let ?refsF = "map (interp_writable_lvalue d fuel full) argTms"
   let ?valsF = "map (interp_term d fuel full) argTms"
-  from interp_function_call_InrE[OF ev] obtain f preF where
+  \<comment> \<open>No function has a decreases-term, so the call is its body, run in the
+      state with the arguments bound.\<close>
+  have nd: "\<forall>f. fmlookup (IS_Functions full) fnName = Some f \<longrightarrow> IF_Decreases f = None"
+    using funs_match_compilable_fun[OF fmc] fs by blast
+  from interp_function_call_no_decreases_InrE[OF ev nd] obtain f preF where
     f_lookup: "fmlookup (IS_Functions full) fnName = Some f" and
     len_args: "length argTms = length (IF_Args f)" and
     len_tys: "length tyArgs = length (IF_TyArgs f)" and
@@ -188,6 +192,7 @@ proof (rule call_simI)
     req: "IF_Requires f = []" and ens: "IF_Ensures f = []" and
     body_props: "\<And>body. IF_Body f = Inl body
                   \<Longrightarrow> core_statement_list_ghost_free body \<and> core_statement_list_match_scrutinees_ok body"
+    and dec: "IF_Decreases f = None"
     by blast+
   from funs_match_compilable_info[OF fmc fi[unfolded fe]]
   have ngF: "FI_Ghost funInfo = NotGhost" and ngp: "no_ghost_params funInfo" by simp_all
@@ -492,6 +497,7 @@ proof (rule call_simI)
             = Inr (mc_state newFull, retVal)"
       by (rule interp_function_call_I[OF lk lenA lenT gh' argsNG' compiled_fold[OF agreeG]
                                          compiled_alias[OF agreeG] req' ens' cb])
+         (simp_all add: dec)
     thus ?thesis by blast
   next
     case (Inr ext)
@@ -556,6 +562,7 @@ proof (rule call_simI)
             = Inr (mc_state newFull, retVal)"
       by (rule interp_function_call_I[OF lk lenA lenT gh' argsNG' compiled_fold[OF F0]
                                          compiled_alias[OF F0] req' ens' cb])
+         (simp_all add: dec)
     thus ?thesis by blast
   qed
 qed

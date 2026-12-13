@@ -854,9 +854,29 @@ proof -
                   | Some body \<Rightarrow>
                       core_statement_list_type (module_body_env_for env (CF_Args f) info)
                         (FI_Ghost info) body \<noteq> None" and
-        ctr: "fun_contracts_well_typed env info"
+        ctr: "fun_contracts_well_typed env info" and
+        decr: "has_valid_decreases_type (module_body_env_for env (CF_Args f) info)
+                 (CF_Decreases f)" and
+        extn: "CF_Body f = None \<longrightarrow> CF_Decreases f = None"
       using fwt unfolding module_functions_well_typed_def by blast
     have decl': "fmlookup (TE_Functions ?env') name = Some info" using decl by simp
+    have decr': "has_valid_decreases_type (module_body_env_for ?env' (CF_Args f) info)
+                   (CF_Decreases f)"
+    proof -
+      let ?B = "module_body_env_for env (CF_Args f) info"
+      let ?B' = "module_body_env_for ?env' (CF_Args f) info"
+      let ?mid = "?B \<lparr> TE_TypeVars := TE_TypeVars ?B |\<union>| TE_TypeVars ?B',
+                       TE_RuntimeTypeVars := TE_RuntimeTypeVars ?B
+                                              |\<union>| TE_RuntimeTypeVars ?B' \<rparr>"
+      have d1: "has_valid_decreases_type ?mid (CF_Decreases f)"
+        using has_valid_decreases_type_irrelevant_tyvar[OF decr] .
+      have ext: "tyenv_extends ?mid ?B'"
+        by (rule module_body_env_grow_tyvar_fields_extends)
+      have cons_mid: "tyenv_ctors_consistent ?mid"
+        using cons unfolding tyenv_ctors_consistent_def module_body_env_for_def by simp
+      show ?thesis
+        using has_valid_decreases_type_tyenv_extends[OF ext cons_mid d1] .
+    qed
     have ctr': "fun_contracts_well_typed ?env' info"
       using fun_contracts_well_typed_grow_tyvar_fields[OF ctr cons] .
     have body_ok': "case CF_Body f of
@@ -898,8 +918,11 @@ proof -
              | Some body \<Rightarrow>
                  core_statement_list_type (module_body_env_for ?env' (CF_Args f) info)
                    (FI_Ghost info) body \<noteq> None) \<and>
-            fun_contracts_well_typed ?env' info"
-      using decl' len dist body_ok' ctr' by simp
+            fun_contracts_well_typed ?env' info \<and>
+            has_valid_decreases_type (module_body_env_for ?env' (CF_Args f) info)
+              (CF_Decreases f) \<and>
+            (CF_Body f = None \<longrightarrow> CF_Decreases f = None)"
+      using decl' len dist body_ok' ctr' decr' extn by simp
   qed
 qed
 
@@ -1721,7 +1744,10 @@ proof (intro allI impI)
              None \<Rightarrow> True
            | Some body \<Rightarrow> core_statement_list_type
                (module_body_env_for env (CF_Args f) info) (FI_Ghost info) body \<noteq> None" and
-    ctr: "fun_contracts_well_typed env info"
+    ctr: "fun_contracts_well_typed env info" and
+    decr: "has_valid_decreases_type (module_body_env_for env (CF_Args f) info)
+             (CF_Decreases f)" and
+    extn: "CF_Body f = None \<longrightarrow> CF_Decreases f = None"
     unfolding module_functions_well_typed_def by blast
   have fr: "fset_of_list (FI_TyArgs info) |\<inter>| TE_AbstractTypes env = {||}"
     using fresh info unfolding tyenv_fun_tyvars_fresh_def by blast
@@ -1760,8 +1786,13 @@ proof (intro allI impI)
                   None \<Rightarrow> True
                 | Some body \<Rightarrow> core_statement_list_type
                     (module_body_env_for env' (CF_Args f) info) (FI_Ghost info) body \<noteq> None) \<and>
-               fun_contracts_well_typed env' info"
-    using info' len dst body' ctr' by simp
+               fun_contracts_well_typed env' info \<and>
+               has_valid_decreases_type (module_body_env_for env' (CF_Args f) info)
+                 (CF_Decreases f) \<and>
+               (CF_Body f = None \<longrightarrow> CF_Decreases f = None)"
+    using info' len dst body' ctr'
+          has_valid_decreases_type_tyenv_extends[OF body_ext cons_body decr] extn
+    by simp
 qed
 
 (* tyenv_add_global commutes with module_context_env, provided the new type
@@ -3953,11 +3984,11 @@ lemma elab_decls_invariant_define_function:
       and ctr: "fun_contracts_well_typed env funInfo"
   shows "elab_decls_invariant env0 ownAbstract ctxGlobals env elabEnv
            (m \<lparr> CM_Functions := fmupd name \<lparr> CF_Args = paramNames,
-                                             CF_Body = bodyOpt \<rparr>
+                                             CF_Body = bodyOpt, CF_Decreases = None \<rparr>
                                       (CM_Functions m) \<rparr>)"
 proof -
   let ?m' = "m \<lparr> CM_Functions := fmupd name \<lparr> CF_Args = paramNames,
-                                              CF_Body = bodyOpt \<rparr>
+                                              CF_Body = bodyOpt, CF_Decreases = None \<rparr>
                                        (CM_Functions m) \<rparr>"
   have ctx: "elab_context_ok env0 ownAbstract"
    and env_eq: "env = module_context_env env0 m"
@@ -3990,7 +4021,8 @@ proof -
                 = fmupd name \<lparr> CF_Args = paramNames,
                                CF_Body = map_option
                                  (apply_subst_to_statement_list (CM_TypeSubst m))
-                                 bodyOpt \<rparr>
+                                 bodyOpt,
+                               CF_Decreases = None \<rparr>
                         (CM_Functions (normalize_module m))"
     by (simp add: normalize_module_def fmmap_fmupd)
   \<comment> \<open>The new entry's (substituted) body typechecks in its body env.\<close>
@@ -4028,7 +4060,8 @@ proof -
                    (fmupd name \<lparr> CF_Args = paramNames,
                                  CF_Body = map_option
                                    (apply_subst_to_statement_list (CM_TypeSubst m))
-                                   bodyOpt \<rparr>
+                                   bodyOpt,
+                                 CF_Decreases = None \<rparr>
                           (CM_Functions (normalize_module m))) n = Some f"
     show "\<exists>info. fmlookup (TE_Functions env) n = Some info \<and>
                  length (CF_Args f) = length (FI_TmArgs info) \<and>
@@ -4039,13 +4072,17 @@ proof -
                       core_statement_list_type
                         (module_body_env_for env (CF_Args f) info)
                         (FI_Ghost info) body \<noteq> None) \<and>
-                 fun_contracts_well_typed env info"
+                 fun_contracts_well_typed env info \<and>
+                 has_valid_decreases_type
+                   (module_body_env_for env (CF_Args f) info) (CF_Decreases f) \<and>
+                 (CF_Body f = None \<longrightarrow> CF_Decreases f = None)"
     proof (cases "n = name")
       case True
       then have f_eq: "f = \<lparr> CF_Args = paramNames,
                              CF_Body = map_option
                                (apply_subst_to_statement_list (CM_TypeSubst m))
-                               bodyOpt \<rparr>"
+                               bodyOpt,
+                             CF_Decreases = None \<rparr>"
         using lkf by simp
       show ?thesis
       proof (intro exI[of _ funInfo] conjI)
@@ -4064,6 +4101,11 @@ proof -
           using body' by (simp add: f_eq option.case_eq_if)
         show "fun_contracts_well_typed env funInfo"
           using ctr .
+        show "has_valid_decreases_type
+                (module_body_env_for env (CF_Args f) funInfo) (CF_Decreases f)"
+          by (simp add: f_eq)
+        show "CF_Body f = None \<longrightarrow> CF_Decreases f = None"
+          by (simp add: f_eq)
       qed
     next
       case False
@@ -4132,7 +4174,7 @@ lemma elab_function_decl_Inr_elim:
     "m' = m \<lparr> CM_Functions :=
                 fmupd (DF_Name df)
                       \<lparr> CF_Args = map (\<lambda>(n, _, _). n) (DF_TmArgs df),
-                        CF_Body = bodyOpt \<rparr>
+                        CF_Body = bodyOpt, CF_Decreases = None \<rparr>
                       (CM_Functions m) \<rparr>"
   | (Declare) funInfo funInfo' bodyOpt where
     "first_duplicate_name (\<lambda>x. x) (DF_TyArgs df) = None"
@@ -4160,7 +4202,7 @@ lemma elab_function_decl_Inr_elim:
                     CM_Functions :=
                       fmupd (DF_Name df)
                             \<lparr> CF_Args = map (\<lambda>(n, _, _). n) (DF_TmArgs df),
-                              CF_Body = bodyOpt \<rparr>
+                              CF_Body = bodyOpt, CF_Decreases = None \<rparr>
                             (CM_Functions m) \<rparr>
            else m \<lparr> CM_TyEnv := tyenv_add_function (DF_Name df) funInfo'
                                   (CM_TyEnv m) \<rparr>)"
@@ -4242,7 +4284,7 @@ proof -
       eq3: "m' = m \<lparr> CM_Functions :=
                        fmupd (DF_Name df)
                              \<lparr> CF_Args = map (\<lambda>(n, _, _). n) (DF_TmArgs df),
-                               CF_Body = bodyOpt \<rparr>
+                               CF_Body = bodyOpt, CF_Decreases = None \<rparr>
                              (CM_Functions m) \<rparr>"
       unfolding elab_function_decl_def Let_def
       by (cases "elab_fun_body env elabEnv df declInfo")
@@ -4275,7 +4317,7 @@ proof -
                            CM_Functions :=
                              fmupd (DF_Name df)
                                    \<lparr> CF_Args = map (\<lambda>(n, _, _). n) (DF_TmArgs df),
-                                     CF_Body = bodyOpt \<rparr>
+                                     CF_Body = bodyOpt, CF_Decreases = None \<rparr>
                                    (CM_Functions m) \<rparr>
                   else m \<lparr> CM_TyEnv := tyenv_add_function (DF_Name df) funInfo'
                                          (CM_TyEnv m) \<rparr>)"
@@ -4401,7 +4443,7 @@ proof -
       by (rule elab_fun_body_correct[OF inv lk tyargs_d ghost_d len_d void_d Define(12)])
     have "elab_decls_invariant env0 ownAbstract ctxGlobals env elabEnv
             (m \<lparr> CM_Functions := fmupd ?name \<lparr> CF_Args = ?paramNames,
-                                                CF_Body = bodyOpt \<rparr>
+                                                CF_Body = bodyOpt, CF_Decreases = None \<rparr>
                                        (CM_Functions m) \<rparr>)"
       by (rule elab_decls_invariant_define_function
                  [OF inv lk len_d dst_pn body_ok Define(11)])
@@ -4530,7 +4572,7 @@ proof -
       case True
       have "elab_decls_invariant env0 ownAbstract ctxGlobals ?env1 ?ee1
               (?m1 \<lparr> CM_Functions := fmupd ?name \<lparr> CF_Args = ?paramNames,
-                                                    CF_Body = bodyOpt \<rparr>
+                                                    CF_Body = bodyOpt, CF_Decreases = None \<rparr>
                                            (CM_Functions ?m1) \<rparr>)"
         by (rule elab_decls_invariant_define_function
                    [OF inv2 lk1 len'' dst_pn body_ok ctr1])
@@ -6568,18 +6610,25 @@ proof -
   proof -
     have normf': "CM_Functions (normalize_module m')
         = fmmap (\<lambda>f. f \<lparr> CF_Body := map_option (apply_subst_to_statement_list ?\<sigma>')
-                                       (CF_Body f) \<rparr>)
+                                       (CF_Body f),
+                              CF_Decreases := map_option (apply_subst_to_term ?\<sigma>')
+                                                (CF_Decreases f) \<rparr>)
                 (CM_Functions m)"
       unfolding m'_eq normalize_module_def by simp
     have normf0: "CM_Functions (normalize_module m)
         = fmmap (\<lambda>f. f \<lparr> CF_Body := map_option (apply_subst_to_statement_list ?\<sigma>)
-                                       (CF_Body f) \<rparr>)
+                                       (CF_Body f),
+                              CF_Decreases := map_option (apply_subst_to_term ?\<sigma>)
+                                                (CF_Decreases f) \<rparr>)
                 (CM_Functions m)"
       unfolding normalize_module_def by simp
     have st_comp: "\<And>stmts. apply_subst_to_statement_list ?\<sigma>' stmts
                      = apply_subst_to_statement_list ?s
                          (apply_subst_to_statement_list ?\<sigma> stmts)"
       unfolding apply_subst_to_statement_list_compose comp by (rule refl)
+    have tm_comp: "\<And>tm. apply_subst_to_term ?\<sigma>' tm
+                     = apply_subst_to_term ?s (apply_subst_to_term ?\<sigma> tm)"
+      unfolding apply_subst_to_term_compose comp by (rule refl)
     show ?thesis
       unfolding module_functions_well_typed_def
     proof (intro allI impI)
@@ -6587,10 +6636,14 @@ proof -
       assume "fmlookup (CM_Functions (normalize_module m')) fname = Some f'"
       then obtain f0 where lk0: "fmlookup (CM_Functions m) fname = Some f0"
           and f'_eq: "f' = f0 \<lparr> CF_Body := map_option (apply_subst_to_statement_list ?\<sigma>')
-                                              (CF_Body f0) \<rparr>"
+                                              (CF_Body f0),
+                                 CF_Decreases := map_option (apply_subst_to_term ?\<sigma>')
+                                                   (CF_Decreases f0) \<rparr>"
         unfolding normf' by (cases "fmlookup (CM_Functions m) fname") auto
       let ?f\<sigma> = "f0 \<lparr> CF_Body := map_option (apply_subst_to_statement_list ?\<sigma>)
-                                     (CF_Body f0) \<rparr>"
+                                     (CF_Body f0),
+                        CF_Decreases := map_option (apply_subst_to_term ?\<sigma>)
+                                          (CF_Decreases f0) \<rparr>"
       have lkn: "fmlookup (CM_Functions (normalize_module m)) fname = Some ?f\<sigma>"
         unfolding normf0 by (simp add: lk0)
       from fnw lkn obtain info
@@ -6604,7 +6657,16 @@ proof -
                             (module_body_env_for env (CF_Args ?f\<sigma>) info)
                             (FI_Ghost info) body \<noteq> None"
           and ctr: "fun_contracts_well_typed env info"
+          and decr\<sigma>: "has_valid_decreases_type
+                        (module_body_env_for env (CF_Args ?f\<sigma>) info) (CF_Decreases ?f\<sigma>)"
+          and extn\<sigma>: "CF_Body ?f\<sigma> = None \<longrightarrow> CF_Decreases ?f\<sigma> = None"
         unfolding module_functions_well_typed_def by blast
+      have decr: "has_valid_decreases_type
+                    (module_body_env_for env (CF_Args f0) info)
+                    (map_option (apply_subst_to_term ?\<sigma>) (CF_Decreases f0))"
+        using decr\<sigma> by simp
+      have extn': "CF_Body f' = None \<longrightarrow> CF_Decreases f' = None"
+        using extn\<sigma> f'_eq by simp
       have len: "length (CF_Args f0) = length (FI_TmArgs info)" using len\<sigma> by simp
       have dst: "distinct (CF_Args f0)" using dst\<sigma> by simp
       have body: "case CF_Body f0 of
@@ -6681,6 +6743,24 @@ proof -
           unfolding collapse st_comp by simp
         then show ?thesis using f'_eq Some by simp
       qed
+      have decr': "has_valid_decreases_type
+                     (module_body_env_for env' (CF_Args f') ?info') (CF_Decreases f')"
+      proof -
+        have "has_valid_decreases_type
+                (apply_subst_to_module_env ?s
+                   (module_body_env_for env' (CF_Args f0) ?info')
+                   (module_body_env_for env (CF_Args f0) info))
+                (map_option (apply_subst_to_term ?s)
+                   (map_option (apply_subst_to_term ?\<sigma>) (CF_Decreases f0)))"
+          by (rule has_valid_decreases_type_subst_module_env
+                     [OF decr tyenv_well_formed_binders_distinct[OF wf_be] ok_be cp_s])
+        moreover have "map_option (apply_subst_to_term ?s)
+                         (map_option (apply_subst_to_term ?\<sigma>) (CF_Decreases f0))
+                       = map_option (apply_subst_to_term ?\<sigma>') (CF_Decreases f0)"
+          by (cases "CF_Decreases f0") (simp_all add: tm_comp)
+        ultimately show ?thesis
+          unfolding collapse using f'_eq by simp
+      qed
       \<comment> \<open>The contract terms move through the same singleton pass, at the
           contract body envs.\<close>
       have ctr': "fun_contracts_well_typed env' ?info'"
@@ -6731,7 +6811,10 @@ proof -
                    core_statement_list_type
                      (module_body_env_for env' (CF_Args f') info')
                      (FI_Ghost info') body \<noteq> None) \<and>
-              fun_contracts_well_typed env' info'"
+              fun_contracts_well_typed env' info' \<and>
+              has_valid_decreases_type
+                (module_body_env_for env' (CF_Args f') info') (CF_Decreases f') \<and>
+              (CF_Body f' = None \<longrightarrow> CF_Decreases f' = None)"
       proof (intro exI[of _ ?info'] conjI)
         show "fmlookup (TE_Functions env') fname = Some ?info'" by (rule ilk')
         show "length (CF_Args f') = length (FI_TmArgs ?info')"
@@ -6745,6 +6828,10 @@ proof -
                     (FI_Ghost ?info') body \<noteq> None"
           by (rule body')
         show "fun_contracts_well_typed env' ?info'" by (rule ctr')
+        show "has_valid_decreases_type
+                (module_body_env_for env' (CF_Args f') ?info') (CF_Decreases f')"
+          by (rule decr')
+        show "CF_Body f' = None \<longrightarrow> CF_Decreases f' = None" by (rule extn')
       qed
     qed
   qed
@@ -11341,7 +11428,9 @@ proof -
     from look' obtain f where
       raw: "fmlookup (CM_Functions L) name = Some f" and
       f'_eq: "f' = f \<lparr> CF_Body := map_option (apply_subst_to_statement_list ?\<sigma>)
-                                              (CF_Body f) \<rparr>"
+                                              (CF_Body f),
+                         CF_Decreases := map_option (apply_subst_to_term ?\<sigma>)
+                                                    (CF_Decreases f) \<rparr>"
       by (auto simp: subst_eq)
     show "\<exists>info.
             fmlookup (TE_Functions (CM_TyEnv (normalize_module L))) name = Some info \<and>
@@ -11354,7 +11443,11 @@ proof -
                    (module_body_env_for (CM_TyEnv (normalize_module L))
                                         (CF_Args f') info)
                    (FI_Ghost info) body \<noteq> None) \<and>
-            fun_contracts_well_typed (CM_TyEnv (normalize_module L)) info"
+            fun_contracts_well_typed (CM_TyEnv (normalize_module L)) info \<and>
+            has_valid_decreases_type
+              (module_body_env_for (CM_TyEnv (normalize_module L)) (CF_Args f') info)
+              (CF_Decreases f') \<and>
+            (CF_Body f' = None \<longrightarrow> CF_Decreases f' = None)"
     proof (cases "fmlookup (CM_Functions M) name")
       case (Some fM)
       \<comment> \<open>M-side entry: the fold invariant's typechecking clause is already a
@@ -11375,10 +11468,13 @@ proof -
                     core_statement_list_type
                       (module_body_env_for env (CF_Args f') info)
                       (FI_Ghost info) body \<noteq> None" and
-        ctrM: "fun_contracts_well_typed env info"
+        ctrM: "fun_contracts_well_typed env info" and
+        decrM: "has_valid_decreases_type
+                  (module_body_env_for env (CF_Args f') info) (CF_Decreases f')" and
+        extM: "CF_Body f' = None \<longrightarrow> CF_Decreases f' = None"
         using fwtM f'_isM unfolding module_functions_well_typed_def by blast
       show ?thesis
-        unfolding env_eq using declM lenM distM bodyM ctrM by simp
+        unfolding env_eq using declM lenM distM bodyM ctrM decrM extM by simp
     next
       case None
       \<comment> \<open>I-side entry: transfer I's own body typing across the substitution
@@ -11395,7 +11491,10 @@ proof -
                        core_statement_list_type
                          (module_body_env_for (CM_TyEnv I) (CF_Args f) info0)
                          (FI_Ghost info0) body \<noteq> None" and
-        ctr0: "fun_contracts_well_typed (CM_TyEnv I) info0"
+        ctr0: "fun_contracts_well_typed (CM_TyEnv I) info0" and
+        decr0: "has_valid_decreases_type
+                  (module_body_env_for (CM_TyEnv I) (CF_Args f) info0) (CF_Decreases f)" and
+        ext0: "CF_Body f = None \<longrightarrow> CF_Decreases f = None"
         using fwtI inI unfolding module_functions_well_typed_def by blast
       have m_raw: "fmlookup (TE_Functions (CM_TyEnv L)) name = Some info0"
         using link_modules_decl_submaps(2)[OF linkI link subI a_decl] .
@@ -11503,6 +11602,56 @@ proof -
         show ?thesis
           unfolding cf' using t4 env_eq by auto
       qed
+      \<comment> \<open>The decreases-term (if there is one) goes the same way as the body.\<close>
+      have decr_case: "has_valid_decreases_type
+                         (module_body_env_for env (CF_Args f) ?infoM) (CF_Decreases f')"
+      proof -
+        let ?beI = "module_body_env_for (CM_TyEnv I) (CF_Args f) info0"
+        let ?e1 = "?beI \<lparr> TE_TypeVars := TE_TypeVars ?beI |\<union>| TE_TypeVars (CM_TyEnv M),
+                          TE_RuntimeTypeVars :=
+                            TE_RuntimeTypeVars ?beI
+                            |\<union>| TE_RuntimeTypeVars (CM_TyEnv M) \<rparr>"
+        let ?sb = "module_body_env_for ?mid (CF_Args f) info0"
+        let ?tb = "module_body_env_for (CM_TyEnv (normalize_module L))
+                                       (CF_Args f) ?infoM"
+        have d1: "has_valid_decreases_type ?e1 (CF_Decreases f)"
+          using has_valid_decreases_type_irrelevant_tyvar[OF decr0] .
+        have body_ext: "tyenv_extends ?e1 ?sb"
+          using link_mid_body_env_extends[OF linkI linkM1 link setMS wfIn
+                                             absI rtvI absM rtvM,
+                                           where names = "CF_Args f" and info = info0]
+          unfolding normI .
+        have cons1: "tyenv_ctors_consistent ?e1"
+          using wfI unfolding tyenv_well_formed_def tyenv_ctors_consistent_def
+          by (simp add: module_body_env_for_def)
+        have d2: "has_valid_decreases_type ?sb (CF_Decreases f)"
+          using has_valid_decreases_type_tyenv_extends[OF body_ext cons1 d1] .
+        have bd_sb: "tyenv_binders_distinct ?sb"
+          using mid_bd by simp
+        have ok_sb: "module_env_subst_ok ?\<sigma> ?tb ?sb"
+          using link_mid_body_env_subst_ok[OF link m_raw refl
+                  elab_link_mid_env_subst_ok[OF I_wt I_norm inv link] absL refl absI absM
+                  freshMid,
+                  where names = "CF_Args f"]
+          by (simp add: subst_eq)
+        have cp_sb: "\<forall>ty' \<in> fmran' ?\<sigma>. is_complete_type ty'"
+          using inv unfolding elab_decls_invariant_def typesubst_complete_def by blast
+        have d3: "has_valid_decreases_type (apply_subst_to_module_env ?\<sigma> ?tb ?sb)
+                    (map_option (apply_subst_to_term ?\<sigma>) (CF_Decreases f))"
+          using has_valid_decreases_type_subst_module_env[OF d2 bd_sb ok_sb cp_sb] .
+        have info_rel: "info0 = apply_subst_to_funinfo (CM_TypeSubst I) info0"
+          by (simp add: I_norm)
+        have collapse: "apply_subst_to_module_env ?\<sigma> ?tb ?sb = ?tb"
+          using link_mid_body_env_collapse[OF linkI linkM1 link setMS info_rel,
+                                           where names = "CF_Args f"]
+          by (simp add: subst_eq)
+        have cd': "CF_Decreases f' = map_option (apply_subst_to_term ?\<sigma>) (CF_Decreases f)"
+          by (simp add: f'_eq)
+        show ?thesis
+          unfolding cd' using d3[unfolded collapse, unfolded env_eq] .
+      qed
+      have ext_case: "CF_Body f' = None \<longrightarrow> CF_Decreases f' = None"
+        using ext0 by (simp add: f'_eq)
       \<comment> \<open>The contract chain: widen and extend I's contract envs into the mid
           env's, then substitute and collapse, as for the body.\<close>
       have ctr_mid: "fun_contracts_well_typed ?mid info0"
@@ -11571,7 +11720,7 @@ proof -
         by (simp add: f'_eq)
       show ?thesis
         unfolding env_eq args_eq
-        using m_decl lenM dist0 body_case ctrM by simp
+        using m_decl lenM dist0 body_case ctrM decr_case ext_case by simp
     qed
   qed
 qed

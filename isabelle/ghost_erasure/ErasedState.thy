@@ -26,7 +26,8 @@ begin
 (* ========================================================================== *)
 
 (* Erase the function named name: drop its ghost parameters, erase the ghost
-   code from its body, and drop its contract (which is ghost code). The
+   code from its body, and drop its contract and its decreases-term (which
+   are ghost code). The
    function signatures funInfos say which parameters of the function are ghost
    (IF_Args carries the same flags, see fun_info_matches_interp_fun, but
    erasure reads the signatures throughout), and which arguments of the calls
@@ -36,6 +37,7 @@ definition erase_ghost_interp_fun ::
   "erase_ghost_interp_fun funInfos name f =
     f \<lparr> IF_Args := erase_ghost_args funInfos name (IF_Args f),
         IF_Body := map_sum (erase_ghost_statement_list funInfos) id (IF_Body f),
+        IF_Decreases := None,
         IF_Requires := [],
         IF_Ensures := [] \<rparr>"
 
@@ -123,6 +125,16 @@ definition state_erased ::
     IS_Ghost erased = IS_Ghost full \<and>
     locals_erased env emb full erased \<and>
     ghost_locals_separate env emb full"
+
+(* The relation does not mention the decreases-entries (IS_Decreases): a call of
+   the full program may set one, and the erased program, whose functions have
+   no decreases-terms, never does. *)
+lemma state_erased_update_decreases_entry_full [simp]:
+  "state_erased env emb (update_decreases_entry fnName m full) erased
+     = state_erased env emb full erased"
+  by (cases m)
+     (simp_all add: state_erased_def heap_erased_def funs_erased_def store_erased_def
+                    locals_erased_def ghost_locals_separate_def)
 
 (* The relation between the results of running a statement list and its
    erasure, starting from states related by emb. The two results are of the

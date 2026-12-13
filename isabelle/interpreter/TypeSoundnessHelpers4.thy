@@ -2,73 +2,6 @@ theory TypeSoundnessHelpers4
   imports TypeSoundnessHelpers3
 begin
 
-(* Checking the value of a decreases-term is not a TypeError when the value
-   has a valid decreases type. (It can still be a RuntimeError: a mathematical
-   integer in it can be negative.) *)
-lemma decreases_value_error_sound:
-  shows "value_has_type env v ty \<Longrightarrow> is_valid_decreases_type ty
-         \<Longrightarrow> decreases_value_error v \<noteq> Some TypeError"
-    and "list_all2 (\<lambda>(n1, fv) (n2, ft). n1 = n2 \<and> value_has_type env fv ft) flds fldTys
-         \<Longrightarrow> list_all (\<lambda>(_, t). is_valid_decreases_type t) fldTys
-         \<Longrightarrow> decreases_fields_error flds \<noteq> Some TypeError"
-proof (induction v and flds arbitrary: ty and fldTys
-       rule: decreases_value_error_decreases_fields_error.induct)
-  case (1 b)
-  then show ?case by simp
-next
-  case (2 sign bits i)
-  then show ?case by simp
-next
-  case (3 i)
-  then show ?case by simp
-next
-  case (4 flds)
-  from "4.prems"(1) obtain fldTys where
-    ty_eq: "ty = CoreTy_Record fldTys" and
-    all2: "list_all2 (\<lambda>(n1, fv) (n2, ft). n1 = n2 \<and> value_has_type env fv ft) flds fldTys"
-    by (cases ty) auto
-  from "4.prems"(2) ty_eq have "list_all (\<lambda>(_, t). is_valid_decreases_type t) fldTys"
-    by simp
-  from "4.IH"[OF all2 this] show ?case by simp
-next
-  case (5 ctor payload)
-  from "5.prems" show ?case by (cases ty) (auto split: option.splits)
-next
-  case (6 sizes elems)
-  from "6.prems" show ?case by (cases ty) auto
-next
-  case (7 r)
-  from "7.prems" show ?case by (cases ty) auto
-next
-  case 8
-  then show ?case by simp
-next
-  case (9 n v flds)
-  from "9.prems"(1) obtain n2 t fldTys' where
-    tys_eq: "fldTys = (n2, t) # fldTys'" and
-    vt: "value_has_type env v t" and
-    rest: "list_all2 (\<lambda>(n1, fv) (n2, ft). n1 = n2 \<and> value_has_type env fv ft) flds fldTys'"
-    by (cases fldTys) auto
-  from "9.prems"(2) tys_eq have
-    t_valid: "is_valid_decreases_type t" and
-    rest_valid: "list_all (\<lambda>(_, t). is_valid_decreases_type t) fldTys'"
-    by simp_all
-  have hd: "decreases_value_error v \<noteq> Some TypeError"
-    by (rule "9.IH"(1)[OF vt t_valid])
-  show ?case
-  proof (cases "decreases_value_error v")
-    case None
-    from "9.IH"(2)[OF None rest rest_valid] None show ?thesis by simp
-  next
-    case (Some err)
-    with hd show ?thesis by simp
-  qed
-next
-  \<comment> \<open>An extern value: its type is an extern type, which is not a decreases type. \<close>
-  case (10 n l k)
-  from "10.prems" show ?case by (cases ty) auto
-qed
-
 (* A term typed in mode g is also typed in mode g raised by any mode m: that
    mode is g or Ghost. *)
 lemma core_term_type_param_mode:
@@ -2245,16 +2178,10 @@ next
                   next
                     case Decr1: (Inr decrVal')
                     show ?thesis
-                    proof (cases "decreases_error decrVal decrVal'")
+                    proof (cases "decreases_error (map_option DE_Value decrVal) decrVal'")
                       case (Some err)
-                      \<comment> \<open>Both values are present or both absent, so the comparison
-                          is not a TypeError. \<close>
-                      have "(decrVal = None) = (decrVal' = None)"
-                        using eval_decreases_shape[OF Decr0] eval_decreases_shape[OF Decr1]
-                        by simp
-                      with Some have "err \<noteq> TypeError"
-                        by (cases decrVal; cases decrVal') (auto split: if_splits)
-                      hence "sound_error_result err" by (cases err) simp_all
+                      \<comment> \<open>A failed comparison is a RuntimeError. \<close>
+                      from decreases_error_SomeD[OF Some] have "sound_error_result err" by simp
                       moreover have "interp_statement d (Suc fuel) state
                           (CoreStmt_While whileGhost condTm invars decr bodyStmts) = Inl err"
                         using cond_eval condVal_eq True Decr0 body_eval Continue Decr1 Some

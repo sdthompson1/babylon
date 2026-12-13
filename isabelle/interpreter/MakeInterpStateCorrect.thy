@@ -322,7 +322,10 @@ proof -
                      core_statement_list_type
                        (module_body_env_for env (CF_Args f) info')
                        (FI_Ghost info') stmts \<noteq> None)" and
-      ctr_wt: "fun_contracts_well_typed env info'"
+      ctr_wt: "fun_contracts_well_typed env info'" and
+      decr_wt: "has_valid_decreases_type
+                  (module_body_env_for env (CF_Args f) info') (CF_Decreases f)" and
+      ext_wt: "CF_Body f = None \<longrightarrow> CF_Decreases f = None"
       using fwt f_lk unfolding module_functions_well_typed_def by blast
     have info'_eq: "info' = info" using decl decl2 by simp
     have len: "length (CF_Args f) = length (FI_TmArgs info)"
@@ -343,6 +346,7 @@ proof -
       "IF_Args (make_interp_fun info f body)
          = zip (CF_Args f) (map snd (FI_TmArgs info))"
       "IF_Body (make_interp_fun info f body) = body"
+      "IF_Decreases (make_interp_fun info f body) = CF_Decreases f"
       "IF_Impure (make_interp_fun info f body) = FI_Impure info"
       "IF_Ghost (make_interp_fun info f body) = FI_Ghost info"
       "IF_Requires (make_interp_fun info f body) = FI_Requires info"
@@ -391,9 +395,18 @@ proof -
         unfolding body_eq
         using externs_ok[OF decl ext_lk] by simp
     qed
+    \<comment> \<open>The decreases-term: typed in the body env, and absent on an extern function.\<close>
+    have decr_match: "has_valid_decreases_type
+                        (body_env_for env
+                           (map fst (zip (CF_Args f) (map snd (FI_TmArgs info)))) info)
+                        (CF_Decreases f)"
+      unfolding mapfst
+      using decr_wt info'_eq by (simp add: module_body_env_for_eq_body_env_for[OF abs])
+    have ext_match: "\<forall>externFun. body = Inr externFun \<longrightarrow> CF_Decreases f = None"
+      using body_ok ext_wt by (cases "CF_Body f") auto
     have match: "fun_info_matches_interp_fun env info (make_interp_fun info f body)"
       unfolding fun_info_matches_interp_fun_def if_sel
-      using markers distZip body_match ctr_match by simp
+      using markers distZip body_match ctr_match decr_match ext_match by simp
 
     show "case fmlookup (IS_Functions ?st) name of
             Some interpFun \<Rightarrow> fun_info_matches_interp_fun env info interpFun
