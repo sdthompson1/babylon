@@ -1284,7 +1284,7 @@ next
               from CoreStmt_While H cv CV_Bool True body Continue
               obtain decrVal' where
                 dv': "eval_decreases (interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr = Inr decrVal'" and
-                de: "decreases_error decrVal decrVal' = None"
+                de: "decreases_error (map_option DE_Value decrVal) decrVal' = None"
                 by (auto simp: g_eq split: sum.splits option.splits)
               \<comment> \<open>The loop runs again from the restored state. \<close>
               from CoreStmt_While H cv CV_Bool True body Continue dv' de

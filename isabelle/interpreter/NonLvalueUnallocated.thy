@@ -64,7 +64,7 @@ next
               (map (apply_subst (IS_TyArgs state)) tyArgs)
               (map_args (interp_writable_lvalue d n) state (IF_Args f) argTms)
               (map_args (interp_term d n) state (IF_Args f) argTms)
-              (set_decreases fnName m preCallState) = Inr (state', v)"
+              (update_decreases_entry fnName m preCallState) = Inr (state', v)"
     from call_body_value_position[OF this] assms(2) show ?thesis
       by (auto simp: value_position_Inr_iff)
   qed

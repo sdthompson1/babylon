@@ -400,8 +400,8 @@ lemma state_matches_env_IS_Decreases_irrelevant [simp]:
         local_var_in_state_with_type_def global_var_in_state_with_type_def
         split: option.splits)
 
-lemma state_matches_env_set_decreases [simp]:
-  "state_matches_env (set_decreases fnName m state) env storeTyping
+lemma state_matches_env_update_decreases_entry [simp]:
+  "state_matches_env (update_decreases_entry fnName m state) env storeTyping
      = state_matches_env state env storeTyping"
   by (cases m) simp_all
 

@@ -692,7 +692,7 @@ next
               obtain decrVal' where
                 dv': "eval_decreases (interp_term d fuel (?rs \<lparr> IS_Ghost := Ghost \<rparr>)) decr
                         = Inr decrVal'" and
-                de: "decreases_error decrVal decrVal' = None"
+                de: "decreases_error (map_option DE_Value decrVal) decrVal' = None"
                 by (auto split: sum.splits option.splits)
               from CoreStmt_While H cv CV_Bool True body Continue dv' de
               have rec_eq: "interp_statement d fuel ?rs
@@ -824,11 +824,11 @@ next
                   = Inr preCallState" and
         body: "call_body (interp_statement_list d fuel) state f
                  (map (apply_subst (IS_TyArgs state)) argTys)
-                 (?refResults f) (?valResults f) (set_decreases fnName m preCallState)
+                 (?refResults f) (?valResults f) (update_decreases_entry fnName m preCallState)
                = Inr (state', retVal)"
         by blast
       \<comment> \<open>The body runs with the decreases-entry of the function set. \<close>
-      let ?enterState = "set_decreases fnName m preCallState"
+      let ?enterState = "update_decreases_entry fnName m preCallState"
       from fold_process_one_arg_keeps_datatypes[OF fold_eq]
       have pre_gf: "IS_Datatypes preCallState = IS_Datatypes state"
         by simp

@@ -533,7 +533,7 @@ next
               from CoreStmt_While H cv CV_Bool True body Continue
               obtain decrVal' where
                 dv': "eval_decreases (interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr = Inr decrVal'" and
-                de: "decreases_error decrVal decrVal' = None"
+                de: "decreases_error (map_option DE_Value decrVal) decrVal' = None"
                 by (auto split: sum.splits option.splits)
               \<comment> \<open>The loop runs again from the restored state. \<close>
               from CoreStmt_While H cv CV_Bool True body Continue dv' de
@@ -690,11 +690,11 @@ next
                  (map (apply_subst (IS_TyArgs state)) argTys)
                  (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
                  (map_args (interp_term d fuel) state (IF_Args f) argTms)
-                 (set_decreases fnName m preCallState)
+                 (update_decreases_entry fnName m preCallState)
                  = Inr (state', retVal)"
         by blast
       \<comment> \<open>The body runs with the decreases-entry of the function set. \<close>
-      let ?enterState = "set_decreases fnName m preCallState"
+      let ?enterState = "update_decreases_entry fnName m preCallState"
       let ?refResults = "map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms"
       let ?valResults = "map_args (interp_term d fuel) state (IF_Args f) argTms"
       have pre_w: "IS_World preCallState = IS_World state"

@@ -586,7 +586,7 @@ lemma checked_call_agree:
     and agree_body: "b \<noteq> Inl InsufficientFuel \<Longrightarrow> b' = b"
   shows "checked_call ev' fn m f rr' vr' ta st b' = checked_call ev fn m f rr vr ta st b"
 proof -
-  let ?gst = "set_decreases fn m (st \<lparr> IS_Ghost := Ghost \<rparr>)"
+  let ?gst = "update_decreases_entry fn m (st \<lparr> IS_Ghost := Ghost \<rparr>)"
   let ?pre = "check_conditions ev (IF_Requires f) (contract_pre_args (IF_Args f) rr vr) ?gst"
   have pre_ne: "?pre \<noteq> Some InsufficientFuel"
     using ne by (auto simp: checked_call_def)
@@ -612,7 +612,7 @@ proof -
     next
       case (Inr p)
       obtain s v where p: "p = (s, v)" by (cases p)
-      let ?st' = "set_decreases fn m
+      let ?st' = "update_decreases_entry fn m
                     (s \<lparr> IS_Locals := fmempty, IS_Refs := fmempty, IS_ConstLocals := {||},
                          IS_TyArgs := ta, IS_Ghost := Ghost \<rparr>)"
       let ?post = "check_conditions ev (IF_Ensures f)
@@ -1837,7 +1837,7 @@ next
                       have decr1_f'': "eval_decreases (interp_term d f'' (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr = Inr decrVal'"
                         using decr1_eq Decr1 by simp
                       show ?thesis
-                      proof (cases "decreases_error decrVal decrVal'")
+                      proof (cases "decreases_error (map_option DE_Value decrVal) decrVal'")
                         case (Some err)
                         thus ?thesis
                           using f'_eq cond_f'' cond_fuel decr0_f'' Decr0 body_f'' body_fuel
@@ -2297,7 +2297,7 @@ next
                                      checked_call (interp_term_list d f'') fnName m fn ?refs'' ?vals''
                                         ?calleeTyArgs ?clearedState
                                         (call_body (interp_statement_list d f'') state fn ?resolvedTys ?refs'' ?vals''
-                                           (set_decreases fnName m preCallState))))"
+                                           (update_decreases_entry fnName m preCallState))))"
               using f'_eq using Some len_args len_tys fold'' alias_eq by (simp add: Let_def)
             have rhs0: "interp_function_call d (Suc fuel) state fnName argTys argTms
                          = (case call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms) of
@@ -2309,7 +2309,7 @@ next
                                      checked_call (interp_term_list d fuel) fnName m fn ?refResults ?valResults
                                         ?calleeTyArgs ?clearedState
                                         (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults
-                                           (set_decreases fnName m preCallState))))"
+                                           (update_decreases_entry fnName m preCallState))))"
               using Some len_args len_tys PreCall by (simp add: Let_def)
             show ?thesis
             proof (cases "call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms)")
@@ -2334,7 +2334,7 @@ next
               thus ?thesis unfolding lhs0 rhs0 None decr_eq by simp
             next
               case Meas: (Inr m)
-            let ?enterState = "set_decreases fnName m preCallState"
+            let ?enterState = "update_decreases_entry fnName m preCallState"
             have lhs: "interp_function_call d f' state fnName argTys argTms
                          = checked_call (interp_term_list d f'') fnName m fn ?refs'' ?vals''
                              ?calleeTyArgs ?clearedState
@@ -3266,7 +3266,7 @@ next
                       have decr1_d': "eval_decreases (interp_term d' fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr = Inr decrVal'"
                         using decr1_eq Decr1 by simp
                       show ?thesis
-                      proof (cases "decreases_error decrVal decrVal'")
+                      proof (cases "decreases_error (map_option DE_Value decrVal) decrVal'")
                         case (Some err)
                         thus ?thesis
                           using cond_d cond_d' decr0_d' Decr0 body_d body_d' decr1_d' Decr1
@@ -3629,7 +3629,7 @@ next
                                      checked_call (interp_term_list d' fuel) fnName m fn ?refs' ?vals'
                                         ?calleeTyArgs ?clearedState
                                         (call_body (interp_statement_list d' fuel) state fn ?resolvedTys ?refs' ?vals'
-                                           (set_decreases fnName m preCallState))))"
+                                           (update_decreases_entry fnName m preCallState))))"
               using Some len_args len_tys fold' alias_eq by (simp add: Let_def)
             have rhs0: "interp_function_call d (Suc fuel) state fnName argTys argTms
                          = (case call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms) of
@@ -3641,7 +3641,7 @@ next
                                      checked_call (interp_term_list d fuel) fnName m fn ?refResults ?valResults
                                         ?calleeTyArgs ?clearedState
                                         (call_body (interp_statement_list d fuel) state fn ?resolvedTys ?refResults ?valResults
-                                           (set_decreases fnName m preCallState))))"
+                                           (update_decreases_entry fnName m preCallState))))"
               using Some len_args len_tys PreCall by (simp add: Let_def)
             show ?thesis
             proof (cases "call_args_alias (IF_Args fn) (map_args (interp_lvalue d fuel False) state (IF_Args fn) argTms)")
@@ -3666,7 +3666,7 @@ next
               thus ?thesis unfolding lhs0 rhs0 None decr_eq by simp
             next
               case Meas: (Inr m)
-            let ?enterState = "set_decreases fnName m preCallState"
+            let ?enterState = "update_decreases_entry fnName m preCallState"
             have lhs: "interp_function_call d' (Suc fuel) state fnName argTys argTms
                          = checked_call (interp_term_list d' fuel) fnName m fn ?refs' ?vals'
                              ?calleeTyArgs ?clearedState

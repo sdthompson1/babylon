@@ -2,25 +2,21 @@ theory DecreasesOrder
   imports CoreInterp
 begin
 
-(* The ordering on decreases-values (decreases_lt, CoreInterp.thy) is
-   well-founded on the values that pass decreases_value_error. Nothing is
-   assumed about the types of the values: the ordering compares two values only
-   if they have the same shape (same_shape), and a value that passes the check
-   has every integer bounded below.
+(* The proof that the ordering on decreases-values (decreases_lt, CoreInterp.thy) is
+   well-founded on the values that pass decreases_value_error.
 
-   This is what a termination argument needs of the decreases-terms of loops
-   and functions: there is no infinite sequence of values, each one checked and
-   below the one before. *)
+   No assumption about the types of the values is required.
+*)
 
 
 (* ========================================================================== *)
 (* Flattening a decreases-value *)
 (* ========================================================================== *)
 
-(* The leaves of a decreases-value, in order, each as a natural number: a bool
-   as 0 or 1, a mathematical integer as itself, and a finite integer shifted
-   up by 2^63 (every finite integer that fits its type is at least -2^63). On
-   checked values of the same shape, decreases_lt is the lexicographic order
+(* The leaves of a decreases-value, in order, converted to natural numbers: 
+   a bool as 0 or 1, a mathematical integer as itself, and a finite integer
+   shifted up by 2^63 (every finite integer that fits its type is at least -2^63).
+   On checked values of the same shape, decreases_lt is the lexicographic order
    on these lists. *)
 function decr_flat :: "CoreValue \<Rightarrow> nat list"
 and decr_flats :: "(string \<times> CoreValue) list \<Rightarrow> nat list" where

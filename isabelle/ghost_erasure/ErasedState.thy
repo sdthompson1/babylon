@@ -129,8 +129,8 @@ definition state_erased ::
 (* The relation does not mention the decreases-entries (IS_Decreases): a call of
    the full program may set one, and the erased program, whose functions have
    no decreases-terms, never does. *)
-lemma state_erased_set_decreases_full [simp]:
-  "state_erased env emb (set_decreases fnName m full) erased
+lemma state_erased_update_decreases_entry_full [simp]:
+  "state_erased env emb (update_decreases_entry fnName m full) erased
      = state_erased env emb full erased"
   by (cases m)
      (simp_all add: state_erased_def heap_erased_def funs_erased_def store_erased_def

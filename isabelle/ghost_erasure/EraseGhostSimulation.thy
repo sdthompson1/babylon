@@ -1315,7 +1315,7 @@ next
                   dv': "eval_decreases
                           (interp_term d fuel ((restore_scope full state1) \<lparr> IS_Ghost := Ghost \<rparr>))
                           decr = Inr decrVal'" and
-                  de: "decreases_error decrVal decrVal' = None"
+                  de: "decreases_error (map_option DE_Value decrVal) decrVal' = None"
                   by (auto split: sum.splits option.splits)
                 from CoreStmt_While H cv CV_Bool True body Continue dv' de
                 have rec_eq: "interp_statement d fuel (restore_scope full state1)
@@ -1583,13 +1583,13 @@ next
                    (map (apply_subst (IS_TyArgs full)) argTys)
                    (map_args (interp_writable_lvalue d fuel) full (IF_Args f) argTms)
                    (map_args (interp_term d fuel) full (IF_Args f) argTms)
-                   (set_decreases fnName m preF)
+                   (update_decreases_entry fnName m preF)
                  = Inr (newFull, retVal)" and
         ghF: "IS_Ghost full = NotGhost \<Longrightarrow> IF_Ghost f = NotGhost"
         by blast
       \<comment> \<open>The body of the full call runs with the decreases-entry of the function
           set, which the relation between the two states does not see. \<close>
-      let ?enterF = "set_decreases fnName m preF"
+      let ?enterF = "update_decreases_entry fnName m preF"
       \<comment> \<open>Each argument is evaluated in the mode of its parameter. So the
           arguments are taken as pairs (parameter, term), and the evaluators as
           functions of such a pair. \<close>

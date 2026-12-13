@@ -1764,9 +1764,9 @@ qed
 
 (* Setting a decreases-entry does not change whether the arguments were bound
    soundly. *)
-lemma sound_arg_processing_result_set_decreases [simp]:
+lemma sound_arg_processing_result_update_decreases_entry [simp]:
   "sound_arg_processing_result env names info tySubst storeTyping
-     (map_sum id (set_decreases fnName m) r)
+     (map_sum id (update_decreases_entry fnName m) r)
    = sound_arg_processing_result env names info tySubst storeTyping r"
   by (cases r) (simp_all add: sound_arg_processing_result_def)
 
@@ -1827,11 +1827,11 @@ qed
 lemma checked_call_sound:
   assumes body_sound: "sound_function_call_result state env storeTyping retTy b"
     and pre_ok: "check_conditions ev (IF_Requires f) (contract_pre_args (IF_Args f) rr vr)
-                   (set_decreases fn m (st \<lparr> IS_Ghost := Ghost \<rparr>))
+                   (update_decreases_entry fn m (st \<lparr> IS_Ghost := Ghost \<rparr>))
                    \<noteq> Some TypeError"
     and post_ok: "\<And>newState retVal. b = Inr (newState, retVal) \<Longrightarrow>
                     check_conditions ev (IF_Ensures f) (contract_post_args (IF_Args f) rr vr retVal)
-                      (set_decreases fn m
+                      (update_decreases_entry fn m
                          (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
                                      IS_ConstLocals := {||}, IS_TyArgs := ta,
                                      IS_Ghost := Ghost \<rparr>))
@@ -1839,7 +1839,7 @@ lemma checked_call_sound:
   shows "sound_function_call_result state env storeTyping retTy
            (checked_call ev fn m f rr vr ta st b)"
 proof (cases "check_conditions ev (IF_Requires f) (contract_pre_args (IF_Args f) rr vr)
-                (set_decreases fn m (st \<lparr> IS_Ghost := Ghost \<rparr>))")
+                (update_decreases_entry fn m (st \<lparr> IS_Ghost := Ghost \<rparr>))")
   case (Some err)
   with pre_ok have "err \<noteq> TypeError" by simp
   then have "sound_error_result err" by (cases err) simp_all
@@ -1854,7 +1854,7 @@ next
     case (Inr p)
     obtain newState retVal where p: "p = (newState, retVal)" by (cases p)
     let ?post = "check_conditions ev (IF_Ensures f) (contract_post_args (IF_Args f) rr vr retVal)
-                   (set_decreases fn m
+                   (update_decreases_entry fn m
                       (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
                                   IS_ConstLocals := {||}, IS_TyArgs := ta,
                                   IS_Ghost := Ghost \<rparr>))"
@@ -2225,7 +2225,7 @@ proof -
                       checked_call (interp_term_list d fuel) fnName m f ?refResults ?valResults
                         tySubst ?clearedState
                         (call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults
-                           (set_decreases fnName m preCallState)))))"
+                           (update_decreases_entry fnName m preCallState)))))"
     using f_lookup len_argTms len_tyArgs tySubst_def tyargs_eq
     by (simp add: Let_def ngh cong: sum.case_cong option.case_cong)
 
@@ -2399,7 +2399,7 @@ proof -
       case Meas: (Inr m)
     \<comment> \<open>The check passed. The body runs in the pre call state with the entry
         of the function set, which matches the body env as well. \<close>
-    let ?enterState = "set_decreases fnName m preCallState"
+    let ?enterState = "update_decreases_entry fnName m preCallState"
     have sme_enter: "state_matches_env ?enterState ?bodyEnv bodyStoreTyping"
       using sme_body by simp
 
@@ -3297,18 +3297,18 @@ proof -
       using ctr req_eq unfolding contracts_typed_in_def by simp
     have pre_ok: "check_conditions (interp_term_list d fuel) (IF_Requires f)
                     (contract_pre_args (IF_Args f) ?refResults ?valResults)
-                    (set_decreases fnName m (?clearedState \<lparr> IS_Ghost := Ghost \<rparr>))
+                    (update_decreases_entry fnName m (?clearedState \<lparr> IS_Ghost := Ghost \<rparr>))
                   \<noteq> Some TypeError"
       unfolding pre_args_eq
     proof (rule check_conditions_sound[where names = "contract_arg_names ?n" and info = funInfo
                                          and tySubst = tySubst and storeTyping = storeTyping])
       show "sound_arg_processing_result env (contract_arg_names ?n) funInfo tySubst storeTyping
               (fold process_one_arg (zip ?preIf (zip ?refResults ?valResults))
-                 (Inr (set_decreases fnName m ?ghostCleared)))"
+                 (Inr (update_decreases_entry fnName m ?ghostCleared)))"
         using pre_fold_sound unfolding map_fst_pre
-        by (simp add: fold_process_one_arg_set_decreases)
+        by (simp add: fold_process_one_arg_update_decreases_entry)
     next
-      show "IS_Ghost (set_decreases fnName m ?ghostCleared) = Ghost" by simp
+      show "IS_Ghost (update_decreases_entry fnName m ?ghostCleared) = Ghost" by simp
     next
       fix s :: "'w InterpState" and st'
       assume sme: "state_matches_env s (body_env_for env (contract_arg_names ?n) funInfo) st'"
@@ -3325,7 +3325,7 @@ proof -
          call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState = Inr (newState, retVal) \<Longrightarrow>
          check_conditions (interp_term_list d fuel) (IF_Ensures f)
            (contract_post_args (IF_Args f) ?refResults ?valResults retVal)
-           (set_decreases fnName m
+           (update_decreases_entry fnName m
               (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
                           IS_ConstLocals := {||}, IS_TyArgs := tySubst,
                           IS_Ghost := Ghost \<rparr>))
@@ -3469,7 +3469,7 @@ proof -
         using ctr ens_eq unfolding contracts_typed_in_def by simp
       show "check_conditions (interp_term_list d fuel) (IF_Ensures f)
               (contract_post_args (IF_Args f) ?refResults ?valResults retVal)
-              (set_decreases fnName m
+              (update_decreases_entry fnName m
                  (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
                              IS_ConstLocals := {||}, IS_TyArgs := tySubst,
                              IS_Ghost := Ghost \<rparr>))
@@ -3481,14 +3481,14 @@ proof -
         show "sound_arg_processing_result env (contract_post_names ?n) (post_funinfo funInfo)
                 tySubst storeTyping'
                 (fold process_one_arg (zip ?postIf (zip ?postRefs ?postVals))
-                   (Inr (set_decreases fnName m
+                   (Inr (update_decreases_entry fnName m
                            (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
                                        IS_ConstLocals := {||}, IS_TyArgs := tySubst,
                                        IS_Ghost := Ghost \<rparr>))))"
           using post_fold_sound unfolding map_fst_post
-          by (simp add: fold_process_one_arg_set_decreases)
+          by (simp add: fold_process_one_arg_update_decreases_entry)
       next
-        show "IS_Ghost (set_decreases fnName m
+        show "IS_Ghost (update_decreases_entry fnName m
                           (newState \<lparr> IS_Locals := fmempty, IS_Refs := fmempty,
                                       IS_ConstLocals := {||}, IS_TyArgs := tySubst,
                                       IS_Ghost := Ghost \<rparr>)) = Ghost" by simp

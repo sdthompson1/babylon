@@ -18,9 +18,8 @@ type_synonym 'w ExternFunc =
   "'w \<Rightarrow> CoreType list \<Rightarrow> CoreValue list \<Rightarrow> ('w \<times> CoreValue list \<times> CoreValue) option"
 
 
-(* The decreases-entry of a function that has an active call: the value of the
-   decreases-term of its innermost active call, or DE_Bottom while that term is
-   being evaluated. No value is below DE_Bottom. *)
+(* An entry in the IS_Decreases table (see below). DE_Bottom is considered to be less than
+   any DE_Value. *)
 datatype DecreasesEntry = DE_Bottom | DE_Value CoreValue
 
 
@@ -98,8 +97,11 @@ record 'world InterpState =
      construct (e.g. an Assert statement), and changes back again afterwards. *)
   IS_Ghost :: GhostOrNot
 
-  (* The decreases-entry of each function that has a decreases-term and an
-     active call. A call of such a function must go below its entry. *)
+  (* This table is used to check that function decreases-terms do indeed
+     decrease at calls.
+     The table contains one entry for each function that has a decreases-term and is active
+     somewhere on the call stack. It records the most recently seen decreases-value for that
+     function (or DE_Bottom during evaluation of the decreases-term itself). *)
   IS_Decreases :: "(string, DecreasesEntry) fmap"
 
   (* The datatypes of the program (name to number of type parameters), their

@@ -23,8 +23,10 @@ begin
    as an ExternFunc. *)
 
 (* CF_Decreases is the function's optional decreases-term, a Ghost term over the
-   parameters. The interpreter checks it at a call of the function made while the
-   function is already active; without it, recursion is not checked. *)
+   parameters. This is computed whenever the function is called, and must decrease
+   at recursive calls (RuntimeError otherwise).
+   If CF_Decreases is None then no check is made (in this case, recursion might
+   not terminate). *)
 
 record CoreFunction =
   CF_Args :: "string list"                   (* term parameter names *)

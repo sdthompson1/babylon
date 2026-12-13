@@ -34,8 +34,8 @@ lemma frame_addrs_IS_Ghost [simp]:
   by (simp add: frame_addrs_def)
 
 (* Nor on the decreases-entries. *)
-lemma frame_addrs_set_decreases [simp]:
-  "frame_addrs (set_decreases fnName m state) = frame_addrs state"
+lemma frame_addrs_update_decreases_entry [simp]:
+  "frame_addrs (update_decreases_entry fnName m state) = frame_addrs state"
   by (simp add: frame_addrs_def)
 
 lemma frame_addrs_localI:
@@ -1000,7 +1000,7 @@ next
               from CoreStmt_While H cv CV_Bool True body Continue
               obtain decrVal' where
                 dv': "eval_decreases (interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr = Inr decrVal'" and
-                de: "decreases_error decrVal decrVal' = None"
+                de: "decreases_error (map_option DE_Value decrVal) decrVal' = None"
                 by (auto split: sum.splits option.splits)
               from CoreStmt_While H cv CV_Bool True body Continue dv' de
               have rec_eq: "interp_statement d fuel ?rs
@@ -1139,11 +1139,11 @@ next
                  (map (apply_subst (IS_TyArgs state)) argTys)
                  (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
                  (map_args (interp_term d fuel) state (IF_Args f) argTms)
-                 (set_decreases fnName m preCallState)
+                 (update_decreases_entry fnName m preCallState)
                  = Inr (state', retVal)"
         by blast
       \<comment> \<open>The body runs with the decreases-entry of the function set. \<close>
-      let ?enterState = "set_decreases fnName m preCallState"
+      let ?enterState = "update_decreases_entry fnName m preCallState"
       let ?refResults = "map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms"
       let ?valResults = "map_args (interp_term d fuel) state (IF_Args f) argTms"
       let ?argTuples = "zip (IF_Args f) (zip ?refResults ?valResults)"

@@ -2178,16 +2178,10 @@ next
                   next
                     case Decr1: (Inr decrVal')
                     show ?thesis
-                    proof (cases "decreases_error decrVal decrVal'")
+                    proof (cases "decreases_error (map_option DE_Value decrVal) decrVal'")
                       case (Some err)
-                      \<comment> \<open>Both values are present or both absent, so the comparison
-                          is not a TypeError. \<close>
-                      have "(decrVal = None) = (decrVal' = None)"
-                        using eval_decreases_shape[OF Decr0] eval_decreases_shape[OF Decr1]
-                        by simp
-                      with Some have "err \<noteq> TypeError"
-                        by (cases decrVal; cases decrVal') (auto split: if_splits)
-                      hence "sound_error_result err" by (cases err) simp_all
+                      \<comment> \<open>A failed comparison is a RuntimeError. \<close>
+                      from decreases_error_SomeD[OF Some] have "sound_error_result err" by simp
                       moreover have "interp_statement d (Suc fuel) state
                           (CoreStmt_While whileGhost condTm invars decr bodyStmts) = Inl err"
                         using cond_eval condVal_eq True Decr0 body_eval Continue Decr1 Some
