@@ -542,9 +542,10 @@ next
   qed
 qed
 
-(* The result of a successful call, built from its parts (the converse of
-   interp_function_call_InrE, for a function without a contract and without
-   ghost parameters, so that every argument is evaluated in the state itself). *)
+(* The result of a call that reaches its body, built from its parts: it is the
+   result of the body, a value or an error (for a value, the converse of
+   interp_function_call_InrE). For a function without a contract and without
+   ghost parameters, so that every argument is evaluated in the state itself. *)
 lemma interp_function_call_I:
   assumes "fmlookup (IS_Functions state) fnName = Some f"
       and "length argTms = length (IF_Args f)"
@@ -563,8 +564,8 @@ lemma interp_function_call_I:
       and "call_body (interp_statement_list d fuel) state f
              (map (apply_subst (IS_TyArgs state)) argTys)
              (map (interp_writable_lvalue d fuel state) argTms)
-             (map (interp_term d fuel state) argTms) preCallState = Inr r"
-  shows "interp_function_call d (Suc fuel) state fnName argTys argTms = Inr r"
+             (map (interp_term d fuel state) argTms) preCallState = r"
+  shows "interp_function_call d (Suc fuel) state fnName argTys argTms = r"
 proof -
   have m: "map_args ev state (IF_Args f) argTms = map (ev state) argTms"
     for ev :: "'a InterpState \<Rightarrow> CoreTerm \<Rightarrow> 'b"

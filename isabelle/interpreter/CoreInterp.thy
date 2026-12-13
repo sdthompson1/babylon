@@ -1920,8 +1920,8 @@ where
   by pat_completeness auto
 
 (* Termination: lexicographic order on (depth, fuel), with the child relation
-   on depths. Only the Quantifier and Obtain cases go to a child of the depth;
-   every other recursive call keeps the depth and decreases the fuel. *)
+   on depths. Only the Quantifier and Obtain cases change the depth; every other
+   recursive call keeps the depth and decreases the fuel. *)
 termination
 proof (relation "inv_image (qdepth_child <*lex*> less_than) (\<lambda>x. case x of
     Inl (Inl (d, fuel, _)) \<Rightarrow> (d, fuel)

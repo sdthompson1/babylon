@@ -2,11 +2,17 @@ theory CoreInterpQuantifier
   imports CoreInterpFuelMono
 begin
 
-(* The meaning of Quantifier and Obtain without the depth and the fuel: the
-   construct has an outcome exactly when every instance of its body has one,
-   and its outcome is then eval_quantifier (or choose_witness) of the outcomes
-   of the instances. None of this has a hypothesis about typing, recursion or
-   the functions of the state. *)
+(* This theory confirms that the interpreter's semantics for Quantifier terms and
+   Obtain statements has the properties we expect:
+    - a Quantifier or Obtain has an outcome exactly when its body does;
+    - the outcome is then eval_quantifier or choose_witness of the outcomes of the
+      instances.
+
+   Here, "has an outcome" means that there exists some fuel and depth for which
+   the interpreter's result is not InsufficientFuel.
+
+   No hypotheses about typing, recursion or the functions of the state are needed
+   for the above. *)
 
 
 (* ========================================================================== *)
