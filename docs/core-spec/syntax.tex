@@ -270,7 +270,7 @@ $s$ & $\bnfdef$ & $\sVarDecl{g}{x}{\vr}{\tau}{t}$
  & $\bnfor$ & $\sVarDeclCall{g}{x}{\tau}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}$
     & \isa{CoreStmt\_VarDeclCall} \\
  & $\bnfor$ & $\sFix{x}{\tau}$ & \isa{CoreStmt\_Fix} \\
- & $\bnfor$ & $\sObtain{x}{\tau}{t}$ & \isa{CoreStmt\_Obtain} \\
+ & $\bnfor$ & $\sObtain{\lambda}{x}{\tau}{t}$ & \isa{CoreStmt\_Obtain} \\
  & $\bnfor$ & $\sUse{t}$ & \isa{CoreStmt\_Use} \\
  & $\bnfor$ & $\sAssign{g}{t_1}{t_2}$ & \isa{CoreStmt\_Assign} \\
  & $\bnfor$ & $\sAssignCall{g}{t}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}$
@@ -308,14 +308,27 @@ type $\sigma$. The arguments of these calls are terms, so at most the
 outermost call of a statement is impure.
 
 An assignment, a swap, a loop and a match carry a mode of their own.
-The statement $\sObtain{x}{\tau}{t}$ declares a ghost variable $x$
-whose value is some value of $\tau$ for which $t$ holds. The statements
-$\kw{fix}$, $\kw{use}$, $\kw{assert}$, $\kw{assume}$, $\shShow$ and
-$\shHide$ exist for a verifier of programs: they state what is to be
-proved and guide the proof. The statements of the body $\seq{s}$ of an
-assertion are its proof. \Cref{ch:typing-statements} gives the typing
-rules of these statements and \cref{ch:exec-statements} says what
-happens when one is executed.
+The statement $\sObtain{\lambda}{x}{\tau}{t}$ declares a ghost variable
+$x$ whose value is some value of $\tau$ for which $t$ holds. The
+statements $\kw{fix}$, $\kw{use}$, $\kw{assert}$, $\kw{assume}$,
+$\shShow$ and $\shHide$ exist for a verifier of programs: they state
+what is to be proved and guide the proof. The statements of the body
+$\seq{s}$ of an assertion are its proof. \Cref{ch:typing-statements}
+gives the typing rules of these statements and
+\cref{ch:exec-statements} says what happens when one is executed.
+
+The first component $\lambda$ of an $\kw{obtain}$ is a \emph{tag}, a
+value of the datatype \isa{Location} (theory \isa{Location}): the name
+of a file and four integers. The elaborator gives an $\kw{obtain}$ the
+position in the source of the Babylon statement that it translates.
+Core gives the components of a tag no meaning and only asks whether two
+tags are equal. The tag is there because the value that is obtained
+depends on it: two statements with different tags may obtain different
+values, even when their types and conditions are the same, and
+statements with equal tags behave as copies of one statement
+(\cref{ch:exec-statements}). Nothing requires the tags of a program to
+be different from each other. Typing ignores the tag, and no other
+form of the syntax has one.
 
 The bodies of a loop, of the arms of a match, of a block and of an
 assertion are
