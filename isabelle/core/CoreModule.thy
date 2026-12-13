@@ -13,18 +13,23 @@ begin
 (* ========================================================================== *)
 
 (* CoreFunction: the record, inside a CoreModule, that holds the *definition* of
-   a function (term-parameter names and body). Everything else (type parameters,
-   argument types and VarOrRef tags, return type, ghost/impure flags) is considered
-   part of the *declaration* and lives in the FunInfo in the module's type
-   environment. *)
+   a function (term-parameter names, body and optional decreases-term). Everything
+   else (type parameters, argument types and VarOrRef tags, return type, ghost/impure
+   flags, contract) is considered part of the *declaration* and lives in the FunInfo
+   in the module's type environment. *)
 
 (* Note: CF_Body = None marks an *extern* function, which is declared (it has a FunInfo)
    but has no Core body; its implementation is supplied at InterpState-creation time
    as an ExternFunc. *)
 
+(* CF_Decreases is the function's optional decreases-term, a Ghost term over the
+   parameters. The interpreter checks it at a call of the function made while the
+   function is already active; without it, recursion is not checked. *)
+
 record CoreFunction =
   CF_Args :: "string list"                   (* term parameter names *)
   CF_Body :: "CoreStatement list option"     (* None for extern functions *)
+  CF_Decreases :: "CoreTerm option"          (* None for extern functions *)
 
 
 (* CoreModule: the main record representing a Core program fragment. It contains:
@@ -68,15 +73,19 @@ definition normalize_module :: "CoreModule \<Rightarrow> CoreModule" where
       CM_Functions  := fmmap
                          (\<lambda>f. f \<lparr> CF_Body :=
                                   map_option (apply_subst_to_statement_list (CM_TypeSubst m))
-                                             (CF_Body f) \<rparr>)
+                                             (CF_Body f),
+                                CF_Decreases :=
+                                  map_option (apply_subst_to_term (CM_TypeSubst m))
+                                             (CF_Decreases f) \<rparr>)
                          (CM_Functions m),
       CM_TypeSubst  := fmempty
     \<rparr>"
 
-(* Applying the empty substitution to the CF_Body of a CoreFunction leaves that
-   CoreFunction unchanged. *)
+(* Applying the empty substitution to the CF_Body and the CF_Decreases of a
+   CoreFunction leaves that CoreFunction unchanged. *)
 lemma cf_body_subst_empty [simp]:
-  "f \<lparr> CF_Body := map_option (apply_subst_to_statement_list fmempty) (CF_Body f) \<rparr> = f"
+  "f \<lparr> CF_Body := map_option (apply_subst_to_statement_list fmempty) (CF_Body f),
+       CF_Decreases := map_option (apply_subst_to_term fmempty) (CF_Decreases f) \<rparr> = f"
   by (simp add: option.map_ident_strong)
 
 (* When CM_TypeSubst is empty, normalize_module is the identity. *)

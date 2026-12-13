@@ -1011,8 +1011,24 @@ proof -
                None \<Rightarrow> True
              | Some body \<Rightarrow> core_statement_list_type (module_body_env_for ?env (CF_Args f0) info)
                              (FI_Ghost info) body \<noteq> None" and
-      contracts: "fun_contracts_well_typed ?env info"
+      contracts: "fun_contracts_well_typed ?env info" and
+      decr: "has_valid_decreases_type (module_body_env_for ?env (CF_Args f0) info)
+               (CF_Decreases f0)" and
+      extn: "CF_Body f0 = None \<longrightarrow> CF_Decreases f0 = None"
       unfolding module_functions_well_typed_def by blast
+    have wf_body: "tyenv_well_formed (module_body_env_for ?env (CF_Args f0) info)"
+      by (rule module_body_env_for_well_formed[OF wf info len])
+    have ok_decr: "case CF_Decreases f0 of
+                     None \<Rightarrow> True | Some tm \<Rightarrow> core_term_match_scrutinees_ok tm"
+      using ok lk0 unfolding core_module_match_scrutinees_ok_iff
+      by (cases "CF_Decreases f0") auto
+    have decr': "has_valid_decreases_type (module_body_env_for ?env (CF_Args f) info)
+                   (CF_Decreases f)"
+      unfolding f match_compile_function_simps
+      using decr ok_decr match_compile_term_type[OF _ wf_body]
+      by (cases "CF_Decreases f0") (auto split: option.splits)
+    have extn': "CF_Body f = None \<longrightarrow> CF_Decreases f = None"
+      using extn f by simp
     have body': "case CF_Body f of
                    None \<Rightarrow> True
                  | Some body \<Rightarrow> core_statement_list_type (module_body_env_for ?env (CF_Args f) info)
@@ -1042,8 +1058,11 @@ proof -
                   None \<Rightarrow> True
                 | Some body \<Rightarrow> core_statement_list_type (module_body_env_for ?env (CF_Args f) info)
                                 (FI_Ghost info) body \<noteq> None) \<and>
-               fun_contracts_well_typed ?env info"
-      using info len dist body' contracts f by auto
+               fun_contracts_well_typed ?env info \<and>
+               has_valid_decreases_type (module_body_env_for ?env (CF_Args f) info)
+                 (CF_Decreases f) \<and>
+               (CF_Body f = None \<longrightarrow> CF_Decreases f = None)"
+      using info len dist body' contracts decr' extn' f by auto
   qed
   have nwt': "normalized_module_well_typed ?m'"
     unfolding normalized_module_well_typed_def

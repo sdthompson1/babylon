@@ -100,7 +100,9 @@ lemma normalize_module_simps [simp]:
   "CM_GlobalVars (normalize_module x) = CM_GlobalVars x"
   "CM_Functions (normalize_module x)
      = fmmap (\<lambda>f. f \<lparr> CF_Body := map_option (apply_subst_to_statement_list (CM_TypeSubst x))
-                                             (CF_Body f) \<rparr>)
+                                             (CF_Body f),
+                           CF_Decreases := map_option (apply_subst_to_term (CM_TypeSubst x))
+                                                      (CF_Decreases f) \<rparr>)
              (CM_Functions x)"
   by (simp_all add: normalize_module_def)
 
@@ -3933,7 +3935,11 @@ lemma link_mid_functions_contribution:
                   (module_body_env_for (CM_TyEnv (normalize_module m)) (CF_Args f0) info)
                   (FI_Ghost info)
                   (apply_subst_to_statement_list (CM_TypeSubst m) body0) \<noteq> None) \<and>
-           fun_contracts_well_typed (CM_TyEnv (normalize_module m)) info"
+           fun_contracts_well_typed (CM_TyEnv (normalize_module m)) info \<and>
+           has_valid_decreases_type
+             (module_body_env_for (CM_TyEnv (normalize_module m)) (CF_Args f0) info)
+             (map_option (apply_subst_to_term (CM_TypeSubst m)) (CF_Decreases f0)) \<and>
+           (CF_Body f0 = None \<longrightarrow> CF_Decreases f0 = None)"
 proof -
   let ?\<sigma>A = "CM_TypeSubst a"
   let ?\<sigma>M = "CM_TypeSubst m"
@@ -3976,7 +3982,9 @@ proof -
 
   \<comment> \<open>The a-side definition and its declared FunInfo.\<close>
   let ?fA = "f0 \<lparr> CF_Body := map_option (apply_subst_to_statement_list ?\<sigma>A)
-                                        (CF_Body f0) \<rparr>"
+                                        (CF_Body f0),
+                    CF_Decreases := map_option (apply_subst_to_term ?\<sigma>A)
+                                               (CF_Decreases f0) \<rparr>"
   have a_def': "fmlookup (CM_Functions (normalize_module a)) name = Some ?fA"
     using a_def by simp
   obtain infoA where
@@ -3989,7 +3997,10 @@ proof -
                      core_statement_list_type
                        (module_body_env_for ?envA (CF_Args ?fA) infoA)
                        (FI_Ghost infoA) body \<noteq> None" and
-      ctrA: "fun_contracts_well_typed ?envA infoA"
+      ctrA: "fun_contracts_well_typed ?envA infoA" and
+      decrA: "has_valid_decreases_type
+                (module_body_env_for ?envA (CF_Args ?fA) infoA) (CF_Decreases ?fA)" and
+      extA: "CF_Body ?fA = None \<longrightarrow> CF_Decreases ?fA = None"
     using fwtA a_def' unfolding module_functions_well_typed_def by blast
 
   \<comment> \<open>Underneath: the raw whole-link declaration.\<close>
@@ -4122,6 +4133,53 @@ proof -
       using t4 unfolding Some ghostA by auto
   qed
 
+  \<comment> \<open>The decreases-term (if there is one) goes the same way as the body.\<close>
+  have decr_case: "has_valid_decreases_type
+                     (module_body_env_for ?envM (CF_Args f0) ?infoM)
+                     (map_option (apply_subst_to_term ?\<sigma>M) (CF_Decreases f0))"
+  proof -
+    let ?dA = "map_option (apply_subst_to_term ?\<sigma>A) (CF_Decreases f0)"
+    let ?beA = "module_body_env_for ?envA (CF_Args f0) infoA"
+    let ?e1 = "?beA \<lparr> TE_TypeVars := TE_TypeVars ?beA |\<union>| TE_TypeVars (CM_TyEnv b),
+                      TE_RuntimeTypeVars :=
+                        TE_RuntimeTypeVars ?beA
+                        |\<union>| TE_RuntimeTypeVars (CM_TyEnv b) \<rparr>"
+    let ?sb = "module_body_env_for ?mid (CF_Args f0) infoA"
+    let ?tb = "module_body_env_for ?envM (CF_Args f0) ?infoM"
+    have d0: "has_valid_decreases_type ?beA ?dA"
+      using decrA by simp
+    have d1: "has_valid_decreases_type ?e1 ?dA"
+      using has_valid_decreases_type_irrelevant_tyvar[OF d0] .
+    have cons1: "tyenv_ctors_consistent ?e1"
+      using wfA unfolding tyenv_well_formed_def tyenv_ctors_consistent_def
+      by (simp add: module_body_env_for_def)
+    have d2: "has_valid_decreases_type ?sb ?dA"
+      using has_valid_decreases_type_tyenv_extends[OF
+              link_mid_body_env_extends[OF linkA linkB linkM setMS wfA
+                                           absa rtva absb rtvb]
+              cons1 d1] .
+    have wf_sb: "tyenv_binders_distinct ?sb"
+      using mid_bd by simp
+    have ok_sb: "module_env_subst_ok ?\<sigma>M ?tb ?sb"
+      using link_mid_body_env_subst_ok[OF linkM m_raw tyargs
+              link_mid_env_subst_ok[OF linkA wtA linkB wtB linkM setMS] absM refl
+              absa absb freshMid] .
+    have cp_sb: "\<forall>ty' \<in> fmran' ?\<sigma>M. is_complete_type ty'"
+      using link_modules_typesubst_complete[OF linkA linkB linkM setMS cpA cpB]
+      unfolding typesubst_complete_def .
+    have d3: "has_valid_decreases_type (apply_subst_to_module_env ?\<sigma>M ?tb ?sb)
+                (map_option (apply_subst_to_term ?\<sigma>M) ?dA)"
+      using has_valid_decreases_type_subst_module_env[OF d2 wf_sb ok_sb cp_sb] .
+    have absorb: "map_option (apply_subst_to_term ?\<sigma>M) ?dA
+                    = map_option (apply_subst_to_term ?\<sigma>M) (CF_Decreases f0)"
+      by (cases "CF_Decreases f0") (simp_all add: subst_absorb_term[OF absA])
+    show ?thesis
+      using d3
+      unfolding link_mid_body_env_collapse[OF linkA linkB linkM setMS infoA_eq] absorb .
+  qed
+  have ext_case: "CF_Body f0 = None \<longrightarrow> CF_Decreases f0 = None"
+    using extA by simp
+
   \<comment> \<open>The contract chain: widen and extend the a-side contract envs into the
       mid env's, then substitute with the whole link's substitution and
       collapse, as for the body.\<close>
@@ -4217,9 +4275,13 @@ proof -
                (module_body_env_for ?envM (CF_Args f0) ?infoM)
                (FI_Ghost ?infoM)
                (apply_subst_to_statement_list ?\<sigma>M body0) \<noteq> None) \<and>
-        fun_contracts_well_typed ?envM ?infoM"
-    using m_decl len dist0 body_case ctrM by blast
-  then show ?thesis by auto
+        fun_contracts_well_typed ?envM ?infoM \<and>
+        has_valid_decreases_type
+          (module_body_env_for ?envM (CF_Args f0) ?infoM)
+          (map_option (apply_subst_to_term ?\<sigma>M) (CF_Decreases f0)) \<and>
+        (CF_Body f0 = None \<longrightarrow> CF_Decreases f0 = None)"
+    using m_decl len dist0 body_case ctrM decr_case ext_case by blast
+  then show ?thesis by (rule exI)
 qed
 
 
@@ -4324,13 +4386,17 @@ proof -
     fix name f
     assume "fmlookup (CM_Functions (normalize_module m)) name = Some f"
     then have "fmlookup (fmmap (\<lambda>g. g \<lparr> CF_Body :=
-                    map_option (apply_subst_to_statement_list ?\<sigma>M) (CF_Body g) \<rparr>)
+                    map_option (apply_subst_to_statement_list ?\<sigma>M) (CF_Body g),
+                    CF_Decreases :=
+                    map_option (apply_subst_to_term ?\<sigma>M) (CF_Decreases g) \<rparr>)
                   (CM_Functions m)) name = Some f"
       by simp
     then obtain f0 where
         m_lk: "fmlookup (CM_Functions m) name = Some f0" and
         f_eq: "f = f0 \<lparr> CF_Body :=
-                  map_option (apply_subst_to_statement_list ?\<sigma>M) (CF_Body f0) \<rparr>"
+                  map_option (apply_subst_to_statement_list ?\<sigma>M) (CF_Body f0),
+                  CF_Decreases :=
+                  map_option (apply_subst_to_term ?\<sigma>M) (CF_Decreases f0) \<rparr>"
       by (cases "fmlookup (CM_Functions m) name") auto
     have fdisj: "fmdisjoint_list (map CM_Functions ms)"
       using link_modules_success_facts(1)[OF linkM]
@@ -4352,7 +4418,11 @@ proof -
                (module_body_env_for ?envM (CF_Args f0) info)
                (FI_Ghost info)
                (apply_subst_to_statement_list ?\<sigma>M body0) \<noteq> None) \<and>
-        fun_contracts_well_typed ?envM info"
+        fun_contracts_well_typed ?envM info \<and>
+        has_valid_decreases_type
+          (module_body_env_for ?envM (CF_Args f0) info)
+          (map_option (apply_subst_to_term ?\<sigma>M) (CF_Decreases f0)) \<and>
+        (CF_Body f0 = None \<longrightarrow> CF_Decreases f0 = None)"
     proof (elim disjE)
       assume zA: "z \<in> set as"
       have adisj: "fmdisjoint_list (map CM_Functions as)"
@@ -4385,8 +4455,17 @@ proof -
                        (module_body_env_for ?envM (CF_Args f0) info)
                        (FI_Ghost info)
                        (apply_subst_to_statement_list ?\<sigma>M body0) \<noteq> None" and
-        i_ctr: "fun_contracts_well_typed ?envM info"
-      by auto
+        i_ctr: "fun_contracts_well_typed ?envM info" and
+        i_decr: "has_valid_decreases_type
+                   (module_body_env_for ?envM (CF_Args f0) info)
+                   (map_option (apply_subst_to_term ?\<sigma>M) (CF_Decreases f0))" and
+        i_ext: "CF_Body f0 = None \<longrightarrow> CF_Decreases f0 = None"
+      by (elim exE conjE)
+    have f_decr: "has_valid_decreases_type
+                    (module_body_env_for ?envM (CF_Args f) info) (CF_Decreases f)"
+      using i_decr f_eq by simp
+    have f_ext: "CF_Body f = None \<longrightarrow> CF_Decreases f = None"
+      using i_ext f_eq by simp
     show "\<exists>info.
         fmlookup (TE_Functions ?envM) name = Some info \<and>
         length (CF_Args f) = length (FI_TmArgs info) \<and>
@@ -4397,7 +4476,10 @@ proof -
              core_statement_list_type
                (module_body_env_for ?envM (CF_Args f) info)
                (FI_Ghost info) body \<noteq> None) \<and>
-        fun_contracts_well_typed ?envM info"
+        fun_contracts_well_typed ?envM info \<and>
+        has_valid_decreases_type
+          (module_body_env_for ?envM (CF_Args f) info) (CF_Decreases f) \<and>
+        (CF_Body f = None \<longrightarrow> CF_Decreases f = None)"
     proof (cases "CF_Body f0")
       case None
       then have fb: "CF_Body f = None"
@@ -4415,7 +4497,7 @@ proof -
                    (FI_Ghost info) body \<noteq> None) \<and>
             fun_contracts_well_typed ?envM info"
         unfolding fa fb using i_decl i_len i_dist None i_ctr by simp
-      then show ?thesis by auto
+      then show ?thesis using f_decr f_ext by auto
     next
       case (Some body0)
       then have fb: "CF_Body f = Some (apply_subst_to_statement_list ?\<sigma>M body0)"
@@ -4438,7 +4520,7 @@ proof -
                    (FI_Ghost info) body \<noteq> None) \<and>
             fun_contracts_well_typed ?envM info"
         unfolding fa fb using i_decl i_len i_dist body' i_ctr by simp
-      then show ?thesis by auto
+      then show ?thesis using f_decr f_ext by auto
     qed
   qed
 

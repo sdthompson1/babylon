@@ -224,17 +224,20 @@ lemma match_compile_statement_list_append [simp]:
 
 section \<open>The module-level pass\<close>
 
-(* Compile the body of one function. The parameter list is unchanged. *)
+(* Compile the body and the decreases-term of one function. The parameter
+   list is unchanged. *)
 definition match_compile_function :: "CoreFunction \<Rightarrow> CoreFunction" where
   "match_compile_function f =
-    f \<lparr> CF_Body := map_option match_compile_statement_list (CF_Body f) \<rparr>"
+    f \<lparr> CF_Body := map_option match_compile_statement_list (CF_Body f),
+        CF_Decreases := map_option match_compile_term (CF_Decreases f) \<rparr>"
 
 lemma match_compile_function_simps [simp]:
   "CF_Args (match_compile_function f) = CF_Args f"
   "CF_Body (match_compile_function f) = map_option match_compile_statement_list (CF_Body f)"
+  "CF_Decreases (match_compile_function f) = map_option match_compile_term (CF_Decreases f)"
   by (simp_all add: match_compile_function_def)
 
-(* The pass only rewrites function bodies. The type environment (including
+(* The pass only rewrites function bodies and decreases-terms. The type environment (including
    the function signatures and their contracts), the type substitution and the
    global variables are unchanged. *)
 definition match_compile_module :: "CoreModule \<Rightarrow> CoreModule" where
@@ -317,7 +320,7 @@ lemma core_statement_list_flat_append [simp]:
      = (core_statement_list_flat stmts1 \<and> core_statement_list_flat stmts2)"
   by (induction stmts1) simp_all
 
-(* Every function body of the module is flat. (Stated with fBall over the
+(* Every function body and decreases-term of the module is flat. (Stated with fBall over the
    domain, rather than a HOL quantifier, so that it is executable.) *)
 definition core_module_flat :: "CoreModule \<Rightarrow> bool" where
   "core_module_flat m =
@@ -326,26 +329,41 @@ definition core_module_flat :: "CoreModule \<Rightarrow> bool" where
                 None \<Rightarrow> True
               | Some f \<Rightarrow> (case CF_Body f of
                              None \<Rightarrow> True
-                           | Some body \<Rightarrow> core_statement_list_flat body))"
+                           | Some body \<Rightarrow> core_statement_list_flat body)
+                          \<and> (case CF_Decreases f of
+                                None \<Rightarrow> True
+                              | Some tm \<Rightarrow> core_term_flat tm))"
 
 lemma core_module_flat_iff:
   "core_module_flat m \<longleftrightarrow>
      (\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
-                    \<longrightarrow> core_statement_list_flat body)"
+                    \<longrightarrow> core_statement_list_flat body)
+     \<and> (\<forall>name f tm. fmlookup (CM_Functions m) name = Some f \<and> CF_Decreases f = Some tm
+                    \<longrightarrow> core_term_flat tm)"
 proof
   assume fb: "core_module_flat m"
-  show "\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
-                    \<longrightarrow> core_statement_list_flat body"
-  proof (intro allI impI, elim conjE)
+  show "(\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
+                    \<longrightarrow> core_statement_list_flat body)
+     \<and> (\<forall>name f tm. fmlookup (CM_Functions m) name = Some f \<and> CF_Decreases f = Some tm
+                    \<longrightarrow> core_term_flat tm)"
+  proof (intro conjI allI impI; elim conjE)
     fix name f body
     assume lk: "fmlookup (CM_Functions m) name = Some f" and b: "CF_Body f = Some body"
     from lk have mem: "name |\<in>| fmdom (CM_Functions m)" by (rule fmdomI)
     from fbspec[OF fb[unfolded core_module_flat_def] mem] lk b
     show "core_statement_list_flat body" by simp
+  next
+    fix name f tm
+    assume lk: "fmlookup (CM_Functions m) name = Some f" and d: "CF_Decreases f = Some tm"
+    from lk have mem: "name |\<in>| fmdom (CM_Functions m)" by (rule fmdomI)
+    from fbspec[OF fb[unfolded core_module_flat_def] mem] lk d
+    show "core_term_flat tm" by simp
   qed
 next
-  assume "\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
-                    \<longrightarrow> core_statement_list_flat body"
+  assume "(\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
+                    \<longrightarrow> core_statement_list_flat body)
+     \<and> (\<forall>name f tm. fmlookup (CM_Functions m) name = Some f \<and> CF_Decreases f = Some tm
+                    \<longrightarrow> core_term_flat tm)"
   then show "core_module_flat m"
     unfolding core_module_flat_def by (intro fBallI) (auto split: option.splits)
 qed
@@ -453,26 +471,41 @@ definition core_module_match_scrutinees_ok :: "CoreModule \<Rightarrow> bool" wh
                 None \<Rightarrow> True
               | Some f \<Rightarrow> (case CF_Body f of
                              None \<Rightarrow> True
-                           | Some body \<Rightarrow> core_statement_list_match_scrutinees_ok body))"
+                           | Some body \<Rightarrow> core_statement_list_match_scrutinees_ok body)
+                          \<and> (case CF_Decreases f of
+                                None \<Rightarrow> True
+                              | Some tm \<Rightarrow> core_term_match_scrutinees_ok tm))"
 
 lemma core_module_match_scrutinees_ok_iff:
   "core_module_match_scrutinees_ok m \<longleftrightarrow>
      (\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
-                    \<longrightarrow> core_statement_list_match_scrutinees_ok body)"
+                    \<longrightarrow> core_statement_list_match_scrutinees_ok body)
+     \<and> (\<forall>name f tm. fmlookup (CM_Functions m) name = Some f \<and> CF_Decreases f = Some tm
+                    \<longrightarrow> core_term_match_scrutinees_ok tm)"
 proof
   assume fb: "core_module_match_scrutinees_ok m"
-  show "\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
-                    \<longrightarrow> core_statement_list_match_scrutinees_ok body"
-  proof (intro allI impI, elim conjE)
+  show "(\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
+                    \<longrightarrow> core_statement_list_match_scrutinees_ok body)
+     \<and> (\<forall>name f tm. fmlookup (CM_Functions m) name = Some f \<and> CF_Decreases f = Some tm
+                    \<longrightarrow> core_term_match_scrutinees_ok tm)"
+  proof (intro conjI allI impI; elim conjE)
     fix name f body
     assume lk: "fmlookup (CM_Functions m) name = Some f" and b: "CF_Body f = Some body"
     from lk have mem: "name |\<in>| fmdom (CM_Functions m)" by (rule fmdomI)
     from fbspec[OF fb[unfolded core_module_match_scrutinees_ok_def] mem] lk b
     show "core_statement_list_match_scrutinees_ok body" by simp
+  next
+    fix name f tm
+    assume lk: "fmlookup (CM_Functions m) name = Some f" and d: "CF_Decreases f = Some tm"
+    from lk have mem: "name |\<in>| fmdom (CM_Functions m)" by (rule fmdomI)
+    from fbspec[OF fb[unfolded core_module_match_scrutinees_ok_def] mem] lk d
+    show "core_term_match_scrutinees_ok tm" by simp
   qed
 next
-  assume "\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
-                    \<longrightarrow> core_statement_list_match_scrutinees_ok body"
+  assume "(\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
+                    \<longrightarrow> core_statement_list_match_scrutinees_ok body)
+     \<and> (\<forall>name f tm. fmlookup (CM_Functions m) name = Some f \<and> CF_Decreases f = Some tm
+                    \<longrightarrow> core_term_match_scrutinees_ok tm)"
   then show "core_module_match_scrutinees_ok m"
     unfolding core_module_match_scrutinees_ok_def by (intro fBallI) (auto split: option.splits)
 qed

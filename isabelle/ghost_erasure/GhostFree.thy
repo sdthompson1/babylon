@@ -64,7 +64,8 @@ and core_statement_list_ghost_free :: "CoreStatement list \<Rightarrow> bool" wh
     - no function has a contract (requires/ensures);
     - no datatype is ghost;
     - every abstract type is a runtime type;
-    - every function body is ghost-free.
+    - every function body is ghost-free;
+    - no function has a decreases-term.
 *)
 definition core_module_ghost_free :: "CoreModule \<Rightarrow> bool" where
   "core_module_ghost_free m =
@@ -74,7 +75,8 @@ definition core_module_ghost_free :: "CoreModule \<Rightarrow> bool" where
      \<and> ghost_datatypes (CM_TyEnv m) = {}
      \<and> TE_TypeVars (CM_TyEnv m) |\<subseteq>| TE_RuntimeTypeVars (CM_TyEnv m)
      \<and> (\<forall>name f body. fmlookup (CM_Functions m) name = Some f \<and> CF_Body f = Some body
-                       \<longrightarrow> core_statement_list_ghost_free body))"
+                       \<longrightarrow> core_statement_list_ghost_free body)
+     \<and> (\<forall>name f. fmlookup (CM_Functions m) name = Some f \<longrightarrow> CF_Decreases f = None))"
 
 
 (* Properties of the definitions. *)

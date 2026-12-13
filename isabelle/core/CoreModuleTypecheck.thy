@@ -63,6 +63,9 @@ definition module_globals_well_typed :: "CoreTyEnv \<Rightarrow> (string, CoreVa
    The function's contract is well-typed too (fun_contracts_well_typed,
    CoreContractTypecheck.thy).
 
+   The decreases-term, if there is one, is a Ghost term of a valid decreases
+   type in the body environment. An extern function has none.
+
    Only the *defined* functions are checked here. That is enough for the
    interpreter, which runs a closed linked program in which every declared
    function is defined (extern functions included). *)
@@ -78,7 +81,10 @@ definition module_functions_well_typed :: "CoreTyEnv \<Rightarrow> (string, Core
                     core_statement_list_type
                       (module_body_env_for env (CF_Args f) info)
                       (FI_Ghost info) body \<noteq> None) \<and>
-               fun_contracts_well_typed env info))"
+               fun_contracts_well_typed env info \<and>
+               has_valid_decreases_type
+                 (module_body_env_for env (CF_Args f) info) (CF_Decreases f) \<and>
+               (CF_Body f = None \<longrightarrow> CF_Decreases f = None)))"
 
 
 (* ========================================================================== *)
