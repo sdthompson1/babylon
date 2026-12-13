@@ -90,7 +90,7 @@ next
 qed
 
 (* The main type soundness theorem, stated at fixed depth d, given that terms are sound
-   at every smaller depth.
+   at every child of d (qdepth_child).
 
    The mode: a term (or lvalue) is typed in the mode of the state it is evaluated
    in, IS_Ghost state. A statement is typed in any mode, and is run in a state
@@ -102,11 +102,11 @@ qed
    (param_mode), and executable code does not call a ghost function. *)
 lemma type_soundness_at_depth:
   assumes depth_IH:
-      "\<forall>d' < d. \<forall>fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
+      "\<forall>d'. (d', d) \<in> qdepth_child \<longrightarrow> (\<forall>fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
           state_matches_env state' env' storeTyping' \<longrightarrow>
           tyenv_well_formed env' \<longrightarrow>
           core_term_type env' (IS_Ghost state') tm' = Some ty' \<longrightarrow>
-          sound_term_result state' env' ty' (interp_term d' fuel' state' tm')"
+          sound_term_result state' env' ty' (interp_term d' fuel' state' tm'))"
     and state_env: "state_matches_env (state :: 'w InterpState) env storeTyping"
     and wf_env: "tyenv_well_formed env"
   shows
@@ -383,20 +383,21 @@ next
         case (CoreTm_Quantifier quant qVar qTy qBody)
         show ?thesis
         proof (cases d)
-          case d_zero: 0
-          \<comment> \<open>No depth left: the interpreter reports InsufficientFuel. \<close>
+          case d_zero: QZero
+          \<comment> \<open>At the depth QZero the interpreter reports InsufficientFuel. \<close>
           with CoreTm_Quantifier show ?thesis by simp
         next
-          case d_Suc: (Suc d')
-          \<comment> \<open>The body is evaluated at depth d', at every value of the bound
-              variable's type, so each instance is sound by depth_IH. \<close>
-          have d'_lt: "d' < d" using d_Suc by simp
-          have dIH: "\<And>fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
+          case d_Suc: (QSup df)
+          \<comment> \<open>The body is evaluated at every value dv of the bound variable's
+              type, at the depth df dv, a child of d, so each instance is sound
+              by depth_IH. \<close>
+          have child: "(df dv, d) \<in> qdepth_child" for dv using d_Suc by simp
+          have dIH: "\<And>dv fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
                 state_matches_env state' env' storeTyping' \<Longrightarrow>
                 tyenv_well_formed env' \<Longrightarrow>
                 core_term_type env' (IS_Ghost state') tm' = Some ty' \<Longrightarrow>
-                sound_term_result state' env' ty' (interp_term d' fuel' state' tm')"
-            by (rule depth_IH[rule_format, OF d'_lt])
+                sound_term_result state' env' ty' (interp_term (df dv) fuel' state' tm')"
+            by (rule depth_IH[rule_format, OF child])
           \<comment> \<open>A quantifier is typed in Ghost mode only. \<close>
           from typing CoreTm_Quantifier
           have mode: "IS_Ghost state = Ghost" by (cases "IS_Ghost state") simp_all
@@ -1738,21 +1739,21 @@ next
         case (CoreStmt_Obtain varName varTy condTm)
         show ?thesis
         proof (cases d)
-          case d_zero: 0
-          \<comment> \<open>No depth left: the interpreter reports InsufficientFuel. \<close>
+          case d_zero: QZero
+          \<comment> \<open>At the depth QZero the interpreter reports InsufficientFuel. \<close>
           with CoreStmt_Obtain show ?thesis by simp
         next
-          case d_Suc: (Suc d')
-          \<comment> \<open>The condition is evaluated at depth d', at every value of the
-              variable's type, so each instance is sound by depth_IH; the witness
-              is then bound as for a VarDecl. \<close>
-          have d'_lt: "d' < d" using d_Suc by simp
-          have dIH: "\<And>fuel' env0 (state0 :: 'w InterpState) storeTyping0 tm0 ty0.
+          case d_Suc: (QSup df)
+          \<comment> \<open>The condition is evaluated at every value dv of the variable's
+              type, at the depth df dv, a child of d, so each instance is sound
+              by depth_IH; the witness is then bound as for a VarDecl. \<close>
+          have child: "(df dv, d) \<in> qdepth_child" for dv using d_Suc by simp
+          have dIH: "\<And>dv fuel' env0 (state0 :: 'w InterpState) storeTyping0 tm0 ty0.
                 state_matches_env state0 env0 storeTyping0 \<Longrightarrow>
                 tyenv_well_formed env0 \<Longrightarrow>
                 core_term_type env0 (IS_Ghost state0) tm0 = Some ty0 \<Longrightarrow>
-                sound_term_result state0 env0 ty0 (interp_term d' fuel' state0 tm0)"
-            by (rule depth_IH[rule_format, OF d'_lt])
+                sound_term_result state0 env0 ty0 (interp_term (df dv) fuel' state0 tm0)"
+            by (rule depth_IH[rule_format, OF child])
           from typing CoreStmt_Obtain
           have o_typing: "core_statement_type env ghost (CoreStmt_Obtain varName varTy condTm) = Some env'"
             by simp
@@ -2930,24 +2931,25 @@ next
   }
 qed
 
-(* Terms are sound at every depth: induction on the depth, using the lemma
-   above at each depth. The term is typed in the mode of the state. *)
+(* Terms are sound at every depth: induction over the child relation on depths,
+   using the lemma above at each depth. The term is typed in the mode of the
+   state. *)
 lemma interp_term_sound_all_depths:
   assumes "state_matches_env (state :: 'w InterpState) env storeTyping"
     and "tyenv_well_formed env"
     and "core_term_type env (IS_Ghost state) tm = Some ty"
   shows "sound_term_result state env ty (interp_term d fuel state tm)"
   using assms
-proof (induction d arbitrary: fuel state env storeTyping tm ty rule: less_induct)
-  case (less d)
+proof (induction d arbitrary: fuel state env storeTyping tm ty rule: qdepth_child_induct)
+  case (child d)
   have dIH:
-    "\<forall>d' < d. \<forall>fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
+    "\<forall>d'. (d', d) \<in> qdepth_child \<longrightarrow> (\<forall>fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
         state_matches_env state' env' storeTyping' \<longrightarrow>
         tyenv_well_formed env' \<longrightarrow>
         core_term_type env' (IS_Ghost state') tm' = Some ty' \<longrightarrow>
-        sound_term_result state' env' ty' (interp_term d' fuel' state' tm')"
-    by (intro allI impI) (rule less.IH)
-  from type_soundness_at_depth(1)[OF dIH less.prems(1) less.prems(2)] less.prems(3)
+        sound_term_result state' env' ty' (interp_term d' fuel' state' tm'))"
+    by (intro allI impI) (rule child.IH)
+  from type_soundness_at_depth(1)[OF dIH child.prems(1) child.prems(2)] child.prems(3)
   show ?case by blast
 qed
 

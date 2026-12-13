@@ -64,11 +64,11 @@ theorem type_soundness:
      \<rbrakk> \<Longrightarrow> sound_function_call_result state env storeTyping retTy (interp_function_call d fuel state fnName tyArgs argTms)"
 proof -
   have dIH:
-    "\<forall>d' < d. \<forall>fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
+    "\<forall>d'. (d', d) \<in> qdepth_child \<longrightarrow> (\<forall>fuel' env' (state' :: 'w InterpState) storeTyping' tm' ty'.
         state_matches_env state' env' storeTyping' \<longrightarrow>
         tyenv_well_formed env' \<longrightarrow>
         core_term_type env' (IS_Ghost state') tm' = Some ty' \<longrightarrow>
-        sound_term_result state' env' ty' (interp_term d' fuel' state' tm')"
+        sound_term_result state' env' ty' (interp_term d' fuel' state' tm'))"
     by (intro allI impI) (rule interp_term_sound_all_depths)
   note at_d = type_soundness_at_depth[OF dIH state_env wf_env]
   show "core_term_type env ghost tm = Some ty \<and> IS_Ghost state = ghost \<longrightarrow>

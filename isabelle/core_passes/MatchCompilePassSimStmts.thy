@@ -102,37 +102,6 @@ proof -
   qed
 qed
 
-(* The result of a successful call, built from its parts (the converse of
-   interp_function_call_InrE, for a function without a contract and without
-   ghost parameters, so that every argument is evaluated in the state itself). *)
-lemma interp_function_call_I:
-  assumes "fmlookup (IS_Functions state) fnName = Some f"
-      and "length argTms = length (IF_Args f)"
-      and "length argTys = length (IF_TyArgs f)"
-      and "IS_Ghost state = NotGhost \<longrightarrow> IF_Ghost f = NotGhost"
-      and ng: "\<And>arg. arg \<in> set (IF_Args f) \<Longrightarrow> snd (snd arg) = NotGhost"
-      and "fold process_one_arg
-             (zip (IF_Args f) (zip (map (interp_writable_lvalue d fuel state) argTms)
-                                   (map (interp_term d fuel state) argTms)))
-             (Inr (state \<lparr> IS_Locals := fmempty, IS_Refs := fmempty, IS_ConstLocals := {||},
-                           IS_TyArgs := fmap_of_list (zip (IF_TyArgs f)
-                                          (map (apply_subst (IS_TyArgs state)) argTys)) \<rparr>))
-           = Inr preCallState"
-      and "call_args_alias (IF_Args f) (map (interp_lvalue d fuel False state) argTms) = None"
-      and "IF_Requires f = []" and "IF_Ensures f = []"
-      and "call_body (interp_statement_list d fuel) state f
-             (map (apply_subst (IS_TyArgs state)) argTys)
-             (map (interp_writable_lvalue d fuel state) argTms)
-             (map (interp_term d fuel state) argTms) preCallState = Inr r"
-  shows "interp_function_call d (Suc fuel) state fnName argTys argTms = Inr r"
-proof -
-  have m: "map_args ev state (IF_Args f) argTms = map (ev state) argTms"
-    for ev :: "'a InterpState \<Rightarrow> CoreTerm \<Rightarrow> 'b"
-    by (rule map_args_no_ghost[OF assms(2)[symmetric] ng])
-  from assms(1-4,6-10) show ?thesis
-    by (auto simp: Let_def checked_call_no_contract m)
-qed
-
 (* Lists of argument results that agree wherever the first succeeds, and
    whose first all succeed, are equal. *)
 lemma results_agree_eq:

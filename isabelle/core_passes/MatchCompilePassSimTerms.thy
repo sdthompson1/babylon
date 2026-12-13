@@ -49,7 +49,7 @@ lemma param_modes_no_ghost:
   by (induction params) (auto simp: case_prod_unfold)
 
 locale match_compile_sim =
-  fixes d :: nat
+  fixes d :: QDepth
     and genv :: CoreTyEnv
     and funs :: "(string, 'w InterpFun) fmap"
   assumes fmc: "funs_match_compilable genv funs"
