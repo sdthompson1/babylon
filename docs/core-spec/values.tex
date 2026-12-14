@@ -308,7 +308,7 @@ of type arguments with the number of type parameters.
 \section{States}\label{sec:state}
 
 The state of the interpreter (\isa{InterpState}) is a record $S$ with
-thirteen components. As for environments, a component has the name of
+fourteen components. As for environments, a component has the name of
 the field of the record without its prefix: $\sel{S}{\isStore}$ is the
 field \isa{IS\_Store}.
 
@@ -330,6 +330,9 @@ $\sel{S}{\isTyArgs}$ & a type substitution: the types that the type
   parameters of the function being executed stand for \\
 $\sel{S}{\isGhost}$ & a mode: whether the code being evaluated is ghost
   code or executable code \\
+$\sel{S}{\isDecreases}$ & a finite map from function names to
+  decreases-entries $e$ (below): what the calls in progress have
+  computed for the decreases-terms of their functions \\
 $\sel{S}{\isDatatypes}$ & \\
 $\sel{S}{\isDataCtors}$ & \\
 $\sel{S}{\isDataCtorsByType}$ & the three tables of datatypes, of the
@@ -378,6 +381,36 @@ Evaluating a quantifier or a computation on real numbers in the mode
 $\NotGhost$ gives the same result as in the mode $\Ghost$; that
 executable code contains no such thing is ensured by typing.
 
+\paragraph{The decreases-entries.}
+A function definition can have a \emph{decreases-term} (below). The
+term is evaluated when the function is called, and a call that is made
+while another call of the same function is in progress is $\oerror$
+unless the value has gone down from the one to the other. The
+component $\isDecreases$ is what the state remembers for this
+check. A \emph{decreases-entry} (\isa{DecreasesEntry}) is
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}l@{\qquad}l@{\quad}l@{}}
+$e$ & $\bnfdef$ & $\deBottom$ & \isa{DE\_Bottom}
+    & the entry that no value is below \\
+ & $\bnfor$ & $\deValue{v}$ & \isa{DE\_Value}
+    & the value $v$ of a decreases-term
+\end{tabular}
+\end{center}
+A call of a function $f$ that has a decreases-term gives $f$ the entry
+$\deBottom$ while it evaluates the term, and the entry $\deValue{v}$,
+where $v$ is the value of the term, while it evaluates the
+preconditions, the body and the postconditions of $f$. A call that
+finds the entry $\deBottom$ for its function is $\oerror$, and a call
+that finds $\deValue{u}$ is $\oerror$ unless its own value is below
+$u$. Nothing else reads or changes the map: a call of a function
+without a decreases-term does neither, and a call of a function that
+has one leaves the entries of the other functions as they are. The
+state that a statement or a call ends in has the map of the state in
+which it began (\isa{interp\_statement\_static},
+\isa{interp\_function\_call\_static}). The rule for calls, and the
+order by which decreases-values are compared, are part of
+\cref{ch:exec-statements}.
+
 \paragraph{The tables of datatypes.}
 The three tables are copies of the tables of the signature. Evaluation
 uses them in two places: for the default value of a datatype
@@ -385,7 +418,7 @@ uses them in two places: for the default value of a datatype
 which a quantifier ranges (\cref{sec:eval-quantifiers}).
 
 \paragraph{Function definitions.}
-A function definition (\isa{InterpFun}) is a record $F$ with seven
+A function definition (\isa{InterpFun}) is a record $F$ with eight
 components.
 \begin{center}
 \begin{tabular}{@{}lp{0.72\textwidth}@{}}
@@ -396,6 +429,8 @@ $\sel{F}{\ifArgs}$ & the parameters, a list of triples $(x, \vr, g)$:
   reference, and whether it is a ghost parameter \\
 $\sel{F}{\ifBody}$ & the body: either a list of statements $\seq{s}$,
   or an extern function $E$ \\
+$\sel{F}{\ifDecreases}$ & the decreases-term: an optional term
+  $\opt{t}$ over the parameters, which it names as the body does \\
 $\sel{F}{\ifImpure}$ & a boolean: whether the function is impure \\
 $\sel{F}{\ifGhost}$ & a mode: whether the function is a ghost function \\
 $\sel{F}{\ifRequires}$, $\sel{F}{\ifEnsures}$ & the preconditions and
@@ -405,8 +440,9 @@ $\sel{F}{\ifRequires}$, $\sel{F}{\ifEnsures}$ & the preconditions and
 \end{center}
 A function definition differs from a function signature
 (\cref{sec:funinfo}) in that it has the names of the parameters and
-not their types, and has a body. It has no types at all: evaluation
-does not need them.
+not their types, and has a body and, if the function has one, a
+decreases-term. It has no types at all: evaluation does not need
+them.
 
 \section{Extern functions, the world and the oracle}\label{sec:extern}
 
@@ -589,11 +625,14 @@ Some remarks on the conditions.
   and not to evaluation.
 
 \item The relation does not mention the mode $\sel{S}{\isGhost}$, the
-  world $\sel{S}{\isWorld}$ or the oracle $\sel{S}{\isExternAlloc}$,
+  decreases-entries $\sel{S}{\isDecreases}$, the world
+  $\sel{S}{\isWorld}$ or the oracle $\sel{S}{\isExternAlloc}$,
   and holds or fails regardless of them
   (\isa{state\_matches\_env\_IS\_Ghost\_irrelevant},
+  \isa{state\_matches\_env\_IS\_Decreases\_irrelevant},
   \isa{state\_matches\_env\_IS\_World\_irrelevant}). In particular the
-  oracle is unconstrained.
+  oracle is unconstrained, and the value in a decreases-entry need not
+  have the type of the decreases-term of its function, or any type.
 \end{itemize}
 
 \section{Function definitions that implement a signature}\label{sec:fun-matches}
@@ -623,7 +662,15 @@ environment (\isa{fun\_info\_matches\_interp\_fun}). This holds if:
   defined below (the typing of statement lists is the subject of
   \cref{ch:typing-statements}); if the body is an extern function $E$,
   then $E$ satisfies the contract of extern functions for $\phi$
-  (\cref{sec:extern-contract}).
+  (\cref{sec:extern-contract});
+\item if $F$ has a decreases-term $t$, then $t$ is well-typed in ghost
+  mode in the same body environment
+  $\fn{body\_env\_for}((\Sigma,\Gamma), \seq{x}, \phi)$, and its type is
+  a valid decreases type (\isa{has\_valid\_decreases\_type}, the
+  condition on the decreases-term of a loop, which is defined in
+  \cref{ch:typing-statements});
+\item if the body of $F$ is an extern function, $F$ has no
+  decreases-term.
 \end{enumerate}
 
 \paragraph{The body environment.}
@@ -655,7 +702,10 @@ So the body of a function sees its parameters and nothing else of the
 context in which the function happens to be looked up. A parameter
 passed by value is a constant in the body; a reference parameter can
 be written. In a ghost function every parameter is a ghost variable
-and no type parameter is known to be a runtime type. The environment
+and no type parameter is known to be a runtime type. The
+decreases-term of the function is typed in this environment too, and
+so it is a term over the parameters under their own names, where the
+contract has the positional names. The environment
 is the one in which the typing of modules types the body of a function
 (\isa{module\_body\_env\_for\_eq\_body\_env\_for}, for environments
 without abstract types).

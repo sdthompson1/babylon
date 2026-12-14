@@ -341,7 +341,7 @@ Core has no tuple types of its own. A tuple is a record whose fields
 are named by the decimal numerals
 $\fn{tuple\_field\_names}(n) = \texttt{"0"}, \texttt{"1"}, \dots,
 \texttt{"}n{-}1\texttt{"}$,
-in this order. Two places of the definition produce or expect such
-records: the size of an array of several dimensions
-(rule \rref{T-Sizeof}) and the decreases-term of a loop
-(\cref{ch:typing-statements}).
+in this order. The definition produces or expects such records in two
+roles: as the size of an array of several dimensions
+(rule \rref{T-Sizeof}), and as the value of a decreases-term, of a
+loop or of a function (\cref{ch:typing-statements,ch:modules}).

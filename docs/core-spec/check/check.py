@@ -7,7 +7,8 @@ Run by `make check` from docs/core-spec, after the document is built.
     arguments of \\isa{..}, \\fn{..}, the first argument of \\fld{..}{..},
     the second argument of \\corr and \\corrfn, and the pair of \\isain{name}{Theory}
     (the name must be defined in that theory).
-(b) Every constructor of the datatypes of the syntax and of values is
+(b) Every constructor of the datatypes of the syntax, of values and of
+    the state is
     named somewhere in the document. A datatype listed in
     check/pending.txt is exempt (the chapter that covers it is not
     written yet); the file is empty when the document is finished.
@@ -30,7 +31,7 @@ OVERFULL_LIMIT_PT = 3.0
 
 COVERED_DATATYPES = [
     "CoreType", "CorePattern", "CoreTerm", "CoreStatement",
-    "CoreValue", "CoreUnop", "CoreBinop", "LValuePath",
+    "CoreValue", "CoreUnop", "CoreBinop", "LValuePath", "DecreasesEntry",
 ]
 
 COMMANDS = (

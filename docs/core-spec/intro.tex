@@ -69,9 +69,9 @@ every rule with the constant and the clause that it transcribes.
 The sources of the document come with a script that checks what can be
 checked mechanically: that every Isabelle name quoted in the document
 is defined in the theories of the snapshot, that every constructor of
-the syntax and of values is named in the document, and that every rule
-has its row in \cref{app:correspondence}. The script does not read the
-rules.
+the syntax, of values and of the state is named in the document, and
+that every rule has its row in \cref{app:correspondence}. The script
+does not read the rules.
 
 \section{Deliberate differences from the theories}\label{sec:differences}
 
@@ -191,6 +191,7 @@ of an $\kw{obtain}$, $\theta$ a type
 substitution, $\phi$ the signature of a function, $n$, $m$, $i$ and
 $j$ integers, and $b$ a boolean. From \cref{ch:values} on, $v$ and
 $u$ are values, $\pi$ is a step of a path, $S$ a state, $F$ the
-definition of a function, $r$ an outcome, and $a$ is also used for an
-address of the store, $d$ for a depth of the interpreter and $m$ for
-the map of the elements of an array; the context tells them apart.
+definition of a function, $e$ a decreases-entry, $r$ an outcome, and
+$a$ is also used for an address of the store, $d$ for a depth of the
+interpreter and $m$ for the map of the elements of an array; the
+context tells them apart.

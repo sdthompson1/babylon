@@ -671,7 +671,9 @@ caller and the length of the store are as before, a cell of the store
 can differ only if it was passed by reference, and a function that is
 not impure leaves the world alone. The arguments of the call are in
 place positions; how they are evaluated is part of the rule for
-calls.
+calls. So is the check of the decreases-term of $f$, through which
+the outcome of the call, and with it that of the term, can depend on
+the decreases-entries of $S$ (\cref{sec:state}).
 
 \section{Datatypes, records and arrays}\label{sec:eval-data}
 

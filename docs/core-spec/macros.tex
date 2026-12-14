@@ -319,6 +319,7 @@
 \newcommand{\isConstLocals}{\fld{IS\_ConstLocals}{constLocals}}
 \newcommand{\isTyArgs}{\fld{IS\_TyArgs}{tyArgs}}
 \newcommand{\isGhost}{\fld{IS\_Ghost}{ghost}}
+\newcommand{\isDecreases}{\fld{IS\_Decreases}{decreases}}
 \newcommand{\isDatatypes}{\fld{IS\_Datatypes}{datatypes}}
 \newcommand{\isDataCtors}{\fld{IS\_DataCtors}{dataCtors}}
 \newcommand{\isDataCtorsByType}{\fld{IS\_DataCtorsByType}{dataCtorsByType}}
@@ -329,10 +330,15 @@
 \newcommand{\ifTyArgs}{\fld{IF\_TyArgs}{tyArgs}}
 \newcommand{\ifArgs}{\fld{IF\_Args}{args}}
 \newcommand{\ifBody}{\fld{IF\_Body}{body}}
+\newcommand{\ifDecreases}{\fld{IF\_Decreases}{decreases}}
 \newcommand{\ifImpure}{\fld{IF\_Impure}{impure}}
 \newcommand{\ifGhost}{\fld{IF\_Ghost}{ghost}}
 \newcommand{\ifRequires}{\fld{IF\_Requires}{requires}}
 \newcommand{\ifEnsures}{\fld{IF\_Ensures}{ensures}}
+
+% Decreases-entries: bottom, and the entry that is a value.
+\newcommand{\deBottom}{\kw{bottom}}
+\newcommand{\deValue}[1]{\kw{value}(#1)}
 
 % The state S in mode g: S with ghost := g.
 \newcommand{\inmode}[2]{#1{\downharpoonright}_{#2}}
