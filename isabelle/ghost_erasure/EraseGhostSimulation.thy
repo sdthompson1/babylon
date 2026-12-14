@@ -1315,7 +1315,7 @@ next
                   dv': "eval_decreases
                           (interp_term d fuel ((restore_scope full state1) \<lparr> IS_Ghost := Ghost \<rparr>))
                           decr = Inr decrVal'" and
-                  de: "decreases_error decrVal decrVal' = None"
+                  de: "decreases_error (map_option DE_Value decrVal) decrVal' = None"
                   by (auto split: sum.splits option.splits)
                 from CoreStmt_While H cv CV_Bool True body Continue dv' de
                 have rec_eq: "interp_statement d fuel (restore_scope full state1)
@@ -1562,10 +1562,11 @@ next
                   = Inr (newFull, retVal)"
       note D = state_erasedD[OF rel]
       \<comment> \<open>Take the full call apart: the function, the state with the arguments
-          bound, and the body's result. The contract checks of the full call passed
-          and did not change the state, so the body's result is the call's result.
-          (The erased function has no contract, see lookE below.) \<close>
-      from interp_function_call_InrE[OF H0] obtain f preF where
+          bound, and the body's result. The decreases check and the contract checks
+          of the full call passed and did not change the state, so the body's result
+          is the call's result. (The erased function has no decreases-term and no
+          contract, see lookE below.) \<close>
+      from interp_function_call_InrE[OF H0] obtain f preF m where
         f_lookup: "fmlookup (IS_Functions full) fnName = Some f" and
         len_eq: "length argTms = length (IF_Args f)" and
         tyLen_eq: "length argTys = length (IF_TyArgs f)" and
@@ -1581,10 +1582,14 @@ next
         bodyF0: "call_body (interp_statement_list d fuel) full f
                    (map (apply_subst (IS_TyArgs full)) argTys)
                    (map_args (interp_writable_lvalue d fuel) full (IF_Args f) argTms)
-                   (map_args (interp_term d fuel) full (IF_Args f) argTms) preF
+                   (map_args (interp_term d fuel) full (IF_Args f) argTms)
+                   (update_decreases_entry fnName m preF)
                  = Inr (newFull, retVal)" and
         ghF: "IS_Ghost full = NotGhost \<Longrightarrow> IF_Ghost f = NotGhost"
         by blast
+      \<comment> \<open>The body of the full call runs with the decreases-entry of the function
+          set, which the relation between the two states does not see. \<close>
+      let ?enterF = "update_decreases_entry fnName m preF"
       \<comment> \<open>Each argument is evaluated in the mode of its parameter. So the
           arguments are taken as pairs (parameter, term), and the evaluators as
           functions of such a pair. \<close>
@@ -1909,8 +1914,8 @@ next
         \<comment> \<open>Babylon body. \<close>
         from bodyF Inl
         obtain bodyRes where bodyEval:
-          "interp_statement_list d fuel preF bodyStmts = Inr bodyRes"
-          by (cases "interp_statement_list d fuel preF bodyStmts")
+          "interp_statement_list d fuel ?enterF bodyStmts = Inr bodyRes"
+          by (cases "interp_statement_list d fuel ?enterF bodyStmts")
              (simp_all add: call_body_def)
         show ?thesis
         proof (cases bodyRes)
@@ -1950,9 +1955,11 @@ next
           then obtain envB' where
             bodyT: "core_statement_list_type ?envB NotGhost bodyStmts = Some envB'"
             by (auto simp: ngI)
-          have funsP: "IS_Functions preF = funs"
+          have funsP: "IS_Functions ?enterF = funs"
             using fold_process_one_arg_preserves_globals_funs[OF foldF] funs_eq by simp
-          from IH_stmts[OF fnBg funsP fgB relP bodyT bodyEval] obtain bodyResE where
+          have relP': "state_erased ?envB (emb @ extraA) ?enterF preE"
+            using relP by simp
+          from IH_stmts[OF fnBg funsP fgB relP' bodyT bodyEval] obtain bodyResE where
             bodyE: "interp_statement_list d fuel preE
                       (erase_ghost_statement_list ?ft bodyStmts) = Inr bodyResE" and
             bre: "result_erased envB' (emb @ extraA) bodyRes bodyResE"

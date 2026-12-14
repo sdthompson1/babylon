@@ -305,7 +305,8 @@ definition ghost_const_fun_info :: "CoreType \<Rightarrow> FunInfo" where
 
 (* Return a CoreFunction to represent a ghost constant. *)
 definition ghost_const_fun :: "CoreTerm \<Rightarrow> CoreFunction" where
-  "ghost_const_fun tm = \<lparr> CF_Args = [], CF_Body = Some [CoreStmt_Return tm] \<rparr>"
+  "ghost_const_fun tm =
+     \<lparr> CF_Args = [], CF_Body = Some [CoreStmt_Return tm], CF_Decreases = None \<rparr>"
 
 (* Ghost and non-ghost constants share the same elaboration logic, differing
    only in how the constant is represented:
@@ -734,7 +735,8 @@ definition elab_function_decl ::
                            | Inr bodyOpt \<Rightarrow>
                                Inr (env, elabEnv,
                                     m \<lparr> CM_Functions :=
-                                          fmupd name \<lparr> CF_Args = paramNames, CF_Body = bodyOpt \<rparr>
+                                          fmupd name \<lparr> CF_Args = paramNames, CF_Body = bodyOpt,
+                                                       CF_Decreases = None \<rparr>
                                                 (CM_Functions m) \<rparr>))))
                    | None \<Rightarrow>
                        \<comment> \<open>Not previously declared. This is either a declaration only, or
@@ -768,7 +770,8 @@ definition elab_function_decl ::
                                        (if isDefinition
                                         then m' \<lparr> CM_Functions :=
                                                     fmupd name \<lparr> CF_Args = paramNames,
-                                                                 CF_Body = bodyOpt \<rparr>
+                                                                 CF_Body = bodyOpt,
+                                                                 CF_Decreases = None \<rparr>
                                                           (CM_Functions m') \<rparr>
                                         else m')))))))))"
 

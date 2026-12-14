@@ -64,8 +64,8 @@ definition cast_result_type ::
             \<and> (ghost = NotGhost \<longrightarrow> is_runtime_type env t)
          then Some t else None)"
 
-(* The optional decreases-term of a While loop. It may be absent; if present it
-   is a Ghost term whose type is a valid decreases type (see
+(* The optional decreases-term of a While loop or function. It may be absent;
+   if present, it is a Ghost term whose type is a valid decreases type (see
    is_valid_decreases_type). *)
 fun has_valid_decreases_type :: "CoreTyEnv \<Rightarrow> CoreTerm option \<Rightarrow> bool" where
   "has_valid_decreases_type env None = True"

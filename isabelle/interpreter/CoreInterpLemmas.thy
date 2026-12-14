@@ -269,6 +269,103 @@ lemma value_position_list_Nil [simp]: "value_position_list state (Inr []) = Inr 
 
 
 (* ========================================================================== *)
+(* Lemmas about decreases-terms *)
+(* ========================================================================== *)
+
+(* A successful decreases check: there is no term, or the term has a value
+   that passed decreases_value_error and is below the entry of fnName. *)
+lemma call_decreases_InrD:
+  assumes "call_decreases ev fnName decr st = Inr m"
+  shows "(decr = None \<and> m = None)
+       \<or> (\<exists>tm v. decr = Some tm \<and> m = Some v
+              \<and> fmlookup (IS_Decreases st) fnName \<noteq> Some DE_Bottom
+              \<and> ev (st \<lparr> IS_Ghost := Ghost,
+                           IS_Decreases := fmupd fnName DE_Bottom (IS_Decreases st) \<rparr>) tm
+                  = Inr v
+              \<and> decreases_value_error v = None
+              \<and> decreases_error (fmlookup (IS_Decreases st) fnName) (Some v) = None)"
+  using assms
+  by (cases decr) (auto simp: call_decreases_def split: if_splits sum.splits option.splits)
+
+(* A failed decreases check is a RuntimeError, or the error of the term or of
+   its value. *)
+lemma call_decreases_InlD:
+  assumes "call_decreases ev fnName decr st = Inl err"
+  shows "err = RuntimeError
+       \<or> (\<exists>tm. decr = Some tm
+              \<and> (ev (st \<lparr> IS_Ghost := Ghost,
+                           IS_Decreases := fmupd fnName DE_Bottom (IS_Decreases st) \<rparr>) tm
+                    = Inl err
+                  \<or> (\<exists>v. ev (st \<lparr> IS_Ghost := Ghost,
+                                 IS_Decreases := fmupd fnName DE_Bottom (IS_Decreases st) \<rparr>) tm
+                          = Inr v
+                        \<and> decreases_value_error v = Some err)))"
+proof (cases decr)
+  case None
+  with assms show ?thesis by simp
+next
+  case (Some tm)
+  show ?thesis
+  proof (cases "fmlookup (IS_Decreases st) fnName = Some DE_Bottom")
+    case True
+    with assms Some show ?thesis by (simp add: call_decreases_def)
+  next
+    case False
+    let ?st' = "st \<lparr> IS_Ghost := Ghost,
+                       IS_Decreases := fmupd fnName DE_Bottom (IS_Decreases st) \<rparr>"
+    show ?thesis
+    proof (cases "eval_decreases (ev ?st') decr")
+      case (Inl e)
+      with assms Some False have "e = err" by (simp add: call_decreases_def)
+      with eval_decreases_Inl[OF Inl] Some show ?thesis by auto
+    next
+      case (Inr m)
+      with assms Some False have "err = RuntimeError"
+        by (auto simp: call_decreases_def split: option.splits dest: decreases_error_SomeD)
+      then show ?thesis by simp
+    qed
+  qed
+qed
+
+(* Binding the arguments of a call and setting the decreases-entry commute:
+   process_one_arg does not look at the entries. *)
+lemma process_one_arg_update_decreases_entry:
+  "process_one_arg a (Inr (update_decreases_entry fnName m st))
+     = map_sum id (update_decreases_entry fnName m) (process_one_arg a (Inr st))"
+proof (cases m)
+  case None
+  show ?thesis unfolding None by (cases "process_one_arg a (Inr st)") simp_all
+next
+  case (Some v)
+  show ?thesis
+    unfolding Some
+    by (cases "(a, (Inr st :: InterpError + _))" rule: process_one_arg.cases)
+       (simp_all add: Let_def)
+qed
+
+lemma fold_process_one_arg_update_decreases_entry:
+  "fold process_one_arg args (Inr (update_decreases_entry fnName m st))
+     = map_sum id (update_decreases_entry fnName m) (fold process_one_arg args (Inr st))"
+proof (induction args arbitrary: st)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons a args)
+  show ?case
+  proof (cases "process_one_arg a (Inr st)")
+    case (Inl err)
+    then show ?thesis
+      by (simp add: process_one_arg_update_decreases_entry fold_process_one_arg_error)
+  next
+    case (Inr st')
+    then show ?thesis
+      by (simp add: process_one_arg_update_decreases_entry Cons.IH)
+  qed
+qed
+
+
+
+(* ========================================================================== *)
 (* Lemmas about call_args_alias *)
 (* ========================================================================== *)
 
@@ -464,15 +561,18 @@ lemma map_args_Ghost:
 (* ========================================================================== *)
 
 (* A call that succeeds found its function, was given the right numbers of
-   arguments, bound them successfully, and then its body (call_body) produced
-   the call's result. The contract checks are gone from the conclusion: they
-   passed, and a passing check does not change anything (checked_call_Inr).
+   arguments, bound them successfully, passed the decreases check with some
+   measure m (None for a function without a decreases-term), and then its body
+   (call_body), run with the decreases-entry set from m, produced the call's
+   result. The contract checks are gone from the conclusion: they passed, and
+   a passing check does not change anything (checked_call_Inr).
 
    This is the elimination rule that the frame, preservation, world and ghost
-   erasure proofs use to get at the body of a call. *)
+   erasure proofs use to get at the body of a call. For a function without a
+   decreases-term see interp_function_call_no_decreases_InrE below. *)
 lemma interp_function_call_InrE:
   assumes H: "interp_function_call d (Suc fuel) state fnName argTys argTms = Inr r"
-  obtains f preCallState where
+  obtains f preCallState m where
     "fmlookup (IS_Functions state) fnName = Some f"
     and "length argTms = length (IF_Args f)"
     and "length argTys = length (IF_TyArgs f)"
@@ -484,10 +584,12 @@ lemma interp_function_call_InrE:
                          IS_TyArgs := fmap_of_list (zip (IF_TyArgs f)
                                         (map (apply_subst (IS_TyArgs state)) argTys)) \<rparr>))
          = Inr preCallState"
+    and "call_decreases (interp_term d fuel) fnName (IF_Decreases f) preCallState = Inr m"
     and "call_body (interp_statement_list d fuel) state f
            (map (apply_subst (IS_TyArgs state)) argTys)
            (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
-           (map_args (interp_term d fuel) state (IF_Args f) argTms) preCallState = Inr r"
+           (map_args (interp_term d fuel) state (IF_Args f) argTms)
+           (update_decreases_entry fnName m preCallState) = Inr r"
     and "IS_Ghost state = NotGhost \<Longrightarrow> IF_Ghost f = NotGhost"
 proof (cases "fmlookup (IS_Functions state) fnName")
   case None
@@ -524,28 +626,147 @@ next
       have "(case call_args_alias (IF_Args f)
                     (map_args (interp_lvalue d fuel False) state (IF_Args f) argTms) of
                Some err \<Rightarrow> Inl err
-             | None \<Rightarrow> checked_call (interp_term_list d fuel) f ?refResults ?valResults
+             | None \<Rightarrow>
+                 (case call_decreases (interp_term d fuel) fnName (IF_Decreases f)
+                         preCallState of
+                    Inl err \<Rightarrow> Inl err
+                  | Inr m \<Rightarrow>
+                      checked_call (interp_term_list d fuel) fnName m f ?refResults ?valResults
                          ?calleeTyArgs ?clearedState
                          (call_body (interp_statement_list d fuel) state f ?resolvedTys
-                            ?refResults ?valResults preCallState)) = Inr r"
+                            ?refResults ?valResults (update_decreases_entry fnName m preCallState))))
+             = Inr r"
         by (simp add: Let_def)
-      hence "checked_call (interp_term_list d fuel) f ?refResults ?valResults
+      then obtain m where
+        ms: "call_decreases (interp_term d fuel) fnName (IF_Decreases f) preCallState = Inr m"
+        and "checked_call (interp_term_list d fuel) fnName m f ?refResults ?valResults
               ?calleeTyArgs ?clearedState
               (call_body (interp_statement_list d fuel) state f ?resolvedTys
-                 ?refResults ?valResults preCallState) = Inr r"
-        by (auto split: option.splits)
-      from checked_call_Inr[OF this]
+                 ?refResults ?valResults (update_decreases_entry fnName m preCallState)) = Inr r"
+        by (auto split: option.splits sum.splits)
+      from checked_call_Inr[OF this(2)]
       have body: "call_body (interp_statement_list d fuel) state f ?resolvedTys
-                    ?refResults ?valResults preCallState = Inr r" .
-      show ?thesis by (rule that[OF lk len_args len_tys fold body gh])
+                    ?refResults ?valResults (update_decreases_entry fnName m preCallState) = Inr r" .
+      show ?thesis by (rule that[OF lk len_args len_tys fold ms body gh])
     qed
   qed
 qed
 
+(* The same for a function without a decreases-term: nothing is evaluated for
+   the term, and the body runs in the pre call state itself. This is the rule
+   as it was before functions had decreases-terms; it is the one to use for a
+   ghost-free program, where no function has a decreases-term. *)
+lemma interp_function_call_no_decreases_InrE:
+  assumes H: "interp_function_call d (Suc fuel) state fnName argTys argTms = Inr r"
+    and nd: "\<forall>f. fmlookup (IS_Functions state) fnName = Some f \<longrightarrow> IF_Decreases f = None"
+  obtains f preCallState where
+    "fmlookup (IS_Functions state) fnName = Some f"
+    and "length argTms = length (IF_Args f)"
+    and "length argTys = length (IF_TyArgs f)"
+    and "fold process_one_arg
+           (zip (IF_Args f)
+                (zip (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
+                     (map_args (interp_term d fuel) state (IF_Args f) argTms)))
+           (Inr (state \<lparr> IS_Locals := fmempty, IS_Refs := fmempty, IS_ConstLocals := {||},
+                         IS_TyArgs := fmap_of_list (zip (IF_TyArgs f)
+                                        (map (apply_subst (IS_TyArgs state)) argTys)) \<rparr>))
+         = Inr preCallState"
+    and "call_body (interp_statement_list d fuel) state f
+           (map (apply_subst (IS_TyArgs state)) argTys)
+           (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
+           (map_args (interp_term d fuel) state (IF_Args f) argTms) preCallState = Inr r"
+    and "IS_Ghost state = NotGhost \<Longrightarrow> IF_Ghost f = NotGhost"
+proof (rule interp_function_call_InrE[OF H])
+  fix f preCallState m
+  assume lk: "fmlookup (IS_Functions state) fnName = Some f"
+    and len_args: "length argTms = length (IF_Args f)"
+    and len_tys: "length argTys = length (IF_TyArgs f)"
+    and fold: "fold process_one_arg
+           (zip (IF_Args f)
+                (zip (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
+                     (map_args (interp_term d fuel) state (IF_Args f) argTms)))
+           (Inr (state \<lparr> IS_Locals := fmempty, IS_Refs := fmempty, IS_ConstLocals := {||},
+                         IS_TyArgs := fmap_of_list (zip (IF_TyArgs f)
+                                        (map (apply_subst (IS_TyArgs state)) argTys)) \<rparr>))
+         = Inr preCallState"
+    and ms: "call_decreases (interp_term d fuel) fnName (IF_Decreases f) preCallState = Inr m"
+    and body: "call_body (interp_statement_list d fuel) state f
+           (map (apply_subst (IS_TyArgs state)) argTys)
+           (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
+           (map_args (interp_term d fuel) state (IF_Args f) argTms)
+           (update_decreases_entry fnName m preCallState) = Inr r"
+    and gh: "IS_Ghost state = NotGhost \<Longrightarrow> IF_Ghost f = NotGhost"
+  from nd lk have "IF_Decreases f = None" by simp
+  with ms have "m = None" by simp
+  with body have body': "call_body (interp_statement_list d fuel) state f
+           (map (apply_subst (IS_TyArgs state)) argTys)
+           (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
+           (map_args (interp_term d fuel) state (IF_Args f) argTms) preCallState = Inr r"
+    by simp
+  show thesis by (rule that[OF lk len_args len_tys fold body' gh])
+qed
+
+(* The clause of interp_function_call for a function without a decreases-term:
+   the clause as it was before functions had decreases-terms. *)
+lemma interp_function_call_no_decreases:
+  assumes lk: "fmlookup (IS_Functions state) fnName = Some f"
+    and nd: "IF_Decreases f = None"
+  shows "interp_function_call d (Suc fuel) state fnName argTys argTms =
+    (if IS_Ghost state = NotGhost \<and> IF_Ghost f = Ghost then Inl TypeError
+     else if length argTms \<noteq> length (IF_Args f) then Inl TypeError
+     else if length argTys \<noteq> length (IF_TyArgs f) then Inl TypeError
+     else
+       let refResults = map_args (interp_lvalue d fuel True) state (IF_Args f) argTms;
+           valResults = map_args (interp_term d fuel) state (IF_Args f) argTms;
+           argTuples = zip (IF_Args f) (zip refResults valResults);
+           calleeTyArgsList = map (apply_subst (IS_TyArgs state)) argTys;
+           calleeTyArgsMap = fmap_of_list (zip (IF_TyArgs f) calleeTyArgsList);
+           clearedState = state \<lparr> IS_Locals := fmempty,
+                                  IS_Refs := fmempty,
+                                  IS_ConstLocals := {||},
+                                  IS_TyArgs := calleeTyArgsMap \<rparr>
+       in
+         (case fold process_one_arg argTuples (Inr clearedState) of
+           Inl err \<Rightarrow> Inl err
+         | Inr preCallState \<Rightarrow>
+             (case call_args_alias (IF_Args f)
+                     (map_args (interp_lvalue d fuel False) state (IF_Args f) argTms) of
+               Some err \<Rightarrow> Inl err
+             | None \<Rightarrow>
+             checked_call (interp_term_list d fuel) fnName None f refResults valResults
+               calleeTyArgsMap clearedState
+               (call_body (interp_statement_list d fuel) state f calleeTyArgsList
+                  refResults valResults preCallState))))"
+  using lk nd by (simp add: Let_def cong: sum.case_cong option.case_cong)
+
+(* For such a function the contract checks run in the states they ran in
+   before, with no update of the decreases-entries left in them. *)
+lemma checked_call_no_decreases:
+  "checked_call ev fnName None f refResults valResults calleeTyArgs clearedState bodyResult =
+    (case check_conditions ev (IF_Requires f)
+            (contract_pre_args (IF_Args f) refResults valResults)
+            (clearedState \<lparr> IS_Ghost := Ghost \<rparr>) of
+       Some err \<Rightarrow> Inl err
+     | None \<Rightarrow>
+         (case bodyResult of
+            Inl err \<Rightarrow> Inl err
+          | Inr (newState, retVal) \<Rightarrow>
+              (case check_conditions ev (IF_Ensures f)
+                      (contract_post_args (IF_Args f) refResults valResults retVal)
+                      (newState \<lparr> IS_Locals := fmempty,
+                                  IS_Refs := fmempty,
+                                  IS_ConstLocals := {||},
+                                  IS_TyArgs := calleeTyArgs,
+                                  IS_Ghost := Ghost \<rparr>) of
+                 Some err \<Rightarrow> Inl err
+               | None \<Rightarrow> Inr (newState, retVal))))"
+  by (auto simp: checked_call_def split: option.splits sum.splits)
+
 (* The result of a call that reaches its body, built from its parts: it is the
    result of the body, a value or an error (for a value, the converse of
-   interp_function_call_InrE). For a function without a contract and without
-   ghost parameters, so that every argument is evaluated in the state itself. *)
+   interp_function_call_InrE). For a function without a contract, without a
+   decreases-term and without ghost parameters, so that every argument is
+   evaluated in the state itself. *)
 lemma interp_function_call_I:
   assumes "fmlookup (IS_Functions state) fnName = Some f"
       and "length argTms = length (IF_Args f)"
@@ -565,12 +786,13 @@ lemma interp_function_call_I:
              (map (apply_subst (IS_TyArgs state)) argTys)
              (map (interp_writable_lvalue d fuel state) argTms)
              (map (interp_term d fuel state) argTms) preCallState = r"
+      and "IF_Decreases f = None"
   shows "interp_function_call d (Suc fuel) state fnName argTys argTms = r"
 proof -
   have m: "map_args ev state (IF_Args f) argTms = map (ev state) argTms"
     for ev :: "'a InterpState \<Rightarrow> CoreTerm \<Rightarrow> 'b"
     by (rule map_args_no_ghost[OF assms(2)[symmetric] ng])
-  from assms(1-4,6-10) show ?thesis
+  from assms(1-4,6-11) show ?thesis
     by (auto simp: Let_def checked_call_no_contract m)
 qed
 

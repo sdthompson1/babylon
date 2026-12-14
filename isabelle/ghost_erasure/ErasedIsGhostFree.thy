@@ -106,10 +106,18 @@ proof -
       by auto
     thus ?thesis by (simp add: erase_ghost_statement_list_ghost_free)
   qed
+  have decr: "CF_Decreases f = None"
+    if lk: "fmlookup (CM_Functions (erase_ghost_module m)) name = Some f" for name f
+  proof -
+    from lk obtain f0 where
+      f: "f = erase_ghost_function (TE_Functions (CM_TyEnv m)) name f0"
+      unfolding erase_ghost_module_fun_lookup by blast
+    thus ?thesis by simp
+  qed
   have env_eq: "CM_TyEnv (erase_ghost_module m) = ?envE" by simp
   show ?thesis
     unfolding core_module_ghost_free_def env_eq
-    using fns gd tv bodies by blast
+    using fns gd tv bodies decr by blast
 qed
 
 end

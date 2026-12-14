@@ -692,7 +692,7 @@ next
               obtain decrVal' where
                 dv': "eval_decreases (interp_term d fuel (?rs \<lparr> IS_Ghost := Ghost \<rparr>)) decr
                         = Inr decrVal'" and
-                de: "decreases_error decrVal decrVal' = None"
+                de: "decreases_error (map_option DE_Value decrVal) decrVal' = None"
                 by (auto split: sum.splits option.splits)
               from CoreStmt_While H cv CV_Bool True body Continue dv' de
               have rec_eq: "interp_statement d fuel ?rs
@@ -812,7 +812,7 @@ next
           so the body's result is the call's result. \<close>
       let ?refResults = "\<lambda>f. map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms"
       let ?valResults = "\<lambda>f. map_args (interp_term d fuel) state (IF_Args f) argTms"
-      from interp_function_call_InrE[OF H0] obtain f preCallState where
+      from interp_function_call_InrE[OF H0] obtain f preCallState m where
         f_lookup: "fmlookup (IS_Functions state) fnName = Some f" and
         len_eq: "length argTms = length (IF_Args f)" and
         tyLen_eq: "length argTys = length (IF_TyArgs f)" and
@@ -824,8 +824,11 @@ next
                   = Inr preCallState" and
         body: "call_body (interp_statement_list d fuel) state f
                  (map (apply_subst (IS_TyArgs state)) argTys)
-                 (?refResults f) (?valResults f) preCallState = Inr (state', retVal)"
+                 (?refResults f) (?valResults f) (update_decreases_entry fnName m preCallState)
+               = Inr (state', retVal)"
         by blast
+      \<comment> \<open>The body runs with the decreases-entry of the function set. \<close>
+      let ?enterState = "update_decreases_entry fnName m preCallState"
       from fold_process_one_arg_keeps_datatypes[OF fold_eq]
       have pre_gf: "IS_Datatypes preCallState = IS_Datatypes state"
         by simp
@@ -836,8 +839,8 @@ next
         \<comment> \<open>Babylon body. \<close>
         from body Inl
         obtain bodyRes where bodyEval:
-          "interp_statement_list d fuel preCallState bodyStmts = Inr bodyRes"
-          by (cases "interp_statement_list d fuel preCallState bodyStmts")
+          "interp_statement_list d fuel ?enterState bodyStmts = Inr bodyRes"
+          by (cases "interp_statement_list d fuel ?enterState bodyStmts")
              (simp_all add: call_body_def)
         show ?thesis
         proof (cases bodyRes)
@@ -847,8 +850,9 @@ next
         next
           case (Return postCallState bodyRetVal)
           from IH_stmt_list bodyEval
-          have "datatypes_eq preCallState (result_state bodyRes)" by blast
-          with Return have body_eq: "datatypes_eq preCallState postCallState" by simp
+          have "datatypes_eq ?enterState (result_state bodyRes)" by blast
+          with Return have body_eq: "datatypes_eq preCallState postCallState"
+            by (simp add: datatypes_eq_def)
           from body Inl bodyEval Return
           have state'_eq: "state' = restore_scope state postCallState"
             by (simp add: call_body_def split: sum.splits)

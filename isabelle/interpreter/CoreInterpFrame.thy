@@ -33,6 +33,11 @@ lemma frame_addrs_IS_Ghost [simp]:
   "frame_addrs (state \<lparr> IS_Ghost := g \<rparr>) = frame_addrs state"
   by (simp add: frame_addrs_def)
 
+(* Nor on the decreases-entries. *)
+lemma frame_addrs_update_decreases_entry [simp]:
+  "frame_addrs (update_decreases_entry fnName m state) = frame_addrs state"
+  by (simp add: frame_addrs_def)
+
 lemma frame_addrs_localI:
   "fmlookup (IS_Locals state) name = Some a \<Longrightarrow> a \<in> frame_addrs state"
   unfolding frame_addrs_def by blast
@@ -995,7 +1000,7 @@ next
               from CoreStmt_While H cv CV_Bool True body Continue
               obtain decrVal' where
                 dv': "eval_decreases (interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr = Inr decrVal'" and
-                de: "decreases_error decrVal decrVal' = None"
+                de: "decreases_error (map_option DE_Value decrVal) decrVal' = None"
                 by (auto split: sum.splits option.splits)
               from CoreStmt_While H cv CV_Bool True body Continue dv' de
               have rec_eq: "interp_statement d fuel ?rs
@@ -1117,7 +1122,7 @@ next
       \<comment> \<open>Take the call apart: the function, the state with the arguments bound, and
           the body's result. The contract checks passed and did not change the state,
           so the body's result is the call's result. \<close>
-      from interp_function_call_InrE[OF H0] obtain f preCallState where
+      from interp_function_call_InrE[OF H0] obtain f preCallState m where
         f_lookup: "fmlookup (IS_Functions state) fnName = Some f" and
         len_eq: "length argTms = length (IF_Args f)" and
         tyLen_eq: "length argTys = length (IF_TyArgs f)" and
@@ -1133,9 +1138,12 @@ next
         body: "call_body (interp_statement_list d fuel) state f
                  (map (apply_subst (IS_TyArgs state)) argTys)
                  (map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms)
-                 (map_args (interp_term d fuel) state (IF_Args f) argTms) preCallState
+                 (map_args (interp_term d fuel) state (IF_Args f) argTms)
+                 (update_decreases_entry fnName m preCallState)
                  = Inr (state', retVal)"
         by blast
+      \<comment> \<open>The body runs with the decreases-entry of the function set. \<close>
+      let ?enterState = "update_decreases_entry fnName m preCallState"
       let ?refResults = "map_args (interp_writable_lvalue d fuel) state (IF_Args f) argTms"
       let ?valResults = "map_args (interp_term d fuel) state (IF_Args f) argTms"
       let ?argTuples = "zip (IF_Args f) (zip ?refResults ?valResults)"
@@ -1176,8 +1184,8 @@ next
         \<comment> \<open>Babylon body. \<close>
         from body Inl
         obtain bodyRes where bodyEval:
-          "interp_statement_list d fuel preCallState bodyStmts = Inr bodyRes"
-          by (cases "interp_statement_list d fuel preCallState bodyStmts")
+          "interp_statement_list d fuel ?enterState bodyStmts = Inr bodyRes"
+          by (cases "interp_statement_list d fuel ?enterState bodyStmts")
              (simp_all add: call_body_def)
         show ?thesis
         proof (cases bodyRes)
@@ -1187,8 +1195,9 @@ next
         next
           case (Return postCallState bodyRetVal)
           from IH_stmt_list bodyEval
-          have "frame_step preCallState (result_state bodyRes)" by blast
-          with Return have body_fs: "frame_step preCallState postCallState" by simp
+          have "frame_step ?enterState (result_state bodyRes)" by blast
+          with Return have body_fs: "frame_step preCallState postCallState"
+            by (simp add: frame_step_def)
           from body Inl bodyEval Return
           have state'_eq: "state' = restore_scope state postCallState"
             by (simp add: call_body_def split: sum.splits)

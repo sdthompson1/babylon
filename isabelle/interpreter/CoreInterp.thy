@@ -413,7 +413,8 @@ fun bind_ref :: "string \<Rightarrow> (nat \<times> LValuePath list) \<Rightarro
    - old_state: the state before entering the scope
    - new_state: the state after executing the inner scope
    Returns: new_state with locals/refs restored and store truncated. The
-   type arguments and the ghost mode of the old state are put back too. *)
+   type arguments, the ghost mode and the decreases-entries of the old state
+   are put back too. *)
 fun restore_scope :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState" where
   "restore_scope old_state new_state =
     new_state \<lparr> IS_Locals := IS_Locals old_state,
@@ -421,6 +422,7 @@ fun restore_scope :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> 
                 IS_ConstLocals := IS_ConstLocals old_state,
                 IS_TyArgs := IS_TyArgs old_state,
                 IS_Ghost := IS_Ghost old_state,
+                IS_Decreases := IS_Decreases old_state,
                 IS_Store := take (length (IS_Store old_state)) (IS_Store new_state) \<rparr>"
 
 (* Exchange values at two lvalue locations *)
@@ -872,20 +874,27 @@ definition conditions_error :: "CoreValue list \<Rightarrow> InterpError option"
 
 
 (* ========================================================================== *)
-(* Decreases-terms of loops *)
+(* Decreases-terms *)
 (* ========================================================================== *)
 
-(* The value of a decreases-term is checked whenever it is evaluated: it must
-   be a bool, an integer (finite or mathematical), or a record of such values,
-   and every mathematical integer in it must be non-negative. (The mathematical
-   integers are not well-ordered, so this is the convention under which a
-   decreases-value is bounded below.) A negative mathematical integer is a
-   RuntimeError. A value of any other shape is a TypeError, which cannot arise
-   in a well-typed program, since a decreases-term has a valid decreases type. *)
+(* Check a decreases-value for validity. 
+
+   Negative MathInts are rejected with a RuntimeError. (The integers are not well-ordered,
+   so this is the convention under which a decreases-value is bounded below.)
+
+   Values of an invalid decreases type (e.g. variants, arrays), or out-of-range
+   FiniteInts, are rejected with a TypeError. (This cannot occur in a well-typed program.)
+
+   The check descends recursively into record fields.
+
+   Not to be confused with decreases_error, which is the check that the value actually
+   decreased.
+*)
 function decreases_value_error :: "CoreValue \<Rightarrow> InterpError option"
 and decreases_fields_error :: "(string \<times> CoreValue) list \<Rightarrow> InterpError option" where
   "decreases_value_error (CV_Bool _) = None"
-| "decreases_value_error (CV_FiniteInt _ _ _) = None"
+| "decreases_value_error (CV_FiniteInt sign bits i) =
+    (if int_fits sign bits i then None else Some TypeError)"
 | "decreases_value_error (CV_Int i) = (if i < 0 then Some RuntimeError else None)"
 | "decreases_value_error (CV_Record flds) = decreases_fields_error flds"
 | "decreases_value_error (CV_Variant _ _) = Some TypeError"
@@ -905,39 +914,80 @@ and decreases_fields_error :: "(string \<times> CoreValue) list \<Rightarrow> In
 termination decreases_value_error
   by (relation "measure (case_sum (\<lambda>v. Suc (size v)) (\<lambda>flds. size (CV_Record flds)))") auto
 
-(* The strict ordering on decreases-values: false is below true; integers are
-   ordered as usual; records are ordered lexicographically, field by field.
-   Values of different shapes are never ordered (this cannot arise in a
-   well-typed program, where the two values compared have the same type). *)
-function (sequential) decreases_lt :: "CoreValue \<Rightarrow> CoreValue \<Rightarrow> bool"
-and decreases_fields_lt :: "(string \<times> CoreValue) list \<Rightarrow> (string \<times> CoreValue) list \<Rightarrow> bool" where
-  "decreases_lt (CV_Bool a) (CV_Bool b) = (\<not> a \<and> b)"
-| "decreases_lt (CV_FiniteInt _ _ a) (CV_FiniteInt _ _ b) = (a < b)"
-| "decreases_lt (CV_Int a) (CV_Int b) = (a < b)"
-| "decreases_lt (CV_Record flds1) (CV_Record flds2) = decreases_fields_lt flds1 flds2"
-| "decreases_lt _ _ = False"
 
-| "decreases_fields_lt ((_, a) # flds1) ((_, b) # flds2) =
-    (decreases_lt a b \<or> (a = b \<and> decreases_fields_lt flds1 flds2))"
-| "decreases_fields_lt _ _ = False"
+(* This predicate says that two decreases-values have the same shape: both are bools,
+   both finite integers (of any sign and width), both mathematical integers, or both
+   records with equally many fields of the same shapes, in order. *)
+function (sequential) same_shape :: "CoreValue \<Rightarrow> CoreValue \<Rightarrow> bool"
+and same_shapes :: "(string \<times> CoreValue) list \<Rightarrow> (string \<times> CoreValue) list \<Rightarrow> bool" where
+  "same_shape (CV_Bool _) (CV_Bool _) = True"
+| "same_shape (CV_FiniteInt _ _ _) (CV_FiniteInt _ _ _) = True"
+| "same_shape (CV_Int _) (CV_Int _) = True"
+| "same_shape (CV_Record flds1) (CV_Record flds2) = same_shapes flds1 flds2"
+| "same_shape _ _ = False"
+
+| "same_shapes [] [] = True"
+| "same_shapes ((_, a) # flds1) ((_, b) # flds2) = (same_shape a b \<and> same_shapes flds1 flds2)"
+| "same_shapes _ _ = False"
   by pat_completeness auto
 
-termination decreases_lt
+termination same_shape
   by (relation "measure (case_sum (\<lambda>(a, b). Suc (size a))
                                   (\<lambda>(flds1, flds2). size (CV_Record flds1)))") auto
 
-(* Compare the values of a loop's decreases-term from before and after a run of
-   the loop body: the loop may continue only if the value strictly decreased.
-   A loop without a decreases-term has nothing to check. (The two values are
-   both present or both absent, so the last clause cannot arise.) *)
-fun decreases_error :: "CoreValue option \<Rightarrow> CoreValue option \<Rightarrow> InterpError option" where
-  "decreases_error None None = None"
-| "decreases_error (Some oldVal) (Some newVal) =
-    (if decreases_lt newVal oldVal then None else Some RuntimeError)"
-| "decreases_error _ _ = Some TypeError"
+(* Lexicographic comparison of two decreases-values: false is below true,
+   integers are ordered as usual, records are compared field by field. *)
+function (sequential) decreases_lex :: "CoreValue \<Rightarrow> CoreValue \<Rightarrow> bool"
+and decreases_fields_lex :: "(string \<times> CoreValue) list \<Rightarrow> (string \<times> CoreValue) list \<Rightarrow> bool" where
+  "decreases_lex (CV_Bool a) (CV_Bool b) = (\<not> a \<and> b)"
+| "decreases_lex (CV_FiniteInt _ _ a) (CV_FiniteInt _ _ b) = (a < b)"
+| "decreases_lex (CV_Int a) (CV_Int b) = (a < b)"
+| "decreases_lex (CV_Record flds1) (CV_Record flds2) = decreases_fields_lex flds1 flds2"
+| "decreases_lex _ _ = False"
 
-(* Evaluate a loop's optional decreases-term with the given term evaluator, and
-   check its value (see decreases_value_error).
+| "decreases_fields_lex ((_, a) # flds1) ((_, b) # flds2) =
+    (decreases_lex a b \<or> (a = b \<and> decreases_fields_lex flds1 flds2))"
+| "decreases_fields_lex _ _ = False"
+  by pat_completeness auto
+
+termination decreases_lex
+  by (relation "measure (case_sum (\<lambda>(a, b). Suc (size a))
+                                  (\<lambda>(flds1, flds2). size (CV_Record flds1)))") auto
+
+
+(* The ordering used for decreases-values.
+   Values of the same shape are compared by decreases_lex, and values of different shape
+   are never ordered.
+   On values that pass decreases_value_error, this is a well-founded ordering
+   (decreases_lt_wf, DecreasesOrder.thy).
+*)
+definition decreases_lt :: "CoreValue \<Rightarrow> CoreValue \<Rightarrow> bool" where
+  "decreases_lt v u = (same_shape v u \<and> decreases_lex v u)"
+
+
+(* Compare a new decreases-value with the previous one.
+   Returns Some RuntimeError if the value didn't decrease, or None otherwise.
+   Also returns None if there is nothing to compare (a function with no active call,
+   or no decreases-term at all). 
+
+   Not to be confused with decreases_value_error, which is checking whether a
+   decreases-value is itself valid (e.g., not a negative MathInt).
+*)
+fun decreases_error :: "DecreasesEntry option \<Rightarrow> CoreValue option \<Rightarrow> InterpError option" where
+  "decreases_error _ None = None"
+| "decreases_error None (Some newVal) = None"
+| "decreases_error (Some DE_Bottom) (Some newVal) = Some RuntimeError"
+| "decreases_error (Some (DE_Value oldVal)) (Some newVal) =
+    (if decreases_lt newVal oldVal then None else Some RuntimeError)"
+
+lemma decreases_error_SomeD:
+  "decreases_error entry newVal = Some err \<Longrightarrow> err = RuntimeError"
+  by (cases "(entry, newVal)" rule: decreases_error.cases) (auto split: if_splits)
+
+
+(* Evaluate an optional decreases-term with the given term evaluator, and
+   check it is a valid decreases-value (using decreases_value_error), e.g. not
+   a negative MathInt.
    (This was not included in the main interpreter mutual induction because doing
    so would have impacted a lot of existing proofs.) *)
 fun eval_decreases :: "(CoreTerm \<Rightarrow> InterpError + CoreValue) \<Rightarrow> CoreTerm option
@@ -959,15 +1009,94 @@ lemma eval_decreases_cong [fundef_cong]:
   shows "eval_decreases ev decr = eval_decreases ev' decr'"
   using assms by (cases decr') simp_all
 
-lemma eval_decreases_shape:
-  "eval_decreases ev decr = Inr v \<Longrightarrow> (v = None) = (decr = None)"
-  by (cases decr) (auto split: sum.splits option.splits)
-
 lemma eval_decreases_Inl:
   "eval_decreases ev decr = Inl err \<Longrightarrow>
    \<exists>tm. decr = Some tm
         \<and> (ev tm = Inl err \<or> (\<exists>v. ev tm = Inr v \<and> decreases_value_error v = Some err))"
   by (cases decr) (auto split: sum.splits option.splits)
+
+
+(* Make the decreases check for a call of fnName. The state st is the one in which
+   the arguments are bound.
+   On success: returns Inr with the value of the decreases-term, or None if there isn't a
+   decreases-term.
+   On failure: returns Inl RuntimeError if the value didn't decrease or was invalid (e.g.
+   negative MathInt), or Inl TypeError (type error, impossible in well-typed programs). 
+*)
+definition call_decreases ::
+    "('w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + CoreValue) \<Rightarrow> string \<Rightarrow> CoreTerm option
+     \<Rightarrow> 'w InterpState \<Rightarrow> InterpError + CoreValue option" where
+  "call_decreases ev fnName decr st =
+    (case decr of
+       None \<Rightarrow> Inr None
+     | Some _ \<Rightarrow>
+         \<comment> \<open>If the previous decreases-value is 'bottom', then it cannot decrease,
+            so return RuntimeError immediately. This arises when a decreases-term
+            calls its own function (directly or indirectly).\<close>
+         if fmlookup (IS_Decreases st) fnName = Some DE_Bottom then Inl RuntimeError
+         else
+           \<comment> \<open>Evaluate the decreases-term in the state (in Ghost mode), temporarily
+              setting the function's own entry to DE_Bottom\<close>
+           (case eval_decreases
+                   (ev (st \<lparr> IS_Ghost := Ghost,
+                             IS_Decreases := fmupd fnName DE_Bottom (IS_Decreases st) \<rparr>))
+                   decr of
+              Inl err \<Rightarrow> Inl err
+            | Inr m \<Rightarrow>
+                \<comment> \<open>Check that the value did actually decrease.\<close>
+                (case decreases_error (fmlookup (IS_Decreases st) fnName) m of
+                   Some err \<Rightarrow> Inl err
+                 | None \<Rightarrow> Inr m)))"
+
+lemma call_decreases_None [simp]: "call_decreases ev fnName None st = Inr None"
+  by (simp add: call_decreases_def)
+
+(* The evaluator is only ever applied to the decreases-term itself. *)
+lemma call_decreases_cong [fundef_cong]:
+  assumes "fnName = fnName'" and "decr = decr'" and "st = st'"
+    and "\<And>tm s. decr' = Some tm \<Longrightarrow> ev s tm = ev' s tm"
+  shows "call_decreases ev fnName decr st = call_decreases ev' fnName' decr' st'"
+proof (cases decr')
+  case None
+  with assms(2) show ?thesis by simp
+next
+  case (Some tm)
+  have "\<And>s. eval_decreases (ev s) decr' = eval_decreases (ev' s) decr'"
+    by (rule eval_decreases_cong[OF refl]) (use assms(4) in blast)
+  with Some assms(1-3) show ?thesis by (simp add: call_decreases_def)
+qed
+
+(* See CoreInterpLemmas.thy for: call_decreases_InrD, call_decreases_InlD *)
+
+
+(* Store the latest decreases-value for function fnName into the state.
+   Used when entering the function.
+   If there was no decreases-term, the state is left unchanged. *)
+fun update_decreases_entry ::
+    "string \<Rightarrow> CoreValue option \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState" where
+  "update_decreases_entry fnName None st = st"
+| "update_decreases_entry fnName (Some v) st =
+    st \<lparr> IS_Decreases := fmupd fnName (DE_Value v) (IS_Decreases st) \<rparr>"
+
+(* update_decreases_entry changes no other field. *)
+lemma update_decreases_entry_fields [simp]:
+  "IS_Globals (update_decreases_entry fnName m st) = IS_Globals st"
+  "IS_Locals (update_decreases_entry fnName m st) = IS_Locals st"
+  "IS_Refs (update_decreases_entry fnName m st) = IS_Refs st"
+  "IS_Store (update_decreases_entry fnName m st) = IS_Store st"
+  "IS_ConstLocals (update_decreases_entry fnName m st) = IS_ConstLocals st"
+  "IS_TyArgs (update_decreases_entry fnName m st) = IS_TyArgs st"
+  "IS_Ghost (update_decreases_entry fnName m st) = IS_Ghost st"
+  "IS_Datatypes (update_decreases_entry fnName m st) = IS_Datatypes st"
+  "IS_DataCtors (update_decreases_entry fnName m st) = IS_DataCtors st"
+  "IS_DataCtorsByType (update_decreases_entry fnName m st) = IS_DataCtorsByType st"
+  "IS_Functions (update_decreases_entry fnName m st) = IS_Functions st"
+  "IS_World (update_decreases_entry fnName m st) = IS_World st"
+  "IS_ExternAlloc (update_decreases_entry fnName m st) = IS_ExternAlloc st"
+  by (cases m; simp)+
+
+(* See CoreInterpLemmas.thy for: process_one_arg_update_decreases_entry,
+   fold_process_one_arg_update_decreases_entry. *)
 
 
 (* ========================================================================== *)
@@ -1068,6 +1197,8 @@ lemma check_conditions_Nil [simp]: "check_conditions ev [] args st = None"
 
    Inputs: 
     - ev: term-list evaluator (interp_term_list, partially applied to fuel and depth)
+    - fnName, m: the name of the function, and the result of its decreases check
+        (call_decreases)
     - f: the InterpFun to be called
     - refResults, valResults: term arguments (already evaluated)
     - calleeTyArgs: type arguments
@@ -1075,26 +1206,26 @@ lemma check_conditions_Nil [simp]: "check_conditions ev [] args st = None"
         calling frame's local variables removed)
     - bodyResult: the result of running the function body
 
-   Contracts are ghost code, so both checks below evaluate their terms in a state
-   with IS_Ghost := Ghost.
-
-   We first check all the preconditions of f, in the cleared state. If any fail, the error is
-   returned as the result, and bodyResult is not used.
+   We first check all the preconditions of f, in the cleared state (but with Ghost mode set
+   and with fnName's decreases-entry updated). If any fail, the error is returned as the
+   result, and bodyResult is not used.
 
    Otherwise, if bodyResult was successful, the postconditions are checked, in an appropriate
-   state (based on the bodyResult). If any postcondition fails, the error is returned the result.
+   state (based on the bodyResult). If any postcondition fails, the error is returned as the
+   result.
 
    Otherwise, bodyResult is returned, as if the contracts weren't there at all. *)
 definition checked_call ::
-    "('w InterpState \<Rightarrow> CoreTerm list \<Rightarrow> InterpError + CoreValue list) \<Rightarrow> 'w InterpFun
+    "('w InterpState \<Rightarrow> CoreTerm list \<Rightarrow> InterpError + CoreValue list)
+     \<Rightarrow> string \<Rightarrow> CoreValue option \<Rightarrow> 'w InterpFun
      \<Rightarrow> (InterpError + (nat \<times> LValuePath list)) list \<Rightarrow> (InterpError + CoreValue) list
      \<Rightarrow> (string, CoreType) fmap \<Rightarrow> 'w InterpState
      \<Rightarrow> InterpError + ('w InterpState \<times> CoreValue)
      \<Rightarrow> InterpError + ('w InterpState \<times> CoreValue)" where
-  "checked_call ev f refResults valResults calleeTyArgs clearedState bodyResult =
+  "checked_call ev fnName m f refResults valResults calleeTyArgs clearedState bodyResult =
     (case check_conditions ev (IF_Requires f)
             (contract_pre_args (IF_Args f) refResults valResults)
-            (clearedState \<lparr> IS_Ghost := Ghost \<rparr>) of
+            (update_decreases_entry fnName m (clearedState \<lparr> IS_Ghost := Ghost \<rparr>)) of
        Some err \<Rightarrow> Inl err
      | None \<Rightarrow>
          (case bodyResult of
@@ -1102,11 +1233,12 @@ definition checked_call ::
           | Inr (newState, retVal) \<Rightarrow>
               (case check_conditions ev (IF_Ensures f)
                       (contract_post_args (IF_Args f) refResults valResults retVal)
-                      (newState \<lparr> IS_Locals := fmempty,
-                                  IS_Refs := fmempty,
-                                  IS_ConstLocals := {||},
-                                  IS_TyArgs := calleeTyArgs,
-                                  IS_Ghost := Ghost \<rparr>) of
+                      (update_decreases_entry fnName m
+                         (newState \<lparr> IS_Locals := fmempty,
+                                     IS_Refs := fmempty,
+                                     IS_ConstLocals := {||},
+                                     IS_TyArgs := calleeTyArgs,
+                                     IS_Ghost := Ghost \<rparr>)) of
                  Some err \<Rightarrow> Inl err
                | None \<Rightarrow> Inr (newState, retVal))))"
 
@@ -1121,9 +1253,11 @@ lemma checked_call_cong [fundef_cong]:
     and "bodyResult = bodyResult'"
     and "\<And>s. ev s (IF_Requires f') = ev' s (IF_Requires f')"
     and "\<And>s. ev s (IF_Ensures f') = ev' s (IF_Ensures f')"
-  shows "checked_call ev f refResults valResults calleeTyArgs clearedState bodyResult
-         = checked_call ev' f' refResults' valResults' calleeTyArgs' clearedState' bodyResult'"
-  using assms(1-6)
+    and "fnName = fnName'" and "m = m'"
+  shows "checked_call ev fnName m f refResults valResults calleeTyArgs clearedState bodyResult
+         = checked_call ev' fnName' m' f' refResults' valResults' calleeTyArgs' clearedState'
+             bodyResult'"
+  using assms(1-6,9,10)
   by (simp add: checked_call_def
                 check_conditions_cong[where ev = ev and ev' = ev' and tms' = "IF_Requires f'",
                                       OF refl refl refl assms(7)]
@@ -1133,14 +1267,14 @@ lemma checked_call_cong [fundef_cong]:
 
 (* A successful checked call is a successful body. *)
 lemma checked_call_Inr:
-  "checked_call ev f refResults valResults calleeTyArgs clearedState bodyResult = Inr r
+  "checked_call ev fnName m f refResults valResults calleeTyArgs clearedState bodyResult = Inr r
    \<Longrightarrow> bodyResult = Inr r"
   by (auto simp: checked_call_def split: option.splits sum.splits)
 
 (* Without a contract, a checked call is just the body. *)
 lemma checked_call_no_contract:
   "IF_Requires f = [] \<Longrightarrow> IF_Ensures f = []
-   \<Longrightarrow> checked_call ev f refResults valResults calleeTyArgs clearedState bodyResult
+   \<Longrightarrow> checked_call ev fnName m f refResults valResults calleeTyArgs clearedState bodyResult
        = bodyResult"
   by (cases bodyResult) (auto simp: checked_call_def)
 
@@ -1159,8 +1293,9 @@ lemma checked_call_no_contract:
     - tyArgs: the actual type arguments of the call (ground types, one per type parameter of f)
     - refResults, valResults: term arguments (already evaluated)
     - preCallState: the state at the start of the call body (i.e. 'state', but with the caller's
-        local variables removed, and the callee's argument variables bound instead)
-   
+        local variables removed, the callee's argument variables bound instead, and the
+        callee's decreases-entry set if applicable)
+
    Returns: new state (after the function has returned) and return value; or an error.
    (This is the "bodyResult" that is passed to checked_call.)
 *)
@@ -1773,7 +1908,7 @@ where
                                 decr of
                           Inl err \<Rightarrow> Inl err
                         | Inr decrVal' \<Rightarrow>
-                            (case decreases_error decrVal decrVal' of
+                            (case decreases_error (map_option DE_Value decrVal) decrVal' of
                               Some err \<Rightarrow> Inl err
                             | None \<Rightarrow>
                                 interp_statement d fuel (restore_scope state state')
@@ -1898,12 +2033,19 @@ where
                           (map_args (interp_lvalue d fuel False) state (IF_Args f) argTms) of
                     Some err \<Rightarrow> Inl err
                   | None \<Rightarrow>
+                  \<comment> \<open>The decreases check, for a function with a decreases-term: the
+                     term is evaluated in the pre call state, and its value has to be
+                     below that of the innermost active call of the same function.\<close>
+                  (case call_decreases (interp_term d fuel) fnName (IF_Decreases f)
+                          preCallState of
+                    Inl err \<Rightarrow> Inl err
+                  | Inr m \<Rightarrow>
                   \<comment> \<open>Now delegate to 'checked_call' to run the pre- and post-condition checks,
                      and 'call_body' to run the function itself.\<close>
-                  checked_call (interp_term_list d fuel) f refResults valResults
+                  checked_call (interp_term_list d fuel) fnName m f refResults valResults
                     calleeTyArgsMap clearedState
                     (call_body (interp_statement_list d fuel) state f calleeTyArgsList
-                       refResults valResults preCallState))))
+                       refResults valResults (update_decreases_entry fnName m preCallState))))))
     | None \<Rightarrow> Inl TypeError)"
 
   by pat_completeness auto

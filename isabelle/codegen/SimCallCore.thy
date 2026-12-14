@@ -129,8 +129,11 @@ lemma call_core_any:
                rrs (map Inr vs) stn = Inr (st', v)"
 proof -
   from funs_relD[OF fr_funs[OF fr] cf] obtain ifn where ifl: "fmlookup (IS_Functions st) f = Some ifn"
-    and ifnm: "map fst (IF_Args ifn) = CF_Args cf"
+    and ifnm: "map fst (IF_Args ifn) = CF_Args cf" and ifd: "IF_Decreases ifn = None"
     by blast
+  \<comment> \<open>the function has no decreases-term, so the call is not checked\<close>
+  have nd: "\<forall>g. fmlookup (IS_Functions st) f = Some g \<longrightarrow> IF_Decreases g = None"
+    using ifl ifd by simp
   have "funs_exist_in_state st (CG_TyEnv cg)" using fr_matches[OF fr] unfolding state_matches_env_def by blast
   from this[unfolded funs_exist_in_state_def, rule_format, OF info] ifl
   have ifm: "fun_info_matches_interp_fun (CG_TyEnv cg) info ifn" by simp
@@ -151,7 +154,7 @@ proof -
     from mm b show ?thesis by (auto simp: split_beta)
   qed
   show ?thesis
-  proof (rule interp_function_call_InrE[OF call])
+  proof (rule interp_function_call_no_decreases_InrE[OF call nd])
     fix ifn' pre
     assume l': "fmlookup (IS_Functions st) f = Some ifn'"
       and alen': "length args = length (IF_Args ifn')" and tlen': "length tys = length (IF_TyArgs ifn')"

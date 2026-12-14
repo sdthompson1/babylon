@@ -962,6 +962,12 @@ proof -
     \<comment> \<open>Erasure removes the contract.\<close>
     have ctrE: "fun_contracts_well_typed ?E ?infoE"
       by (rule fun_contracts_well_typed_empty) simp_all
+    \<comment> \<open>Erasure removes the decreases-term.\<close>
+    have decrE: "has_valid_decreases_type
+                   (module_body_env_for ?E (CF_Args f) ?infoE) (CF_Decreases f)"
+      unfolding f by simp
+    have extE: "CF_Body f = None \<longrightarrow> CF_Decreases f = None"
+      unfolding f by simp
     show "\<exists>info. fmlookup (TE_Functions ?E) name = Some info
                  \<and> length (CF_Args f) = length (FI_TmArgs info)
                  \<and> distinct (CF_Args f)
@@ -971,8 +977,11 @@ proof -
                         core_statement_list_type
                           (module_body_env_for ?E (CF_Args f) info) (FI_Ghost info) body
                         \<noteq> None)
-                 \<and> fun_contracts_well_typed ?E info"
-      by (intro exI[of _ ?infoE] conjI) (rule fiE lenE distE bodyE' ctrE)+
+                 \<and> fun_contracts_well_typed ?E info
+                 \<and> has_valid_decreases_type
+                       (module_body_env_for ?E (CF_Args f) info) (CF_Decreases f)
+                 \<and> (CF_Body f = None \<longrightarrow> CF_Decreases f = None)"
+      by (intro exI[of _ ?infoE] conjI) (rule fiE lenE distE bodyE' ctrE decrE extE)+
   qed
 
   have nwtE: "normalized_module_well_typed (erase_ghost_module m)"
