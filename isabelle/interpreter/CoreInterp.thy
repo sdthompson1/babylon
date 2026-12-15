@@ -1506,11 +1506,20 @@ definition map_args ::
    second is the ordinary fuel. Every case passes the depth through
    unchanged, except Quantifier and Obtain, which at depth `QSup df`
    evaluate the instance of their body at each value v at the depth `df v`
-   and at whatever fuel that instance needs.
+   and at whatever fuel that instance needs. (Quantifier and Obtain are
+   ghost-only constructs, so ghost-free programs do not use the depth at all.)
 
    "The program terminates with result r" is therefore "there are d and fuel at which
    the interpreter returns r". If this exists, it is independent of the precise
    amount of fuel used (so long as it is sufficient); see CoreInterpFuelMono.thy.
+
+   A program need not have a result. It has one (possibly an error) when every
+   function and every while loop has a decreases-term and the datatypes are acyclic
+   through their first constructor (core_termination, CoreTermination.thy).
+
+   Type soundness (type_soundness, TypeSoundness.thy) rules out TypeError for
+   well-typed programs, and a future verifier theorem will rule out RuntimeError
+   for successfully verified programs.
 *)
 
 function interp_term :: "QDepth \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + CoreValue"

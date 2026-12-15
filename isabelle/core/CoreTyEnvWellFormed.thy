@@ -141,8 +141,7 @@ definition tyenv_fun_return_types_complete :: "CoreTyEnv \<Rightarrow> bool" whe
     (FI_Ghost info) = NotGhost \<longrightarrow>
       is_complete_type (FI_ReturnType info))"
 
-(* All datatypes are inhabited (have at least one data constructor). This
-   comes in two parts:
+(* Every datatype has at least one constructor. This comes in two parts:
     (1) Every datatype listed in TE_Datatypes also has a constructor-list
         in TE_DataCtorsByType.
     (2) All of the constructor-lists in TE_DataCtorsByType are non-empty.
