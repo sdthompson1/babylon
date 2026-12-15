@@ -160,6 +160,7 @@ session Babylon = "HOL-Library" +
     "interpreter/RecursiveQuantifierExample"
     "interpreter/StateMatchesEnv"
     "interpreter/TerminationBasics"
+    "interpreter/TerminationStmts"
     "interpreter/TerminationTerms"
     "interpreter/TypeSoundness"
     "interpreter/TypeSoundnessHelpers1"
