@@ -116,6 +116,52 @@ notation & constant & theory \\
 \corrfn{well-typed module}{core\_module\_well\_typed}{\isa{CoreModuleTypecheck},
   with \isa{typesubst\_well\_kinded} and \isa{typesubst\_complete}
   of \isa{CoreKindcheck}}
+\corrfn{$\allocle{a}{a'}$, $\max(a, a')$}{alloc\_level\_le}{\isa{CoreAllocLevel},
+  with \isa{alloc\_level\_max}}
+\corrfn{$\fn{downgrade\_nonfirst}(a)$}{downgrade\_nonfirst}{\isa{CoreAllocLevel}}
+\corrfn{$\mu$}{AllocMode}{\isa{CoreAllocLevel}; the order is
+  \isa{mode\_le}, with \isa{mode\_max} and \isa{mode\_min}}
+\corrfn{$\applymode{\mu}{a}$}{apply\_mode}{\isa{CoreAllocLevel}}
+\corrfn{$\summ{a}{\seq{\mu}}$}{AllocSummary}{\isa{CoreAllocLevel};
+  the order is \isa{summary\_le}}
+\corrfn{$\fn{summary\_const}(a, n)$}{summary\_const}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{summary\_top}(n)$}{summary\_top}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{summary\_max}(s, s')$}{summary\_max}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{summary\_max\_list}(n, \seq{s})$}{summary\_max\_list}{\isa{CoreAllocLevel}}
+\corrfn{$\modecomp{\mu}{s}$}{summary\_compose}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{apply\_summary}(n, s, \seq{s})$}{apply\_summary}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{summarize}(I, \seq{\alpha}, \tau)$}{summarize}{\isa{CoreAllocLevel}}
+\corrfn{$s_C$}{ctor\_summary}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{datatype\_summary}(I, D)$}{datatype\_summary}{\isa{CoreAllocLevel}}
+\corrfn{$\allocinfo{\Sigma}$}{datatype\_alloc\_info}{\isa{CoreAllocLevel}.
+  The theory defines it by an iteration on sets of atoms
+  (\isa{alloc\_step}, \isa{datatype\_alloc\_atoms}) and proves
+  \isa{datatype\_alloc\_atoms\_lfp} and
+  \isa{datatype\_alloc\_info\_unfold}; that it is the least function
+  with the equation of \cref{sec:alloc-levels} is the document's
+  reading of the encoding, and no lemma says it in these words}
+\corrfn{$\alloclevel{\Sigma}{\tau}$}{alloc\_level\_of\_type}{\isa{CoreAllocLevel}}
+\corrfn{compatible with a level}{alloc\_level\_compatible}{\isa{CoreAllocLevel}}
+\corrfn{disjoint list of maps}{fmdisjoint\_list}{\isa{FmapDisjointUnion}}
+\corrfn{$\mapunion{i} M_i$}{fmlist\_union}{\isa{FmapDisjointUnion}}
+\corrfn{$\setunion{i} A_i$}{funion\_list}{\isa{LinkModules}}
+\corrfn{no name twice}{link\_fields\_disjoint}{\isa{LinkModules}}
+\corrfn{$\fn{module\_bound\_tyvars}(m)$}{module\_bound\_tyvars}{\isa{LinkModules}}
+\corrfn{no capture}{link\_capture\_ok}{\isa{LinkModules}}
+\corrfn{depends on}{subst\_dep\_rel}{\isa{MergeSubstsPrelims}}
+\corrfn{acyclic substitution}{acyclic\_subst\_deps}{\isa{MergeSubstsPrelims}}
+\corrfn{closure of a substitution}{is\_subst\_closure}{\isa{MergeSubstsPrelims}}
+\corrfn{merged substitution}{merge\_all\_substs}{\isa{MergeAllSubsts};
+  the document gives its characterisation
+  \isa{merge\_all\_substs\_Inr\_iff}}
+\corrfn{$\linkresult{\seq{m}}{\sigma}$}{link\_result}{\isa{LinkModules}}
+\corrfn{runtime definitions}{link\_runtime\_ok}{\isa{LinkModules}}
+\corrfn{compatible definitions}{link\_alloc\_ok}{\isa{LinkModules}}
+\corrfn{$\links{\seq{m}}{m}$}{link\_modules}{\isa{LinkModules};
+  \cref{def:linking} is its characterisation
+  \isa{link\_modules\_Inr\_iff\_closure}; the function returns the
+  module or a link error}
+\corrfn{link errors}{LinkError}{\isa{LinkError}}
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:values}}} \\
 \corrfn{$v$}{CoreValue}{\isa{CoreValue}; the grammar of
   \cref{sec:values} gives the constructors}

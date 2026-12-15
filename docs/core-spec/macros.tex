@@ -304,6 +304,31 @@
 \newcommand{\cmGlobalVars}{\fld{CM\_GlobalVars}{globalVars}}
 \newcommand{\cmFunctions}{\fld{CM\_Functions}{functions}}
 
+% The order on alloc levels.
+\newcommand{\allocle}[2]{#1 \le #2}
+% The modes of a type parameter in a summary (AllocMode).
+\newcommand{\modeNever}{\kw{mNever}}
+\newcommand{\modeDowngrade}{\kw{mDowngrade}}
+\newcommand{\modeIdentity}{\kw{mIdentity}}
+% A mode applied to a level, and composed with a summary.
+\newcommand{\applymode}[2]{#1(#2)}
+\newcommand{\modecomp}[2]{#1 \circ #2}
+% A summary: a base level and one mode for each parameter.
+\newcommand{\summ}[2]{(#1;\, #2)}
+% The summaries of the datatypes of a signature (datatype_alloc_info).
+\newcommand{\allocinfo}[1]{I_{#1}}
+% The level of a type.
+\newcommand{\alloclevel}[2]{\fn{alloc\_level\_of\_type}(#1, #2)}
+
+% The union of the maps of a list (fmlist_union), and of sets.
+\newcommand{\mapunion}[1]{\biguplus\nolimits_{#1}}
+\newcommand{\setunion}[1]{\bigcup\nolimits_{#1}}
+% \linkresult{ms}{sigma}: the module assembled from the modules ms and
+% the merged substitution sigma.
+\newcommand{\linkresult}[2]{\fn{link\_result}(#1, #2)}
+% \links{ms}{m}: the list of modules ms links to the module m.
+\newcommand{\links}[2]{\fn{link\_modules}(#1) = #2}
+
 % ---------------------------------------------------------------------
 % Values
 % ---------------------------------------------------------------------
