@@ -1,5 +1,5 @@
 theory DatatypeAcyclic
-  imports CoreLayout "../graph/Dependency"
+  imports CoreLayout "../graph/Dependency" "../core/FirstCtorAcyclic"
 begin
 
 (* ========================================================================== *)
@@ -24,65 +24,8 @@ begin
    the design: no unchecked hypothesis on the Core input. *)
 
 
-section \<open>The datatypes mentioned in a type\<close>
-
-fun type_datatype_list :: "CoreType \<Rightarrow> string list" where
-  "type_datatype_list (CoreTy_Datatype dtName args) = dtName # concat (map type_datatype_list args)"
-| "type_datatype_list (CoreTy_Record flds) = concat (map (\<lambda>fld. type_datatype_list (snd fld)) flds)"
-| "type_datatype_list (CoreTy_Array elemTy dims) = type_datatype_list elemTy"
-| "type_datatype_list _ = []"
-
-(* Substitution only adds the datatypes of the substituted types. *)
-lemma type_datatype_list_subst:
-  "set (type_datatype_list (apply_subst subst ty))
-   \<subseteq> set (type_datatype_list ty) \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-proof (induction ty)
-  case (CoreTy_Datatype dtName args)
-  show ?case
-  proof
-    fix d assume "d \<in> set (type_datatype_list (apply_subst subst (CoreTy_Datatype dtName args)))"
-    then consider "d = dtName"
-      | arg where "arg \<in> set args" "d \<in> set (type_datatype_list (apply_subst subst arg))"
-      by auto
-    then show "d \<in> set (type_datatype_list (CoreTy_Datatype dtName args))
-               \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-    proof cases
-      case 1 then show ?thesis by simp
-    next
-      case 2
-      with CoreTy_Datatype.IH[OF 2(1)] show ?thesis by auto
-    qed
-  qed
-next
-  case (CoreTy_Record flds)
-  have IH: "\<And>fld. fld \<in> set flds \<Longrightarrow>
-       set (type_datatype_list (apply_subst subst (snd fld)))
-       \<subseteq> set (type_datatype_list (snd fld)) \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-    by (rule record_fld_IH[OF CoreTy_Record.IH])
-  show ?case
-  proof
-    fix d assume "d \<in> set (type_datatype_list (apply_subst subst (CoreTy_Record flds)))"
-    then obtain fld where fld: "fld \<in> set flds"
-      and d: "d \<in> set (type_datatype_list (apply_subst subst (snd fld)))"
-      by (auto simp: case_prod_beta)
-    with IH[OF fld] show "d \<in> set (type_datatype_list (CoreTy_Record flds))
-                           \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-      by auto
-  qed
-next
-  case (CoreTy_Array elemTy dims)
-  then show ?case by simp
-next
-  case (CoreTy_Var v)
-  show ?case
-  proof (cases "fmlookup subst v")
-    case None then show ?thesis by simp
-  next
-    case (Some t)
-    hence "t \<in> fmran' subst" by (rule fmran'I)
-    with Some show ?thesis by auto
-  qed
-qed simp_all
+(* type_datatype_list (every datatype name that occurs anywhere in a type) and
+   type_datatype_list_subst are in core/FirstCtorAcyclic.thy. *)
 
 
 section \<open>The dependency graph and the check\<close>
@@ -288,6 +231,30 @@ proof -
     show "\<forall>d' \<in> set (dt_payload_dts env d). r d' < r d" using dec[OF known] by blast
   qed
   with r_bound show ?thesis by blast
+qed
+
+
+(* An accepted environment is acyclic through the first constructors too: the
+   rank goes down along every payload, the first constructor's among them. So
+   every program the compiler accepts meets the datatype condition of the
+   termination theorem (interpreter/CoreTermination.thy). *)
+lemma datatypes_acyclic_first_ctor:
+  assumes "datatypes_acyclic env"
+  shows "tyenv_first_ctor_acyclic env"
+proof -
+  from datatypes_acyclic_rank[OF assms] obtain r where rank: "dt_rank_ok env r" by blast
+  show ?thesis
+    unfolding tyenv_first_ctor_acyclic_def
+  proof (rule first_ctor_acyclic_rankI[where r = r])
+    fix d c cs dt tyvars payloadTy d'
+    assume byT: "fmlookup (TE_DataCtorsByType env) d = Some (c # cs)"
+      and lk: "fmlookup (TE_DataCtors env) c = Some (dt, tyvars, payloadTy)"
+      and d': "d' \<in> set (type_datatype_list payloadTy)"
+    have "c \<in> set (dt_ctors env d)" by (simp add: dt_ctors_def byT)
+    with lk d' have "d' \<in> set (dt_payload_dts env d)"
+      unfolding dt_payload_dts_def ctor_payload_dts_def by force
+    with rank byT show "r d' < r d" unfolding dt_rank_ok_def by auto
+  qed
 qed
 
 

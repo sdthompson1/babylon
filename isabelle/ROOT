@@ -156,6 +156,7 @@ session Babylon = "HOL-Library" +
     "interpreter/InterpState"
     "interpreter/MakeInterpState"
     "interpreter/MakeInterpStateCorrect"
+    "interpreter/ModuleTermination"
     "interpreter/NonLvalueUnallocated"
     "interpreter/QDepth"
     "interpreter/RecursiveQuantifierExample"
