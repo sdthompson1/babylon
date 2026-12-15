@@ -1335,7 +1335,8 @@ definition call_body ::
         | Some (newWorld, refUpdates, retVal) \<Rightarrow>
             (case apply_ref_updates (state \<lparr> IS_World := newWorld \<rparr>) refs refUpdates of
               Inr finalState \<Rightarrow>
-                \<comment> \<open>Nor must an external function called by executable code (R4).\<close>
+                \<comment> \<open>A function called by executable code must not return an
+                   allocated value (R4).\<close>
                 (case value_position state (Inr retVal) of
                    Inl err \<Rightarrow> Inl err
                  | Inr _ \<Rightarrow> Inr (finalState, retVal))
