@@ -7,9 +7,10 @@ where the meaning of a program is fixed: it has an abstract syntax, a
 type system, a module system with a linker, and an interpreter that
 says what a program does when it runs. All of these are definitions in
 the proof assistant Isabelle/HOL, in the theories under
-\texttt{isabelle/core} and \texttt{isabelle/interpreter} of the Babylon
-repository, and a number of properties of them are proved there, type
-soundness among them.
+\texttt{isabelle/core}, \texttt{isabelle/interpreter} and
+\texttt{isabelle/ghost\_erasure} of the Babylon repository, and a
+number of properties of them are proved there, type soundness among
+them.
 
 This document is a definition of Core on paper, in the manner of a
 textbook on programming languages: a grammar, typing rules, evaluation
@@ -21,6 +22,18 @@ able to find, for every rule, the clause of the Isabelle definition
 that it transcribes, and to convince themselves that the two say the
 same. Where an elegant formulation and a plain one that follows the
 theories were both possible, the plain one was chosen.
+
+\Cref{ch:syntax,ch:types,ch:environments} give the syntax, the
+properties of types and the environments of typing;
+\cref{ch:typing-terms,ch:typing-statements} the typing rules;
+\cref{ch:modules} modules and linking; \cref{ch:values} values and
+states; \cref{ch:eval-terms,ch:exec-statements} the dynamic semantics.
+\Cref{ch:properties} states the theorems about typing and evaluation,
+and \cref{ch:erasure} defines the erasure of ghost code and states its
+theorems. \Cref{app:correspondence} relates the document to the
+theories, \cref{app:limitations} lists the known limitations of the
+language, and \cref{app:index} is an index of the notation and of the
+rules.
 
 \section{The snapshot}\label{sec:snapshot}
 
@@ -52,7 +65,9 @@ $\fn{tyenv\_lookup\_var}(\Gamma, x)$; a name in typewriter type, as in
 theory. A component of a record has the name of the field without its
 prefix: $\teLocalVars$ is the field \isa{TE\_LocalVars}. A few
 predicates that occur in nearly every rule have a notation of their
-own, and \cref{app:correspondence} gives the constant behind each.
+own, and \cref{app:correspondence} gives the constant behind each;
+\cref{app:index} lists the notation with the place where each piece
+is introduced.
 
 \paragraph{Rules.}
 A rule is named after the constructor of the syntax that it is about:
@@ -74,8 +89,8 @@ The sources of the document come with a script that checks what can be
 checked mechanically: that every Isabelle name quoted in the document
 is defined in the theories of the snapshot, that every constructor of
 the syntax, of values and of the state is named in the document, and
-that every rule has its row in \cref{app:correspondence}. The script
-does not read the rules.
+that every rule has its row in \cref{app:correspondence} and its entry
+in \cref{app:index}. The script does not read the rules.
 
 \section{Deliberate differences from the theories}\label{sec:differences}
 
@@ -123,6 +138,12 @@ other way that is known.
   computed in the theories by iterating a function until it is stable.
   The document defines it as the least set closed under a rule, and
   names the lemma that says the two agree (\cref{sec:runtime-types}).
+  The summaries from which the alloc levels of datatypes are obtained
+  are computed by an iteration too, and the document defines them as
+  the least solution of an equation (\cref{sec:alloc-levels}); there
+  the theories prove that the iteration ends in a least fixed point
+  and that its result satisfies the equation, and that the two
+  formulations agree is the document's reading of the construction.
 
 \item \emph{Lists, maps and options.} The theories use lists, finite
   maps and finite sets. The document uses the notation of the next
@@ -138,8 +159,9 @@ other way that is known.
   bound how long it runs. The document has an evaluation relation
   instead, defined from the interpreter by quantifying both away
   (\cref{def:evaluation}); two theorems of the theories justify this,
-  and a third does so for the rules of the quantifier
-  (\cref{sec:eval-quantifiers}). An evaluation that does not terminate
+  and two more do so for the rules of the quantifier
+  (\cref{sec:eval-quantifiers}) and of $\kw{obtain}$
+  (\cref{sec:exec-obtain}). An evaluation that does not terminate
   has no outcome, and the definition says nothing more about it. The
   theorems of the theories about evaluation speak of the interpreter
   at a depth and a fuel, and the document states them of the relation
@@ -156,7 +178,8 @@ other way that is known.
   subterm fails and when a value is of the wrong kind. The document
   has rules for the outcomes that are values and for the places where
   $\oerror$ originates, and two conventions for the rest
-  (\cref{sec:outcomes}). A table lists the places where $\owrong$
+  (\cref{sec:outcomes}; \cref{sec:exec-relation} extends them to the
+  helper functions that a clause for a statement applies). A table lists the places where $\owrong$
   originates (\cref{tab:wrong-terms}, and
   \cref{tab:wrong-statements} for statements and calls).
 
@@ -171,7 +194,9 @@ other way that is known.
   that can fail return an outcome. The function
   \isa{default\_value}, which has a fuel argument of its own in the
   theories, is presented as a partial function
-  (\cref{sec:default-value}).
+  (\cref{sec:default-value}). The functions of
+  \cref{ch:modules,ch:erasure} that are defined by cases are given in
+  the same way.
 
 \item \emph{Judgements for the parts of a call.} Several helper
   functions of the interpreter take a part of the interpreter as an
@@ -186,6 +211,15 @@ other way that is known.
   argument instead, which exists only if the evaluations that matter
   for its parameter have succeeded (\cref{sec:exec-call-args}), and
   leaves the failures to the convention for propagation.
+
+\item \emph{Functions that report errors.} The linker of the theories
+  is an algorithm that returns a module or an error, and the function
+  that builds the initial state of a program returns a state or an
+  error. The document treats both as partial functions. For the linker
+  it gives, as a definition, the conditions under which a module is
+  returned and what the module is, which a theorem of the theories
+  proves to be equivalent (\cref{def:linking}); the errors are listed
+  after it.
 \end{enumerate}
 
 \section{Notation}\label{sec:notation}
@@ -213,7 +247,8 @@ $\opt{t}$. The result $\none$ of a partial function means that it is
 undefined; the theories have \texttt{None} there.
 
 \paragraph{Meta-variables.}
-\Cref{sec:names} lists the letters used for names and flags;
+\Cref{sec:index-letters} has the complete list of the letters.
+\Cref{sec:names} introduces those used for names and flags;
 $\tau$ and $\sigma$ are types, $d$ a dimension, $a$ an alloc level,
 $p$ a pattern, $t$ and $u$ terms, $s$ a statement, $\lambda$ the tag
 of an $\kw{obtain}$, $\theta$ a type

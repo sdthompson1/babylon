@@ -25,6 +25,7 @@ notation & constant & theory \\
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:syntax}}} \\
 \corrfn{$\fn{lvalue\_base\_name}(t)$}{lvalue\_base\_name}{\isa{CoreSyntax}}
 \corrfn{$\fn{is\_lvalue}(t)$}{is\_lvalue}{\isa{CoreSyntax}}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:types}}} \\
 \corrfn{$\fn{int\_range}(\sg, w)$}{int\_range}{\isa{IntRange}}
 \corrfn{$\fn{int\_fits}(\sg, w, n)$}{int\_fits}{\isa{IntRange}}
@@ -53,6 +54,7 @@ notation & constant & theory \\
 \corrfn{numeric classes}{is\_numeric\_type}{\isa{CoreTypeProps}, and the
   four after it}
 \corrfn{$\fn{tuple\_field\_names}(n)$}{tuple\_field\_names}{\isa{NatToString}}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:environments}}} \\
 \corrfn{$\phi$}{FunInfo}{\isa{CoreTyEnv}}
 \corrfn{$(\Sigma, \Gamma)$}{CoreTyEnv}{\isa{CoreTyEnv}; one record in the
@@ -70,6 +72,7 @@ notation & constant & theory \\
 \corrfn{$\applysubst{\theta}{\phi}$}{apply\_subst\_to\_funinfo}{\isa{TypeSubstEnv}}
 \corrfn{$\applysubst{\theta}{(\Sigma,\Gamma)}$}{apply\_subst\_to\_tyenv}{\isa{TypeSubstEnv}}
 \corrfn{agreement on the fixed part}{tyenv\_fixed\_eq}{\isa{CoreTyEnv}}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:typing-terms}}} \\
 \corrfn{$\tyterm{\Gamma}{g}{t}{\tau}$}{core\_term\_type}{\isa{CoreTypecheck}}
 \corrfn{$\fn{get\_type\_for\_int}(n)$}{get\_type\_for\_int}{\isa{IntRange}}
@@ -80,6 +83,7 @@ notation & constant & theory \\
 \corrfn{$\patcompat{p}{\sigma}$}{pattern\_compatible}{\isa{CoreTypecheck}}
 \corrfn{$\fn{is\_writable\_lvalue}(\Gamma, t)$}{is\_writable\_lvalue}{\isa{CoreTypeProps}}
 \corrfn{$\fn{ghost\_lvalue\_ok}(\Gamma, g, t)$}{ghost\_lvalue\_ok}{\isa{CoreTypeProps}}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:typing-statements}}} \\
 \corrfn{$\tystmt{\Gamma}{g}{s}{\Gamma'}$}{core\_statement\_type}{\isa{CoreStmtTypecheck}}
 \corrfn{$\tystmts{\Gamma}{g}{\seq{s}}{\Gamma'}$}{core\_statement\_list\_type}{\isa{CoreStmtTypecheck}}
@@ -101,6 +105,7 @@ notation & constant & theory \\
 \corrfn{$f$ (a function definition)}{CoreFunction}{\isa{CoreModule}}
 \corrfn{well-typed function definition}{module\_functions\_well\_typed}{\isa{CoreModuleTypecheck};
   the condition on one function}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:modules}}} \\
 \corrfn{$m$}{CoreModule}{\isa{CoreModule}}
 \corrfn{$\fn{normalize\_module}(m)$}{normalize\_module}{\isa{CoreModule}}
@@ -162,6 +167,7 @@ notation & constant & theory \\
   \isa{link\_modules\_Inr\_iff\_closure}; the function returns the
   module or a link error}
 \corrfn{link errors}{LinkError}{\isa{LinkError}}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:values}}} \\
 \corrfn{$v$}{CoreValue}{\isa{CoreValue}; the grammar of
   \cref{sec:values} gives the constructors}
@@ -190,6 +196,7 @@ notation & constant & theory \\
 \corrfn{$\fn{body\_env\_for}$}{body\_env\_for}{\isa{StateMatchesEnv}}
 \corrfn{contract of extern functions}{extern\_fun\_contract}{\isa{ExternContract},
   with its three conjuncts}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:eval-terms}}} \\
 \corrfn{$\evterm{S}{t}{r}$}{interp\_term}{\isa{CoreInterp}; the relation
   is \cref{def:evaluation}, in the theories \isa{term\_outcome}
@@ -233,6 +240,7 @@ notation & constant & theory \\
 \corrfn{$\fn{values\_of\_type}(S, \tau)$}{values\_of\_type}{\isa{CoreInterp}}
 \corrfn{the outcome of a quantifier}{eval\_quantifier}{\isa{CoreInterp},
   with \isa{instances\_error} and \isa{converged}}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:exec-statements}}} \\
 \corrfn{$\exstmt{S}{s}{r}$}{interp\_statement}{\isa{CoreInterp}; the
   relation is \cref{def:execution}, in the theories
@@ -298,6 +306,7 @@ notation & constant & theory \\
   with \isa{base\_interp\_state} and \isa{build\_interp\_funs}; the
   function returns the state or an \isa{InterpStateError}}
 \corrfn{termination conditions for modules}{module\_termination\_conditions}{\isa{ModuleTermination}}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:properties}}} \\
 \corrfn{the state of a normal outcome}{result\_state}{\isa{CoreInterpPreservation}}
 \corrfn{$\stext{\storety}{\storety'}$}{storeTyping\_extends}{\isa{TypeSoundnessHelpers1}}
@@ -314,6 +323,7 @@ notation & constant & theory \\
 \corrfn{$\fn{addrs\_in\_bounds}(S)$}{addrs\_in\_bounds}{\isa{CoreInterpFrame}}
 \corrfn{$\fn{funs\_respect\_purity}(\Phi, \mathcal{F})$}{funs\_respect\_purity}{\isa{CoreInterpWorld}}
 \corrfn{$\fn{deep\_unallocated}(A, v)$}{deep\_unallocated}{\isa{DeepUnallocated}}
+\addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:erasure}}} \\
 \corrfn{$\fn{erase\_ghost\_args}(\Phi, f, \seq{x})$}{erase\_ghost\_args}{\isa{EraseGhost}}
 \corrfn{$\fn{drop\_ghost}(\seq{g}, \seq{x})$}{drop\_ghost}{\isa{CoreTyEnv}}
@@ -375,6 +385,7 @@ rule & p. & constant & clause \\
 \corr{T-Match}{core\_term\_type}{\isa{CoreTm\_Match}}
 \corr{T-Allocated}{core\_term\_type}{\isa{CoreTm\_Allocated}, the clause for \isa{Ghost}}
 \corr{T-Default}{core\_term\_type}{\isa{CoreTm\_Default}}
+\addlinespace
 \multicolumn{4}{@{}l}{\emph{Typing of statements (\cref{ch:typing-statements})}} \\
 \corr{TS-List-Nil}{core\_statement\_list\_type}{the empty list}
 \corr{TS-List-Cons}{core\_statement\_list\_type}{a non-empty list}
@@ -398,6 +409,7 @@ rule & p. & constant & clause \\
 \corr{TS-ShowHide}{core\_statement\_type}{\isa{CoreStmt\_ShowHide}}
 \corr{TS-Fix}{core\_statement\_type}{\isa{CoreStmt\_Fix}}
 \corr{TS-Use}{core\_statement\_type}{\isa{CoreStmt\_Use}}
+\addlinespace
 \multicolumn{4}{@{}l}{\emph{Evaluation of terms (\cref{ch:eval-terms})}} \\
 \corr{E-List-Nil}{interp\_term\_list}{the empty list}
 \corr{E-List-Cons}{interp\_term\_list}{a non-empty list}
@@ -434,6 +446,7 @@ rule & p. & constant & clause \\
 \corr{L-VariantProj}{interp\_lvalue}{\isa{CoreTm\_VariantProj}}
 \corr{L-ArrayProj}{interp\_lvalue}{\isa{CoreTm\_ArrayProj}}
 \corr{L-Cast}{interp\_lvalue}{\isa{CoreTm\_Cast} to an array type}
+\addlinespace
 \multicolumn{4}{@{}l}{\emph{Execution of statements (\cref{ch:exec-statements})}} \\
 \corr{X-List-Nil}{interp\_statement\_list}{the empty list}
 \corr{X-List-Cons}{interp\_statement\_list}{a non-empty list, the first statement gives \isa{Continue}}
@@ -463,6 +476,7 @@ rule & p. & constant & clause \\
 \corr{X-Obtain}{interp\_statement}{\isa{CoreStmt\_Obtain}, \isa{choose\_witness} gives a value; without the depth by \cref{thm:obtain-outcome}}
 \corr{X-Obtain-NoWitness}{interp\_statement}{\isa{CoreStmt\_Obtain}, \isa{choose\_witness} finds no value; without the depth by \cref{thm:obtain-outcome}}
 \corr{X-Obtain-Error}{interp\_statement}{\isa{CoreStmt\_Obtain}, \isa{instances\_error} gives \isa{RuntimeError}; without the depth by \cref{thm:obtain-outcome}}
+\addlinespace
 \multicolumn{4}{@{}l}{\emph{Calls (\cref{ch:exec-statements})}} \\
 \corr{C-Arg-Var}{process\_one\_arg}{a \isa{Var} parameter, with the result of \isa{interp\_term} from \isa{map\_args}}
 \corr{C-Arg-Ref}{process\_one\_arg}{a \isa{Ref} parameter, with the results of \isa{interp\_lvalue} and \isa{interp\_term} from \isa{map\_args}}
