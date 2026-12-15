@@ -1,3 +1,219 @@
 \chapter{Known Limitations}\label{app:limitations}
 
-\emph{This chapter is not written yet.}
+This appendix collects the places where Core, as the theories define
+it at the snapshot, is unfinished or odd, and the questions that the
+definition leaves without an answer. Every item is described in the
+chapter where it belongs, and is transcribed there as the theories
+have it; none is a difference between the document and the theories.
+Here the items stand together, each with the place where the theories
+say it.
+
+They are of four kinds: loose ends that the theories name in a
+comment; things that typing permits and that a reader might expect it
+to exclude; things to which the definition gives no meaning; and
+properties that are not proved.
+
+\section{Loose ends that the theories name}\label{sec:lim-named}
+
+\paragraph{An assumption is not evaluated.}
+The statement $\sAssume{t}$ is typed like an assertion without a
+proof: its condition is a boolean in ghost mode (\rref{TS-Assume}).
+It is executed by doing nothing (\rref{X-Assume}): the condition is
+not evaluated, and an assumption that is false in the state is not an
+$\oerror$ and changes nothing in what follows. The comment at the
+clause of \isa{interp\_statement} says that this is to be looked at
+again.
+
+\paragraph{No rules against leaks.}
+The rules about value positions (\cref{sec:value-position-eval}) keep
+an allocated value from being copied. Nothing keeps one from being
+lost. An assignment replaces the value at a place whatever that value
+is (\rref{X-Assign}), and so may overwrite an allocated value; and
+the end of a scope or of a call drops the cells of the variables that
+were declared in it whatever they hold ($\fn{restore\_scope}$,
+\cref{sec:exec-scopes}). The comment before \isa{value\_position}
+says that there are not yet any rules to prevent memory leaks, with
+the assignment as its example, and that they are future work.
+
+\paragraph{Integer patterns and mathematical integers.}
+An integer pattern is compatible with a finite integer type only
+(\isa{pattern\_compatible}, \cref{sec:typing-match}), and only a
+finite integer value matches it (\isa{pattern\_matches},
+\cref{sec:eval-match}). A scrutinee of the type $\tyMathInt$ can be
+matched by the wildcard alone. The comment in
+\isa{pattern\_compatible} says that this may change.
+
+\paragraph{The proof goal after $\kw{fix}$ and $\kw{use}$.}
+The rules \rref{TS-Fix} and \rref{TS-Use} replace a goal that is a
+quantifier by the body of the quantifier as it stands. The bound
+variable is not renamed to the variable of the $\kw{fix}$, and the
+witness of the $\kw{use}$ is not substituted for it. The goal that
+the context carries afterwards may mention a variable that is not in
+scope, and nothing asks that it be well-typed
+(\cref{sec:ts-proof}, with an example). The comments at the two
+clauses of \isa{core\_statement\_type} say that the goal is left as
+it is because the typechecker uses nothing of it but its structure.
+The typing rules indeed look only at the quantifier at its head; as a
+record of what remains to be proved, the goal of the context is not to
+be relied on.
+
+\section{What typing permits}\label{sec:lim-typing}
+
+\paragraph{Datatypes without a value, and types without a default value.}
+Core does not forbid a datatype whose payload types mention the
+datatype itself. A well-formed environment gives every datatype at
+least one constructor (\cref{tab:wf-env}, condition 20) and asks
+nothing more of this kind. Two things follow.
+
+A datatype may have no value: one with the single constructor $C$
+whose payload type is the datatype has none, since a value is a finite
+tree.
+
+A type may have no default value. The function $\fn{default\_value}$
+goes through the first constructor of a datatype
+(\cref{sec:default-value}), and where the first constructor of $D$
+has a payload whose default value needs that of $D$ again, the
+function is undefined. The term $\tmDefault{\tau}$ is well-typed at
+such a type (\rref{T-Default}) and has no outcome: a well-typed term
+without a call and without a quantifier whose evaluation does not
+terminate. The condition that excludes this is that the datatypes are
+acyclic through their first constructors
+(\cref{def:termination-conditions}, condition 3; for an environment,
+\isain{tyenv\_first\_ctor\_acyclic}{FirstCtorAcyclic}). It is a
+hypothesis of the termination theorem
+(\cref{thm:core-termination}) and is not a condition of
+well-formedness; nothing else in the theories of Core assumes it. It
+depends on the order of the constructors: a datatype of lists has a
+default value if its first constructor is the one for the empty list,
+and none if it is the other.
+
+The compiler makes a stronger check before it generates code, that no
+datatype is mentioned in a payload type of itself, directly or through
+others (\isain{datatypes\_acyclic}{DatatypeAcyclic}, which implies the
+condition above by \isa{datatypes\_acyclic\_first\_ctor}). That check
+belongs to code generation and is no part of Core.
+
+\paragraph{The default value of an extern type of unknown level.}
+In executable code a default value must not be allocated (rule R3,
+\cref{sec:default-value}). For most types this cannot fail: the
+default arrays of allocatable type are empty, and the default
+handle $0$ of an extern type of level $\allocNever$ or
+$\allocIfNotDefault$ is not allocated. For an extern type of level
+$\allocUnknown$ the oracle is asked about the handle $0$, and nothing
+constrains its answer (\cref{sec:state-matches-env}). So
+$\tmDefault{\tau}$, for such a type and for a type whose default
+value contains the default value of such a type, is well-typed in
+executable mode (\rref{T-Default}) and is an $\oerror$ if the oracle
+says that the handle $0$ is allocated. That the other default values are not
+allocated is read off the definitions of $\fn{default\_value}$ and
+$\fn{is\_allocated}$; the theories have no lemma that says it.
+
+\paragraph{Evaluation does not check what belongs to ghost code.}
+That a quantifier, the term $\tmAllocated{t}$, a ghost variable and a
+type that is not a runtime type occur in ghost code only is a matter
+of typing (\rref{T-Quantifier}, \rref{T-Allocated}, \rref{T-Var},
+the premises $\runtimeif{\Gamma}{g}{\tau}$). The interpreter does not
+check it. The state does not record which variables are ghost
+(\cref{sec:state}), and the interpreter consults the mode
+$\sel{S}{\isGhost}$ for three things only: the check of value
+positions (\cref{sec:value-position-eval}), the raising of the mode
+by a ghost flag (\cref{sec:exec-modes}), and the call of a ghost
+function, which is $\owrong$ in executable mode
+(\cref{sec:exec-call-rule}). A quantifier and an allocation test are
+evaluated in an executable state by the rules by which they are
+evaluated in a ghost state. The outcome $\owrong$ is therefore not a test of typing:
+type soundness says that a well-typed term is never $\owrong$
+(\cref{thm:type-soundness}), and an ill-typed term need not be.
+
+\section{What the definition gives no meaning to}\label{sec:lim-meaning}
+
+\paragraph{Proofs, and what a verifier has to show.}
+The statements $\kw{fix}$ and $\kw{use}$, the assertion without a
+condition, the body of an assertion, and $\shShow$ and $\shHide$ have
+typing rules (\cref{sec:ts-proof}) and no dynamic meaning: the first
+three are $\owrong$ if they are executed, the body of an assertion is
+never executed, and the last two do nothing
+(\cref{sec:exec-proof}). They exist for a verifier of programs, and
+the theories of the snapshot contain no verifier and no definition of
+what one has to prove: no generator of verification conditions, and
+no statement of what a proof must establish about its goal. The
+outcome $\oerror$ stands for undefined behaviour, and nothing in the
+theories says when a program is free of it. The comment before the
+interpreter speaks of a future theorem to that effect for verified
+programs.
+
+\paragraph{Evaluations that do not terminate.}
+A term or a statement whose evaluation does not terminate has no
+outcome, and the definition says nothing more about it
+(\cref{sec:eval-relation}). In particular there is no record of what
+such a statement did to the world before it failed to terminate: a
+program that changes the world and then loops for ever has no
+meaning, and neither has a program that is meant to run for ever. This is a
+property of the interpreter of the theories, a function that returns
+a result, and not of the presentation as a relation.
+
+\paragraph{No entry point.}
+Core defines the state in which a program starts
+(\cref{sec:initial-state}) and the meaning of a call in a state. It
+does not say which function a program begins with, or with which
+arguments.
+
+\section{What is not proved}\label{sec:lim-proved}
+
+The theorems of the document are stated with their hypotheses, and
+the remarks after each say what it does not cover. The items here are
+properties that a reader might take for granted.
+
+\paragraph{The alloc level of a type is not related to its values.}
+An alloc level reads as a promise about the values of a type: at the
+level $\allocNever$ none is allocated, at $\allocIfNotDefault$ the
+default value is not (\cref{sec:alloc-levels}). The level is used by
+the linker, which compares the level that a module declares for an
+abstract type with the level of the type that another module gives it
+(\cref{sec:linking}). No theorem of the snapshot relates
+$\alloclevel{\Sigma}{\tau}$ to $\fn{is\_allocated}$ and to the values
+of the type $\tau$, and no theory of the interpreter mentions the
+function.
+
+\paragraph{Ghost erasure: one direction, and from related states.}
+The simulation theorem (\cref{thm:erase-simulation}) says that a run
+of the full program with a normal outcome is matched by a run of the
+erased program. It says nothing of a full run that is $\oerror$ or
+has no outcome, and it does not say that the full program succeeds
+where the erased one does. It starts from a state and an erasure of
+that state: the theories state no theorem that the initial state of
+an erased module is an erasure of the initial state of the module
+(\cref{sec:erase-simulation}).
+
+\paragraph{Termination and type soundness are not combined.}
+The termination theorem promises an outcome, which may be $\owrong$;
+type soundness excludes $\owrong$ and promises no outcome. The
+theories state no corollary for a state that meets the hypotheses of
+both (\cref{sec:props-termination}). The termination conditions
+themselves are not demanded by typing, and a program from which ghost
+code has been erased does not meet them if it has a function
+(\cref{sec:erase-simulation}).
+
+\paragraph{Linking does not check typing.}
+The definition of linking (\cref{def:linking}) asks nothing about the
+typing of the modules or of the result. That linking well-typed
+modules gives a well-typed module is a theorem
+(\cref{thm:link-well-typed}), stated for modules that are themselves
+results of linking; \cref{sec:link-props} says how it applies to two
+well-typed modules.
+
+\paragraph{Statements derived in this document.}
+A few sentences of the document draw a conclusion from the theorems
+of the theories that the theories do not state themselves, by the
+argument given where each stands: the determinism of lists of terms
+and of lvalues (\cref{sec:props-determinism}); that a call inside a
+term leaves the store as it was (\cref{sec:eval-let}); what type
+soundness gives for a call in the initial state, and for a term that
+is typed in executable mode and evaluated in a ghost state
+(\cref{sec:type-soundness}); when the initial state is defined
+(\cref{sec:initial-state}); the theorem on linking for two well-typed
+modules (\cref{sec:link-props}); what a module without ghost code
+does not check at run time (\cref{sec:ghost-free}); and the
+characterisation of the summaries of datatypes, from which their alloc
+levels are computed, as a least fixed point (\cref{sec:alloc-levels}).
+These are not lemmas of the theories.
