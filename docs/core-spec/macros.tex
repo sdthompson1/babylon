@@ -369,3 +369,51 @@
 \newcommand{\evlvalr}[4]{#1 \vdash #3 \mathrel{\evsym^{#2}_{\kw{lv}}} #4}
 % \evcall{S}{f}{tys}{ts}{S'}{v}: a call (chapter on statements).
 \newcommand{\evcall}[6]{#1 \vdash \callpartnocast{#2}{#3}{#4} \mathrel{\evsym} (#5, #6)}
+
+% ---------------------------------------------------------------------
+% Execution of statements and calls
+% ---------------------------------------------------------------------
+
+% The state S with its mode raised by the flag g (raise_mode).
+\newcommand{\raisemode}[2]{#1{\uparrow}#2}
+% The two normal outcomes of a statement.
+\newcommand{\exCont}[1]{\kw{continue}(#1)}
+\newcommand{\exRet}[2]{\kw{return}(#1,\, #2)}
+% \exstmt{S}{s}{r}: execution of a statement; \exstmts for a list.
+\newcommand{\exstmt}[3]{#1 \vdash #2 \mathrel{\evsym} #3}
+\newcommand{\exstmts}[3]{#1 \vdash #2 \mathrel{\evsym} #3}
+% A call with an outcome that is not written as a pair.
+\newcommand{\evcallr}[5]{#1 \vdash \callpartnocast{#2}{#3}{#4} \mathrel{\evsym} #5}
+% The state S with the value v in the cell a of its store.
+\newcommand{\updstore}[3]{#1[\isStore(#2) := #3]}
+
+% Evaluated arguments: passed by value, passed by reference.
+\newcommand{\argVal}[1]{\vrVar(#1)}
+\newcommand{\argRef}[2]{\vrRef(#1;\, #2)}
+% \evarg{S}{vr}{g}{t}{alpha}: evaluation of an argument for a parameter
+% with the flags vr and g.
+\newcommand{\evarg}[5]{#1 \vdash #4 \mathrel{\evsym^{#2,#3}_{\kw{arg}}} #5}
+% A binding of a name to an evaluated argument, and binding a list of
+% them in a state.
+\newcommand{\bnd}[2]{#1 \mathbin{:=} #2}
+\newcommand{\bindargs}[2]{\mathrm{bind}(#1;\; #2)}
+% The positional names of contracts.
+\newcommand{\argname}[1]{\mathtt{arg@@}#1}
+\newcommand{\oldname}[1]{\mathtt{old@@}#1}
+\newcommand{\retname}{\mathtt{return}}
+
+% \evdec{S}{t?}{v?}: evaluation of an optional decreases-term.
+\newcommand{\evdec}[3]{#1 \vdash #2 \mathrel{\evsym_{\kw{dec}}} #3}
+% \calldec{S}{f}{t?}{r}: the decreases check of a call of f.
+\newcommand{\calldec}[4]{#1 \vdash \kw{decreases}_{#2}\; #3 \mathrel{\evsym} #4}
+% \updentry{S}{f}{v?}: S with the decreases-entry of f set from v?.
+\newcommand{\updentry}[3]{#1[#2 \mapsto #3]}
+% \evconds{S}{B}{ts}{r}: the check of a list of conditions.
+\newcommand{\ok}{\kw{ok}}
+\newcommand{\evconds}[4]{#1;\; #2 \vdash #3 \mathrel{\evsym} #4}
+% \evbody{S}{F}{tys}{alphas}{Sb}{r}: the body of a call.
+\newcommand{\evbody}[6]{#1 \vdash \kw{body}(#2, #3, #4, #5) \mathrel{\evsym} #6}
+% \evchecked{S}{parameters}{r}: the body of a call with its contract.
+\newcommand{\evchecked}[3]{#1 \vdash \kw{checked}(#2) \mathrel{\evsym} #3}
+% The witness of an obtain: \witness{tag}{set}.
+\newcommand{\witness}[2]{\varepsilon_{#1}(#2)}

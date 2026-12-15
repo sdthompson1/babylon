@@ -1,3 +1,1374 @@
 \chapter{Execution of Statements and Calls}\label{ch:exec-statements}
 
-\emph{This chapter is not written yet.}
+A statement is executed in a state and, unlike a term, it leaves a new
+state behind. This chapter says what the statements do, and what a
+call of a function does; the two belong together, since two forms of
+statement make a call and the body of a function is a list of
+statements. With \cref{ch:eval-terms} it completes the dynamic
+semantics of Core.
+
+\section{The relations}\label{sec:exec-relation}
+
+Three of the six functions of the interpreter
+(\cref{sec:eval-relation}) concern this chapter:
+\isa{interp\_statement} executes a statement,
+\isa{interp\_statement\_list} a list of statements, and
+\isa{interp\_function\_call} makes a call. As in \cref{def:evaluation},
+the document shows neither the depth nor the fuel that these functions
+take.
+
+\begin{definition}[Execution]\label{def:execution}
+An \emph{outcome} $r$ of the execution of a statement, or of a list of
+statements, is one of
+\[
+\exCont{S'} \qquad \exRet{S'}{v} \qquad \oerror \qquad \owrong
+\]
+for a state $S'$ and a value $v$. For a state $S$ and a statement $s$,
+\[
+\exstmt{S}{s}{r}
+\]
+holds if there are a depth $d$ and a fuel $k$ such that
+\isa{interp\_statement} $d$ $k$ $S$ $s$ is the result
+\isa{Continue} $S'$ (if $r = \exCont{S'}$), or the result \isa{Return}
+$S'$ $v$ (if $r = \exRet{S'}{v}$), or \isa{RuntimeError} (if
+$r = \oerror$), or \isa{TypeError} (if $r = \owrong$). The relation
+$\exstmts{S}{\seq{s}}{r}$ for lists of statements is defined in the
+same way from \isa{interp\_statement\_list}.
+
+An outcome of a call is a pair $(S', v)$ of a state and a value, or
+$\oerror$, or $\owrong$, and
+\[
+\evcallr{S}{f}{\seq{\tau}}{\seq{t}}{r}
+\]
+is defined in the same way from \isa{interp\_function\_call} $d$ $k$
+$S$ $f$ $\seq{\tau}$ $\seq{t}$: the call of the function $f$ with the
+type arguments $\seq{\tau}$ and the arguments $\seq{t}$.
+\end{definition}
+
+For statements this relation is the constant
+\isain{statement\_outcome}{CoreInterpQuantifier} of the theories. The
+outcome $\exCont{S'}$ says that the statement has run to its end and
+that execution goes on, in the state $S'$, with whatever follows it.
+The outcome $\exRet{S'}{v}$ says that a $\kw{return}$ statement was
+executed inside it: the function that is being executed returns the
+value $v$, and nothing that follows the statement is executed. The
+state of a call's outcome is the state of the caller after the call.
+
+What \cref{sec:eval-relation} says of the relation for terms holds of
+these three as well. The two theorems on fuel and depth
+(\cref{thm:fuel-mono,thm:depth-mono}) are about all six functions, a
+statement, a list of statements and a call have at most one outcome
+(\isa{interp\_statement\_unique},
+\isa{interp\_statement\_list\_unique},
+\isa{interp\_function\_call\_unique}), and one without an outcome is
+one whose execution does not terminate.
+
+\paragraph{How to read the rules.}
+The rules of this chapter are read as those of \cref{ch:eval-terms}
+are (\cref{sec:outcomes}): there is a rule for every way in which a
+clause of the interpreter produces a normal outcome, and for every way
+in which the clause itself produces $\oerror$; the premises are in the
+order in which the clause works; $\oerror$ and $\owrong$ propagate
+from the first premise that has them; and where neither a rule nor
+propagation gives an outcome, the outcome is $\owrong$, unless a
+premise that would be reached has no outcome.
+\Cref{tab:wrong-statements} at the end of the chapter lists the
+situations in which $\owrong$ originates.
+
+The clauses for statements use helper functions in the middle of
+their work, not only at the end, and the convention for propagation
+is extended to them. A premise can be the application of a helper
+function that has an outcome, written with a value as its result,
+as in $\fn{update\_value\_at\_path}(v, \seq{\pi}, v') = v''$; or the
+application of one of the functions that make a check and return
+either nothing or a failure, written with the result $\none$, as in
+$\fn{conditions\_error}(\seq{v}) = \none$. If the premises before such
+a premise hold and the function gives $\oerror$ or $\owrong$ instead,
+then that is the outcome of the conclusion. A rule that has an outcome
+$r$ in a premise and the same $r$ in its conclusion hands on whatever
+the outcome of that premise is, as in \cref{ch:eval-terms}.
+
+Several premises are auxiliary judgements, which this chapter defines
+by rules of their own: for the evaluation of a decreases-term, for the
+arguments of a call, for its contract and for its body. Each of them
+transcribes a helper function of the interpreter that takes a part of
+the interpreter as an argument, and the text names the function. They
+have outcomes, and the conventions apply to them.
+
+\section{Modes}\label{sec:exec-modes}
+
+A statement is executed in the mode of the state,
+$\sel{S}{\isGhost}$. Several forms of statement carry a flag $g$ of
+their own, and so does every parameter of a function. Such a flag can
+turn executable mode into ghost mode for a part of the statement, and
+never the other way. For a state $S$ and a flag $g$,
+\[
+\raisemode{S}{g} = \upd{S}{\isGhost := \fn{param\_mode}(\sel{S}{\isGhost}, g)}
+\]
+is the state $S$ \emph{with its mode raised by} $g$
+(\isa{raise\_mode}; the function $\fn{param\_mode}$ is defined in
+\cref{sec:funinfo}). So $\raisemode{S}{\NotGhost}$ is $S$, and
+$\raisemode{S}{\Ghost}$ is $S$ in ghost mode. For the latter we also
+write $\inmode{S}{\Ghost}$, which stands for
+$\upd{S}{\isGhost := \Ghost}$; it is used where the interpreter sets
+the mode without regard to a flag, for the code that is ghost code
+whatever statement it belongs to: invariants, decreases-terms,
+assertions and contracts.
+
+The mode matters to execution in the two ways that
+\cref{sec:state} describes: the check of value positions is made in
+executable mode only, and a call of a ghost function is refused there.
+
+\section{Lists of statements and scopes}\label{sec:exec-scopes}
+
+\begin{mathpar}
+\Rule{X-List-Nil}
+  { }
+  {\exstmts{S}{\cdot}{\exCont{S}}}
+\and
+\Rule{X-List-Cons}
+  {\exstmt{S}{s}{\exCont{S'}} \\
+   \exstmts{S'}{\seq{s}}{r}}
+  {\exstmts{S}{s, \seq{s}}{r}}
+\and
+\Rule{X-List-Return}
+  {\exstmt{S}{s}{\exRet{S'}{v}}}
+  {\exstmts{S}{s, \seq{s}}{\exRet{S'}{v}}}
+\end{mathpar}
+
+The statements of a list are executed in order, each in the state
+that the one before it left, and a statement that returns ends the
+list.
+
+A variable that a statement of a list declares is visible to the
+statements after it, because it is in the state that they run in. The
+bodies of a block, of a loop and of the arms of a match are scopes:
+when such a body has been executed, the variables that it declared are
+removed again. This is the work of the function
+$\fn{restore\_scope}(S, S')$, which takes the state $S$ in which the
+scope was entered and the state $S'$ in which it was left:
+\begin{align*}
+\fn{restore\_scope}(S, S') = S'[\,
+  & \isLocals := \sel{S}{\isLocals},\;
+    \isRefs := \sel{S}{\isRefs},\;
+    \isConstLocals := \sel{S}{\isConstLocals}, \\
+  & \isTyArgs := \sel{S}{\isTyArgs},\;
+    \isGhost := \sel{S}{\isGhost},\;
+    \isDecreases := \sel{S}{\isDecreases}, \\
+  & \isStore := \text{the first $\len{\sel{S}{\isStore}}$ cells of }
+    \sel{S'}{\isStore} \,]
+\end{align*}
+The variables, the type arguments, the mode and the decreases-entries
+are those of $S$ again. The store is that of $S'$, cut back to the
+length that it had in $S$: the cells of the variables that were
+declared inside the scope are dropped, and what the scope wrote to
+the older cells stays. The world, too, is that of $S'$. The same
+function ends a call (\cref{sec:exec-call-body}).
+
+\begin{mathpar}
+\Rule{X-Block}
+  {\exstmts{S}{\seq{s}}{\exCont{S'}}}
+  {\exstmt{S}{\sBlock{\seq{s}}}{\exCont{\fn{restore\_scope}(S, S')}}}
+\and
+\Rule{X-Block-Return}
+  {\exstmts{S}{\seq{s}}{\exRet{S'}{v}}}
+  {\exstmt{S}{\sBlock{\seq{s}}}{\exRet{\fn{restore\_scope}(S, S')}{v}}}
+\end{mathpar}
+
+A scope is left in the same way whether its body runs to its end or
+returns.
+
+\section{Declarations}\label{sec:exec-decl}
+
+\begin{mathpar}
+\Rule{X-VarDecl-Var}
+  {\evtermvp{\raisemode{S}{g}}{t}{v}}
+  {\exstmt{S}{\sVarDecl{g}{x}{\vrVar}{\tau}{t}}
+          {\exCont{\fn{bind\_mutable\_local}(x, v, S)}}}
+\and
+\Rule{X-VarDeclCall}
+  {\evcall{\raisemode{S}{g}}{f}{\seq{\tau}}{\seq{t}}{S'}{v} \\
+   \fn{apply\_cast\_opt}(\opt{\sigma}, v) = v' \\\\
+   \fn{value\_position}(\raisemode{S}{g}, v') = v' \\
+   S'' = \upd{S'}{\isGhost := \sel{S}{\isGhost}}}
+  {\exstmt{S}{\sVarDeclCall{g}{x}{\tau}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}}
+          {\exCont{\fn{bind\_mutable\_local}(x, v', S'')}}}
+\end{mathpar}
+
+A declaration with $\vrVar$ evaluates its term in the state with the
+mode raised by the flag of the declaration, in a value position, and
+binds the variable to the value in a new cell of the store
+(\cref{sec:store}). The variable is bound in $S$, so that the mode of
+the state after the declaration is the mode before it. The type that
+the declaration carries plays no part.
+
+The second form makes a call (\cref{sec:exec-calls}), again in the
+state with the mode raised. The value that the call returns is cast
+if the statement has a cast,
+\[
+\fn{apply\_cast\_opt}(\opt{\sigma}, v) =
+\begin{cases}
+v & \text{if the cast is absent} \\
+\fn{cast\_value}(\sigma, v) & \text{if the cast is } \sigma
+\end{cases}
+\]
+with the function $\fn{cast\_value}$ of \cref{sec:cast-value}, and
+the result of the cast is in a value position, checked in the mode of
+the call. The variable is bound in the state that the call left,
+with the mode of $S$ put back.
+
+\begin{mathpar}
+\Rule{X-VarDecl-Ref-Copy}
+  {\fn{lvalue\_base\_name}(t) = y \\
+   y \text{ is read-only in } S \\
+   \evterm{\raisemode{S}{g}}{t}{v}}
+  {\exstmt{S}{\sVarDecl{g}{x}{\vrRef}{\tau}{t}}
+          {\exCont{\fn{bind\_const\_local}(x, v, S)}}}
+\and
+\Rule{X-VarDecl-Ref}
+  {\fn{lvalue\_base\_name}(t) = y \\
+   y \text{ is not read-only in } S \\\\
+   \evlval{\raisemode{S}{g}}{\true}{t}{a}{\seq{\pi}} \\
+   \evterm{\raisemode{S}{g}}{t}{v}}
+  {\exstmt{S}{\sVarDecl{g}{x}{\vrRef}{\tau}{t}}
+          {\exCont{\fn{bind\_ref}(x, (a, \seq{\pi}), S)}}}
+\end{mathpar}
+
+A declaration with $\vrRef$ makes $x$ a name for the place that the
+lvalue $t$ denotes. What it does depends on the variable $y$ at the
+root of the lvalue (\cref{sec:syntax-terms}). The variable $y$ is
+\emph{read-only in} $S$ if $y \in \sel{S}{\isConstLocals}$, or if $y$
+is in neither $\dom(\sel{S}{\isLocals})$ nor $\dom(\sel{S}{\isRefs})$;
+in the second case it can only be a global constant.
+
+If the root is read-only, nothing can change the place for as long as
+$x$ exists, and the declaration copies: the term is evaluated to its
+value, and $x$ is bound to the value as a constant, in a cell of its
+own. The term is in a place position all the same; no check is made,
+and the value may be allocated.
+
+Otherwise $x$ is bound as a reference to the place
+(\cref{sec:store}), which the lvalue is evaluated to, with $b = \true$
+(\cref{sec:eval-lvalues}). The term is evaluated as a term as well.
+Its value $v$ is not used, but its outcome is: the evaluation of an
+lvalue does not follow the path (\cref{sec:eval-lvalues}), and the
+second premise is what makes a reference to an element outside an
+array, or to the payload of the wrong constructor, an $\oerror$ at
+the declaration and not at the first use of $x$.
+
+\section{Assignment and swap}\label{sec:exec-assign}
+
+For a state $S$, an address $a$ and a value $v$, we write
+$\updstore{S}{a}{v}$ for the state that is $S$ except that the cell at
+the address $a$ of its store holds $v$.
+
+\begin{mathpar}
+\Rule{X-Assign}
+  {\evlval{\raisemode{S}{g}}{\true}{t_1}{a}{\seq{\pi}} \\
+   \evtermvp{\raisemode{S}{g}}{t_2}{v} \\\\
+   \fn{update\_value\_at\_path}(\sel{S}{\isStore}(a), \seq{\pi}, v) = v'}
+  {\exstmt{S}{\sAssign{g}{t_1}{t_2}}{\exCont{\updstore{S}{a}{v'}}}}
+\and
+\Rule{X-AssignCall}
+  {\evcall{\raisemode{S}{g}}{f}{\seq{\tau}}{\seq{t}}{S'}{v} \\
+   \fn{apply\_cast\_opt}(\opt{\sigma}, v) = v' \\\\
+   \fn{value\_position}(\raisemode{S}{g}, v') = v' \\
+   \evlval{S'}{\true}{t}{a}{\seq{\pi}} \\\\
+   \fn{update\_value\_at\_path}(\sel{S'}{\isStore}(a), \seq{\pi}, v') = v'' \\
+   S'' = \upd{\updstore{S'}{a}{v''}}{\isGhost := \sel{S}{\isGhost}}}
+  {\exstmt{S}{\sAssignCall{g}{t}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}}
+          {\exCont{S''}}}
+\end{mathpar}
+
+An assignment evaluates its left-hand side to a place and then its
+right-hand side to a value, both in the state with the mode raised by
+the flag of the statement. The left-hand side is in a place position
+and the right-hand side in a value position. The value in the cell is
+then replaced at the path (\cref{sec:paths}). It is here that the
+path is followed, and an index outside an array or the payload of the
+wrong constructor on the left-hand side is an $\oerror$ of the
+update.
+
+When the right-hand side is a call, the order is the other one: the
+call is made first, and the left-hand side is evaluated in the state
+$S'$ that the call left. If the call changes a variable through a
+reference parameter and the left-hand side mentions that variable, as
+an index for instance, the place that is written is the one that the
+new value of the variable gives. The state $S'$ has the mode of
+$\raisemode{S}{g}$, since a call ends in the mode in which it began
+(\isa{interp\_function\_call\_static}), so that the left-hand side is
+evaluated in the raised mode here too.
+
+\begin{mathpar}
+\Rule{X-Swap}
+  {\evlvalr{\raisemode{S}{g}}{\true}{t_1}{\rho_1} \\
+   \evlvalr{\raisemode{S}{g}}{\true}{t_2}{\rho_2} \\
+   \fn{perform\_swap}(S, \rho_1, \rho_2) = S'}
+  {\exstmt{S}{\sSwap{g}{t_1}{t_2}}{\exCont{S'}}}
+\end{mathpar}
+
+Here and below, $\rho$ stands for a \emph{place}, a pair
+$(a, \seq{\pi})$ of an address and a path. A swap exchanges the values
+at two places. Both operands are in place positions: no check is made,
+and the values may be allocated. With
+$\rho_1 = (a_1, \seq{\pi}_1)$ and $\rho_2 = (a_2, \seq{\pi}_2)$, the
+function $\fn{perform\_swap}(S, \rho_1, \rho_2)$ is computed in four
+steps, and the first of them that is $\oerror$ or $\owrong$ is its
+result:
+\begin{enumerate}[nosep]
+\item $v_1 = \fn{get\_value\_at\_path}(\sel{S}{\isStore}(a_1), \seq{\pi}_1)$;
+\item $v_2 = \fn{get\_value\_at\_path}(\sel{S}{\isStore}(a_2), \seq{\pi}_2)$;
+\item $v'_1 = \fn{update\_value\_at\_path}(\sel{S}{\isStore}(a_1), \seq{\pi}_1, v_2)$,
+  and $S_1 = \updstore{S}{a_1}{v'_1}$;
+\item $v'_2 = \fn{update\_value\_at\_path}(\sel{S_1}{\isStore}(a_2), \seq{\pi}_2, v_1)$,
+  and the result is $\updstore{S_1}{a_2}{v'_2}$.
+\end{enumerate}
+Both values are read before either is written, and the second update
+is made in the store that the first has changed, so that two places in
+the same cell are both updated. Nothing asks that the two places are
+disjoint.
+
+\section{Return and match}\label{sec:exec-return}
+
+\begin{mathpar}
+\Rule{X-Return}
+  {\evterm{S}{t}{v}}
+  {\exstmt{S}{\sReturn{t}}{\exRet{S}{v}}}
+\end{mathpar}
+
+The term of a $\kw{return}$ is evaluated without a check of value
+positions. The value that a function returns is checked where the
+call returns, in the state of the caller (rule R4 of
+\cref{sec:value-position-eval}; \cref{sec:exec-call-body}).
+
+In the rules for a match, $M$ stands for the statement
+$\sMatch{g}{t}{\sarm{p_1}{\seq{s}_1} \armsep \dots \armsep \sarm{p_n}{\seq{s}_n}}$.
+
+\begin{mathpar}
+\Rule{X-Match}
+  {\evterm{\raisemode{S}{g}}{t}{v} \\
+   \fn{find\_matching\_arm}(v, \seq{\sarm{p}{\seq{s}}}) = \seq{s}_j \\
+   \exstmts{\raisemode{S}{g}}{\seq{s}_j}{\exCont{S'}}}
+  {\exstmt{S}{M}
+          {\exCont{\fn{restore\_scope}(S, S')}}}
+\and
+\Rule{X-Match-Return}
+  {\evterm{\raisemode{S}{g}}{t}{v} \\
+   \fn{find\_matching\_arm}(v, \seq{\sarm{p}{\seq{s}}}) = \seq{s}_j \\
+   \exstmts{\raisemode{S}{g}}{\seq{s}_j}{\exRet{S'}{v'}}}
+  {\exstmt{S}{M}
+          {\exRet{\fn{restore\_scope}(S, S')}{v'}}}
+\and
+\Rule{X-Match-NoArm}
+  {\evterm{\raisemode{S}{g}}{t}{v} \\
+   \fn{find\_matching\_arm}(v, \seq{\sarm{p}{\seq{s}}}) = \oerror}
+  {\exstmt{S}{M}
+          {\oerror}}
+\end{mathpar}
+
+A match statement chooses an arm as a match term does
+(\cref{sec:eval-match}), with the same function: the first arm whose
+pattern the value of the scrutinee matches. The scrutinee is in a
+place position. It is evaluated, and the arm is executed, in the state
+with the mode raised by the flag of the match, so that every arm of a
+ghost match is ghost code. The arm is a scope, and
+$\fn{restore\_scope}$ puts the mode of $S$ back with the variables. A
+value that no pattern matches is an $\oerror$.
+
+\section{Decreases-values and their order}\label{sec:decreases-order}
+
+A loop and a function can have a decreases-term. Its value is
+computed again and again, before and after an iteration of the loop
+and at each call of the function, and each time it must be smaller
+than it was the time before. This section defines the values that a
+decreases-term may have and the order in which they are compared; the
+next section and \cref{sec:exec-call-decreases} say when the
+comparisons are made.
+
+A value is checked by the function $\fn{decreases\_value\_error}$
+before it is compared.
+\begin{center}
+\begin{tabular}{@{}l@{\qquad}p{0.58\textwidth}@{}}
+\toprule
+$v$ & $\fn{decreases\_value\_error}(v)$ \\
+\midrule
+$\vBool{b}$ & $\none$ \\
+$\vFiniteInt{\sg}{w}{n}$ & $\none$ if $\fn{int\_fits}(\sg, w, n)$;
+  otherwise $\owrong$ \\
+$\vInt{n}$ & $\none$ if $n \ge 0$; otherwise $\oerror$ \\
+$\vRecord{l_1 = v_1, \dots, l_n = v_n}$ &
+  $\fn{decreases\_value\_error}(v_j)$ for the first $j$ at which this
+  is not $\none$; $\none$ if there is no such $j$ \\
+any other value & $\owrong$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+A decreases-value is thus a boolean, a finite integer, a mathematical
+integer that is not negative, or a record of such values; the tuples
+of \cref{sec:tuples} are the records that are meant. The mathematical
+integers have no least element, and the convention that a negative
+one is an $\oerror$ is what bounds them from below. The values that
+the function finds $\owrong$ do not occur as the value of a
+decreases-term that is well-typed (\cref{ch:typing-statements}).
+
+Two values are compared only if they have the same \emph{shape}:
+$\fn{same\_shape}(v, u)$ holds if both are booleans; or both are
+finite integers, of whatever signedness and width; or both are
+mathematical integers; or they are records
+$\vRecord{l_1 = v_1, \dots, l_n = v_n}$ and
+$\vRecord{l'_1 = u_1, \dots, l'_n = u_n}$ with the same number of
+fields and $\fn{same\_shape}(v_i, u_i)$ for every $i$. The names of
+the fields are not compared. The comparison itself is lexicographic:
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{\quad}>{\raggedright\arraybackslash}p{0.42\textwidth}@{}}
+\toprule
+$v$ & $u$ & $\fn{decreases\_lex}(v, u)$ holds if \\
+\midrule
+$\vBool{b}$ & $\vBool{b'}$ & $b = \false$ and $b' = \true$ \\
+$\vFiniteInt{\sg}{w}{n}$ & $\vFiniteInt{\sg'}{w'}{n'}$ & $n < n'$ \\
+$\vInt{n}$ & $\vInt{n'}$ & $n < n'$ \\
+$\vRecord{l_1 = v_1, \dots, l_n = v_n}$ &
+$\vRecord{l'_1 = u_1, \dots, l'_k = u_k}$ &
+  $n \ge 1$, $k \ge 1$, and either
+  $\fn{decreases\_lex}(v_1, u_1)$, or $v_1 = u_1$ and
+  $\fn{decreases\_lex}$ holds of the two records without their first
+  fields \\
+\multicolumn{2}{@{}l}{every other combination} & never \\
+\bottomrule
+\end{tabular}
+\end{center}
+The value $v$ is \emph{below} the value $u$ if
+\[
+\fn{decreases\_lt}(v, u) \quad\defeq\quad
+\fn{same\_shape}(v, u) \text{ and } \fn{decreases\_lex}(v, u) .
+\]
+So $\vBool{\false}$ is below $\vBool{\true}$, integers are ordered as
+numbers, and records by their first fields, then by their second
+fields if the first are equal, and so on. Two values of different
+shapes are not ordered either way.
+
+\begin{theorem}[\isain{decreases\_lt\_wf}{DecreasesOrder}]
+\label{thm:decreases-wf}
+The relation ``$v$ is below $u$, and
+$\fn{decreases\_value\_error}(v) = \none$'' is well-founded: there is
+no infinite sequence of values $v_0, v_1, v_2, \dots$ in which every
+$v_{i+1}$ stands in this relation to $v_i$.
+\end{theorem}
+
+The theorem has no hypothesis about types. It asks the check of the
+smaller value of each pair only, which is how a loop and a call meet
+the order: the value that they compare with an older one has just been
+checked.
+
+The comparison is made by one function, for loops and for calls. It
+takes what is known of the older value, an optional decreases-entry
+$\opt{e}$ (\cref{sec:state}), and the optional new value $\opt{u}$:
+\[
+\fn{decreases\_error}(\opt{e}, \opt{u}) =
+\begin{cases}
+\none & \text{if $\opt{u}$ is absent, or $\opt{e}$ is absent} \\
+\oerror & \text{if $\opt{e}$ is $\deBottom$ and $\opt{u}$ is a value} \\
+\none & \text{if $\opt{e}$ is $\deValue{u'}$, $\opt{u}$ is a value $u$, and }
+        \fn{decreases\_lt}(u, u') \\
+\oerror & \text{if $\opt{e}$ is $\deValue{u'}$, $\opt{u}$ is a value $u$, and not }
+        \fn{decreases\_lt}(u, u')
+\end{cases}
+\]
+Where there is nothing to compare, there is no failure. A new value
+that is not below the old one is an $\oerror$; in particular a value
+of another shape is, and the function is never $\owrong$
+(\isa{decreases\_error\_SomeD}).
+
+The evaluation of an optional decreases-term $\opt{t}$ in a state is
+the judgement $\evdec{S}{\opt{t}}{\opt{u}}$, whose normal outcome is
+an optional value (\isa{eval\_decreases}):
+\begin{mathpar}
+\Rule{X-Decreases-None}
+  { }
+  {\evdec{S}{\none}{\none}}
+\and
+\Rule{X-Decreases}
+  {\evterm{S}{t}{u} \\
+   \fn{decreases\_value\_error}(u) = \none}
+  {\evdec{S}{t}{u}}
+\end{mathpar}
+
+\section{Loops}\label{sec:exec-while}
+
+In the three rules for a loop, $W$ stands for the whole statement
+$\sWhile{g}{t}{\seq{t}_I}{\opt{t}_D}{\seq{s}}$: the condition is $t$,
+the invariants are $\seq{t}_I$, the decreases-term, if there is one,
+is $\opt{t}_D$, and the body is $\seq{s}$.
+
+\begin{mathpar}
+\Rule{X-While-False}
+  {\evterms{\inmode{S}{\Ghost}}{\seq{t}_I}{\seq{v}} \\
+   \fn{conditions\_error}(\seq{v}) = \none \\
+   \evtermvp{\raisemode{S}{g}}{t}{\vBool{\false}}}
+  {\exstmt{S}{W}{\exCont{S}}}
+\and
+\Rule{X-While-True}
+  {\evterms{\inmode{S}{\Ghost}}{\seq{t}_I}{\seq{v}} \\
+   \fn{conditions\_error}(\seq{v}) = \none \\
+   \evtermvp{\raisemode{S}{g}}{t}{\vBool{\true}} \\\\
+   \evdec{\inmode{S}{\Ghost}}{\opt{t}_D}{\opt{u}_1} \\
+   \exstmts{\raisemode{S}{g}}{\seq{s}}{\exCont{S'}} \\
+   S'' = \fn{restore\_scope}(S, S') \\\\
+   \evdec{\inmode{S''}{\Ghost}}{\opt{t}_D}{\opt{u}_2} \\
+   \fn{decreases\_error}(\opt{e}, \opt{u}_2) = \none \\
+   \exstmt{S''}{W}{r}}
+  {\exstmt{S}{W}{r}}
+\and
+\Rule{X-While-Return}
+  {\evterms{\inmode{S}{\Ghost}}{\seq{t}_I}{\seq{v}} \\
+   \fn{conditions\_error}(\seq{v}) = \none \\
+   \evtermvp{\raisemode{S}{g}}{t}{\vBool{\true}} \\\\
+   \evdec{\inmode{S}{\Ghost}}{\opt{t}_D}{\opt{u}_1} \\
+   \exstmts{\raisemode{S}{g}}{\seq{s}}{\exRet{S'}{v}}}
+  {\exstmt{S}{W}{\exRet{\fn{restore\_scope}(S, S')}{v}}}
+\end{mathpar}
+In \rref{X-While-True}, $\opt{e}$ is the entry $\deValue{u}$ if
+$\opt{u}_1$ is a value $u$, and is absent if $\opt{u}_1$ is absent.
+
+Every time the condition of a loop is about to be tested, the last
+time included, the invariants are evaluated first, all of them, in
+ghost mode. Their values are then checked by
+\[
+\fn{conditions\_error}(v_1, \dots, v_n) =
+\begin{cases}
+\owrong & \text{if some $v_i$ is not a boolean} \\
+\oerror & \text{otherwise, if some $v_i$ is $\vBool{\false}$} \\
+\none & \text{otherwise}
+\end{cases}
+\]
+so that an invariant that does not hold is an $\oerror$. The condition
+is evaluated in the state with the mode raised by the flag of the
+loop, in a value position. If it is false the loop is over, and the
+state is the one in which it was tested.
+
+If it is true, the decreases-term is evaluated, in ghost mode, and
+then the body is executed in the raised mode. The body is a scope:
+the next iteration starts in the state
+$S'' = \fn{restore\_scope}(S, S')$, in which the variables of the body
+are gone and the mode of $S$ is back. Before it starts, the
+decreases-term is evaluated a second time, in $S''$, and its new value
+must be below the value that it had before the body. Then the loop is
+executed again from $S''$, and its outcome is the outcome of the whole
+loop. Every further iteration evaluates the decreases-term twice in
+the same way, so that the value which the term has at the start of an
+iteration is computed once after the body of the iteration before and
+once more before its own.
+
+A loop without a decreases-term evaluates nothing in its place, and
+nothing is compared: $\opt{u}_1$ and $\opt{u}_2$ are absent. Nothing then
+bounds the number of iterations, and the loop need not have an
+outcome. A loop with a decreases-term always ends, though perhaps in
+an $\oerror$ (\cref{sec:exec-termination}).
+
+If the body returns, the loop returns, and the decreases-term is not
+evaluated a second time.
+
+\section{Proof statements}\label{sec:exec-proof}
+
+\begin{mathpar}
+\Rule{X-Assert}
+  {\evterm{\inmode{S}{\Ghost}}{t}{\vBool{\true}}}
+  {\exstmt{S}{\sAssert{t}{\seq{s}}}{\exCont{S}}}
+\and
+\Rule{X-Assert-False}
+  {\evterm{\inmode{S}{\Ghost}}{t}{\vBool{\false}}}
+  {\exstmt{S}{\sAssert{t}{\seq{s}}}{\oerror}}
+\and
+\Rule{X-Assume}
+  { }
+  {\exstmt{S}{\sAssume{t}}{\exCont{S}}}
+\and
+\Rule{X-ShowHide}
+  { }
+  {\exstmt{S}{\sShowHide{\sh}{f}}{\exCont{S}}}
+\end{mathpar}
+
+An assertion with a condition evaluates the condition in ghost mode,
+and it is an $\oerror$ if the condition is false. The body $\seq{s}$
+of the assertion, which is its proof, is not executed, whatever it
+contains.
+
+The other statements that exist for a verifier
+(\cref{sec:syntax-statements}) have no dynamic meaning to speak of.
+The statements $\kw{assume}$, $\shShow$ and $\shHide$ do nothing; in
+particular $\kw{assume}$ does not evaluate its condition. The
+statements $\sFix{x}{\tau}$ and $\sUse{t}$, and the assertion
+$\sAssert{\assertStar}{\seq{s}}$ without a condition, have no rule:
+their outcome is $\owrong$. They are meant to occur in the body of an
+assertion only, where nothing is executed, and the typing rules of
+\cref{ch:typing-statements} confine them to it.
+
+What these statements mean to a verifier of programs, that is, what
+has to be proved about a program that contains them, is not defined in
+the theories at the snapshot, and this document does not define it
+either.
+
+\section{Obtain}\label{sec:exec-obtain}
+
+The statement $\sObtain{\lambda}{x}{\tau}{t}$ declares a variable $x$
+whose value is some value of the type $\tau$ at which the condition
+$t$ holds. Like a quantifier (\cref{sec:eval-quantifiers}), it
+evaluates $t$ once for every value of the type. Let
+$V = \fn{values\_of\_type}(S, \applysubst{\sel{S}{\isTyArgs}}{\tau})$,
+and for $v \in V$ let
+$S_v = \inmode{\fn{bind\_mutable\_local}(x, v, S)}{\Ghost}$.
+
+\begin{mathpar}
+\Rule{X-Obtain}
+  {\evterm{S_v}{t}{\vBool{b_v}} \text{ for every } v \in V \\
+   W = \{\, v \in V \mid b_v = \true \,\} \\
+   W \neq \emptyset}
+  {\exstmt{S}{\sObtain{\lambda}{x}{\tau}{t}}
+          {\exCont{\fn{bind\_mutable\_local}(x, \witness{\lambda}{W}, S)}}}
+\and
+\Rule{X-Obtain-NoWitness}
+  {\evterm{S_v}{t}{\vBool{\false}} \text{ for every } v \in V}
+  {\exstmt{S}{\sObtain{\lambda}{x}{\tau}{t}}{\oerror}}
+\and
+\Rule{X-Obtain-Error}
+  {\evterm{S_v}{t}{r_v} \text{ for every } v \in V \\\\
+   \text{every $r_v$ is a boolean or $\oerror$} \\
+   r_v = \oerror \text{ for some } v \in V}
+  {\exstmt{S}{\sObtain{\lambda}{x}{\tau}{t}}{\oerror}}
+\end{mathpar}
+
+The condition is ghost code: each instance is evaluated in ghost mode,
+in the state in which $x$ is bound to the value $v$. If every
+instance evaluates to a boolean, the set $W$ of the values at which
+the condition is true is the set of the possible values of $x$. If it
+is empty the statement is an $\oerror$. If not, $x$ is bound, in the
+state $S$ and so in the mode of $S$, to the element
+$\witness{\lambda}{W}$ of $W$.
+
+Here $\varepsilon$ is a function that takes a tag and a set of values
+that is not empty to an element of the set. It is fixed, and nothing
+else is known of it: the theories define it by Hilbert's choice
+operator (in \isa{choose\_witness}). The value that an $\kw{obtain}$
+gives its variable is therefore not specified, but it is determined,
+by the tag $\lambda$ of the statement and the set $W$ and by nothing
+else. The same statement executed twice in states in which the same
+values satisfy its condition obtains the same value both times, and
+so do two statements with equal tags. Of two statements with
+different tags nothing of the kind can be said, even if their types
+and conditions are the same: a program cannot be shown to be correct
+by an argument that the two obtain equal values. This is why the
+statement has a tag (\cref{sec:syntax-statements}).
+
+As for a quantifier, the outcome is not decided from left to right,
+and the conventions of \cref{sec:outcomes} do not apply. Given that
+every instance has an outcome $r_v$, the outcome of the statement is
+\begin{enumerate}[nosep]
+\item $\owrong$, if some $r_v$ is $\owrong$ or is a value that is not
+  a boolean;
+\item otherwise $\oerror$, if some $r_v$ is $\oerror$;
+\item otherwise the outcome of \rref{X-Obtain} or of
+  \rref{X-Obtain-NoWitness}.
+\end{enumerate}
+If some instance has no outcome, the statement has none. The theories
+compute the three cases by the function \isa{choose\_witness}, which
+uses the function \isa{instances\_error} of the quantifier for the
+first two.
+
+The clause of the interpreter for $\kw{obtain}$ uses the depth as the
+clause for a quantifier does, and the rules above are not read off it.
+That they hold of the relation of \cref{def:execution} is again a
+theorem.
+
+\begin{theorem}[\isain{obtain\_outcome\_iff}{CoreInterpQuantifier}]
+\label{thm:obtain-outcome}
+$\exstmt{S}{\sObtain{\lambda}{x}{\tau}{t}}{r}$ holds if and only if
+there are outcomes $r_v$, one for every $v \in V$, such that
+$\evterm{S_v}{t}{r_v}$ for every $v \in V$ and $r$ is the outcome that
+the three cases above give for them (in the theories,
+\isa{obtain\_result}).
+\end{theorem}
+
+\section{Calls}\label{sec:exec-calls}
+
+A call $\callpartnocast{f}{\seq{\tau}}{\seq{t}}$ is made in a state
+$S$, the state of the caller, by a term (\rref{E-FunctionCall}) or by
+one of the two statements that contain a call (\rref{X-VarDeclCall},
+\rref{X-AssignCall}). It does the following, in this order: it
+evaluates the arguments; it builds the state in which the body of the
+function will run, which has the parameters of the function for its
+variables; it checks that no two arguments that the function could
+tell apart denote overlapping places; it checks the decreases-term of
+the function; it checks the preconditions; it executes the body; and
+it checks the postconditions. The outcome is the state of the caller
+after the call, together with the value that the function returns.
+
+The rule for the whole is \rref{C-Call} in
+\cref{sec:exec-call-rule}. The sections before it define its parts.
+
+\subsection{Arguments}\label{sec:exec-call-args}
+
+Let the parameters of the function be
+$(x_1, \vr_1, g_1), \dots, (x_n, \vr_n, g_n)$, and the arguments of
+the call $t_1, \dots, t_n$. The argument $t_i$ is evaluated in the
+state $\raisemode{S}{g_i}$: the argument for a ghost parameter is
+ghost code. What it is evaluated to depends on how the parameter is
+passed. An \emph{evaluated argument} $\alpha$ is
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}l@{\qquad}l@{}}
+$\alpha$ & $\bnfdef$ & $\argVal{w}$
+    & for a parameter passed by value: the value $w$ of the argument \\
+ & $\bnfor$ & $\argRef{\rho}{w}$
+    & for a parameter passed by reference: its place $\rho$ and its value $w$
+\end{tabular}
+\end{center}
+and the judgement $\evarg{S}{\vr}{g}{t}{\alpha}$ evaluates the
+argument $t$ for a parameter with the flags $\vr$ and $g$:
+\begin{mathpar}
+\Rule{C-Arg-Var}
+  {\evterm{\raisemode{S}{g}}{t}{w}}
+  {\evarg{S}{\vrVar}{g}{t}{\argVal{w}}}
+\and
+\Rule{C-Arg-Ref}
+  {\evlvalr{\raisemode{S}{g}}{\true}{t}{\rho} \\
+   \evterm{\raisemode{S}{g}}{t}{w}}
+  {\evarg{S}{\vrRef}{g}{t}{\argRef{\rho}{w}}}
+\end{mathpar}
+
+An argument is in a place position, whichever way it is passed:
+no check of value positions is made, and an allocated value can be
+passed by value. An argument for a reference parameter is evaluated
+twice, to a place that can be written and to a value. The value is
+needed for the same reason as in \rref{X-VarDecl-Ref}: it shows that
+the path of the place can be followed. It is used again by the
+postconditions and by extern functions.
+
+In the interpreter the two evaluations are made for every argument,
+also for one that is passed by value, and the results are kept in two
+lists (\texttt{refResults} and \texttt{valResults} in the clause). For a
+parameter passed by value the result of the evaluation as an lvalue
+is not looked at: it does not matter whether it is a place, a failure
+or nothing at all. This is why \rref{C-Arg-Var} has one premise.
+
+An evaluated argument is bound to a name $x$ in a state by
+\begin{align*}
+\bindargs{\bnd{x}{\argVal{w}}}{S} &= \fn{bind\_const\_local}(x, w, S) \\
+\bindargs{\bnd{x}{\argRef{\rho}{w}}}{S} &= \fn{bind\_ref}(x, \rho, S)
+\end{align*}
+(\cref{sec:store}), and a list of bindings is bound from left to
+right:
+$\bindargs{\bnd{x_1}{\alpha_1}, \dots, \bnd{x_n}{\alpha_n}}{S}$ is $S$
+if $n = 0$, and is
+$\bindargs{\bnd{x_2}{\alpha_2}, \dots, \bnd{x_n}{\alpha_n}}
+          {\bindargs{\bnd{x_1}{\alpha_1}}{S}}$
+otherwise. A parameter passed by value becomes a constant with a cell
+of its own; a reference parameter becomes a reference to the place of
+the argument, and takes no cell. In the theories binding is the
+function \isa{process\_one\_arg}, folded over the list of the
+parameters with their two results. The function also hands on the
+failures of the two results, for a reference parameter that of the
+place before that of the value; here they propagate from the premises
+of the two rules above, in the same order.
+
+\subsection{Aliasing}\label{sec:exec-call-alias}
+
+The place of an argument for a reference parameter must not overlap
+with the place of another argument of the same call: a call in which
+it does is an $\oerror$.
+
+Two places overlap if they are in the same cell and the path of one
+is the beginning of the path of the other, array casts not counted.
+Let $\fn{strip\_casts}(\seq{\pi})$ be the path $\seq{\pi}$ without its
+steps of the form $\pArrayCast{\seq{d}}$. The places
+$(a_1, \seq{\pi}_1)$ and $(a_2, \seq{\pi}_2)$ \emph{alias}
+(\isa{lvalues\_alias}) if $a_1 = a_2$ and one of the paths
+$\fn{strip\_casts}(\seq{\pi}_1)$ and $\fn{strip\_casts}(\seq{\pi}_2)$
+is a prefix of the other. Two steps are the same if they are the same
+field, the same constructor or the same list of indices; so two
+elements of one array alias if their indices are equal as numbers,
+however the index terms were written.
+
+For the check every argument is evaluated a third time, as an lvalue
+with $b = \false$, so that an argument whose root is a constant has a
+place too. Let $\rho_i$ be the outcome of
+$\evlvalr{\raisemode{S}{g_i}}{\false}{t_i}{\cdot}$, for each $i$: a
+place, or $\oerror$, or $\owrong$. Then
+\[
+\fn{call\_args\_alias}(\seq{(x, \vr, g)}, \seq{\rho}) =
+\begin{cases}
+\oerror & \text{if there are $i \neq j$ such that $\vr_i = \vrRef$ or
+          $\vr_j = \vrRef$,} \\
+        & \text{$\rho_i$ and $\rho_j$ are places, and they alias} \\
+\none & \text{otherwise}
+\end{cases}
+\]
+These evaluations are not premises in the sense of the convention for
+propagation. An argument that is not an lvalue, such as a literal or
+an arithmetic expression, has the outcome $\owrong$ here, and this is
+no failure of the call: such an argument has no place and aliases
+nothing. What is required is that each of the evaluations has an
+outcome; if one of them has none, the call has none.
+
+The check compares an argument passed by value with a reference
+argument as well as two reference arguments. Two arguments passed by
+value may overlap freely.
+
+\subsection{The decreases check}\label{sec:exec-call-decreases}
+
+If the function has a decreases-term, the call evaluates it and
+compares its value with the decreases-entry of the function
+(\cref{sec:state}), which holds the value that the term had at the
+call of the same function that is in progress, if there is one. The
+judgement $\calldec{S}{f}{\opt{t}}{\opt{u}}$ makes this check in the
+state $S$ in which the parameters are bound, for the function $f$ with
+the optional decreases-term $\opt{t}$ (\isa{call\_decreases}). Its
+normal outcome is the value of the term, or nothing if there is no
+term.
+
+\begin{mathpar}
+\Rule{C-Decreases-None}
+  { }
+  {\calldec{S}{f}{\none}{\none}}
+\and
+\Rule{C-Decreases-Bottom}
+  {\sel{S}{\isDecreases}(f) = \deBottom}
+  {\calldec{S}{f}{t}{\oerror}}
+\and
+\Rule{C-Decreases}
+  {\opt{e} = \sel{S}{\isDecreases}(f) \\
+   \opt{e} \text{ is not } \deBottom \\
+   S_\bot = \upd{S}{\isGhost := \Ghost,\;
+              \isDecreases := \sel{S}{\isDecreases}[f \mapsto \deBottom]} \\\\
+   \evdec{S_\bot}{t}{u} \\
+   \fn{decreases\_error}(\opt{e}, u) = \none}
+  {\calldec{S}{f}{t}{u}}
+\end{mathpar}
+In \rref{C-Decreases}, $\opt{e}$ is the entry of $f$ in $S$, which
+may be absent.
+
+The term is evaluated in ghost mode, by the judgement of
+\cref{sec:decreases-order}, which also checks its value. While it is
+evaluated the entry of $f$ is $\deBottom$. A call of $f$ that is made
+by the decreases-term of $f$ itself, directly or through other
+functions, therefore finds the entry $\deBottom$ and is an $\oerror$
+by \rref{C-Decreases-Bottom}, without the term being evaluated
+again: the decreases-term of a function cannot call the function.
+
+The value $u$ is then compared with the entry $\opt{e}$ that $f$ had
+before. If there is none, no call of $f$ is in progress and there is
+nothing to compare. If it is $\deValue{u'}$, the value $u$ must be
+below $u'$ (\cref{sec:decreases-order}).
+
+When the check has succeeded with a value $u$, the rest of the call,
+which is the preconditions, the body and the postconditions, runs with
+the entry $\deValue{u}$ for $f$. For a state $S$, a function name
+$f$ and an optional value $\opt{u}$, let
+\[
+\updentry{S}{f}{\opt{u}} =
+\begin{cases}
+S & \text{if $\opt{u}$ is absent} \\
+\upd{S}{\isDecreases := \sel{S}{\isDecreases}[f \mapsto \deValue{u}]}
+  & \text{if $\opt{u}$ is a value $u$}
+\end{cases}
+\]
+(\isa{update\_decreases\_entry}). A call of a function without a
+decreases-term neither reads nor changes the entries.
+
+Each function is compared with itself only, by its name. The type
+arguments of the two calls play no part, and a call of another
+function in between does not clear the entry: if $f$ calls $h$ and
+$h$ calls $f$, the second call of $f$ is compared with the first.
+
+\subsection{Contracts}\label{sec:exec-call-contract}
+
+The preconditions and the postconditions of a function are terms over
+names that stand for the parameters by position
+(\cref{sec:funinfo}). For a function with $n$ parameters these are the
+names $\argname{0}, \dots, \argname{(n{-}1)}$ for the parameters, the
+names $\oldname{0}, \dots, \oldname{(n{-}1)}$ for the values that the
+parameters had when the function was called, and the name $\retname$
+for the value that it returns; the number in a name is written in
+decimal digits (\isa{contract\_arg\_names},
+\isa{contract\_old\_names}). A precondition may use the first group, a
+postcondition all three.
+
+To evaluate the conditions, the call binds these names. For evaluated
+arguments $\alpha_1, \dots, \alpha_n$ with the values
+$w_1, \dots, w_n$, and a returned value $v$, the bindings are
+\begin{align*}
+\fn{contract\_pre\_args}(\seq{\alpha}) &=
+  \bnd{\argname{0}}{\alpha_1}, \dots, \bnd{\argname{(n{-}1)}}{\alpha_n} \\
+\fn{contract\_post\_args}(\seq{\alpha}, v) &=
+  \bnd{\argname{0}}{\alpha_1}, \dots, \bnd{\argname{(n{-}1)}}{\alpha_n}, \\
+  &\quad \bnd{\oldname{0}}{\argVal{w_1}}, \dots,
+          \bnd{\oldname{(n{-}1)}}{\argVal{w_n}}, \\
+  &\quad \bnd{\retname}{\argVal{v}}
+\end{align*}
+In a postcondition the name $\argname{i}$ of a reference parameter is
+a reference to the place of the argument, and its value is what the
+call has left there, while $\oldname{i}$ is the value that the
+argument had before the call. For a parameter passed by value the two
+names have the same value, the one that was passed: what the body of
+the function did with its own copy does not show.
+
+The judgement $\evconds{S}{B}{\seq{t}}{\ok}$ says that the conditions
+$\seq{t}$ hold in the state $S$ extended by the bindings $B$
+(\isa{check\_conditions}):
+\begin{mathpar}
+\Rule{C-Conds-Nil}
+  { }
+  {\evconds{S}{B}{\cdot}{\ok}}
+\and
+\Rule{C-Conds}
+  {\seq{t} \text{ is not empty} \\
+   \evterms{\bindargs{B}{S}}{\seq{t}}{\seq{v}} \\
+   \fn{conditions\_error}(\seq{v}) = \none}
+  {\evconds{S}{B}{\seq{t}}{\ok}}
+\end{mathpar}
+All the conditions are evaluated, and then their values are checked
+by the function of \cref{sec:exec-while}: a condition that is false is
+an $\oerror$. The state with the bindings is used for the evaluation
+only.
+
+\subsection{The body}\label{sec:exec-call-body}
+
+The judgement
+$\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{(S', v)}$ runs the body
+of the function definition $F$ (\isa{call\_body}). Here $S$ is the
+state of the caller, $\seq{\tau}$ are the type arguments of the call,
+$\seq{\alpha}$ the evaluated arguments, and $S_b$ is the state in
+which the body starts. The outcome is the state of the caller after
+the call and the value that is returned.
+
+\begin{mathpar}
+\Rule{C-Body}
+  {\sel{F}{\ifBody} = \seq{s} \\
+   \exstmts{S_b}{\seq{s}}{\exRet{S_p}{v}} \\
+   \fn{value\_position}(S, v) = v}
+  {\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{(\fn{restore\_scope}(S, S_p), v)}}
+\and
+\Rule{C-Body-NoReturn}
+  {\sel{F}{\ifBody} = \seq{s} \\
+   \exstmts{S_b}{\seq{s}}{\exCont{S_p}}}
+  {\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{\oerror}}
+\and
+\Rule{C-Body-Extern}
+  {\sel{F}{\ifBody} = E \\
+   E(\sel{S}{\isWorld}, \seq{\tau}, \seq{w}) = (\omega', \seq{u}, v) \\\\
+   \fn{apply\_ref\_updates}(\upd{S}{\isWorld := \omega'}, \seq{\rho}, \seq{u}) = S' \\
+   \fn{value\_position}(S, v) = v}
+  {\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{(S', v)}}
+\and
+\Rule{C-Body-Extern-Undefined}
+  {\sel{F}{\ifBody} = E \\
+   E(\sel{S}{\isWorld}, \seq{\tau}, \seq{w}) = \none}
+  {\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{\oerror}}
+\end{mathpar}
+In the two rules for an extern function, $\seq{w}$ is the list of the
+values of all the evaluated arguments $\seq{\alpha}$, and $\seq{\rho}$
+is the list of the places of those that are passed by reference, both
+in the order of the parameters.
+
+A body that is a list of statements is executed in $S_b$. It must
+return: a body that runs to its end without a $\kw{return}$ is an
+$\oerror$. The value that it returns is checked in the state $S$ of
+the caller: if the call was made by executable code, the value must
+not be allocated. This is rule R4 of \cref{sec:value-position-eval}.
+The state after the call is $\fn{restore\_scope}(S, S_p)$
+(\cref{sec:exec-scopes}), which has the variables, the type arguments,
+the mode and the decreases-entries of the caller, and the store and
+the world that the body left, the store cut back to the length that it
+had before the call. The cells of the parameters and of the local
+variables of the function are gone, and what the function wrote
+through its reference parameters stays.
+
+An extern function $E$ (\cref{sec:extern}) is applied to the world of
+the caller, the type arguments and the values of the arguments. Where
+it is undefined, the call is an $\oerror$. Otherwise it gives a new
+world, new values for the arguments passed by reference, and a result.
+The new values are written to the places of those arguments, one after
+the other:
+\begin{align*}
+\fn{apply\_ref\_updates}(S, \cdot, \cdot) &= S \\
+\fn{apply\_ref\_updates}(S, ((a, \seq{\pi}), \seq{\rho}), (u, \seq{u})) &=
+  \fn{apply\_ref\_updates}(\updstore{S}{a}{u'}, \seq{\rho}, \seq{u}) \\
+  &\qquad \text{where } u' = \fn{update\_value\_at\_path}(\sel{S}{\isStore}(a), \seq{\pi}, u)
+\end{align*}
+The result is $\oerror$ or $\owrong$ if an update is, and $\owrong$ if
+the two lists differ in length. The result of the extern function is
+subject to R4 like that of any other function. The state $S_b$ is not
+used: an extern function has no variables, and it does not see the
+decreases-entries.
+
+\subsection{The contract around the body}\label{sec:exec-call-checked}
+
+The preconditions are checked before the body is executed and the
+postconditions after it. The judgement
+$\evchecked{S}{f, \opt{u}, F, \seq{\alpha}, \theta, \seq{\tau}, S_0, S_1}{(S', v)}$
+puts the three together (\isa{checked\_call}). Its parameters are the
+state $S$ of the caller; the name $f$ of the function and the outcome
+$\opt{u}$ of its decreases check; the definition $F$; the evaluated
+arguments $\seq{\alpha}$; the type arguments of the call, as a
+substitution $\theta$ for the type parameters of $F$ and as a list
+$\seq{\tau}$; and two states that the rule for calls builds: $S_0$,
+the state of the caller without its variables, and $S_1$, the same
+with the parameters bound.
+
+\begin{mathpar}
+\Rule{C-Checked}
+  {\evconds{\updentry{\inmode{S_0}{\Ghost}}{f}{\opt{u}}}
+           {\fn{contract\_pre\_args}(\seq{\alpha})}
+           {\sel{F}{\ifRequires}}{\ok} \\\\
+   \evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{\updentry{S_1}{f}{\opt{u}}}{(S', v)} \\\\
+   S_2 = \upd{S'}{\isLocals := \emptyset,\; \isRefs := \emptyset,\;
+                  \isConstLocals := \emptyset,\; \isTyArgs := \theta,\;
+                  \isGhost := \Ghost} \\\\
+   \evconds{\updentry{S_2}{f}{\opt{u}}}
+           {\fn{contract\_post\_args}(\seq{\alpha}, v)}
+           {\sel{F}{\ifEnsures}}{\ok}}
+  {\evchecked{S}{f, \opt{u}, F, \seq{\alpha}, \theta, \seq{\tau}, S_0, S_1}{(S', v)}}
+\end{mathpar}
+
+The contract is ghost code. The preconditions are evaluated in ghost
+mode in the state $S_0$, in which the positional names are bound to
+the evaluated arguments and the caller's variables are not visible.
+The postconditions are evaluated in ghost mode in the state $S'$ after
+the call, with the variables of the caller removed again and the type
+arguments of the function put in. Both are evaluated with the
+decreases-entry of $f$ that the body runs with. The state $S'$ has the
+entries of the caller, as it has the caller's variables, and the entry
+is therefore set a second time for the postconditions.
+
+The order of the premises matters in one respect that is not
+obvious. If a precondition is false, the outcome is $\oerror$, whether
+or not the body would have an outcome: a call that violates a
+precondition is an error even if the function, run on these
+arguments, would not terminate. The interpreter computes the outcome
+of the body first and hands it to \isa{checked\_call}, which looks at
+it only when the preconditions hold.
+
+A function without preconditions and without postconditions is run by
+this rule as its body alone (\isa{checked\_call\_no\_contract}).
+
+\subsection{The rule for calls}\label{sec:exec-call-rule}
+
+\begin{mathpar}
+\Rule{C-Call}
+  {\sel{S}{\isFunctions}(f) = F \\
+   \text{not } (\sel{S}{\isGhost} = \NotGhost \text{ and }
+                \sel{F}{\ifGhost} = \Ghost) \\\\
+   \sel{F}{\ifArgs} = (x_1, \vr_1, g_1), \dots, (x_n, \vr_n, g_n) \\
+   \len{\seq{\tau}} = \len{\sel{F}{\ifTyArgs}} \\\\
+   \evarg{S}{\vr_i}{g_i}{t_i}{\alpha_i} \text{ for } i = 1, \dots, n \\\\
+   \seq{\tau}' = \applysubst{\sel{S}{\isTyArgs}}{\seq{\tau}} \\
+   \theta = \substof{\sel{F}{\ifTyArgs}}{\seq{\tau}'} \\\\
+   S_0 = \upd{S}{\isLocals := \emptyset,\; \isRefs := \emptyset,\;
+                 \isConstLocals := \emptyset,\; \isTyArgs := \theta} \\\\
+   S_1 = \bindargs{\bnd{x_1}{\alpha_1}, \dots, \bnd{x_n}{\alpha_n}}{S_0} \\\\
+   \rho_i \text{ is the outcome of }
+     \evlvalr{\raisemode{S}{g_i}}{\false}{t_i}{\cdot}
+     \text{ for } i = 1, \dots, n \\
+   \fn{call\_args\_alias}(\sel{F}{\ifArgs}, \seq{\rho}) = \none \\\\
+   \calldec{S_1}{f}{\sel{F}{\ifDecreases}}{\opt{u}} \\\\
+   \evchecked{S}{f, \opt{u}, F, \seq{\alpha}, \theta, \seq{\tau}', S_0, S_1}{r}}
+  {\evcallr{S}{f}{\seq{\tau}}{t_1, \dots, t_n}{r}}
+\end{mathpar}
+
+The premises, line by line:
+\begin{enumerate}[nosep]
+\item The function must be defined in the state. Executable code
+  cannot call a ghost function; a ghost function can be called in
+  ghost mode only.
+\item The call has as many arguments as the function has parameters:
+  this is the meaning of writing both lists with the index $n$, and it
+  is a check of its own in the interpreter. It has as many type
+  arguments as the function has type parameters.
+\item The arguments are evaluated (\cref{sec:exec-call-args}), from
+  left to right, each in the state of the caller with the mode raised
+  by the flag of its parameter. The interpreter computes the results
+  of these evaluations for all the arguments, and the binding of line
+  6 then goes through them in order and stops at the first that is a
+  failure. Binding itself cannot fail, and lines 4 to 6 evaluate
+  nothing, so that this is what the rule says.
+\item The type arguments may mention the type parameters of the
+  function that the caller is executing. The substitution of the
+  caller's state replaces them, and the types $\seq{\tau}'$ that
+  result are what the type parameters of $F$ stand for in the call.
+\item The state $S_0$ is the state of the caller without its local
+  variables, and with the type arguments of the call. Everything else
+  is as in $S$: the store, the world, the mode and the
+  decreases-entries. In particular the body of the function will run
+  in the mode of the call.
+\item The state $S_1$ has the parameters, bound to the evaluated
+  arguments.
+\item The check for aliasing (\cref{sec:exec-call-alias}).
+\item The decreases check (\cref{sec:exec-call-decreases}), in the
+  state $S_1$.
+\item The preconditions, the body and the postconditions
+  (\cref{sec:exec-call-checked}). The outcome of this premise is the
+  outcome of the call.
+\end{enumerate}
+
+For a function without a decreases-term, line 8 does nothing and
+$\opt{u}$ is absent, so that no state of the rule
+\rref{C-Checked} has an entry changed
+(\isa{interp\_function\_call\_no\_decreases},
+\isa{checked\_call\_no\_decreases}).
+
+In a call with the outcome $(S', v)$, the state $S'$ has the
+variables, the type arguments, the mode and the decreases-entries of
+$S$: for a body of statements this is what $\fn{restore\_scope}$ does,
+and for an extern function $S'$ is $S$ with a new world and with
+updates of cells. The theories prove more. The store of $S'$ has the
+length of the store of $S$, and a cell can differ between the two only
+if it is the cell of the variable at the root of an argument for a
+reference parameter (\isa{interp\_function\_call\_frame}). And if the
+functions of the state respect the purity that their signatures
+declare, a call of a function that is not impure leaves the world as
+it was (\isa{pure\_function\_call\_keeps\_world}). These theorems are
+stated in \cref{ch:properties}.
+
+A function can call itself, and functions can call each other: the
+rule looks the function up in the state and asks nothing else of it.
+Whether such a call has an outcome is the subject of the next section.
+
+\section{When there is an outcome}\label{sec:exec-termination}
+
+\Cref{sec:eval-relation} gives three conditions on a state under
+which every term has an outcome (\cref{def:termination-conditions}).
+The theorem stated there has a second half, about statements and
+calls.
+
+\begin{theorem}[\isain{core\_termination}{CoreTermination}, continued]
+\label{thm:core-termination-statements}
+Let $S$ be a state that meets the termination conditions. Then every
+call has an outcome in $S$. A statement has an outcome in $S$ if every
+$\kw{while}$ statement in it has a decreases-term, and so has a list
+of such statements. Here the $\kw{while}$ statements in a statement
+are counted as in condition 2 of \cref{def:termination-conditions}:
+those in the bodies of loops and blocks and in the arms of a match
+count, and those in the body of an $\kw{assert}$ do not.
+\end{theorem}
+
+The condition on the statement is the predicate
+\isain{stmt\_loops\_decrease}{LoopsDecrease}, and for a list
+\isa{stmts\_loops\_decrease}; for statements the theories state the
+theorem of the relation of \cref{def:execution} as well
+(\isa{statement\_has\_outcome}). The condition is asked of the
+statement in hand because that statement is not part of the body of a
+function, of which condition 2 asks the same.
+
+The remarks after \cref{thm:core-termination} apply. The outcome may
+be $\oerror$ or $\owrong$. What ends a loop is the comparison of
+\rref{X-While-True}, and what ends a recursion is that of
+\rref{C-Decreases}: each can succeed only finitely many times in
+succession, because the order is well-founded
+(\cref{thm:decreases-wf}), and after that the outcome is $\oerror$.
+The theorem assumes nothing about the types of the values of the
+decreases-terms: the order is defined on all values, and a value that
+is not below the one before it, for whatever reason, is an
+$\oerror$.
+
+A loop or a function without a decreases-term is not an error and is
+not ill-typed. It is executed by the same rules without the check, and
+it may have no outcome.
+
+\section{The value positions of statements}\label{sec:value-positions-statements}
+
+\Cref{tab:value-positions-statements} continues
+\cref{tab:value-positions-terms} for statements and calls. As there,
+the value positions are the premises with the arrow $\evvpsym$ and the
+uses of the function $\fn{value\_position}$, and everything else is a
+place position.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.3\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.28\textwidth}@{}}
+\toprule
+form & value positions & place positions \\
+\midrule
+$\sVarDecl{g}{x}{\vrVar}{\tau}{t}$ & the term $t$ & \\
+$\sVarDecl{g}{x}{\vrRef}{\tau}{t}$ & & the lvalue $t$, also when its
+  value is copied \\
+a declaration or an assignment from a call &
+  the result of the call, after the cast &
+  the left-hand side of the assignment \\
+$\sAssign{g}{t_1}{t_2}$ & the right-hand side $t_2$ & the left-hand side $t_1$ \\
+$\sSwap{g}{t_1}{t_2}$ & & both operands \\
+$\sReturn{t}$ & & the term $t$ (but see R4) \\
+$\kw{while}$ & the condition & \\
+$\kw{match}$ & & the scrutinee \\
+a call & the returned value, in the state of the caller (R4) &
+  the arguments \\
+\bottomrule
+\end{tabular}
+\caption{The value positions and the place positions of statements and
+calls.}
+\label{tab:value-positions-statements}
+\end{table}
+
+The invariants and the decreases-term of a loop, the condition of an
+assertion or of an $\kw{obtain}$, and the contract and the
+decreases-term of a function are evaluated in ghost mode, in which no
+check is made. In the statements that carry a flag the check is made
+in the state with the mode raised by the flag: a ghost assignment in
+executable code may copy an allocated value.
+
+\section{Where $\owrong$ originates}\label{sec:wrong-statements}
+
+\Cref{tab:wrong-statements} lists the situations in which the outcome
+of a statement or of a call, or of one of the auxiliary judgements, is
+$\owrong$ without a term, a statement or a call inside it having that
+outcome. It corresponds to the places where the clauses of
+\isa{interp\_statement} and \isa{interp\_function\_call} and their
+helper functions return \isa{TypeError}. The forms that are not in the
+table never originate $\owrong$.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.64\textwidth}@{}}
+\toprule
+form & the outcome is $\owrong$ if \\
+\midrule
+$\sVarDecl{g}{x}{\vrRef}{\tau}{t}$ &
+  $\fn{lvalue\_base\_name}(t)$ is undefined: $t$ is not an lvalue \\
+a declaration from a call & $\fn{apply\_cast\_opt}$ is $\owrong$ \\
+$\sAssign{g}{t_1}{t_2}$ & $\fn{update\_value\_at\_path}$ is $\owrong$ \\
+an assignment from a call & $\fn{apply\_cast\_opt}$ or
+  $\fn{update\_value\_at\_path}$ is $\owrong$ \\
+$\sSwap{g}{t_1}{t_2}$ & $\fn{perform\_swap}$ is $\owrong$ \\
+$\kw{while}$ & the value of an invariant or of the condition is not a
+  boolean; or $\fn{decreases\_value\_error}$ is $\owrong$ \\
+$\sAssert{t}{\seq{s}}$ & the value of $t$ is not a boolean \\
+$\sAssert{\assertStar}{\seq{s}}$, $\sFix{x}{\tau}$, $\sUse{t}$ & always \\
+$\sObtain{\lambda}{x}{\tau}{t}$ & some instance is $\owrong$ or
+  evaluates to a value that is not a boolean
+  (\cref{sec:exec-obtain}) \\
+\midrule
+a call & $f \notin \dom(\sel{S}{\isFunctions})$; or the state is in
+  executable mode and $f$ is a ghost function; or the number of
+  arguments or of type arguments is not that of the parameters \\
+the decreases check & $\fn{decreases\_value\_error}$ is $\owrong$ \\
+a list of conditions & the value of a condition is not a boolean \\
+an extern body & $\fn{apply\_ref\_updates}$ is $\owrong$ \\
+\bottomrule
+\end{tabular}
+\caption{The situations in which $\owrong$ originates in the execution
+of a statement or of a call.}
+\label{tab:wrong-statements}
+\end{table}
+
+\section{Two examples}\label{sec:exec-example}
+
+\paragraph{A loop.}
+Let $S$ be a state in executable mode with one variable,
+$\sel{S}{\isLocals}(i) = 0$ and $\sel{S}{\isStore}(0) = \vI{32}{0}$,
+and let $W$ be the loop
+\[
+\sWhile{\NotGhost}{\tmBinop{\opLess}{i}{2}}
+       {\tmBinop{\opLessEqual}{i}{2}}
+       {\tmBinop{\opSubtract}{2}{i}}
+       {\sAssign{\NotGhost}{i}{\tmBinop{\opAdd}{i}{1}}} .
+\]
+\begin{enumerate}[nosep]
+\item The invariant $\tmBinop{\opLessEqual}{i}{2}$ evaluates to
+  $\vBool{\true}$ in $\inmode{S}{\Ghost}$, and the condition to
+  $\vBool{\true}$ in $S$.
+\item The decreases-term evaluates to $\vI{32}{2}$, which passes
+  $\fn{decreases\_value\_error}$. So $\opt{u}_1$ is $\vI{32}{2}$.
+\item The body is executed by \rref{X-Assign}: the lvalue $i$ is the
+  place $(0, \pempty)$, the right-hand side evaluates to $\vI{32}{1}$,
+  and the state $S'$ after the body has $\vI{32}{1}$ in the cell $0$.
+  The body declares nothing, and $S'' = \fn{restore\_scope}(S, S')$ is
+  $S'$.
+\item In $S''$ the decreases-term evaluates to $\vI{32}{1}$, which is
+  below $\vI{32}{2}$, and the loop is executed again from $S''$ by
+  \rref{X-While-True}.
+\item The second iteration goes the same way: the decreases-term is
+  $\vI{32}{1}$ before the body and $\vI{32}{0}$ after it.
+\item Let $S_2$ be the state after the second iteration, with
+  $\vI{32}{2}$ in the cell $0$. There the invariant is still true and
+  the condition is false. By \rref{X-While-False} the outcome of the
+  loop in $S_2$ is $\exCont{S_2}$, and this is the outcome of $W$ in
+  $S$.
+\end{enumerate}
+The invariant was evaluated three times and the body executed twice.
+Had the body been $\sAssign{\NotGhost}{i}{\tmBinop{\opSubtract}{i}{1}}$
+the decreases-term would have gone from $\vI{32}{2}$ to $\vI{32}{3}$
+in the first iteration, and the outcome of the loop would be
+$\oerror$; without the decreases-term the loop would run until the
+subtraction overflows, which is an $\oerror$ too.
+
+\paragraph{A call with a reference argument.}
+Let the state $S$ define a function $\mathit{add}$ by the definition
+$F$ with
+\begin{align*}
+\sel{F}{\ifTyArgs} &= \cdot \\
+\sel{F}{\ifArgs} &= (c, \vrRef, \NotGhost),\; (k, \vrVar, \NotGhost) \\
+\sel{F}{\ifBody} &= \sAssign{\NotGhost}{c}{\tmBinop{\opAdd}{c}{k}},\;\;
+                    \sReturn{c} \\
+\sel{F}{\ifEnsures} &= \tmBinop{\opEqual}{\argname{0}}
+                       {\tmBinop{\opAdd}{\oldname{0}}{\argname{1}}}
+\end{align*}
+without preconditions and without a decreases-term, not impure and not
+ghost. Let $S$ be in executable mode, with one variable
+$\sel{S}{\isLocals}(p) = 0$ and the store
+\[
+\sel{S}{\isStore} = \bigl(\vRecord{x = \vI{32}{5},\; y = \vI{32}{7}}\bigr) ,
+\]
+and consider the statement
+$\sVarDecl{\NotGhost}{z}{\vrVar}{\tyI{32}}
+  {\callpartnocast{\mathit{add}}{\cdot}{\tmRecordProj{p}{x},\, 2}}$
+(a declaration from a call, without a cast).
+\begin{enumerate}[nosep]
+\item \rref{X-VarDeclCall} makes the call in
+  $\raisemode{S}{\NotGhost}$, which is $S$.
+\item \emph{Arguments.} The first parameter is passed by reference.
+  The argument $\tmRecordProj{p}{x}$ evaluates as an lvalue to the
+  place $(0, \pRecordProj{x})$ and as a term to $\vI{32}{5}$, so
+  $\alpha_1 = \argRef{(0, \pRecordProj{x})}{\vI{32}{5}}$. The second
+  is passed by value, and $\alpha_2 = \argVal{\vI{32}{2}}$.
+\item \emph{The states.} There are no type arguments. $S_0$ is $S$
+  without the variable $p$; its store still has the one cell. In
+  $S_1$ the parameter $c$ is a reference,
+  $\sel{S_1}{\isRefs}(c) = (0, \pRecordProj{x})$, and $k$ is a
+  constant in a new cell: $\sel{S_1}{\isLocals}(k) = 1$ and
+  $\sel{S_1}{\isStore}(1) = \vI{32}{2}$.
+\item \emph{Aliasing.} The first argument has the place
+  $(0, \pRecordProj{x})$; the second, a literal, is $\owrong$ as an
+  lvalue. There is only one place, and nothing aliases.
+\item \emph{Decreases, preconditions.} The function has no
+  decreases-term and no preconditions (\rref{C-Decreases-None},
+  \rref{C-Conds-Nil}).
+\item \emph{The body.} The assignment evaluates $c$ to its place
+  $(0, \pRecordProj{x})$ by \rref{L-Var-Ref} and
+  $\tmBinop{\opAdd}{c}{k}$ to $\vI{32}{7}$, and updates the cell $0$
+  at the path $\pRecordProj{x}$. Then $\sReturn{c}$ returns
+  $\vI{32}{7}$, in a state $S_p$ with the store
+  $\bigl(\vRecord{x = \vI{32}{7},\; y = \vI{32}{7}},\; \vI{32}{2}\bigr)$.
+\item \emph{Returning.} The value $\vI{32}{7}$ is not allocated. The
+  state $S' = \fn{restore\_scope}(S, S_p)$ has the variable $p$ again
+  and the store
+  $\bigl(\vRecord{x = \vI{32}{7},\; y = \vI{32}{7}}\bigr)$: the cell of
+  $k$ is gone, and the update through $c$ has stayed.
+\item \emph{The postcondition.} In $S'$ without its variables and in
+  ghost mode, $\argname{0}$ is bound as a reference to
+  $(0, \pRecordProj{x})$, and $\argname{1}$, $\oldname{0}$,
+  $\oldname{1}$ and $\retname$ as constants with the values
+  $\vI{32}{2}$, $\vI{32}{5}$, $\vI{32}{2}$ and $\vI{32}{7}$, in four
+  new cells. The condition compares $\vI{32}{7}$, read through the
+  reference, with $5 + 2$, and holds. This state is then dropped.
+\item The call has the outcome $(S', \vI{32}{7})$. There is no cast,
+  the value is not allocated, and the declaration binds $z$: the
+  outcome of the statement is $\exCont{S''}$, where
+  $\sel{S''}{\isLocals}$ maps $p$ to $0$ and $z$ to $1$ and the store
+  is
+  $\bigl(\vRecord{x = \vI{32}{7},\; y = \vI{32}{7}},\; \vI{32}{7}\bigr)$.
+\end{enumerate}
+Had the call been
+$\callpartnocast{\mathit{add}}{\cdot}{\tmRecordProj{p}{x},\, \tmRecordProj{p}{x}}$,
+both arguments would have the place $(0, \pRecordProj{x})$, one of
+them for a reference parameter, and the outcome would be $\oerror$ by
+the check of step 4. With the second argument
+$\tmRecordProj{p}{y}$ the two places are in the same cell, but neither
+path is a prefix of the other, and the call goes through.

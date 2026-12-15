@@ -151,6 +151,66 @@ notation & constant & theory \\
 \corrfn{$\fn{values\_of\_type}(S, \tau)$}{values\_of\_type}{\isa{CoreInterp}}
 \corrfn{the outcome of a quantifier}{eval\_quantifier}{\isa{CoreInterp},
   with \isa{instances\_error} and \isa{converged}}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:exec-statements}}} \\
+\corrfn{$\exstmt{S}{s}{r}$}{interp\_statement}{\isa{CoreInterp}; the
+  relation is \cref{def:execution}, in the theories
+  \isa{statement\_outcome} (\isa{CoreInterpQuantifier})}
+\corrfn{$\exstmts{S}{\seq{s}}{r}$}{interp\_statement\_list}{\isa{CoreInterp}}
+\corrfn{$\evcallr{S}{f}{\seq{\tau}}{\seq{t}}{r}$}{interp\_function\_call}{\isa{CoreInterp}}
+\corrfn{$\exCont{S}$, $\exRet{S}{v}$}{ExecResult}{\isa{CoreInterp}; the
+  constructors \isa{Continue} and \isa{Return}}
+\corrfn{$\raisemode{S}{g}$}{raise\_mode}{\isa{CoreInterp}, an abbreviation}
+\corrfn{$\inmode{S}{\Ghost}$}{IS\_Ghost}{a record update, written out in
+  the theories}
+\corrfn{$\fn{restore\_scope}(S, S')$}{restore\_scope}{\isa{CoreInterp}}
+\corrfn{$\fn{apply\_cast\_opt}(\opt{\sigma}, v)$}{apply\_cast\_opt}{\isa{CoreInterp}}
+\corrfn{$y$ is read-only in $S$}{interp\_statement}{a condition written
+  out in the clause for \isa{CoreStmt\_VarDecl} with \isa{Ref}}
+\corrfn{$\updstore{S}{a}{v}$}{IS\_Store}{a record update with a list
+  update, written out in the theories}
+\corrfn{$\fn{perform\_swap}(S, \rho_1, \rho_2)$}{perform\_swap}{\isa{CoreInterp}}
+\corrfn{$\fn{decreases\_value\_error}(v)$}{decreases\_value\_error}{\isa{CoreInterp},
+  with \isa{decreases\_fields\_error}}
+\corrfn{$\fn{same\_shape}(v, u)$}{same\_shape}{\isa{CoreInterp}, with
+  \isa{same\_shapes}}
+\corrfn{$\fn{decreases\_lex}(v, u)$}{decreases\_lex}{\isa{CoreInterp},
+  with \isa{decreases\_fields\_lex}}
+\corrfn{$\fn{decreases\_lt}(v, u)$}{decreases\_lt}{\isa{CoreInterp}}
+\corrfn{$\fn{decreases\_error}(\opt{e}, \opt{u})$}{decreases\_error}{\isa{CoreInterp}}
+\corrfn{$\evdec{S}{\opt{t}}{r}$}{eval\_decreases}{\isa{CoreInterp},
+  applied to \isa{interp\_term} in the state $S$}
+\corrfn{$\fn{conditions\_error}(\seq{v})$}{conditions\_error}{\isa{CoreInterp}}
+\corrfn{$\witness{\lambda}{W}$}{choose\_witness}{\isa{CoreInterp}; the
+  choice in its last case}
+\corrfn{the outcome of an $\kw{obtain}$}{obtain\_result}{\isa{CoreInterpQuantifier},
+  with \isa{choose\_witness} and \isa{instances\_error}}
+\corrfn{$\evarg{S}{\vr}{g}{t}{r}$}{map\_args}{\isa{CoreInterp}: the two
+  lists of results that the clause of \isa{interp\_function\_call}
+  computes with it, in the states \isa{arg\_state}}
+\corrfn{$\bindargs{B}{S}$}{process\_one\_arg}{\isa{CoreInterp}, folded
+  over the list; its failures are left to propagation}
+\corrfn{$\fn{strip\_casts}(\seq{\pi})$}{strip\_casts}{\isa{CoreInterp}}
+\corrfn{two places alias}{lvalues\_alias}{\isa{CoreInterp}, with
+  \isa{path\_prefix}}
+\corrfn{$\fn{call\_args\_alias}$}{call\_args\_alias}{\isa{CoreInterp},
+  with \isa{args\_alias}, \isa{pair\_alias} and \isa{res\_alias}}
+\corrfn{$\calldec{S}{f}{\opt{t}}{r}$}{call\_decreases}{\isa{CoreInterp},
+  applied to \isa{interp\_term}}
+\corrfn{$\updentry{S}{f}{\opt{u}}$}{update\_decreases\_entry}{\isa{CoreInterp}}
+\corrfn{the positional names}{contract\_arg\_names}{\isa{ContractNames},
+  with \isa{contract\_old\_names} and \isa{contract\_post\_names}}
+\corrfn{$\fn{contract\_pre\_args}(\seq{\alpha})$}{contract\_pre\_args}{\isa{CoreInterp}}
+\corrfn{$\fn{contract\_post\_args}(\seq{\alpha}, v)$}{contract\_post\_args}{\isa{CoreInterp}}
+\corrfn{$\evconds{S}{B}{\seq{t}}{r}$}{check\_conditions}{\isa{CoreInterp},
+  applied to \isa{interp\_term\_list}}
+\corrfn{$\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{r}$}{call\_body}{\isa{CoreInterp},
+  applied to \isa{interp\_statement\_list}}
+\corrfn{$\fn{apply\_ref\_updates}$}{apply\_ref\_updates}{\isa{CoreInterp}}
+\corrfn{$\evchecked{S}{\dots}{r}$}{checked\_call}{\isa{CoreInterp},
+  applied to \isa{interp\_term\_list} and to the result of
+  \isa{call\_body}}
+\corrfn{loops with decreases-terms}{stmt\_loops\_decrease}{\isa{LoopsDecrease},
+  with \isa{stmts\_loops\_decrease}}
 \end{longtable}
 
 \section{Rules}
@@ -160,7 +220,7 @@ clause, which is named by the constructor that it is about. Where a
 clause gives several rules, the last column says which path through
 the clause the rule is.
 
-\begin{longtable}{@{}lrl>{\raggedright\arraybackslash}p{0.37\textwidth}@{}}
+\begin{longtable}{@{}l@{\;\;}r@{\;\;}l@{\;\;}>{\raggedright\arraybackslash}p{0.33\textwidth}@{}}
 \toprule
 rule & page & constant & clause \\
 \midrule
@@ -230,7 +290,50 @@ rule & page & constant & clause \\
 \corr{L-VariantProj}{interp\_lvalue}{\isa{CoreTm\_VariantProj}}
 \corr{L-ArrayProj}{interp\_lvalue}{\isa{CoreTm\_ArrayProj}}
 \corr{L-Cast}{interp\_lvalue}{\isa{CoreTm\_Cast} to an array type}
+\multicolumn{4}{@{}l}{\emph{Execution of statements (\cref{ch:exec-statements})}} \\
+\corr{X-List-Nil}{interp\_statement\_list}{the empty list}
+\corr{X-List-Cons}{interp\_statement\_list}{a non-empty list, the first statement gives \isa{Continue}}
+\corr{X-List-Return}{interp\_statement\_list}{a non-empty list, the first statement gives \isa{Return}}
+\corr{X-Block}{interp\_statement}{\isa{CoreStmt\_Block}, the body gives \isa{Continue}}
+\corr{X-Block-Return}{interp\_statement}{\isa{CoreStmt\_Block}, the body gives \isa{Return}}
+\corr{X-VarDecl-Var}{interp\_statement}{\isa{CoreStmt\_VarDecl} with \isa{Var}}
+\corr{X-VarDeclCall}{interp\_statement}{\isa{CoreStmt\_VarDeclCall}}
+\corr{X-VarDecl-Ref-Copy}{interp\_statement}{\isa{CoreStmt\_VarDecl} with \isa{Ref}, the base is read-only}
+\corr{X-VarDecl-Ref}{interp\_statement}{\isa{CoreStmt\_VarDecl} with \isa{Ref}, the base is writable}
+\corr{X-Assign}{interp\_statement}{\isa{CoreStmt\_Assign}}
+\corr{X-AssignCall}{interp\_statement}{\isa{CoreStmt\_AssignCall}}
+\corr{X-Swap}{interp\_statement}{\isa{CoreStmt\_Swap}}
+\corr{X-Return}{interp\_statement}{\isa{CoreStmt\_Return}}
+\corr{X-Match}{interp\_statement}{\isa{CoreStmt\_Match}, the arm gives \isa{Continue}}
+\corr{X-Match-Return}{interp\_statement}{\isa{CoreStmt\_Match}, the arm gives \isa{Return}}
+\corr{X-Match-NoArm}{interp\_statement}{\isa{CoreStmt\_Match}, \isa{find\_matching\_arm} fails}
+\corr{X-Decreases-None}{eval\_decreases}{no term}
+\corr{X-Decreases}{eval\_decreases}{a term}
+\corr{X-While-False}{interp\_statement}{\isa{CoreStmt\_While}, the condition is false}
+\corr{X-While-True}{interp\_statement}{\isa{CoreStmt\_While}, the condition is true and the body gives \isa{Continue}}
+\corr{X-While-Return}{interp\_statement}{\isa{CoreStmt\_While}, the condition is true and the body gives \isa{Return}}
+\corr{X-Assert}{interp\_statement}{\isa{CoreStmt\_Assert} with a condition, which is true}
+\corr{X-Assert-False}{interp\_statement}{\isa{CoreStmt\_Assert} with a condition, which is false}
+\corr{X-Assume}{interp\_statement}{\isa{CoreStmt\_Assume}}
+\corr{X-ShowHide}{interp\_statement}{\isa{CoreStmt\_ShowHide}}
+\corr{X-Obtain}{interp\_statement}{\isa{CoreStmt\_Obtain}, \isa{choose\_witness} gives a value; without the depth by \cref{thm:obtain-outcome}}
+\corr{X-Obtain-NoWitness}{interp\_statement}{\isa{CoreStmt\_Obtain}, \isa{choose\_witness} finds no value; without the depth by \cref{thm:obtain-outcome}}
+\corr{X-Obtain-Error}{interp\_statement}{\isa{CoreStmt\_Obtain}, \isa{instances\_error} gives \isa{RuntimeError}; without the depth by \cref{thm:obtain-outcome}}
+\multicolumn{4}{@{}l}{\emph{Calls (\cref{ch:exec-statements})}} \\
+\corr{C-Arg-Var}{process\_one\_arg}{a \isa{Var} parameter, with the result of \isa{interp\_term} from \isa{map\_args}}
+\corr{C-Arg-Ref}{process\_one\_arg}{a \isa{Ref} parameter, with the results of \isa{interp\_lvalue} and \isa{interp\_term} from \isa{map\_args}}
+\corr{C-Decreases-None}{call\_decreases}{no term}
+\corr{C-Decreases-Bottom}{call\_decreases}{a term, the entry is \isa{DE\_Bottom}}
+\corr{C-Decreases}{call\_decreases}{a term, the entry is not \isa{DE\_Bottom}}
+\corr{C-Conds-Nil}{check\_conditions}{the empty list}
+\corr{C-Conds}{check\_conditions}{a non-empty list}
+\corr{C-Body}{call\_body}{a body of statements that gives \isa{Return}}
+\corr{C-Body-NoReturn}{call\_body}{a body of statements that gives \isa{Continue}}
+\corr{C-Body-Extern}{call\_body}{an extern function, defined at the arguments}
+\corr{C-Body-Extern-Undefined}{call\_body}{an extern function, undefined at the arguments}
+\corr{C-Checked}{checked\_call}{the whole definition}
+\corr{C-Call}{interp\_function\_call}{the whole clause}
 \end{longtable}
 
 The clauses of the interpreter that return \isa{TypeError} have no
-rules; \cref{tab:wrong-terms} lists them.
+rules; \cref{tab:wrong-terms,tab:wrong-statements} list them.
