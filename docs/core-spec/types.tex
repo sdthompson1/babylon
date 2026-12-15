@@ -192,9 +192,10 @@ place, and the places are called \emph{value positions}
 (\cref{sec:value-positions}). Ghost code has no such restriction.
 
 A type variable is complete. This is sound because a type argument is
-always required to be complete (rules \rref{T-FunctionCall} and
-\rref{T-VariantCtor}), so that a type variable never stands for an
-incomplete type. It makes completeness a property of the type alone,
+always required to be complete (rules \rref{T-FunctionCall},
+\rref{T-VariantCtor} and \rref{TS-Call}), and so is the definition of
+an abstract type (\cref{def:module-typed}), so that a type variable
+never stands for an incomplete type. It makes completeness a property of the type alone,
 without reference to an environment. The payload type of a constructor
 is required to be complete by the well-formedness of the environment
 (\cref{sec:wf-env}), which is why the rule for datatypes looks only at

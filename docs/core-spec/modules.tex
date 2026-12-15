@@ -1,3 +1,311 @@
 \chapter{Modules and Linking}\label{ch:modules}
 
-\emph{This chapter is not written yet.}
+A Core program is made of \emph{modules}. A module is a fragment of a
+program that can be typed by itself: it declares functions, datatypes,
+global variables and abstract types, defines some of the functions and
+global variables that it declares, and gives definitions to abstract
+types that other modules have declared. Modules are combined by
+\emph{linking}, and a program that is ready to run is a single module
+in which everything that is declared is defined.
+
+This chapter defines modules and what it is for a module to be
+well-typed. \emph{The sections on alloc levels and on linking are not
+written yet.}
+
+\section{Modules}\label{sec:modules}
+
+A module (\isa{CoreModule}) is a record $m$ with four components.
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.72\textwidth}@{}}
+\toprule
+$\sel{m}{\cmTyEnv}$ & an environment $(\Sigma, \Gamma)$
+  (\cref{ch:environments}): what the module declares \\
+$\sel{m}{\cmTypeSubst}$ & a type substitution: the definitions that the
+  module gives to abstract types \\
+$\sel{m}{\cmGlobalVars}$ & a finite map from variable names to values:
+  the global variables that the module defines \\
+$\sel{m}{\cmFunctions}$ & a finite map from function names to function
+  definitions (\cref{sec:fun-def-typing}): the functions that the
+  module defines \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The environment of a module is an environment like any other, and its
+signature $\Sigma$ holds the declarations: the signatures of
+functions, the datatypes with their constructors, the types of global
+variables, and the abstract types with their alloc levels
+(\cref{sec:signature}). Its local context is that of no function at
+all, which \cref{sec:module-invariant} makes precise; the one thing
+that it says is which abstract types are runtime types.
+
+A module can declare more than it defines. A function that is in
+$\sel{\Sigma}{\teFunctions}$ and not in $\sel{m}{\cmFunctions}$, or a
+variable that is in $\sel{\Sigma}{\teGlobalVars}$ and not in
+$\sel{m}{\cmGlobalVars}$, is one that another module is expected to
+define; a module that declares and does not define is an interface.
+Datatypes have no definition apart from their declaration.
+
+A global variable is defined by a value (\cref{sec:values}), not by a
+term: nothing is evaluated to initialise a program. Global variables
+are executable constants (\cref{sec:context}), and there are no ghost
+ones.
+
+An abstract type is declared by its entry in
+$\sel{\Sigma}{\teAbstractAllocLevels}$, and is a type variable of the
+environment for as long as it has no definition. A module defines an
+abstract type $\alpha$ by an entry $\alpha \mapsto \tau$ of its
+substitution $\sel{m}{\cmTypeSubst}$. The abstract types that a module
+defines are not among the type variables of its own environment
+(\cref{sec:module-invariant}): they were declared by other modules,
+and the declaration and the definition meet when the modules are
+linked.
+
+\section{Normalisation}\label{sec:normalize}
+
+The types and terms of a module may mention the abstract types that
+the module defines. \emph{Normalising} the module replaces them by
+their definitions. With $\theta = \sel{m}{\cmTypeSubst}$, the module
+$\fn{normalize\_module}(m)$ is $m$ with three components replaced:
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.72\textwidth}@{}}
+\toprule
+$\cmTyEnv$ & $\applysubst{\theta}{(\sel{m}{\cmTyEnv})}$ \\
+$\cmFunctions$ & the map with the domain of $\sel{m}{\cmFunctions}$
+  that takes each name $f$ to
+  $\applysubst{\theta}{(\sel{m}{\cmFunctions}(f))}$ \\
+$\cmTypeSubst$ & the empty substitution \\
+\bottomrule
+\end{tabular}
+\end{center}
+The substitution is applied to the environment as
+\cref{sec:env-ops} describes: to the types of the global variables, to
+the signatures of the functions, contracts included, and to the payload
+types of the constructors. It is applied to a function definition by
+applying it to the statements of the body, if there is one, and to
+the decreases-term, if there is one (\cref{sec:subst}); the names of
+the parameters stay. The values of the global variables contain no
+types and are left as they are. The substitution of the result is
+empty.
+
+The function is \isa{normalize\_module}. A module whose substitution
+is empty is called \emph{normalised}.
+Normalising such a module changes nothing
+(\isa{normalize\_module\_id\_when\_empty}), the result of normalising
+is normalised (\isa{normalized\_module\_has\_empty\_subst}), and so
+normalising twice is normalising once
+(\isa{normalize\_module\_idempotent}).
+
+\section{Closed modules}\label{sec:closed}
+
+A module $m$ with the environment $(\Sigma, \Gamma)$ is \emph{closed}
+(\isa{core\_module\_closed}) if
+\begin{enumerate}[nosep]
+\item $\dom(\sel{\Sigma}{\teGlobalVars}) = \dom(\sel{m}{\cmGlobalVars})$:
+  every global variable that is declared is defined, and conversely;
+\item $\dom(\sel{\Sigma}{\teFunctions}) = \dom(\sel{m}{\cmFunctions})$:
+  the same for functions; and
+\item $\sel{\Gamma}{\teTypeVars} = \emptyset$: no type variable is in
+  scope. At module scope (\cref{sec:module-invariant}) this says that
+  no abstract type is without a definition.
+\end{enumerate}
+A closed module is a whole program. An extern function does not keep a
+module from being closed: it is defined, by a definition without a
+body, and what it does is supplied when the program is run
+(\cref{sec:extern}). The substitution of a closed module need not be
+empty; it then holds the definitions of abstract types that have been
+resolved. Normalising a module does not change whether it is closed
+(\isa{core\_module\_closed\_normalize\_module}).
+
+\section{The module invariant}\label{sec:module-invariant}
+
+The \emph{module invariant} (\isa{core\_module\_invariant}) is a
+structural condition on a module that is weaker than being well-typed
+and is meant to hold of every module. It has six parts, and three of
+them are definitions of their own.
+
+\paragraph{Capture avoidance.}
+The type parameters of a function signature and of a constructor are
+binders, and applying a substitution to an environment does not rename
+them (\cref{sec:env-ops}). The names that a substitution $\theta$
+\emph{touches} are
+\[
+\fn{subst\_names}(\theta) = \dom(\theta) \cup \fn{subst\_range\_tyvars}(\theta) ,
+\]
+its domain and the type variables of the types in its range. A module
+$m$ with the environment $(\Sigma, \Gamma)$ and the substitution
+$\theta$ is \emph{capture-avoiding} (\isa{capture\_avoiding}) if no
+type parameter is touched by $\theta$:
+\begin{itemize}[nosep]
+\item for every function signature $\phi$ in the range of
+  $\sel{\Sigma}{\teFunctions}$, none of the type parameters
+  $\sel{\phi}{\fiTyArgs}$ is in $\fn{subst\_names}(\theta)$; and
+\item for every entry $(D, \seq{\alpha}, \tau)$ in the range of
+  $\sel{\Sigma}{\teDataCtors}$, none of the type parameters
+  $\seq{\alpha}$ is in $\fn{subst\_names}(\theta)$.
+\end{itemize}
+Both halves are needed. A parameter in the domain of the substitution
+would have its bound occurrences replaced, and a parameter that occurs
+in a type of the range would capture that occurrence when the type is
+put under its binder.
+
+\paragraph{Fresh type parameters.}
+The module has \emph{fresh type parameters}
+(\isa{module\_tyvars\_fresh}) if no type parameter of a function
+signature or of a constructor is an abstract type of the module: its
+environment satisfies conditions 11 and 15 of \cref{tab:wf-env}
+(\isa{tyenv\_ctor\_tyvars\_fresh}, \isa{tyenv\_fun\_tyvars\_fresh}).
+
+\paragraph{Module scope.}
+An environment $(\Sigma, \Gamma)$ is \emph{at module scope}
+(\isa{tyenv\_module\_scope}) if its local context is that of no
+function and of no proof:
+\begin{center}
+\begin{tabular}{@{}ll@{\qquad\qquad}ll@{}}
+$\sel{\Gamma}{\teLocalVars}$ & is empty &
+$\sel{\Gamma}{\teFunctionGhost}$ & $= \NotGhost$ \\
+$\sel{\Gamma}{\teGhostLocals}$ & $= \emptyset$ &
+$\sel{\Gamma}{\teFunctionImpure}$ & $= \false$ \\
+$\sel{\Gamma}{\teConstLocals}$ & $= \emptyset$ &
+$\sel{\Gamma}{\teProofGoal}$ & is absent \\
+$\sel{\Gamma}{\teReturnType}$ & $= \tyRecord{}$ &
+$\sel{\Gamma}{\teProofTopLevel}$ & $= \false$ \\
+$\sel{\Gamma}{\teTypeVars}$ & $= \sel{\Sigma}{\teAbstractTypes}$ & & \\
+\end{tabular}
+\end{center}
+The values of the three components that describe a function are
+conventions, the result type being the empty record type. The last
+condition says that the type variables in scope are exactly the
+abstract types: at module scope there are no type parameters. The one
+component of the context that is left free is
+$\sel{\Gamma}{\teRuntimeTypeVars}$. Applying a substitution to an
+environment at module scope gives one at module scope
+(\isa{subst\_preserves\_tyenv\_module\_scope}).
+
+\begin{definition}[Module invariant]\label{def:module-invariant}
+A module $m$ with the environment $(\Sigma, \Gamma)$ satisfies the
+\emph{module invariant} if
+\begin{enumerate}[nosep]
+\item $\fn{idempotent\_subst}(\sel{m}{\cmTypeSubst})$
+  (\cref{sec:subst});
+\item $m$ is capture-avoiding;
+\item $m$ has fresh type parameters;
+\item $\dom(\sel{m}{\cmTypeSubst}) \cap \sel{\Gamma}{\teTypeVars} = \emptyset$;
+\item $\sel{\Gamma}{\teRuntimeTypeVars} \subseteq \sel{\Gamma}{\teTypeVars}$;
+  and
+\item $(\Sigma, \Gamma)$ is at module scope.
+\end{enumerate}
+\end{definition}
+
+By the first condition the definition of an abstract type does not
+mention an abstract type that the same module defines, so that
+applying the substitution once resolves everything that it can. By the
+fourth, an abstract type is either declared and without a definition,
+a type variable of the environment, or defined, an entry of the
+substitution, and never both. With the sixth, the fourth and the fifth
+speak of the abstract types: the fifth says that the runtime type
+variables of a module are abstract types of it.
+
+The invariant is about names and scopes and asks nothing of the
+types, the terms or the definitions of the module. It is the first
+condition of a well-typed module (\cref{def:module-typed}), and it is
+stated apart because it can be had without the rest: a module that
+is linked from modules that satisfy the invariant satisfies it
+(\isa{link\_modules\_invariant}), whether or not the modules are
+well-typed.
+
+\section{Well-typed modules}\label{sec:module-typing}
+
+Well-typedness is defined for normalised modules first, and for other
+modules through normalisation.
+
+\begin{definition}[Well-typed normalised module]\label{def:normalized-module-typed}
+A module $m$ with the environment $(\Sigma, \Gamma)$ satisfies
+\isa{normalized\_module\_well\_typed} if
+\begin{enumerate}[nosep]
+\item $(\Sigma, \Gamma)$ is well-formed (\cref{sec:wf-env});
+\item $(\Sigma, \Gamma)$ is at module scope;
+\item for every global variable $x$ with
+  $\sel{m}{\cmGlobalVars}(x) = v$: $x$ is declared, with
+  $\sel{\Sigma}{\teGlobalVars}(x) = \tau$, and $\vty{v}{\tau}$
+  (\isa{module\_globals\_well\_typed}; the typing of values is the
+  subject of \cref{sec:value-typing}); and
+\item for every function $f$ with $\sel{m}{\cmFunctions}(f) = F$: $f$
+  is declared, with $\sel{\Sigma}{\teFunctions}(f) = \phi$, and the
+  definition $F$ is well-typed for $\phi$ in $(\Sigma, \Gamma)$
+  (\cref{def:fun-def-typed}; \isa{module\_functions\_well\_typed}).
+\end{enumerate}
+\end{definition}
+
+The predicate does not ask that the substitution of the module be
+empty; it does not look at the substitution at all.
+
+\begin{definition}[Well-typed module]\label{def:module-typed}
+A module $m$ with the environment $(\Sigma, \Gamma)$ is
+\emph{well-typed} (\isa{core\_module\_well\_typed}) if
+\begin{enumerate}[nosep]
+\item $m$ satisfies the module invariant
+  (\cref{def:module-invariant});
+\item $\wk{\Gamma}{\tau}$ for every type $\tau$ in the range of
+  $\sel{m}{\cmTypeSubst}$ (\isa{typesubst\_well\_kinded});
+\item $\complete{\tau}$ for every type $\tau$ in the range of
+  $\sel{m}{\cmTypeSubst}$ (\isa{typesubst\_complete}); and
+\item $\fn{normalize\_module}(m)$ satisfies
+  \isa{normalized\_module\_well\_typed}
+  (\cref{def:normalized-module-typed}).
+\end{enumerate}
+\end{definition}
+
+Some remarks on the two definitions.
+\begin{itemize}
+\item \emph{Typing comes after substitution.} The global variables and
+  the functions of a module are typed in its normalised form, where
+  the abstract types that the module defines have been replaced by
+  their definitions. A module that defines the abstract type $\alpha$
+  as $\tyI{32}$ may so define a global variable that is declared with
+  the type $\alpha$ by a value of the type $\tyI{32}$, and the bodies of
+  its functions may use values of the type $\alpha$ as the integers
+  that they are. A module that only declares $\alpha$ sees a type
+  variable, and its code is typed without knowledge of the definition.
+
+\item \emph{The definition of an abstract type is well-kinded in the
+  module's own environment, and complete.} The second condition is
+  asked in the environment before normalisation. The third is what
+  \cref{sec:complete-types} relies on for abstract types: a type
+  variable counts as complete, and an abstract type never stands for
+  an incomplete type.
+
+\item \emph{What is declared and not defined is not typed.} The
+  conditions on global variables and functions range over the
+  definitions. Of a function that is only declared, the signature is
+  subject to the well-formedness of the environment and nothing more;
+  in particular its contract is not typed, since the typing of
+  contracts is a part of \cref{def:fun-def-typed}. In a closed module
+  every declared function is defined, extern functions included, and
+  nothing is left out.
+
+\item \emph{A well-typed module need not terminate.} Nothing in the
+  definitions asks for decreases-terms, or forbids a function to call
+  itself (\cref{sec:fun-def-typing}).
+\end{itemize}
+
+The two predicates and normalisation are related as follows.
+\begin{itemize}
+\item A well-typed module satisfies the module invariant, by
+  definition (\isa{core\_module\_well\_typed\_invariant}). The
+  converse does not hold.
+
+\item For a normalised module the two predicates agree: if
+  $\sel{m}{\cmTypeSubst}$ is empty, then $m$ is well-typed if and only
+  if it satisfies \isa{normalized\_module\_well\_typed}
+  (\isa{core\_module\_well\_typed\_on\_normalized}).
+
+\item If $m$ is well-typed, then $\fn{normalize\_module}(m)$ is
+  well-typed (\isa{normalize\_module\_preserves\_well\_typed}).
+
+\item Half of the invariant follows from the typing of the normalised
+  module: if $m$ satisfies conditions 1, 2 and 4 of
+  \cref{def:module-invariant} and $\fn{normalize\_module}(m)$ satisfies
+  \isa{normalized\_module\_well\_typed}, then $m$ satisfies the module
+  invariant (\isa{core\_module\_invariant\_intro}).
+\end{itemize}

@@ -15,7 +15,7 @@ $\kw{obtain}$ in the theory \isa{Location}.
 
 \section{Functions and predicates}
 
-\begin{longtable}{@{}p{0.27\textwidth}p{0.3\textwidth}p{0.37\textwidth}@{}}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.27\textwidth}p{0.3\textwidth}>{\raggedright\arraybackslash}p{0.37\textwidth}@{}}
 \toprule
 notation & constant & theory \\
 \midrule
@@ -101,6 +101,21 @@ notation & constant & theory \\
 \corrfn{$f$ (a function definition)}{CoreFunction}{\isa{CoreModule}}
 \corrfn{well-typed function definition}{module\_functions\_well\_typed}{\isa{CoreModuleTypecheck};
   the condition on one function}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:modules}}} \\
+\corrfn{$m$}{CoreModule}{\isa{CoreModule}}
+\corrfn{$\fn{normalize\_module}(m)$}{normalize\_module}{\isa{CoreModule}}
+\corrfn{closed module}{core\_module\_closed}{\isa{CoreModule}}
+\corrfn{$\fn{subst\_names}(\theta)$}{subst\_names}{\isa{TypeSubst}}
+\corrfn{capture-avoiding}{capture\_avoiding}{\isa{CoreModule}}
+\corrfn{fresh type parameters}{module\_tyvars\_fresh}{\isa{CoreModule}}
+\corrfn{at module scope}{tyenv\_module\_scope}{\isa{CoreModule}}
+\corrfn{module invariant}{core\_module\_invariant}{\isa{CoreModule}}
+\corrfn{well-typed normalised module}{normalized\_module\_well\_typed}{\isa{CoreModuleTypecheck},
+  with \isa{module\_globals\_well\_typed} and
+  \isa{module\_functions\_well\_typed}}
+\corrfn{well-typed module}{core\_module\_well\_typed}{\isa{CoreModuleTypecheck},
+  with \isa{typesubst\_well\_kinded} and \isa{typesubst\_complete}
+  of \isa{CoreKindcheck}}
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:values}}} \\
 \corrfn{$v$}{CoreValue}{\isa{CoreValue}; the grammar of
   \cref{sec:values} gives the constructors}
@@ -241,9 +256,9 @@ clause, which is named by the constructor that it is about. Where a
 clause gives several rules, the last column says which path through
 the clause the rule is.
 
-\begin{longtable}{@{}l@{\;\;}r@{\;\;}l@{\;\;}>{\raggedright\arraybackslash}p{0.3\textwidth}@{}}
+\begin{longtable}{@{}l@{\;\;}r@{\;\;}l@{\;\;}>{\raggedright\arraybackslash}p{0.325\textwidth}@{}}
 \toprule
-rule & page & constant & clause \\
+rule & p. & constant & clause \\
 \midrule
 \endhead
 \bottomrule
