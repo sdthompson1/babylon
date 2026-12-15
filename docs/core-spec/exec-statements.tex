@@ -1376,3 +1376,172 @@ them for a reference parameter, and the outcome would be $\oerror$ by
 the check of step 4. With the second argument
 $\tmRecordProj{p}{y}$ the two places are in the same cell, but neither
 path is a prefix of the other, and the call goes through.
+
+\section{The initial state of a program}\label{sec:initial-state}
+
+The rules of this chapter and the last say what a term, a statement or
+a call does in a state. This section says in which state a program
+starts. A program is a module (\cref{ch:modules}). Core has no notion
+of an entry point: the definition gives the initial state, and any
+call of a function of the module can be made in it.
+
+Besides the module $m$, three things are given, which the module does
+not contain: a world $\omega$, the world in which the program starts;
+a finite map $X$ from function names to extern functions
+(\cref{sec:extern}), the implementations of the functions that the
+module defines without a body; and an allocation oracle $A$. The
+state is built from the normalised module
+(\cref{sec:normalize}). Let $m' = \fn{normalize\_module}(m)$, and let
+$(\Sigma, \Gamma)$ be the environment of $m'$.
+
+\paragraph{The functions.}
+For a function definition $f$ (\cref{sec:fun-def-typing}), a signature
+$\phi$ and a body $b$, which is a list of statements or an extern
+function, $\fn{make\_interp\_fun}(\phi, f, b)$ is the function
+definition $F$ of a state (\cref{sec:state}) with
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.66\textwidth}@{}}
+\toprule
+$\sel{F}{\ifTyArgs}$ & $\sel{\phi}{\fiTyArgs}$ \\
+$\sel{F}{\ifArgs}$ & the list of the triples $(x_i, \vr_i, g_i)$,
+  where $x_i$ is the $i$th name of $\sel{f}{\cfArgs}$ and
+  $(\tau_i, \vr_i, g_i)$ the $i$th parameter of
+  $\sel{\phi}{\fiTmArgs}$; if the two lists differ in length, the
+  surplus of the longer is dropped \\
+$\sel{F}{\ifBody}$ & $b$ \\
+$\sel{F}{\ifDecreases}$ & $\sel{f}{\cfDecreases}$ \\
+$\sel{F}{\ifImpure}$, $\sel{F}{\ifGhost}$ &
+  $\sel{\phi}{\fiImpure}$, $\sel{\phi}{\fiGhost}$ \\
+$\sel{F}{\ifRequires}$, $\sel{F}{\ifEnsures}$ &
+  $\sel{\phi}{\fiRequires}$, $\sel{\phi}{\fiEnsures}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The names of the parameters, the body and the decreases-term come from
+the definition, and everything else from the signature. The types of
+the signature are left behind.
+
+\paragraph{The state.}
+The initial state $\fn{make\_interp\_state}(\omega, X, A, m)$ is
+defined if, for every function name $n$ with
+$\sel{m'}{\cmFunctions}(n) = f$,
+\begin{itemize}[nosep]
+\item $n$ has a signature, $\sel{\Sigma}{\teFunctions}(n) = \phi_n$;
+  and
+\item $f$ has a body, $\sel{f}{\cfBody} = \seq{s}$, or $X$ has an
+  extern function for it, $X(n) = E$.
+\end{itemize}
+It is then the state $S_0$ with the following components.
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.66\textwidth}@{}}
+\toprule
+$\sel{S_0}{\isGlobals}$ & $\sel{m'}{\cmGlobalVars}$ \\
+$\sel{S_0}{\isFunctions}$ & the map with the domain of
+  $\sel{m'}{\cmFunctions}$ that takes each name $n$ to
+  $\fn{make\_interp\_fun}(\phi_n, f, b)$, where
+  $f = \sel{m'}{\cmFunctions}(n)$ and the body $b$ is
+  $\sel{f}{\cfBody}$ if $f$ has a body, and $X(n)$ otherwise \\
+$\sel{S_0}{\isDatatypes}$ & $\sel{\Sigma}{\teDatatypes}$ \\
+$\sel{S_0}{\isDataCtors}$ & $\sel{\Sigma}{\teDataCtors}$ \\
+$\sel{S_0}{\isDataCtorsByType}$ & $\sel{\Sigma}{\teDataCtorsByType}$ \\
+$\sel{S_0}{\isWorld}$ & $\omega$ \\
+$\sel{S_0}{\isExternAlloc}$ & $A$ \\
+$\sel{S_0}{\isGhost}$ & $\NotGhost$ \\
+$\sel{S_0}{\isLocals}$, $\sel{S_0}{\isRefs}$ & empty maps \\
+$\sel{S_0}{\isTyArgs}$, $\sel{S_0}{\isDecreases}$ & empty maps \\
+$\sel{S_0}{\isStore}$ & the empty list \\
+$\sel{S_0}{\isConstLocals}$ & $\emptyset$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The state has no local variables and an empty store, it is in
+executable mode (\isa{make\_interp\_state\_IS\_Ghost}), and no call is
+in progress: no function has a decreases-entry. The global variables
+have the values that the module gives them. Nothing is evaluated to
+build the state. An entry of $X$ for a function that has a body, or
+for a name that the module does not define, is not used.
+
+Where the state is not defined, the function of the theories returns
+an error (\isa{InterpStateError}) that names a function at fault: one
+that is defined and has no signature (\isa{ISE\_MissingFunDecl}), or
+one without a body for which $X$ has no extern function
+(\isa{ISE\_MissingExtern}). The construction checks nothing else. It
+does not ask that the module be closed or well-typed; these are
+hypotheses of the theorems about the state.
+
+The functions are \isa{make\_interp\_state}, \isa{make\_interp\_fun},
+\isa{build\_interp\_funs} for the map of the functions, and
+\isa{base\_interp\_state} for the state before the global variables
+and the functions are put in, all of the theory
+\isa{MakeInterpState}.
+
+\begin{theorem}[\isain{make\_interp\_state\_matches\_env}{MakeInterpStateCorrect}]
+\label{thm:initial-state-matches}
+Let $m$ be a module that is well-typed (\cref{def:module-typed}) and
+closed (\cref{sec:closed}), and let $(\Sigma, \Gamma)$ be the
+environment of $\fn{normalize\_module}(m)$. Suppose that every extern
+function that $X$ has for a function of the signature satisfies the
+contract of extern functions for it: if
+$\sel{\Sigma}{\teFunctions}(n) = \phi$ and $X(n) = E$, then
+$\fn{extern\_fun\_contract}((\Sigma,\Gamma), \phi, E)$
+(\cref{sec:extern-contract}). If
+$\fn{make\_interp\_state}(\omega, X, A, m) = S_0$, then
+\[
+\matches{S_0}{\Sigma;\Gamma}{\epsilon} :
+\]
+the initial state agrees with the environment of the normalised
+module, with the empty store typing (\cref{sec:state-matches-env}).
+\end{theorem}
+
+This is the theorem that makes the properties of \cref{ch:properties}
+apply to a program: they assume a state that agrees with an
+environment, and here is one. The hypothesis on the extern functions
+is asked of every entry of $X$ whose name has a signature, whether or
+not the entry is used. The environment $(\Sigma, \Gamma)$ is
+well-formed, since the module is well-typed
+(\isa{core\_module\_well\_typed\_env\_well\_formed}), and it is at
+module scope, so that it has no local variables; the function bodies
+are typed in the environments of \cref{sec:fun-matches}.
+
+The theorem does not say that the state is defined. In a well-typed
+module every function that is defined has a signature
+(\cref{def:normalized-module-typed}, condition 4), so the state is
+defined exactly when $X$ has an extern function for every function
+without a body; the theories do not state this as a lemma.
+
+\paragraph{Programs that terminate.}
+The termination conditions of a state
+(\cref{def:termination-conditions}) can be read off the module. A
+module $m$ meets the \emph{termination conditions for modules}
+(\isain{module\_termination\_conditions}{ModuleTermination}) if
+\begin{enumerate}[nosep]
+\item every function definition in the range of $\sel{m}{\cmFunctions}$
+  has a decreases-term;
+\item for every such definition that has a body, every $\kw{while}$
+  statement in the body has a decreases-term, counted as in condition
+  2 of \cref{def:termination-conditions}; and
+\item the datatypes of the environment of $m$ are acyclic through
+  their first constructors, as in condition 3 of
+  \cref{def:termination-conditions}, with the tables
+  $\teDataCtors$ and $\teDataCtorsByType$ of the signature
+  (\isa{tyenv\_first\_ctor\_acyclic}).
+\end{enumerate}
+
+\begin{theorem}[\isain{make\_interp\_state\_termination\_conditions}{ModuleTermination}]
+\label{thm:initial-state-termination}
+Let the initial state
+$S_0 = \fn{make\_interp\_state}(\omega, X, A, m)$ be defined. If
+$\fn{normalize\_module}(m)$ meets the termination conditions for
+modules, then $S_0$ meets the termination conditions.
+\end{theorem}
+
+With \cref{thm:core-termination,thm:core-termination-statements},
+every call in the initial state of such a program has an outcome. The
+condition is asked of the normalised module. For the first two
+conditions this makes no difference: a module meets them if and only
+if its normalised form does
+(\isa{module\_functions\_conditions\_normalize}). For the third it
+does, because normalising replaces abstract types in the payload types
+by their definitions, and these may mention datatypes. The theorem has
+no hypothesis about typing, and neither has
+\cref{thm:core-termination}.

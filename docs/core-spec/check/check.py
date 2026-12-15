@@ -68,6 +68,8 @@ def theory_names(text):
     names = set()
     ctors = {}
     text = strip_comments(text)
+    # Formal comments, which may stand before a constructor of a datatype.
+    text = re.sub(r"\\<comment>\s*\\<open>.*?\\<close>", " ", text, flags=re.S)
     lines = text.split("\n")
     head = re.compile(r"^(%s)\b\s*(?:\([^)]*\)\s*)?(.*)$" % COMMANDS)
     i = 0
