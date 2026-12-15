@@ -239,7 +239,8 @@ lvalue $t$ denotes. What it does depends on the variable $y$ at the
 root of the lvalue (\cref{sec:syntax-terms}). The variable $y$ is
 \emph{read-only in} $S$ if $y \in \sel{S}{\isConstLocals}$, or if $y$
 is in neither $\dom(\sel{S}{\isLocals})$ nor $\dom(\sel{S}{\isRefs})$;
-in the second case it can only be a global constant.
+in the second case it is a global constant, if it is a variable of
+the state at all.
 
 If the root is read-only, nothing can change the place for as long as
 $x$ exists, and the declaration copies: the term is evaluated to its
@@ -601,8 +602,10 @@ particular $\kw{assume}$ does not evaluate its condition. The
 statements $\sFix{x}{\tau}$ and $\sUse{t}$, and the assertion
 $\sAssert{\assertStar}{\seq{s}}$ without a condition, have no rule:
 their outcome is $\owrong$. They are meant to occur in the body of an
-assertion only, where nothing is executed, and the typing rules of
-\cref{ch:typing-statements} confine them to it.
+assertion, where nothing is executed: the typing rules of
+\cref{ch:typing-statements} accept them only where there is a proof
+goal, which the body of an assertion with a condition has and the body
+of a function, by itself, has not (\cref{sec:fun-matches}).
 
 What these statements mean to a verifier of programs, that is, what
 has to be proved about a program that contains them, is not defined in
@@ -889,8 +892,8 @@ names $\oldname{0}, \dots, \oldname{(n{-}1)}$ for the values that the
 parameters had when the function was called, and the name $\retname$
 for the value that it returns; the number in a name is written in
 decimal digits (\isa{contract\_arg\_names},
-\isa{contract\_old\_names}). A precondition may use the first group, a
-postcondition all three.
+\isa{contract\_old\_names}). The preconditions are evaluated with the
+names of the first group bound, the postconditions with all of them.
 
 To evaluate the conditions, the call binds these names. For evaluated
 arguments $\alpha_1, \dots, \alpha_n$ with the values
@@ -995,7 +998,8 @@ the other:
   &\qquad \text{where } u' = \fn{update\_value\_at\_path}(\sel{S}{\isStore}(a), \seq{\pi}, u)
 \end{align*}
 The result is $\oerror$ or $\owrong$ if an update is, and $\owrong$ if
-the two lists differ in length. The result of the extern function is
+one of the two lists ends before the other; going through the lists,
+the first of these failures that is met decides. The result of the extern function is
 subject to R4 like that of any other function. The state $S_b$ is not
 used: an extern function has no variables, and it does not see the
 decreases-entries.

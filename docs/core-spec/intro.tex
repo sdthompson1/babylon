@@ -58,7 +58,9 @@ own, and \cref{app:correspondence} gives the constant behind each.
 A rule is named after the constructor of the syntax that it is about:
 \rref{T-Let} is the typing rule for the constructor \isa{CoreTm\_Let},
 \rref{E-Let} its evaluation rule, and the rules for the evaluation of
-lvalues begin with \textsc{L}.
+lvalues begin with \textsc{L}. The rules for the execution of
+statements begin with \textsc{X}, as in \rref{X-Assign} for
+\isa{CoreStmt\_Assign}, and those for calls with \textsc{C}.
 When the clause of the theory for one constructor can succeed in
 several ways, there is a rule for each, and the name says which.
 The premises of a rule are in the order in which the clause makes its
@@ -145,7 +147,8 @@ other way that is known.
   has rules for the outcomes that are values and for the places where
   $\oerror$ originates, and two conventions for the rest
   (\cref{sec:outcomes}). A table lists the places where $\owrong$
-  originates (\cref{tab:wrong-terms}).
+  originates (\cref{tab:wrong-terms}, and
+  \cref{tab:wrong-statements} for statements and calls).
 
 \item \emph{The notation for value positions.} The interpreter wraps
   the evaluation of a subterm that is in a value position in a call
@@ -159,6 +162,20 @@ other way that is known.
   \isa{default\_value}, which has a fuel argument of its own in the
   theories, is presented as a partial function
   (\cref{sec:default-value}).
+
+\item \emph{Judgements for the parts of a call.} Several helper
+  functions of the interpreter take a part of the interpreter as an
+  argument: they evaluate a decreases-term, check a list of conditions
+  or run the body of a function with the evaluator that they are
+  given. The document presents each of them as a judgement with rules
+  of its own (\cref{sec:decreases-order,sec:exec-calls}). The
+  interpreter also evaluates every argument of a call both as a place
+  and as a value, and passes the two lists of results on, failures
+  included, to the functions that bind the parameters and check the
+  contract. The document has one \emph{evaluated argument} for each
+  argument instead, which exists only if the evaluations that matter
+  for its parameter have succeeded (\cref{sec:exec-call-args}), and
+  leaves the failures to the convention for propagation.
 \end{enumerate}
 
 \section{Notation}\label{sec:notation}
