@@ -1984,11 +1984,13 @@ that, given `[ty]` and `[a, n]`, hands back the allocatable array of `n`
 elements `dflt ty` and the unit value. There is such a `dflt`
 (`codegen/DefaultValue.thy`): `default_value` takes fuel, and the fuel
 that it needs grows with the type, but with acyclic datatypes it does not
-run out at some fuel for every type (`default_value_terminates`, by
-induction on the rank of the datatypes and then on the type, for a type
-under a substitution whose types all have a default value); `dflt_of st
-ty` is its result at the least such fuel, and it has the type
-(`dflt_of_typed`). The state is read only for its datatype tables.
+run out at some fuel for every type (`default_value_terminates`, from
+`default_value_has_outcome` of `interpreter/DefaultValueOutcome.thy`,
+which asks only that the datatypes are acyclic through their first
+constructors; `datatypes_acyclic_first_ctor` says that acyclic datatypes
+are); `dflt_of st ty` is its result at the least such fuel, and it has
+the type (`dflt_of_typed`). The state is read only for its datatype
+tables.
 
 *The Core function is partial.* `E w tys vs = None` says that the extern
 function is not defined at that world, those type arguments and those
