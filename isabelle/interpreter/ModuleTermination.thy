@@ -1,5 +1,5 @@
 theory ModuleTermination
-  imports CoreTermination MakeInterpStateCorrect
+  imports MakeInterpStateCorrect TerminationBasics
 begin
 
 (* This theory defines module_termination_conditions (sufficient conditions for
