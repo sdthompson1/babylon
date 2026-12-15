@@ -1508,7 +1508,7 @@ the start and end of the loop:
  - For integers, the usual ordering on integers is used.
 
  - For tuples, lexicographic ordering is used (e.g. `{A, B}` is less
-   than `{C, D}` if either `A < C` or `A == C && B <= D`).
+   than `{C, D}` if either `A < C` or `A == C && B < D`).
 
 Note also that if `int` values are used anywhere in a decreases
 expression, then the verifier will also prove that these values are
