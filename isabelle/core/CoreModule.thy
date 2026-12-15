@@ -31,7 +31,7 @@ begin
 record CoreFunction =
   CF_Args :: "string list"                   (* term parameter names *)
   CF_Body :: "CoreStatement list option"     (* None for extern functions *)
-  CF_Decreases :: "CoreTerm option"          (* None for extern functions *)
+  CF_Decreases :: "CoreTerm option"          (* optional decreases-term *)
 
 
 (* CoreModule: the main record representing a Core program fragment. It contains:
