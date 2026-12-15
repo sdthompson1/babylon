@@ -411,6 +411,13 @@ which it began (\isa{interp\_statement\_static},
 order by which decreases-values are compared, are part of
 \cref{ch:exec-statements}.
 
+A function whose body is an extern function (\cref{sec:extern}) may
+have a decreases-term as well, and a call of it does with the map what
+any call does. The extern function itself makes no calls and does not
+see the map. What the term bounds is the calls made by the
+preconditions and the postconditions of the function, which every call
+of the function evaluates.
+
 \paragraph{The tables of datatypes.}
 The three tables are copies of the tables of the signature. Evaluation
 uses them in two places: for the default value of a datatype
@@ -668,10 +675,11 @@ environment (\isa{fun\_info\_matches\_interp\_fun}). This holds if:
   $\fn{body\_env\_for}((\Sigma,\Gamma), \seq{x}, \phi)$, and its type is
   a valid decreases type (\isa{has\_valid\_decreases\_type}, the
   condition on the decreases-term of a loop, which is defined in
-  \cref{ch:typing-statements});
-\item if the body of $F$ is an extern function, $F$ has no
-  decreases-term.
+  \cref{ch:typing-statements}).
 \end{enumerate}
+The last condition does not ask what the body of $F$ is: the
+decreases-term of a function whose body is an extern function is typed
+as that of any other.
 
 \paragraph{The body environment.}
 For a list of names $\seq{x} = x_1, \dots, x_n$ and a signature $\phi$
@@ -705,7 +713,8 @@ be written. In a ghost function every parameter is a ghost variable
 and no type parameter is known to be a runtime type. The
 decreases-term of the function is typed in this environment too, and
 so it is a term over the parameters under their own names, where the
-contract has the positional names. The environment
+contract has the positional names. When the body is an extern
+function, the decreases-term is all that is typed in it. The environment
 is the one in which the typing of modules types the body of a function
 (\isa{module\_body\_env\_for\_eq\_body\_env\_for}, for environments
 without abstract types).
