@@ -6,7 +6,8 @@ Run by `make check` from docs/core-spec, after the document is built.
 (a) Every name quoted from the theories exists there. The names are the
     arguments of \\isa{..}, \\fn{..}, the first argument of \\fld{..}{..},
     the second argument of \\corr and \\corrfn, and the pair of \\isain{name}{Theory}
-    (the name must be defined in that theory).
+    and of \\corrthm{label}{name}{Theory} (the name must be defined in that
+    theory).
 (b) Every constructor of the datatypes of the syntax, of values and of
     the state is
     named somewhere in the document. A datatype listed in
@@ -119,9 +120,10 @@ def theory_names(text):
             mm = re.match(NAME, rest)
             if mm:
                 names.add(mm.group(0))
-            # "and name ::" (mutual recursion), "and name:" / "and name [..]:"
+            # "and name ::" (mutual recursion), "and name:" / "and name [..]:",
+            # and the named parts of a statement ("shows name:").
             for mm in re.finditer(
-                    r"^\s*and\s+(%s)\s*(?:::|\[[^\]]*\]\s*:|:)" % NAME, body, re.M):
+                    r"^\s*(?:and|shows)\s+(%s)\s*(?:::|\[[^\]]*\]\s*:|:)" % NAME, body, re.M):
                 names.add(mm.group(1))
         i = j
     return names, ctors
@@ -212,7 +214,9 @@ def main():
             note(a, f)
         for (a, _b) in macro_args(text, "fld", 2):
             note(a, f)
-        for (a, thy) in macro_args(text, "isain", 2):
+        pairs = macro_args(text, "isain", 2)
+        pairs += [(a, thy) for (_l, a, thy) in macro_args(text, "corrthm", 3)]
+        for (a, thy) in pairs:
             a, thy = unescape(a), unescape(thy)
             if "#" in a:
                 continue

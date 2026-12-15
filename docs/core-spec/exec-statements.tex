@@ -1127,11 +1127,10 @@ and for an extern function $S'$ is $S$ with a new world and with
 updates of cells. The theories prove more. The store of $S'$ has the
 length of the store of $S$, and a cell can differ between the two only
 if it is the cell of the variable at the root of an argument for a
-reference parameter (\isa{interp\_function\_call\_frame}). And if the
+reference parameter (\cref{thm:frame-calls}). And if the
 functions of the state respect the purity that their signatures
 declare, a call of a function that is not impure leaves the world as
-it was (\isa{pure\_function\_call\_keeps\_world}). These theorems are
-stated in \cref{ch:properties}.
+it was (\cref{thm:pure-call-world}).
 
 A function can call itself, and functions can call each other: the
 rule looks the function up in the state and asks nothing else of it.

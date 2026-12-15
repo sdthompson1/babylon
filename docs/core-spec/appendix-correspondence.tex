@@ -298,6 +298,22 @@ notation & constant & theory \\
   with \isa{base\_interp\_state} and \isa{build\_interp\_funs}; the
   function returns the state or an \isa{InterpStateError}}
 \corrfn{termination conditions for modules}{module\_termination\_conditions}{\isa{ModuleTermination}}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:properties}}} \\
+\corrfn{the state of a normal outcome}{result\_state}{\isa{CoreInterpPreservation}}
+\corrfn{$\stext{\storety}{\storety'}$}{storeTyping\_extends}{\isa{TypeSoundnessHelpers1}}
+\corrfn{sound outcomes (\cref{def:sound-outcomes})}{sound\_term\_result}{\isa{TypeSoundnessHelpers1},
+  with \isa{sound\_term\_results}, \isa{sound\_lvalue\_result},
+  \isa{sound\_statement\_result},
+  \isa{sound\_function\_call\_result}; ``not $\owrong$'' is
+  \isa{sound\_error\_result}}
+\corrfn{agreement on the eight static components}{static\_parts\_eq}{\isa{CoreInterpPreservation}}
+\corrfn{$\fn{frame\_addrs}(S)$}{frame\_addrs}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{frame\_step}(S, S')$}{frame\_step}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{var\_addr}(S, x)$}{var\_addr}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{call\_ref\_addrs}(S, f, \seq{t})$}{call\_ref\_addrs}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{addrs\_in\_bounds}(S)$}{addrs\_in\_bounds}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{funs\_respect\_purity}(\Phi, \mathcal{F})$}{funs\_respect\_purity}{\isa{CoreInterpWorld}}
+\corrfn{$\fn{deep\_unallocated}(A, v)$}{deep\_unallocated}{\isa{DeepUnallocated}}
 \end{longtable}
 
 \section{Rules}
@@ -447,3 +463,61 @@ rule & p. & constant & clause \\
 
 The clauses of the interpreter that return \isa{TypeError} have no
 rules; \cref{tab:wrong-terms,tab:wrong-statements} list them.
+
+\section{Theorems}\label{sec:corr-theorems}
+
+The theorems of the document, in the order in which they are stated,
+each with the theorem or lemma of the theories that it transcribes. A
+theorem of the document that has several parts can have several rows.
+Facts that the running text cites without a number are given there
+with the name of their lemma.
+
+\begin{longtable}{@{}l@{\quad}l@{\quad}l@{}}
+\toprule
+theorem & name in the theories & theory \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\corrthm{thm:subst-closure}{subst\_closure\_exists\_unique}{SubstClosureExistsUnique}
+\corrthm{def:linking}{link\_modules\_Inr\_iff\_closure}{LinkModules}
+\corrthm{thm:link-perm}{link\_modules\_perm}{LinkModules}
+\corrthm{thm:link-invariant}{link\_modules\_invariant}{LinkPreservesWellTyped}
+\corrthm{thm:link-well-typed}{link\_preserves\_well\_typed}{LinkPreservesWellTyped}
+\corrthm{thm:link-collapse}{link\_modules\_collapse}{LinkCollapse}
+\corrthm{thm:fuel-mono}{interp\_fuel\_mono}{CoreInterpFuelMono}
+\corrthm{thm:depth-mono}{interp\_depth\_mono}{CoreInterpFuelMono}
+\corrthm{thm:core-termination}{core\_termination}{CoreTermination}
+\corrthm{thm:core-termination}{term\_has\_outcome}{CoreTermination}
+\corrthm{thm:quantifier-outcome}{quantifier\_outcome\_iff}{CoreInterpQuantifier}
+\corrthm{thm:decreases-wf}{decreases\_lt\_wf}{DecreasesOrder}
+\corrthm{thm:obtain-outcome}{obtain\_outcome\_iff}{CoreInterpQuantifier}
+\corrthm{thm:core-termination-statements}{core\_termination}{CoreTermination}
+\corrthm{thm:core-termination-statements}{statement\_has\_outcome}{CoreTermination}
+\corrthm{thm:initial-state-matches}{make\_interp\_state\_matches\_env}{MakeInterpStateCorrect}
+\corrthm{thm:initial-state-termination}{make\_interp\_state\_termination\_conditions}{ModuleTermination}
+\corrthm{thm:mode-weakening}{core\_term\_type\_NotGhost\_imp\_Ghost}{CoreTypecheckLemmas}
+\corrthm{thm:subst-typing}{apply\_subst\_to\_term\_preserves\_typing}{TypeSubstPreservation}
+\corrthm{thm:determinism}{term\_outcome\_unique}{CoreInterpQuantifier}
+\corrthm{thm:determinism}{statement\_outcome\_unique}{CoreInterpQuantifier}
+\corrthm{thm:type-soundness}{type\_soundness}{TypeSoundness}
+\corrthm{thm:static}{interp\_statement\_static}{CoreInterpPreservation}
+\corrthm{thm:static}{interp\_statement\_list\_static}{CoreInterpPreservation}
+\corrthm{thm:static}{interp\_function\_call\_static}{CoreInterpPreservation}
+\corrthm{thm:frame-statements}{interp\_statement\_frame}{CoreInterpFrame}
+\corrthm{thm:frame-statements}{interp\_statement\_list\_frame}{CoreInterpFrame}
+\corrthm{thm:frame-calls}{interp\_function\_call\_frame}{CoreInterpFrame}
+\corrthm{thm:pure-call-world}{pure\_function\_call\_keeps\_world}{CoreInterpWorld}
+\corrthm{thm:pure-statement-world}{pure\_statement\_keeps\_world}{CoreInterpWorld}
+\corrthm{thm:pure-statement-world}{pure\_statement\_list\_keeps\_world}{CoreInterpWorld}
+\corrthm{thm:non-lvalue-unallocated}{non\_lvalue\_deep\_unallocated}{NonLvalueUnallocated}
+\corrthm{thm:non-lvalue-unallocated}{non\_lvalue\_not\_allocated}{NonLvalueUnallocated}
+\end{longtable}
+
+The characterisation of linking is a definition in the document
+(\cref{def:linking}) and a theorem about the function
+\isa{link\_modules} in the theories. The theorems of the theories
+about evaluation speak of the interpreter at a depth and a fuel, and
+the document states them of the relations
+(\cref{ch:properties}, introduction).
+

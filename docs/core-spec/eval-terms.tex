@@ -725,14 +725,18 @@ function that is pure in the sense of the state
 $\fn{is\_pure\_fun}(S, f)$ holds if $\sel{S}{\isFunctions}(f) = F$
 for some $F$, no parameter of $F$ is passed by reference, and
 $\sel{F}{\ifImpure}$ is false.
-The state $S'$ after the call is dropped; the theories remark that a
-pure function does not change the state. What a call can change is
-bounded by two theorems that are stated in \cref{ch:properties}
-(\isa{interp\_function\_call\_frame} and
-\isa{pure\_function\_call\_keeps\_world}): the variables of the
-caller and the length of the store are as before, a cell of the store
-can differ only if it was passed by reference, and a function that is
-not impure leaves the world alone. The arguments of the call are in
+The state $S'$ after the call is dropped. What a call can change is
+bounded by theorems of \cref{ch:properties}. The variables of the
+caller and the length of the store are as before, and a cell of the
+store can differ only if it is the cell of a variable at the root of
+an argument that is passed by reference (\cref{thm:frame-calls}); the
+function of this rule has no reference parameter, so that the store
+of $S'$ is the store of $S$. Eight more components of the state are
+as before (\cref{thm:static}). That leaves the world, and a function
+that is not impure leaves the world alone if the functions of the
+state respect the purity that their signatures declare
+(\cref{thm:pure-call-world}), as they do in a state that agrees with
+an environment. The arguments of the call are in
 place positions; how they are evaluated is part of the rule for
 calls. So is the check of the decreases-term of $f$, through which
 the outcome of the call, and with it that of the term, can depend on

@@ -34,6 +34,8 @@
 \newcommand{\corr}[3]{\rref{#1} & \pageref{rule:#1} & \isa{#2} & #3 \\}
 % A row for a defined function or predicate: notation, constant, where.
 \newcommand{\corrfn}[3]{#1 & \isa{#2} & #3 \\}
+% A row for a theorem: label, Isabelle name, theory (checked together).
+\newcommand{\corrthm}[3]{\cref*{#1} & \isa{#2} & \isa{#3} \\}
 
 % ---------------------------------------------------------------------
 % General notation
@@ -402,6 +404,8 @@
 \newcommand{\storety}{\Psi}
 % \matches{S}{Sigma;Gamma}{Psi}
 \newcommand{\matches}[3]{#1 \models #2 \mathrel{/} #3}
+% \stext{Psi}{Psi'}: the store typing Psi' extends Psi.
+\newcommand{\stext}[2]{#1 \preceq #2}
 
 % ---------------------------------------------------------------------
 % Outcomes and evaluation
