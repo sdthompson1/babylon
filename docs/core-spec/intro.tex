@@ -203,7 +203,9 @@ $l_1 : \tau_1, \dots, l_n : \tau_n$ for the fields of a record type.
 A finite map $m$ has a domain $\dom(m)$; $m(x)$ is the value at $x$,
 and writing $m(x) = v$ asserts that $x \in \dom(m)$. Sets are finite
 unless the text says otherwise. Components of records are selected
-with a dot, as in $\sel{\Gamma}{\teLocalVars}$.
+with a dot, as in $\sel{\Gamma}{\teLocalVars}$, and
+$\upd{\Gamma}{\teProofGoal := t}$ is the record $\Gamma$ with the
+component $\teProofGoal$ replaced by $t$.
 
 \paragraph{Options.}
 A component that may be absent is written with a question mark,

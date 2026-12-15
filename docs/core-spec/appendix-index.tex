@@ -1,3 +1,375 @@
 \chapter{Index of Notation and Rules}\label{app:index}
 
-\emph{This chapter is not written yet.}
+This appendix lists the letters and the notation of the document with
+the place where each is introduced, and the rules by name with the
+page of each. For the constant of the theories behind a piece of
+notation or a rule, see \cref{app:correspondence}.
+
+\section{Letters}\label{sec:index-letters}
+
+\begin{longtable}{@{}l>{\raggedright\arraybackslash}p{0.56\textwidth}l@{}}
+\toprule
+letter & stands for & introduced in \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+$x$, $y$ & term variables & \cref{sec:names} \\
+$\alpha$, $\beta$ & type variables & \cref{sec:names} \\
+$f$ & names of functions & \cref{sec:names} \\
+$D$, $C$ & names of datatypes, of data constructors & \cref{sec:names} \\
+$l$ & names of record fields & \cref{sec:names} \\
+$X$ & names of extern types; in \cref{sec:initial-state}, the map of
+  the extern functions of a program & \cref{sec:names} \\
+$g$ & a mode, or the flag of a statement or a parameter:
+  $\Ghost$ or $\NotGhost$ & \cref{sec:names} \\
+$\vr$ & $\vrVar$ or $\vrRef$ & \cref{sec:names} \\
+$Q$ & a quantifier, $\qForall$ or $\qExists$ & \cref{sec:names} \\
+$\sh$ & $\shShow$ or $\shHide$ & \cref{sec:names} \\
+$\sg$, $w$ & the signedness and the width of a finite integer type
+  & \cref{sec:names} \\
+$\tau$, $\sigma$ & types & \cref{sec:syntax-types} \\
+$d$ & a dimension of an array type; from \cref{ch:eval-terms} on also
+  a depth of the interpreter & \cref{sec:syntax-types} \\
+$a$ & an alloc level; from \cref{ch:values} on also an address of the
+  store & \cref{sec:syntax-types} \\
+$p$ & a pattern & \cref{sec:syntax-patterns} \\
+$\unop$, $\binop$ & a unary, a binary operator & \cref{sec:syntax-operators} \\
+$t$, $u$ & terms & \cref{sec:syntax-terms} \\
+$s$ & a statement; in \cref{sec:alloc-levels}, a summary
+  & \cref{sec:syntax-statements} \\
+$\lambda$ & the tag of an $\kw{obtain}$ & \cref{sec:syntax-statements} \\
+$\theta$ & a type substitution & \cref{sec:subst} \\
+$\phi$ & the signature of a function & \cref{sec:funinfo} \\
+$\Sigma$ & a signature & \cref{sec:signature} \\
+$\Gamma$ & a local context & \cref{sec:context} \\
+$c$ & $\cConst$ or $\cMut$ & \cref{sec:context} \\
+$m$ & a module; in \cref{ch:values}, the map of the elements of an
+  array & \cref{sec:modules} \\
+$\mu$ & the mode of a type parameter in a summary & \cref{sec:alloc-levels} \\
+$v$, $u$ & values; in \cref{sec:exec-calls} also $w$ & \cref{sec:values} \\
+$\pi$ & a step of a path; $\seq{\pi}$ is a path & \cref{sec:paths} \\
+$\rho$ & a place: an address with a path & \cref{sec:exec-assign} \\
+$S$ & a state & \cref{sec:state} \\
+$F$ & the definition of a function in a state & \cref{sec:state} \\
+$e$ & a decreases-entry & \cref{sec:state} \\
+$\omega$ & a world & \cref{sec:extern} \\
+$E$ & an extern function & \cref{sec:extern} \\
+$A$ & an allocation oracle & \cref{sec:allocated} \\
+$\storety$ & a store typing & \cref{sec:state-matches-env} \\
+$r$ & an outcome & \cref{sec:eval-relation} \\
+$\alpha$ & in \cref{sec:exec-calls}, an evaluated argument
+  & \cref{sec:exec-call-args} \\
+$B$ & a list of bindings of names to evaluated arguments
+  & \cref{sec:exec-call-args} \\
+$\Phi$ & the function signatures that erasure consults
+  & \cref{sec:erase-terms} \\
+$\eta$ & an embedding of an erased store in a store
+  & \cref{sec:erased-states} \\
+\end{longtable}
+
+\section{Notation}\label{sec:index-notation}
+
+The notation for types, patterns, operators, terms and statements is
+that of the grammars of \cref{ch:syntax}, for values that of
+\cref{sec:values}, and for paths that of \cref{sec:paths}; each
+grammar gives the constructor of the theories beside the form. The
+components of the records (environments, signatures of functions,
+function definitions, modules, states) are listed where the record is
+introduced. A function that is written under its name in the theories,
+as $\fn{restore\_scope}$ is, is found in \cref{app:correspondence}.
+The table has the rest.
+
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.3\textwidth}>{\raggedright\arraybackslash}p{0.45\textwidth}l@{}}
+\toprule
+notation & reads & introduced in \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{3}{@{}l}{\emph{General}} \\
+$\seq{x}$, $\len{\seq{x}}$ & a list, its length & \cref{sec:notation} \\
+$\dom(m)$, $m(x)$ & the domain of a finite map, its value at $x$
+  & \cref{sec:notation} \\
+$\opt{t}$, $\none$ & an optional component; absent, or undefined
+  & \cref{sec:notation} \\
+$\sel{\Gamma}{\teLocalVars}$ & a component of a record & \cref{sec:notation} \\
+$\upd{S}{c := x}$ & the record with the component $c$ replaced by $x$
+  & \cref{sec:notation} \\
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{Types and environments}} \\
+$\tyI{8}, \dots, \tyU{64}$ & the finite integer types
+  $\tyFiniteInt{\sg}{w}$ & \cref{sec:syntax-types} \\
+$\applysubst{\theta}{\tau}$ & the substitution $\theta$ applied to
+  $\tau$; also to terms, statements and environments & \cref{sec:subst} \\
+$\substof{\seq{\alpha}}{\seq{\tau}}$ & the substitution of $\tau_i$
+  for $\alpha_i$ & \cref{sec:subst} \\
+$\wk{\Gamma}{\tau}$ & $\tau$ is well-kinded & \cref{sec:well-kinded} \\
+$\complete{\tau}$ & $\tau$ is complete & \cref{sec:complete-types} \\
+$\completeif{g}{\tau}$ & $\tau$ is complete, if $g = \NotGhost$
+  & \cref{sec:complete-types} \\
+$\runtime{\Gamma}{\tau}$ & $\tau$ is a runtime type
+  & \cref{sec:runtime-types} \\
+$\runtimeif{\Gamma}{g}{\tau}$ & $\tau$ is a runtime type, if
+  $g = \NotGhost$ & \cref{sec:runtime-types} \\
+$\runtimeg{G}{R}{\tau}$ & the same, for a set $G$ of ghost datatypes
+  and a set $R$ of runtime type variables & \cref{sec:runtime-types} \\
+$\ghostdts{R}$, $\ghostdts{\Sigma;\Gamma}$ & the set of ghost datatypes
+  & \cref{sec:runtime-types} \\
+$\bind{\Gamma}{x}{\tau}{g}{c}$ & $\Gamma$ with the variable $x$ of
+  type $\tau$, ghost or not, constant or not & \cref{sec:context} \\
+$\scopeof{\Gamma}{\seq{\alpha}}$ & $\Gamma$ in the scope of a
+  declaration with the type parameters $\seq{\alpha}$ & \cref{sec:scopes} \\
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{Typing}} \\
+$\tyterm{\Gamma}{g}{t}{\tau}$ & the term $t$ has the type $\tau$ in
+  the mode $g$ & \cref{ch:typing-terms} \\
+$\castok{\Gamma}{\tau}{\sigma}$, $\dimcastok{d}{d'}$ & a cast from
+  $\tau$ to $\sigma$ is permitted; the same for a dimension
+  & \cref{sec:typing-casts} \\
+$\patcompat{p}{\tau}$ & the pattern $p$ is compatible with the type
+  $\tau$ & \cref{sec:typing-match} \\
+$\tystmt{\Gamma}{g}{s}{\Gamma'}$ & the statement $s$, or a list of
+  statements, is well-typed in the mode $g$ and leaves the context
+  $\Gamma'$ & \cref{ch:typing-statements} \\
+$\modele{g}{g'}$ & $g = \Ghost$ implies $g' = \Ghost$
+  & \cref{sec:ts-flags} \\
+$\tycall{\Gamma}{g}{f}{\seq{\tau}}{\seq{t}}{\tau}$ & the call of a
+  statement has the type $\tau$ & \cref{sec:ts-calls} \\
+$\tyarg{\Gamma}{g}{\vr}{t}{\tau}$ & $t$ is an argument for a
+  parameter of type $\tau$ with the flag $\vr$ & \cref{sec:ts-calls} \\
+$\argname{i}$, $\oldname{i}$, $\retname$ & the positional names of a
+  contract & \cref{sec:contract-typing} \\
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{Modules and linking}} \\
+$\allocle{a}{a'}$ & the order on alloc levels & \cref{sec:alloc-levels} \\
+$\modeNever$, $\modeDowngrade$, $\modeIdentity$ & the modes of a type
+  parameter & \cref{sec:alloc-levels} \\
+$\applymode{\mu}{a}$ & the mode $\mu$ applied to the level $a$
+  & \cref{sec:alloc-levels} \\
+$\summ{a}{\mu_1,\dots,\mu_n}$ & a summary: a level and a mode for each
+  type parameter & \cref{sec:alloc-levels} \\
+$\modecomp{\mu}{s}$ & the mode $\mu$ composed with the summary $s$
+  & \cref{sec:alloc-levels} \\
+$\allocinfo{\Sigma}$ & the summaries of the datatypes of $\Sigma$
+  & \cref{sec:alloc-levels} \\
+$\mapunion{i}$ & the union of the maps of a list of modules
+  & \cref{sec:linking} \\
+$\links{\seq{m}}{m}$ & the modules $\seq{m}$ link to the module $m$
+  & \cref{def:linking} \\
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{Values and states}} \\
+$\vty{v}{\tau}$ & the value $v$ has the type $\tau$
+  & \cref{sec:value-typing} \\
+$\pempty$, $\pcons{\pi}{\seq{\pi}}$ & the empty path; a step followed
+  by a path & \cref{sec:paths} \\
+$\matches{S}{\Sigma;\Gamma}{\storety}$ & the state $S$ agrees with the
+  environment under the store typing $\storety$
+  & \cref{sec:state-matches-env} \\
+$\stext{\storety}{\storety'}$ & the store typing $\storety'$ extends
+  $\storety$ & \cref{sec:type-soundness} \\
+$\deBottom$, $\deValue{v}$ & the decreases-entries & \cref{sec:state} \\
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{Evaluation of terms}} \\
+$\oerror$, $\owrong$ & the two outcomes that are failures
+  & \cref{sec:eval-relation} \\
+$\evterm{S}{t}{r}$ & the term $t$, or a list of terms, has the outcome
+  $r$ in the state $S$ & \cref{def:evaluation} \\
+$\evtermvp{S}{t}{r}$ & the same, in a value position
+  & \cref{sec:value-position-eval} \\
+$\evlval{S}{b}{t}{a}{\seq{\pi}}$ & the lvalue $t$ denotes the place
+  $(a, \seq{\pi})$; $b$ says whether it must be writable
+  & \cref{sec:eval-lvalues} \\
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{Execution of statements and calls}} \\
+$\exCont{S}$, $\exRet{S}{v}$ & the normal outcomes of a statement
+  & \cref{sec:exec-relation} \\
+$\exstmt{S}{s}{r}$ & the statement $s$, or a list of statements, has
+  the outcome $r$ & \cref{def:execution} \\
+$\evcall{S}{f}{\seq{\tau}}{\seq{t}}{S'}{v}$ & the call has the outcome
+  $(S', v)$ & \cref{def:execution} \\
+$\raisemode{S}{g}$ & $S$ with its mode raised by the flag $g$
+  & \cref{sec:exec-modes} \\
+$\inmode{S}{\Ghost}$ & $S$ in ghost mode & \cref{sec:exec-modes} \\
+$\updstore{S}{a}{v}$ & $S$ with the value $v$ in the cell $a$
+  & \cref{sec:exec-assign} \\
+$\evdec{S}{\opt{t}}{\opt{u}}$ & the value of an optional
+  decreases-term & \cref{sec:decreases-order} \\
+$\witness{\lambda}{W}$ & the witness that an $\kw{obtain}$ with the
+  tag $\lambda$ chooses from the set $W$ & \cref{sec:exec-obtain} \\
+$\argVal{w}$, $\argRef{\rho}{w}$ & evaluated arguments
+  & \cref{sec:exec-call-args} \\
+$\evarg{S}{\vr}{g}{t}{\alpha}$ & the evaluation of an argument for a
+  parameter with the flags $\vr$ and $g$ & \cref{sec:exec-call-args} \\
+$\bindargs{B}{S}$ & $S$ with the bindings $B$ of names to evaluated
+  arguments & \cref{sec:exec-call-args} \\
+$\calldec{S}{f}{\opt{t}}{\opt{u}}$ & the decreases check of a call of
+  $f$ & \cref{sec:exec-call-decreases} \\
+$\updentry{S}{f}{\opt{u}}$ & $S$ with the decreases-entry of $f$ set
+  from $\opt{u}$ & \cref{sec:exec-call-decreases} \\
+$\evconds{S}{B}{\seq{t}}{\ok}$ & the conditions $\seq{t}$ of a
+  contract hold & \cref{sec:exec-call-contract} \\
+$\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{r}$ & the body of a
+  call has the outcome $r$ & \cref{sec:exec-call-body} \\
+$\evchecked{S}{\dots}{r}$ & the body with the contract around it
+  & \cref{sec:exec-call-checked} \\
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{Ghost erasure}} \\
+$\erase{\Phi}{t}$ & the erasure of a term, a statement or a list of
+  statements & \cref{sec:erase-terms} \\
+\end{longtable}
+
+\section{Rules}\label{sec:index-rules}
+
+The rules by name, in alphabetical order within each group, each with
+the page on which it stands. \Cref{app:correspondence} has them in the
+order of the document, with the clause of the theories that each
+transcribes.
+
+\begin{multicols}{2}[\medskip\noindent\textbf{Typing of terms (\cref{ch:typing-terms}): $\tyterm{\Gamma}{g}{t}{\tau}$}]
+\raggedcolumns
+\idxrule{T-Allocated}
+\idxrule{T-ArrayProj}
+\idxrule{T-Binop-Arith}
+\idxrule{T-Binop-Bitwise}
+\idxrule{T-Binop-Equality}
+\idxrule{T-Binop-Logical}
+\idxrule{T-Binop-Modulo}
+\idxrule{T-Binop-Ordering}
+\idxrule{T-Cast}
+\idxrule{T-Default}
+\idxrule{T-FunctionCall}
+\idxrule{T-Let}
+\idxrule{T-LitArray}
+\idxrule{T-LitBool}
+\idxrule{T-LitInt}
+\idxrule{T-Match}
+\idxrule{T-Quantifier}
+\idxrule{T-Record}
+\idxrule{T-RecordProj}
+\idxrule{T-Sizeof}
+\idxrule{T-Unop-Complement}
+\idxrule{T-Unop-Negate}
+\idxrule{T-Unop-Not}
+\idxrule{T-Var}
+\idxrule{T-VariantCtor}
+\idxrule{T-VariantProj}
+\end{multicols}
+
+\begin{multicols}{2}[\medskip\noindent\textbf{Typing of statements (\cref{ch:typing-statements}): $\tystmt{\Gamma}{g}{s}{\Gamma'}$, and the judgements for calls}]
+\raggedcolumns
+\idxrule{TS-Arg-Ref}
+\idxrule{TS-Arg-Var}
+\idxrule{TS-Assert}
+\idxrule{TS-Assert-Star}
+\idxrule{TS-Assign}
+\idxrule{TS-AssignCall}
+\idxrule{TS-Assume}
+\idxrule{TS-Block}
+\idxrule{TS-Call}
+\idxrule{TS-Fix}
+\idxrule{TS-List-Cons}
+\idxrule{TS-List-Nil}
+\idxrule{TS-Match}
+\idxrule{TS-Obtain}
+\idxrule{TS-Return}
+\idxrule{TS-ShowHide}
+\idxrule{TS-Swap}
+\idxrule{TS-Use}
+\idxrule{TS-VarDecl-Ref}
+\idxrule{TS-VarDecl-Var}
+\idxrule{TS-VarDeclCall}
+\idxrule{TS-While}
+\end{multicols}
+
+\begin{multicols}{2}[\medskip\noindent\textbf{Evaluation of terms (\cref{ch:eval-terms}): $\evterm{S}{t}{r}$}]
+\raggedcolumns
+\idxrule{E-Allocated}
+\idxrule{E-ArrayProj}
+\idxrule{E-ArrayProj-Bounds}
+\idxrule{E-Binop}
+\idxrule{E-Binop-Short}
+\idxrule{E-Cast-Array}
+\idxrule{E-Cast-Numeric}
+\idxrule{E-Default}
+\idxrule{E-FunctionCall}
+\idxrule{E-Let}
+\idxrule{E-List-Cons}
+\idxrule{E-List-Nil}
+\idxrule{E-LitArray}
+\idxrule{E-LitBool}
+\idxrule{E-LitInt}
+\idxrule{E-Match}
+\idxrule{E-Match-NoArm}
+\idxrule{E-Quantifier}
+\idxrule{E-Quantifier-Error}
+\idxrule{E-Record}
+\idxrule{E-RecordProj}
+\idxrule{E-Sizeof}
+\idxrule{E-Unop}
+\idxrule{E-Var-Global}
+\idxrule{E-Var-Local}
+\idxrule{E-Var-Ref}
+\idxrule{E-VariantCtor}
+\idxrule{E-VariantProj}
+\idxrule{E-VariantProj-Mismatch}
+\end{multicols}
+
+\begin{multicols}{2}[\medskip\noindent\textbf{Evaluation of lvalues (\cref{sec:eval-lvalues}): $\evlval{S}{b}{t}{a}{\seq{\pi}}$}]
+\raggedcolumns
+\idxrule{L-ArrayProj}
+\idxrule{L-Cast}
+\idxrule{L-RecordProj}
+\idxrule{L-Var-Local}
+\idxrule{L-Var-Ref}
+\idxrule{L-VariantProj}
+\end{multicols}
+
+\begin{multicols}{2}[\medskip\noindent\textbf{Execution of statements (\cref{ch:exec-statements}): $\exstmt{S}{s}{r}$, and the evaluation of decreases-terms}]
+\raggedcolumns
+\idxrule{X-Assert}
+\idxrule{X-Assert-False}
+\idxrule{X-Assign}
+\idxrule{X-AssignCall}
+\idxrule{X-Assume}
+\idxrule{X-Block}
+\idxrule{X-Block-Return}
+\idxrule{X-Decreases}
+\idxrule{X-Decreases-None}
+\idxrule{X-List-Cons}
+\idxrule{X-List-Nil}
+\idxrule{X-List-Return}
+\idxrule{X-Match}
+\idxrule{X-Match-NoArm}
+\idxrule{X-Match-Return}
+\idxrule{X-Obtain}
+\idxrule{X-Obtain-Error}
+\idxrule{X-Obtain-NoWitness}
+\idxrule{X-Return}
+\idxrule{X-ShowHide}
+\idxrule{X-Swap}
+\idxrule{X-VarDecl-Ref}
+\idxrule{X-VarDecl-Ref-Copy}
+\idxrule{X-VarDecl-Var}
+\idxrule{X-VarDeclCall}
+\idxrule{X-While-False}
+\idxrule{X-While-Return}
+\idxrule{X-While-True}
+\end{multicols}
+
+\begin{multicols}{2}[\medskip\noindent\textbf{Calls and their parts (\cref{sec:exec-calls})}]
+\raggedcolumns
+\idxrule{C-Arg-Ref}
+\idxrule{C-Arg-Var}
+\idxrule{C-Body}
+\idxrule{C-Body-Extern}
+\idxrule{C-Body-Extern-Undefined}
+\idxrule{C-Body-NoReturn}
+\idxrule{C-Call}
+\idxrule{C-Checked}
+\idxrule{C-Conds}
+\idxrule{C-Conds-Nil}
+\idxrule{C-Decreases}
+\idxrule{C-Decreases-Bottom}
+\idxrule{C-Decreases-None}
+\end{multicols}

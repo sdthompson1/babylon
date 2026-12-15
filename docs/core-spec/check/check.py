@@ -14,8 +14,9 @@ Run by `make check` from docs/core-spec, after the document is built.
     check/pending.txt is exempt (the chapter that covers it is not
     written yet); the file is empty when the document is finished.
 (c) Every rule of the document (\\Rule{name}..) has exactly one row in the
-    correspondence table (\\corr{name}..), and the other way round; every
-    \\rref{name} names a rule.
+    correspondence table (\\corr{name}..), and the other way round; the
+    same for the index of rules (\\idxrule{name}); every \\rref{name}
+    names a rule.
 (d) The LaTeX log has no undefined reference, no multiply defined label
     and no box that is overfull by more than a few points.
 """
@@ -207,6 +208,7 @@ def main():
 
     rules = {}
     corrs = {}
+    idxs = {}
     for f, text in tex.items():
         for (a,) in macro_args(text, "isa", 1):
             note(a, f)
@@ -229,6 +231,9 @@ def main():
             if "#" in r:
                 continue
             rules.setdefault(r, []).append(f)
+        for (r,) in macro_args(text, "idxrule", 1):
+            if "#" not in r:
+                idxs.setdefault(r, []).append(f)
         for (r, c, _cl) in macro_args(text, "corr", 3):
             if "#" in r:
                 continue
@@ -273,6 +278,15 @@ def main():
             errors.append("rule %s has %d rows in the correspondence table" % (r, len(fs)))
         if r not in rules:
             errors.append("correspondence row %s: there is no such rule" % r)
+
+    for r, fs in sorted(rules.items()):
+        if r not in idxs:
+            errors.append("rule %s (%s) is not in the index of rules" % (r, fs[0]))
+    for r, fs in sorted(idxs.items()):
+        if len(fs) > 1:
+            errors.append("rule %s is %d times in the index of rules" % (r, len(fs)))
+        if r not in rules:
+            errors.append("index of rules, %s: there is no such rule" % r)
 
     # Every reference to a rule names a rule.
     for f, text in tex.items():
