@@ -2,10 +2,14 @@ theory TerminationTerms
   imports TerminationBasics
 begin
 
-(* One lemma for each clause of interp_term, interp_term_list and
-   interp_lvalue: if the evaluations that the clause makes have outcomes, the
-   clause has one. Each is about one state; no hypothesis on the state is
-   needed, except for CoreTm_Default, which needs the datatype condition. *)
+(* This theory proves, for each clause of interp_term, interp_term_list and
+   interp_lvalue, that if the evaluations made by that clause halt, then so does
+   the clause itself.
+
+   No hypothesis on the state is required, except for CoreTm_Default, which needs that
+   the datatypes are acyclic through their first constructors.
+
+   Used in the Core termination proof (CoreTermination.thy). *)
 
 context
   notes [simp del] = bind_const_local.simps

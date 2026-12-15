@@ -2,20 +2,22 @@ theory ModuleTermination
   imports CoreTermination MakeInterpStateCorrect
 begin
 
-(* The hypothesis of the termination theorem, for a module: if the normalized
-   module meets module_termination_conditions, the state that
-   make_interp_state builds from the module meets termination_conditions
-   (make_interp_state_termination_conditions), so every term, statement and
-   call has an outcome in it (core_termination, CoreTermination.thy). *)
+(* This theory defines module_termination_conditions (sufficient conditions for
+   every function in a module to terminate), and shows that if the normalized
+   module satisfies module_termination_conditions, then the starting interpreter
+   state for that module (make_interp_state) satisfies termination_conditions
+   (TerminationBasics.thy). Together with core_termination (CoreTermination.thy),
+   this implies that every function call in that state will terminate. *)
 
 
 (* ========================================================================== *)
-(* The conditions on a module *)
+(* Module termination conditions *)
 (* ========================================================================== *)
 
-(* Every function has a decreases-term, every loop that can run in a function
-   body has one, and the datatypes of the type environment are acyclic through
-   their first constructor. *)
+(* Definition of module_termination_conditions:
+    - Every function has a decreases-term
+    - Every while statement (other than those in proof bodies) has a decreases-term
+    - Datatypes are acyclic through their first constructor *)
 definition module_termination_conditions :: "CoreModule \<Rightarrow> bool" where
   "module_termination_conditions m \<longleftrightarrow>
       (\<forall>name f. fmlookup (CM_Functions m) name = Some f \<longrightarrow>
@@ -23,16 +25,7 @@ definition module_termination_conditions :: "CoreModule \<Rightarrow> bool" wher
          \<and> (\<forall>body. CF_Body f = Some body \<longrightarrow> stmts_loops_decrease body))
     \<and> tyenv_first_ctor_acyclic (CM_TyEnv m)"
 
-(* A type substitution does not change the shape of a statement. *)
-lemma stmt_loops_decrease_subst:
-  "stmt_loops_decrease (apply_subst_to_statement subst stmt) = stmt_loops_decrease stmt"
-  and stmts_loops_decrease_subst:
-  "stmts_loops_decrease (apply_subst_to_statement_list subst stmts) = stmts_loops_decrease stmts"
-  by (induction subst stmt and subst stmts
-      rule: apply_subst_to_statement_apply_subst_to_statement_list.induct)
-     (auto split: prod.splits)
-
-(* So the condition on the functions is the same for a module and for its
+(* The condition on CM_Functions is the same for a module and for its
    normalization. (The condition on the datatypes is not: the substitution can
    bring datatypes into a payload type.) *)
 lemma module_functions_conditions_normalize:
@@ -79,10 +72,12 @@ qed
 
 
 (* ========================================================================== *)
-(* The state of a module *)
+(* Obtaining termination_conditions from module_termination_conditions *)
 (* ========================================================================== *)
 
-corollary make_interp_state_termination_conditions:
+(* If normalize_module M obeys module_termination_conditions, and make_interp_state M
+   succeeds, then the generated InterpState satisfies termination_conditions *)
+theorem make_interp_state_termination_conditions:
   assumes "make_interp_state world externs externAlloc m = Inr state"
     and "module_termination_conditions (normalize_module m)"
   shows "termination_conditions state"

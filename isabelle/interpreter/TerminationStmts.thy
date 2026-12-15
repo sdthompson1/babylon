@@ -2,12 +2,14 @@ theory TerminationStmts
   imports TerminationTerms
 begin
 
-(* One lemma for each clause of interp_statement and interp_statement_list: if
-   the evaluations that the clause makes have outcomes, the clause has one.
+(* This theory proves, for each clause of interp_statement and interp_statement_list,
+   that if evaluations made by the clause halt, then so does the clause itself.
 
    The loop (stmt_halts_While) is the one clause that calls itself on the same
    statement. Its lemma is for a loop with a decreases-term, and is proved by
-   well-founded induction on the value of that term (decreases_lt_wf). *)
+   well-founded induction on the value of that term (decreases_lt_wf). 
+
+   Used in the Core termination proof (CoreTermination.thy). *)
 
 context
   notes [simp del] = bind_const_local.simps bind_mutable_local.simps bind_ref.simps

@@ -518,9 +518,7 @@ fun fixed_dim_sizes :: "CoreDimension list \<Rightarrow> int list" where
    because the recursion goes through datatype payload types substituted by
    the datatype's tyArgs, which need not be syntactically smaller than the
    input. Runs out-of-fuel with InsufficientFuel; encounters a CoreTy_Var
-   with TypeError (statically impossible for a well-typed, ground input).
-   Some fuel is enough for every type when the datatypes are acyclic through
-   their first constructor (default_value_has_outcome, DefaultValueOutcome.thy). *)
+   with TypeError (statically impossible for a well-typed, ground input). *)
 function default_value :: "nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreType \<Rightarrow> InterpError + CoreValue"
   and default_value_list :: "nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreType list \<Rightarrow> InterpError + CoreValue list"
 where
@@ -1508,7 +1506,8 @@ definition map_args ::
    second is the ordinary fuel. Every case passes the depth through
    unchanged, except Quantifier and Obtain, which at depth `QSup df`
    evaluate the instance of their body at each value v at the depth `df v`
-   and at whatever fuel that instance needs.
+   and at whatever fuel that instance needs. (Quantifier and Obtain are
+   ghost-only constructs, so ghost-free programs do not use the depth at all.)
 
    "The program terminates with result r" is therefore "there are d and fuel at which
    the interpreter returns r". If this exists, it is independent of the precise
@@ -1516,7 +1515,11 @@ definition map_args ::
 
    A program need not have a result. It has one (possibly an error) when every
    function and every while loop has a decreases-term and the datatypes are acyclic
-   through their first constructor: core_termination, CoreTermination.thy.
+   through their first constructor (core_termination, CoreTermination.thy).
+
+   Type soundness (type_soundness, TypeSoundness.thy) rules out TypeError for
+   well-typed programs, and a future verifier theorem will rule out RuntimeError
+   for successfully verified programs.
 *)
 
 function interp_term :: "QDepth \<Rightarrow> nat \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> InterpError + CoreValue"

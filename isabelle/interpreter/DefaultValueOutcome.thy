@@ -2,22 +2,20 @@ theory DefaultValueOutcome
   imports CoreInterpFuelMono "../core/FirstCtorAcyclic"
 begin
 
-(* If the datatypes of a state are acyclic through their first constructor
-   (first_ctor_acyclic, core/FirstCtorAcyclic.thy), then default_value does not
-   run out of fuel, at some fuel, for any type (default_value_has_outcome).
-
-   The type need not be ground or well-kinded: the result may be a TypeError.
-   Nothing else is assumed of the state. *)
+(* If the datatypes of a state are acyclic through their first constructor,
+   then default_value halts, at some fuel. *)
 
 
 (* ========================================================================== *)
 (* Types with a default value *)
 (* ========================================================================== *)
 
-(* default_value has an outcome at the type. *)
+(* This predicate says that default_value (at a given type) terminates, in the
+   given InterpState. *)
 definition dv_term :: "'w InterpState \<Rightarrow> CoreType \<Rightarrow> bool" where
   "dv_term st ty = (\<exists>f. default_value f st ty \<noteq> Inl InsufficientFuel)"
 
+(* Properties of the definition *)
 lemma dv_termI: "default_value f st ty \<noteq> Inl InsufficientFuel \<Longrightarrow> dv_term st ty"
   unfolding dv_term_def by blast
 
@@ -44,7 +42,7 @@ next
   then show ?case by blast
 qed
 
-(* A substitution all of whose types have a default value. *)
+(* A substitution is "good" if default<T> terminates for all types T in its range. *)
 definition good_subst :: "'w InterpState \<Rightarrow> TypeSubst \<Rightarrow> bool" where
   "good_subst st \<sigma> = (\<forall>a t. fmlookup \<sigma> a = Some t \<longrightarrow> dv_term st t)"
 
@@ -187,6 +185,8 @@ qed
 (* The theorem *)
 (* ========================================================================== *)
 
+(* If the datatypes in the state are acyclic through their first constructors,  
+   then default_value terminates (at every type). *)
 theorem default_value_has_outcome:
   fixes state :: "'w InterpState"
   assumes "first_ctor_acyclic (IS_DataCtors state) (IS_DataCtorsByType state)"

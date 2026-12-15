@@ -2,18 +2,19 @@ theory TerminationCall
   imports TerminationBasics
 begin
 
-(* The call clause of the interpreter, for the termination theorem
-   (call_halts_table): at a table M of decreases-entries, a call has an
-   outcome if
-    - its function has a decreases-term (termination_conditions),
-    - its arguments have outcomes, as terms and as lvalues, at M, and
+(* Termination lemma for calls (call_halts_table). Given a table M of
+   decreases-entries, a call halts if:
+    - its function has a decreases-term (termination_conditions);
+    - its arguments have outcomes, as terms and as lvalues, at M; and
     - every term, term list and statement list has an outcome at every table
       below M (table_lt): the decreases-term, the contract and the body are
       evaluated at such tables (DecreasesTableOrder.thy).
 
    The clause is first restated with its evaluators as parameters
    (call_rest), so that "it does not run out of fuel if the evaluations that
-   it makes do not" is a statement about arbitrary evaluators. *)
+   it makes do not" is a statement about arbitrary evaluators.
+
+   Used in the termination proof (CoreTermination.thy). *)
 
 context
   notes [simp del] = bind_const_local.simps bind_ref.simps restore_scope.simps

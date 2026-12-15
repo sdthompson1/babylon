@@ -12,10 +12,7 @@ begin
    the interpreter's result is not InsufficientFuel.
 
    No hypotheses about typing, recursion or the functions of the state are needed
-   for the above.
-
-   Whether the body (or any term or statement) has an outcome at all is another
-   matter: see core_termination, CoreTermination.thy. *)
+   for the above. *)
 
 
 (* ========================================================================== *)

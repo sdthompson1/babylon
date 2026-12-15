@@ -234,10 +234,9 @@ proof -
 qed
 
 
-(* An accepted environment is acyclic through the first constructors too: the
-   rank goes down along every payload, the first constructor's among them. So
-   every program the compiler accepts meets the datatype condition of the
-   termination theorem (interpreter/CoreTermination.thy). *)
+section \<open>If datatypes are acyclic, then they are acyclic through the first constructor\<close>
+
+(* datatypes_acyclic implies tyenv_first_ctor_acyclic (but not conversely). *)
 lemma datatypes_acyclic_first_ctor:
   assumes "datatypes_acyclic env"
   shows "tyenv_first_ctor_acyclic env"

@@ -3,25 +3,111 @@ theory TerminationBasics
           DefaultValueOutcome "../core/LoopsDecrease"
 begin
 
-(* The hypothesis of the termination theorem (termination_conditions), and
-   what the proof of the theorem (CoreTermination.thy) is built from:
-    - "the interpreter has an outcome at ...", for each of its six functions
-      (term_halts and its companions), and the fact that a result that is not
-      InsufficientFuel stays the same at every greater depth and fuel;
-    - the helper functions of the interpreter never return InsufficientFuel;
-    - the states that have the function table and the constructor tables of a
-      given state, and a given table of decreases-entries (at_table). *)
+(* Definitions and lemmas related to Core termination:
+    - "halts" predicates for terms, statements, calls.
+    - "termination_conditions", sufficient conditions for Core termination.
+    - Additional definitions and lemmas used by the termination proof.
+
+   The actual proof that Core halts (given termination_conditions) is in
+   CoreTermination.thy and its imported theories.
+*)
 
 
 (* ========================================================================== *)
-(* The hypothesis *)
+(* Halting predicates *)
 (* ========================================================================== *)
 
-(* Every function of the state has a decreases-term, every loop that can run
-   in a function body has one, and the datatypes are acyclic through their
-   first constructor. Under these conditions every term, statement and call
-   has an outcome (core_termination, CoreTermination.thy). Nothing is asked of
-   IS_Decreases. *)
+(* These predicates say that the interpreter halts (i.e. there is some depth and
+   fuel at which the result is not InsufficientFuel). *)
+definition term_halts :: "'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> bool" where
+  "term_halts s tm \<longleftrightarrow> (\<exists>d fuel. interp_term d fuel s tm \<noteq> Inl InsufficientFuel)"
+
+definition terms_halt :: "'w InterpState \<Rightarrow> CoreTerm list \<Rightarrow> bool" where
+  "terms_halt s tms \<longleftrightarrow> (\<exists>d fuel. interp_term_list d fuel s tms \<noteq> Inl InsufficientFuel)"
+
+definition lvalue_halts :: "bool \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> bool" where
+  "lvalue_halts wr s tm \<longleftrightarrow> (\<exists>d fuel. interp_lvalue d fuel wr s tm \<noteq> Inl InsufficientFuel)"
+
+definition stmt_halts :: "'w InterpState \<Rightarrow> CoreStatement \<Rightarrow> bool" where
+  "stmt_halts s stmt \<longleftrightarrow> (\<exists>d fuel. interp_statement d fuel s stmt \<noteq> Inl InsufficientFuel)"
+
+definition stmts_halt :: "'w InterpState \<Rightarrow> CoreStatement list \<Rightarrow> bool" where
+  "stmts_halt s stmts \<longleftrightarrow>
+     (\<exists>d fuel. interp_statement_list d fuel s stmts \<noteq> Inl InsufficientFuel)"
+
+definition call_halts ::
+    "'w InterpState \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreTerm list \<Rightarrow> bool" where
+  "call_halts s fn tys tms \<longleftrightarrow>
+     (\<exists>d fuel. interp_function_call d fuel s fn tys tms \<noteq> Inl InsufficientFuel)"
+
+(* Properties of the definitions *)
+lemma term_haltsI: "interp_term d fuel s tm \<noteq> Inl InsufficientFuel \<Longrightarrow> term_halts s tm"
+  unfolding term_halts_def by blast
+
+lemma terms_haltI: "interp_term_list d fuel s tms \<noteq> Inl InsufficientFuel \<Longrightarrow> terms_halt s tms"
+  unfolding terms_halt_def by blast
+
+lemma lvalue_haltsI:
+  "interp_lvalue d fuel wr s tm \<noteq> Inl InsufficientFuel \<Longrightarrow> lvalue_halts wr s tm"
+  unfolding lvalue_halts_def by blast
+
+lemma stmt_haltsI: "interp_statement d fuel s stmt \<noteq> Inl InsufficientFuel \<Longrightarrow> stmt_halts s stmt"
+  unfolding stmt_halts_def by blast
+
+lemma stmts_haltI:
+  "interp_statement_list d fuel s stmts \<noteq> Inl InsufficientFuel \<Longrightarrow> stmts_halt s stmts"
+  unfolding stmts_halt_def by blast
+
+lemma call_haltsI:
+  "interp_function_call d fuel s fn tys tms \<noteq> Inl InsufficientFuel \<Longrightarrow> call_halts s fn tys tms"
+  unfolding call_halts_def by blast
+
+lemma term_haltsE:
+  assumes "term_halts s tm"
+  obtains d fuel where "interp_term d fuel s tm \<noteq> Inl InsufficientFuel"
+  using assms unfolding term_halts_def by blast
+
+lemma terms_haltE:
+  assumes "terms_halt s tms"
+  obtains d fuel where "interp_term_list d fuel s tms \<noteq> Inl InsufficientFuel"
+  using assms unfolding terms_halt_def by blast
+
+lemma lvalue_haltsE:
+  assumes "lvalue_halts wr s tm"
+  obtains d fuel where "interp_lvalue d fuel wr s tm \<noteq> Inl InsufficientFuel"
+  using assms unfolding lvalue_halts_def by blast
+
+lemma stmt_haltsE:
+  assumes "stmt_halts s stmt"
+  obtains d fuel where "interp_statement d fuel s stmt \<noteq> Inl InsufficientFuel"
+  using assms unfolding stmt_halts_def by blast
+
+lemma stmts_haltE:
+  assumes "stmts_halt s stmts"
+  obtains d fuel where "interp_statement_list d fuel s stmts \<noteq> Inl InsufficientFuel"
+  using assms unfolding stmts_halt_def by blast
+
+lemma call_haltsE:
+  assumes "call_halts s fn tys tms"
+  obtains d fuel where "interp_function_call d fuel s fn tys tms \<noteq> Inl InsufficientFuel"
+  using assms unfolding call_halts_def by blast
+
+lemma term_halts_outcome: "term_halts s tm \<longleftrightarrow> (\<exists>r. term_outcome s tm r)"
+  unfolding term_halts_def term_outcome_def by blast
+
+lemma stmt_halts_outcome: "stmt_halts s stmt \<longleftrightarrow> (\<exists>r. statement_outcome s stmt r)"
+  unfolding stmt_halts_def statement_outcome_def by blast
+
+
+(* ========================================================================== *)
+(* Termination conditions *)
+(* ========================================================================== *)
+
+(* Sufficient conditions for a program to terminate:
+    - Every function of the state has a decreases term
+    - Every while loop (except possibly in proof bodies) has a decreases term
+    - Datatypes are acyclic through their first constructor
+*)
 definition termination_conditions :: "'w InterpState \<Rightarrow> bool" where
   "termination_conditions state \<longleftrightarrow>
       (\<forall>name f. fmlookup (IS_Functions state) name = Some f \<longrightarrow>
@@ -29,6 +115,7 @@ definition termination_conditions :: "'w InterpState \<Rightarrow> bool" where
          \<and> (\<forall>body. IF_Body f = Inl body \<longrightarrow> stmts_loops_decrease body))
     \<and> first_ctor_acyclic (IS_DataCtors state) (IS_DataCtorsByType state)"
 
+(* Properties of the definition *)
 lemma termination_conditions_decreases:
   assumes "termination_conditions state" and "fmlookup (IS_Functions state) name = Some f"
   obtains tm where "IF_Decreases f = Some tm"
@@ -53,6 +140,8 @@ lemma termination_conditions_cong:
   shows "termination_conditions state' = termination_conditions state"
   unfolding termination_conditions_def assms ..
 
+
+(* The rest of this file gives definitions and lemmas used in the termination proofs. *)
 
 (* ========================================================================== *)
 (* The states at a table of decreases-entries *)
@@ -151,93 +240,10 @@ qed
 
 
 (* ========================================================================== *)
-(* Having an outcome *)
-(* ========================================================================== *)
-
-(* The interpreter has an outcome: at some depth and fuel its result is not
-   InsufficientFuel. One predicate for each of its six functions. *)
-definition term_halts :: "'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> bool" where
-  "term_halts s tm \<longleftrightarrow> (\<exists>d fuel. interp_term d fuel s tm \<noteq> Inl InsufficientFuel)"
-
-definition terms_halt :: "'w InterpState \<Rightarrow> CoreTerm list \<Rightarrow> bool" where
-  "terms_halt s tms \<longleftrightarrow> (\<exists>d fuel. interp_term_list d fuel s tms \<noteq> Inl InsufficientFuel)"
-
-definition lvalue_halts :: "bool \<Rightarrow> 'w InterpState \<Rightarrow> CoreTerm \<Rightarrow> bool" where
-  "lvalue_halts wr s tm \<longleftrightarrow> (\<exists>d fuel. interp_lvalue d fuel wr s tm \<noteq> Inl InsufficientFuel)"
-
-definition stmt_halts :: "'w InterpState \<Rightarrow> CoreStatement \<Rightarrow> bool" where
-  "stmt_halts s stmt \<longleftrightarrow> (\<exists>d fuel. interp_statement d fuel s stmt \<noteq> Inl InsufficientFuel)"
-
-definition stmts_halt :: "'w InterpState \<Rightarrow> CoreStatement list \<Rightarrow> bool" where
-  "stmts_halt s stmts \<longleftrightarrow>
-     (\<exists>d fuel. interp_statement_list d fuel s stmts \<noteq> Inl InsufficientFuel)"
-
-definition call_halts ::
-    "'w InterpState \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreTerm list \<Rightarrow> bool" where
-  "call_halts s fn tys tms \<longleftrightarrow>
-     (\<exists>d fuel. interp_function_call d fuel s fn tys tms \<noteq> Inl InsufficientFuel)"
-
-lemma term_haltsI: "interp_term d fuel s tm \<noteq> Inl InsufficientFuel \<Longrightarrow> term_halts s tm"
-  unfolding term_halts_def by blast
-
-lemma terms_haltI: "interp_term_list d fuel s tms \<noteq> Inl InsufficientFuel \<Longrightarrow> terms_halt s tms"
-  unfolding terms_halt_def by blast
-
-lemma lvalue_haltsI:
-  "interp_lvalue d fuel wr s tm \<noteq> Inl InsufficientFuel \<Longrightarrow> lvalue_halts wr s tm"
-  unfolding lvalue_halts_def by blast
-
-lemma stmt_haltsI: "interp_statement d fuel s stmt \<noteq> Inl InsufficientFuel \<Longrightarrow> stmt_halts s stmt"
-  unfolding stmt_halts_def by blast
-
-lemma stmts_haltI:
-  "interp_statement_list d fuel s stmts \<noteq> Inl InsufficientFuel \<Longrightarrow> stmts_halt s stmts"
-  unfolding stmts_halt_def by blast
-
-lemma call_haltsI:
-  "interp_function_call d fuel s fn tys tms \<noteq> Inl InsufficientFuel \<Longrightarrow> call_halts s fn tys tms"
-  unfolding call_halts_def by blast
-
-lemma term_haltsE:
-  assumes "term_halts s tm"
-  obtains d fuel where "interp_term d fuel s tm \<noteq> Inl InsufficientFuel"
-  using assms unfolding term_halts_def by blast
-
-lemma terms_haltE:
-  assumes "terms_halt s tms"
-  obtains d fuel where "interp_term_list d fuel s tms \<noteq> Inl InsufficientFuel"
-  using assms unfolding terms_halt_def by blast
-
-lemma lvalue_haltsE:
-  assumes "lvalue_halts wr s tm"
-  obtains d fuel where "interp_lvalue d fuel wr s tm \<noteq> Inl InsufficientFuel"
-  using assms unfolding lvalue_halts_def by blast
-
-lemma stmt_haltsE:
-  assumes "stmt_halts s stmt"
-  obtains d fuel where "interp_statement d fuel s stmt \<noteq> Inl InsufficientFuel"
-  using assms unfolding stmt_halts_def by blast
-
-lemma stmts_haltE:
-  assumes "stmts_halt s stmts"
-  obtains d fuel where "interp_statement_list d fuel s stmts \<noteq> Inl InsufficientFuel"
-  using assms unfolding stmts_halt_def by blast
-
-lemma call_haltsE:
-  assumes "call_halts s fn tys tms"
-  obtains d fuel where "interp_function_call d fuel s fn tys tms \<noteq> Inl InsufficientFuel"
-  using assms unfolding call_halts_def by blast
-
-lemma term_halts_outcome: "term_halts s tm \<longleftrightarrow> (\<exists>r. term_outcome s tm r)"
-  unfolding term_halts_def term_outcome_def by blast
-
-lemma stmt_halts_outcome: "stmt_halts s stmt \<longleftrightarrow> (\<exists>r. statement_outcome s stmt r)"
-  unfolding stmt_halts_def statement_outcome_def by blast
-
-
-(* ========================================================================== *)
 (* A result that is not InsufficientFuel stays, at greater depth and fuel *)
 (* ========================================================================== *)
+
+(* This part is basically just restating results from CoreInterpFuelMono.thy. *)
 
 lemma term_up:
   assumes "interp_term d f s tm \<noteq> Inl InsufficientFuel" and "d \<le> d'" and "f \<le> f'"

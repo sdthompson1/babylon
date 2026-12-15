@@ -141,18 +141,12 @@ definition tyenv_fun_return_types_complete :: "CoreTyEnv \<Rightarrow> bool" whe
     (FI_Ghost info) = NotGhost \<longrightarrow>
       is_complete_type (FI_ReturnType info))"
 
-(* Every datatype has at least one data constructor (so it has a first
-   constructor). This comes in two parts:
+(* Every datatype has at least one constructor. This comes in two parts:
     (1) Every datatype listed in TE_Datatypes also has a constructor-list
         in TE_DataCtorsByType.
     (2) All of the constructor-lists in TE_DataCtorsByType are non-empty.
    Note that the reverse inclusion, fmdom (TE_DataCtorsByType env) |\<subseteq>|
-   fmdom (TE_Datatypes env), is proved in tyenv_bytype_dom_subset below.
-
-   This does not say that every datatype has a value: `datatype T = C(T)` has
-   a constructor and no value. That every type has a (default) value is what
-   tyenv_first_ctor_acyclic gives (FirstCtorAcyclic.thy); it is not part of
-   tyenv_well_formed. *)
+   fmdom (TE_Datatypes env), is proved in tyenv_bytype_dom_subset below. *)
 definition tyenv_datatypes_nonempty :: "CoreTyEnv \<Rightarrow> bool" where
   "tyenv_datatypes_nonempty env =
     (fmdom (TE_Datatypes env) |\<subseteq>| fmdom (TE_DataCtorsByType env)

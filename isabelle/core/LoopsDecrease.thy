@@ -1,15 +1,16 @@
 theory LoopsDecrease
-  imports CoreSyntax
+  imports CoreSyntax TypeSubstStmt
 begin
 
-(* Every while loop that can run has a decreases-term. This is one of the
-   hypotheses of the termination theorem (core_termination,
-   interpreter/CoreTermination.thy).
+(* Predicate that says that every while loop in a statement (with the exception of
+   proof bodies) has a decreases-term. This guarantees the interpreter halts on this
+   statement eventually (the interpreter raises RuntimeError if a decreases-term
+   doesn't decrease, and the decreases-ordering is well-founded).
 
-   The proof body of a CoreStmt_Assert is not looked at: the interpreter never
-   runs it, so a loop there cannot keep a program from terminating. *)
+   The interpreter never runs the proof body of a CoreStmt_Assert, so it isn't
+   included in the condition. *)
 fun stmt_loops_decrease :: "CoreStatement \<Rightarrow> bool"
-  and stmts_loops_decrease :: "CoreStatement list \<Rightarrow> bool" where
+and stmts_loops_decrease :: "CoreStatement list \<Rightarrow> bool" where
   "stmt_loops_decrease (CoreStmt_While _ _ _ decr body) =
     (decr \<noteq> None \<and> stmts_loops_decrease body)"
 | "stmt_loops_decrease (CoreStmt_Match _ _ arms) =
@@ -23,5 +24,14 @@ fun stmt_loops_decrease :: "CoreStatement \<Rightarrow> bool"
 lemma stmts_loops_decrease_iff:
   "stmts_loops_decrease stmts \<longleftrightarrow> (\<forall>stmt \<in> set stmts. stmt_loops_decrease stmt)"
   by (induction stmts) auto
+
+(* A type substitution does not change the stmt_loops_decrease property. *)
+lemma stmt_loops_decrease_subst:
+  "stmt_loops_decrease (apply_subst_to_statement subst stmt) = stmt_loops_decrease stmt"
+  and stmts_loops_decrease_subst:
+  "stmts_loops_decrease (apply_subst_to_statement_list subst stmts) = stmts_loops_decrease stmts"
+  by (induction subst stmt and subst stmts
+      rule: apply_subst_to_statement_apply_subst_to_statement_list.induct)
+     (auto split: prod.splits)
 
 end

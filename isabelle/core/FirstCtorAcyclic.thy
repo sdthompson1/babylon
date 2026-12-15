@@ -2,19 +2,16 @@ theory FirstCtorAcyclic
   imports CoreTyEnv TypeSubst
 begin
 
-(* The datatypes are "acyclic through their first constructor": no datatype
-   reaches itself by going from a datatype to a datatype mentioned in the
-   payload type of its first constructor. This is the condition under which
-   every type has a default value (default_value_has_outcome,
-   interpreter/DefaultValueOutcome.thy), since the default value of a datatype
-   is built from its first constructor:
-
+(* The property that datatypes are acyclic through their first constructor.
+   E.g. 
      datatype IntList = Nil | Cons(int, IntList)     qualifies,
      datatype IntList = Cons(int, IntList) | Nil     does not.
 
+   This is needed for default_value to terminate (because the default value is
+   built from the first constructor). See also interpreter/DefaultValueOutcome.thy.
+
    The condition is stated about the two constructor tables only, so that a
-   type environment and an interpreter state can both use it. It is not a
-   clause of tyenv_well_formed. *)
+   type environment and an interpreter state can both use it. *)
 
 
 (* ========================================================================== *)
