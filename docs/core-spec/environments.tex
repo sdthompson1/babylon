@@ -300,7 +300,12 @@ Some remarks on the conditions.
   imply that every datatype has a value: nothing in Core forbids a
   datatype whose payload types mention the datatype itself, and a
   datatype with the single constructor $C$ whose payload type is the
-  datatype has none (\cref{app:limitations}).
+  datatype has none (\cref{app:limitations}). Nor do they imply that
+  every datatype has a default value. The condition for that is that
+  the datatypes are acyclic through their first constructors
+  (\cref{def:termination-conditions}, condition 3; for an environment,
+  \isa{tyenv\_first\_ctor\_acyclic}), and it is not a condition of
+  well-formedness.
 
 \item Condition 9 is what makes completeness independent of the
   environment (\cref{sec:complete-types}).

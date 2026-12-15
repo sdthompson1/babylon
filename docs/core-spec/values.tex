@@ -409,7 +409,10 @@ state that a statement or a call ends in has the map of the state in
 which it began (\isa{interp\_statement\_static},
 \isa{interp\_function\_call\_static}). The rule for calls, and the
 order by which decreases-values are compared, are part of
-\cref{ch:exec-statements}.
+\cref{ch:exec-statements}. The check is what bounds recursion: in a
+state in which every function has a decreases-term, and which meets two
+further conditions that are not about calls, every evaluation has an
+outcome (\cref{thm:core-termination}).
 
 A function whose body is an extern function (\cref{sec:extern}) may
 have a decreases-term as well, and a call of it does with the map what

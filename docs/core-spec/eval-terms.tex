@@ -117,6 +117,69 @@ statement no record of its effects on the world. This is a property of
 the Isabelle definition, which is an interpreter that returns a result,
 and not of the way it is presented here.
 
+\paragraph{When there is an outcome.}
+Nothing in Core requires that evaluation terminates. Three conditions
+on the state are enough for it.
+
+\begin{definition}[Termination conditions]
+\label{def:termination-conditions}
+A state $S$ meets the \emph{termination conditions} if
+\begin{enumerate}[nosep]
+\item every function definition $F$ in the range of
+  $\sel{S}{\isFunctions}$ has a decreases-term (\cref{sec:state}),
+  whether its body is a list of statements or an extern function;
+\item if the body of such an $F$ is a list of statements, every
+  $\kw{while}$ statement in it has a decreases-term, where the
+  statements inside the body of an $\kw{assert}$ do not count, because
+  that body is never executed;
+\item the datatypes of $S$ are \emph{acyclic through their first
+  constructors}: no datatype is reached from itself in one or more steps, where a step
+  goes from a datatype $D$ to a datatype whose name occurs anywhere in
+  the payload type $\sigma$ of the first constructor of $D$, that is,
+  $\sel{S}{\isDataCtors}(C) = (D', \seq{\alpha}, \sigma)$ for the first
+  element $C$ of the list $\sel{S}{\isDataCtorsByType}(D)$.
+\end{enumerate}
+\end{definition}
+
+In the theories this is the predicate
+\isain{termination\_conditions}{TerminationBasics}. Its second
+condition is \isain{stmts\_loops\_decrease}{LoopsDecrease}, and its
+third is \isain{first\_ctor\_acyclic}{FirstCtorAcyclic}, a predicate
+of the two tables.
+
+A datatype of lists whose first constructor is the one for the empty
+list meets the third condition. With its two constructors in the other
+order it does not.
+
+\begin{theorem}[\isain{core\_termination}{CoreTermination}]
+\label{thm:core-termination}
+If $S$ meets the termination conditions, then every term, every list
+of terms and every lvalue has an outcome in $S$.
+\end{theorem}
+
+For terms the theories state this of the relation as well
+(\isa{term\_has\_outcome}). The theorem says the same of calls, and
+of the statements in which every $\kw{while}$ statement has a
+decreases-term, counted as in condition 2; that part belongs to
+\cref{ch:exec-statements}.
+
+The outcome need not be a value. The theorem assumes nothing about
+types: the state need not agree with an environment
+(\cref{sec:state-matches-env}), and its decreases-entries can be anything.
+A decreases-term does not make a loop or a recursion end by itself
+either. What ends it is a check: the value of the term has to go down
+from one iteration to the next, and from a call of a function to a
+call of the same function inside it (\cref{sec:state}), in an order
+that is well-founded (\isain{decreases\_lt\_wf}{DecreasesOrder}), and
+where it does not, the outcome is $\oerror$. So the theorem says that
+evaluation ends, not that it succeeds.
+
+The termination conditions are not demanded anywhere. They are no part
+of typing or of the agreement of a state with an environment, and Core
+gives a meaning to programs that do not meet them: a decreases-term is
+ghost code, and the erasure of ghost code (\cref{ch:erasure}) removes
+it from every loop and every function.
+
 \section{Outcomes, and how to read the rules}\label{sec:outcomes}
 
 Of the three outcomes, a value is the normal one. The outcome
@@ -882,8 +945,13 @@ define the function with a fuel argument, and it is to be read here
 as the interpreter is in \cref{def:evaluation}: it has the result $r$
 if the function of the theories returns $r$ for some fuel, and the
 result is then the same for all greater fuels
-(\isa{default\_value\_fuel\_mono}). \Cref{app:limitations} comes back
-to datatypes without a default value.
+(\isa{default\_value\_fuel\_mono}). If the datatypes of $S$ are acyclic
+through their first constructors
+(\cref{def:termination-conditions}, condition 3), this does not happen:
+the function has a result at every type, which can be $\owrong$
+(\isain{default\_value\_has\_outcome}{DefaultValueOutcome}).
+\Cref{app:limitations} comes back to datatypes without a default
+value.
 
 In executable mode a default value is not allocated for most types:
 the default arrays of allocatable type are empty, and the default
