@@ -314,6 +314,24 @@ notation & constant & theory \\
 \corrfn{$\fn{addrs\_in\_bounds}(S)$}{addrs\_in\_bounds}{\isa{CoreInterpFrame}}
 \corrfn{$\fn{funs\_respect\_purity}(\Phi, \mathcal{F})$}{funs\_respect\_purity}{\isa{CoreInterpWorld}}
 \corrfn{$\fn{deep\_unallocated}(A, v)$}{deep\_unallocated}{\isa{DeepUnallocated}}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:erasure}}} \\
+\corrfn{$\fn{erase\_ghost\_args}(\Phi, f, \seq{x})$}{erase\_ghost\_args}{\isa{EraseGhost}}
+\corrfn{$\fn{drop\_ghost}(\seq{g}, \seq{x})$}{drop\_ghost}{\isa{CoreTyEnv}}
+\corrfn{$\erase{\Phi}{t}$}{erase\_ghost\_term}{\isa{EraseGhost}}
+\corrfn{$\erase{\Phi}{s}$}{erase\_ghost\_statement}{\isa{EraseGhost}}
+\corrfn{$\erase{\Phi}{\seq{s}}$}{erase\_ghost\_statement\_list}{\isa{EraseGhost}}
+\corrfn{$\fn{erase\_ghost\_funinfo}(\phi)$}{erase\_ghost\_funinfo}{\isa{EraseGhost}}
+\corrfn{erasure of a function definition}{erase\_ghost\_function}{\isa{EraseGhost}}
+\corrfn{$\fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$}{erase\_ghost\_tyenv}{\isa{EraseGhost},
+  with \isa{tyenv\_nonghost\_fun} and \isa{tyenv\_nonghost\_ctor}}
+\corrfn{$\fn{erase\_ghost\_module}(m)$}{erase\_ghost\_module}{\isa{EraseGhost}}
+\corrfn{ghost-free statements}{core\_statement\_ghost\_free}{\isa{GhostFree},
+  with \isa{core\_statement\_list\_ghost\_free}}
+\corrfn{ghost-free module (\cref{def:ghost-free})}{core\_module\_ghost\_free}{\isa{GhostFree}}
+\corrfn{erasure of an environment (\cref{def:tyenv-erased})}{tyenv\_erased}{\isa{EraseGhostTyping}}
+\corrfn{erasure of a function of a state}{erase\_ghost\_interp\_fun}{\isa{ErasedState}}
+\corrfn{erasure of a state (\cref{def:state-erased})}{state\_erased}{\isa{ErasedState}}
+\corrfn{erasure of an outcome}{result\_erased}{\isa{ErasedState}}
 \end{longtable}
 
 \section{Rules}
@@ -512,6 +530,14 @@ theorem & name in the theories & theory \\
 \corrthm{thm:pure-statement-world}{pure\_statement\_list\_keeps\_world}{CoreInterpWorld}
 \corrthm{thm:non-lvalue-unallocated}{non\_lvalue\_deep\_unallocated}{NonLvalueUnallocated}
 \corrthm{thm:non-lvalue-unallocated}{non\_lvalue\_not\_allocated}{NonLvalueUnallocated}
+\corrthm{thm:erased-ghost-free}{erase\_ghost\_module\_ghost\_free}{ErasedIsGhostFree}
+\corrthm{thm:erased-ghost-free}{erase\_ghost\_statement\_list\_ghost\_free}{ErasedIsGhostFree}
+\corrthm{thm:erase-term-typing}{core\_term\_type\_erased}{EraseGhostTyping}
+\corrthm{thm:erase-stmt-typing}{erase\_ghost\_statement\_list\_typed}{EraseGhostStmtTyping}
+\corrthm{thm:erase-module-typing}{erase\_ghost\_module\_well\_typed}{EraseGhostModuleTyping}
+\corrthm{thm:ghost-invisible}{ghost\_statement\_invisible}{GhostInvisible}
+\corrthm{thm:ghost-invisible}{ghost\_statement\_list\_invisible}{GhostInvisible}
+\corrthm{thm:erase-simulation}{erase\_ghost\_simulation}{EraseGhostSimulation}
 \end{longtable}
 
 The characterisation of linking is a definition in the document

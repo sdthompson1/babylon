@@ -477,3 +477,11 @@
 \newcommand{\evchecked}[3]{#1 \vdash \kw{checked}(#2) \mathrel{\evsym} #3}
 % The witness of an obtain: \witness{tag}{set}.
 \newcommand{\witness}[2]{\varepsilon_{#1}(#2)}
+
+% ---------------------------------------------------------------------
+% Ghost erasure
+% ---------------------------------------------------------------------
+
+% \erase{Phi}{x}: the erasure of a term, a statement or a list of
+% statements x, with the function signatures Phi.
+\newcommand{\erase}[2]{\lfloor #2 \rfloor_{#1}}

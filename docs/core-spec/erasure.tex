@@ -1,3 +1,564 @@
 \chapter{Ghost Erasure}\label{ch:erasure}
 
-\emph{This chapter is not written yet.}
+Every typing rule of this document has a mode, and seven forms of
+statement carry a flag (\cref{sec:ts-flags}): Core distinguishes
+executable code from ghost code, which exists for specification and
+proof. Ghost code may
+use what cannot be computed (quantifiers, mathematical integers and
+reals, the test $\kw{allocated}$), and in return it must not influence
+what the executable code does. \emph{Ghost erasure} is what gives the
+distinction its meaning. It is a function that removes from a module
+everything that is ghost, and the theorems of this chapter say that
+the result is free of ghost code, that it is well-typed, and that it
+does what the executable part of the original did. This is what
+entitles an implementation of Core to drop the ghost code.
+
+Erasure removes
+\begin{itemize}[nosep]
+\item the statements with the flag $\Ghost$ and the statements that
+  exist only for proofs;
+\item the invariants and the decreases-term of every loop, and the
+  contract and the decreases-term of every function;
+\item the ghost parameters of functions, and the arguments for them in
+  every call;
+\item the ghost functions, the ghost datatypes with their
+  constructors, and the type variables that do not stand for runtime
+  types.
+\end{itemize}
+
+\section{Erasing terms and statements}\label{sec:erase-terms}
+
+Whether a parameter is a ghost parameter is recorded in the signature
+of the function and not in the call (\cref{sec:funinfo}). The erasure
+of terms and statements therefore takes a map $\Phi$ from function
+names to signatures; for the code of a module it is the component
+$\teFunctions$ of the signature of the module, before erasure.
+
+\paragraph{Arguments.}
+For a list $\seq{x}$ with one element for each parameter of the
+function $f$, the list $\fn{erase\_ghost\_args}(\Phi, f, \seq{x})$ is
+$\seq{x}$ without the elements that belong to ghost parameters:
+\[
+\fn{erase\_ghost\_args}(\Phi, f, \seq{x}) =
+\begin{cases}
+\fn{drop\_ghost}((g_1, \dots, g_n),\; \seq{x})
+  & \text{if } \Phi(f) = \phi \\
+\seq{x} & \text{if } f \notin \dom(\Phi)
+\end{cases}
+\]
+where $g_1, \dots, g_n$ are the flags of the parameters
+$\sel{\phi}{\fiTmArgs} = (\sigma_1, \vr_1, g_1), \dots, (\sigma_n, \vr_n, g_n)$,
+and $\fn{drop\_ghost}(\seq{g}, \seq{x})$ is the list of the
+elements $x_i$ with $g_i = \NotGhost$, in their order, for the
+positions $i$ that both lists have. (The list of flags is
+\isa{param\_ghost\_flags} of $\phi$ in the theories.) The function is
+used for the arguments of a call, for the names of the parameters of a
+function definition, and for the values that are passed.
+
+\paragraph{Terms.}
+The erasure of a term $t$, written $\erase{\Phi}{t}$
+(\isa{erase\_ghost\_term}), removes the arguments for ghost parameters
+from every call in it:
+\[
+\erase{\Phi}{\tmFunctionCall{f}{\seq{\tau}}{t_1, \dots, t_n}} =
+\tmFunctionCall{f}{\seq{\tau}}
+  {\fn{erase\_ghost\_args}(\Phi, f, (\erase{\Phi}{t_1}, \dots, \erase{\Phi}{t_n}))} .
+\]
+A quantifier $\tmQuantifier{Q}{x}{\tau}{t}$ and a term
+$\tmAllocated{t}$ are left as they are, subterms included. Every other
+form is erased by erasing its immediate subterms: the elements of an
+array literal, the operand of a cast and of an operator, both terms of
+a $\kw{let}$, the payload of a constructor application, the fields of
+a record, the operand of a projection and the indices of an array
+projection, the scrutinee and the arms of a match, the operand of
+$\kw{sizeof}$. Literals, variables and $\tmDefault{\tau}$ are
+unchanged. No type in a term changes.
+
+The function is meant for terms in executable positions, that is,
+terms that are typed in executable mode; a quantifier and
+$\kw{allocated}$ have no type there. It does not change which terms
+are lvalues or the variable at the root of an lvalue
+(\isa{lvalue\_base\_name\_erase\_ghost\_term}).
+
+\paragraph{Statements.}
+The erasure of a statement is a list of statements, with no element or
+with one (\isa{erase\_ghost\_statement}), and the erasure of a list of
+statements is the concatenation of the erasures of its elements
+(\isa{erase\_ghost\_statement\_list}). Both are written
+$\erase{\Phi}{\cdot}$; \cref{tab:erase-statements} defines them.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.43\textwidth}>{\raggedright\arraybackslash}p{0.52\textwidth}@{}}
+\toprule
+$s$ & $\erase{\Phi}{s}$ \\
+\midrule
+a declaration, an assignment, a swap, a loop or a match with the flag
+$\Ghost$ & the empty list \\
+$\kw{obtain}$, $\kw{assert}$ (with or without a condition),
+$\kw{assume}$, $\shShow$, $\shHide$, $\kw{fix}$, $\kw{use}$
+  & the empty list \\
+\midrule
+$\sVarDecl{\NotGhost}{x}{\vr}{\tau}{t}$
+  & $\sVarDecl{\NotGhost}{x}{\vr}{\tau}{\erase{\Phi}{t}}$ \\
+$\sVarDeclCall{\NotGhost}{x}{\tau}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}$
+  & the same statement with the arguments $\seq{t}'$ \\
+$\sAssign{\NotGhost}{t_1}{t_2}$
+  & $\sAssign{\NotGhost}{\erase{\Phi}{t_1}}{\erase{\Phi}{t_2}}$ \\
+$\sAssignCall{\NotGhost}{t_0}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}$
+  & the same statement with the left-hand side $\erase{\Phi}{t_0}$
+    and the arguments $\seq{t}'$ \\
+$\sSwap{\NotGhost}{t_1}{t_2}$
+  & $\sSwap{\NotGhost}{\erase{\Phi}{t_1}}{\erase{\Phi}{t_2}}$ \\
+$\sReturn{t}$ & $\sReturn{\erase{\Phi}{t}}$ \\
+$\kw{while}^{\NotGhost}$ with the condition $t$, invariants, an
+optional decreases-term and the body $\seq{s}$
+  & $\kw{while}^{\NotGhost}$ with the condition $\erase{\Phi}{t}$, no
+    invariant, no decreases-term and the body $\erase{\Phi}{\seq{s}}$ \\
+$\sMatch{\NotGhost}{t}{\dots \sarm{p_i}{\seq{s}_i} \dots}$
+  & $\sMatch{\NotGhost}{\erase{\Phi}{t}}{\dots \sarm{p_i}{\erase{\Phi}{\seq{s}_i}} \dots}$ \\
+$\sBlock{\seq{s}}$ & $\sBlock{\erase{\Phi}{\seq{s}}}$ \\
+\bottomrule
+\end{tabular}
+\caption{The erasure of a statement. A result that is not the empty
+list is a list of one statement. In the rows for calls,
+$\seq{t}' = \fn{erase\_ghost\_args}(\Phi, f, (\erase{\Phi}{t_1},
+\dots, \erase{\Phi}{t_n}))$.}
+\label{tab:erase-statements}
+\end{table}
+
+A statement that is kept keeps its flag, its types and its optional
+cast. A $\kw{return}$ has no flag and is always kept, and so is a
+block, even if nothing is left in it. The statements of the second
+row have no flag and are removed wherever they stand. That a
+statement which is removed from well-typed executable code leaves no
+trace in what follows is \cref{thm:ghost-invisible}, with the remark
+after it.
+
+\section{Erasing signatures, definitions and modules}\label{sec:erase-modules}
+
+\paragraph{Function signatures.}
+$\fn{erase\_ghost\_funinfo}(\phi)$ is $\phi$ without its ghost
+parameters and without its contract: $\fiTmArgs$ keeps the parameters
+$(\sigma_i, \vr_i, g_i)$ with $g_i = \NotGhost$, and $\fiRequires$ and
+$\fiEnsures$ are empty. The type parameters, the result type and the
+flags $\fiGhost$ and $\fiImpure$ are as in $\phi$.
+
+\paragraph{Function definitions.}
+For a function definition $F$ with the name $f$
+(\cref{sec:fun-def-typing}), the erased definition
+\[
+\fn{erase\_ghost\_function}(\Phi, f, F)
+\]
+is $F$ with
+\begin{itemize}[nosep]
+\item the parameter names
+  $\fn{erase\_ghost\_args}(\Phi, f, \sel{F}{\cfArgs})$;
+\item the body $\erase{\Phi}{\seq{s}}$ if $\sel{F}{\cfBody}$ is a list
+  of statements $\seq{s}$, and no body if $F$ has none; and
+\item no decreases-term.
+\end{itemize}
+
+\paragraph{Environments.}
+The erased environment
+$\fn{erase\_ghost\_tyenv}(\Sigma, \Gamma) = (\Sigma_e, \Gamma_e)$
+keeps the declarations that are not ghost. With
+$\mathcal{G} = \ghostdts{\Sigma;\Gamma}$, the set of the ghost
+datatypes of the environment (\cref{sec:runtime-types}):
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.7\textwidth}@{}}
+\toprule
+$\sel{\Sigma_e}{\teFunctions}$ &
+  $\fn{erase\_ghost\_funinfo}(\phi)$ for every $f$ with
+  $\sel{\Sigma}{\teFunctions}(f) = \phi$ and
+  $\sel{\phi}{\fiGhost} = \NotGhost$; no entry for the other names \\
+$\sel{\Sigma_e}{\teDatatypes}$ &
+  $\sel{\Sigma}{\teDatatypes}$ restricted to the names
+  $D \notin \mathcal{G}$ \\
+$\sel{\Sigma_e}{\teDataCtors}$ &
+  $\sel{\Sigma}{\teDataCtors}$ restricted to the constructors $C$ with
+  $\sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \tau)$ and
+  $D \notin \mathcal{G}$ \\
+$\sel{\Sigma_e}{\teDataCtorsByType}$ &
+  $\sel{\Sigma}{\teDataCtorsByType}$ restricted to the names
+  $D \notin \mathcal{G}$ \\
+$\sel{\Sigma_e}{\teAbstractAllocLevels}$ &
+  $\sel{\Sigma}{\teAbstractAllocLevels}$ restricted to the type
+  variables in $\sel{\Gamma}{\teRuntimeTypeVars}$ \\
+$\sel{\Gamma_e}{\teTypeVars}$ &
+  $\sel{\Gamma}{\teTypeVars} \cap \sel{\Gamma}{\teRuntimeTypeVars}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Every other component is unchanged: the global variables, which are
+never ghost, and the rest of the local context, the local variables
+with $\teGhostLocals$ included. The erasure of a module applies the
+function to the environment of the module, which in a well-typed
+module has no local variables. The erased
+environment has no ghost datatype:
+$\ghostdts{\Sigma_e;\Gamma_e} = \emptyset$
+(\isa{ghost\_datatypes\_erase\_ghost\_tyenv}).
+
+\paragraph{Modules.}
+For a module $m$ with the environment $(\Sigma, \Gamma)$
+(\cref{sec:modules}), and with $\Phi = \sel{\Sigma}{\teFunctions}$,
+the module $\fn{erase\_ghost\_module}(m)$ has
+\begin{itemize}[nosep]
+\item the environment $\fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$;
+\item the function definition
+  $\fn{erase\_ghost\_function}(\Phi, f, F)$ for every $f$ with
+  $\sel{m}{\cmFunctions}(f) = F$ whose signature $\Phi(f)$ exists and
+  is not that of a ghost function, and no other; and
+\item the substitution $\sel{m}{\cmTypeSubst}$ and the global
+  variables $\sel{m}{\cmGlobalVars}$ of $m$.
+\end{itemize}
+The definitions of ghost functions are dropped, and so is a definition
+without a signature, which a well-typed module does not have. The
+code is erased with the signatures of the module as they are before
+erasure, since that is where the ghost parameters are recorded.
+
+\section{Ghost-free code}\label{sec:ghost-free}
+
+A statement is \emph{ghost-free} (\isa{core\_statement\_ghost\_free})
+if
+\begin{itemize}[nosep]
+\item it is a declaration, an assignment or a swap with the flag
+  $\NotGhost$, or a $\kw{return}$; or
+\item it is a loop with the flag $\NotGhost$, without invariants and
+  without a decreases-term, and the statements of its body are
+  ghost-free; or
+\item it is a match with the flag $\NotGhost$, and the statements of
+  its arms are ghost-free; or
+\item it is a block of ghost-free statements.
+\end{itemize}
+The statements $\kw{obtain}$, $\kw{assert}$, $\kw{assume}$, $\shShow$,
+$\shHide$, $\kw{fix}$ and $\kw{use}$ are not ghost-free. There is no
+such predicate for terms: a term that is typed in executable mode is
+executable as it is, except for the arguments that it passes to ghost
+parameters, and a ghost-free module has no function with a ghost
+parameter.
+
+\begin{definition}[Ghost-free module]\label{def:ghost-free}
+A module $m$ with the environment $(\Sigma, \Gamma)$ is
+\emph{ghost-free} (\isa{core\_module\_ghost\_free}) if
+\begin{enumerate}[nosep]
+\item for every function signature $\phi$ in the range of
+  $\sel{\Sigma}{\teFunctions}$: $\sel{\phi}{\fiGhost} = \NotGhost$, no
+  parameter of $\phi$ is a ghost parameter
+  (\isa{no\_ghost\_params}), and $\sel{\phi}{\fiRequires}$ and
+  $\sel{\phi}{\fiEnsures}$ are empty;
+\item $\ghostdts{\Sigma;\Gamma} = \emptyset$;
+\item $\sel{\Gamma}{\teTypeVars} \subseteq \sel{\Gamma}{\teRuntimeTypeVars}$;
+\item the body of every function definition in the range of
+  $\sel{m}{\cmFunctions}$ that has one is a list of ghost-free
+  statements; and
+\item no function definition in the range of $\sel{m}{\cmFunctions}$
+  has a decreases-term.
+\end{enumerate}
+\end{definition}
+
+\begin{theorem}[\isain{erase\_ghost\_module\_ghost\_free}{ErasedIsGhostFree}]
+\label{thm:erased-ghost-free}
+For every module $m$, the module $\fn{erase\_ghost\_module}(m)$ is
+ghost-free. For every map $\Phi$ and every list of statements
+$\seq{s}$, the statements of $\erase{\Phi}{\seq{s}}$ are ghost-free
+(\isa{erase\_ghost\_statement\_list\_ghost\_free}).
+\end{theorem}
+
+The theorem has no hypothesis: it is about the form of the result and
+not about its typing. A ghost-free module has no decreases-term and
+no contract anywhere, and the initial state of a program takes both
+from the module (\cref{sec:initial-state}). A call of a function
+without a decreases-term makes no decreases check: it is the rule of
+\cref{sec:exec-call-rule} without that line
+(\isa{interp\_function\_call\_no\_decreases}). And with empty lists
+of conditions, a call evaluates no precondition and no postcondition
+(\rref{C-Conds-Nil}).
+
+\section{Erasure preserves typing}\label{sec:erase-typing}
+
+Erased code is typed in another environment than the code it comes
+from: the ghost declarations are gone, and so are the ghost local
+variables, because the declarations of them are deleted. The relation
+between the two environments is the following.
+
+\begin{definition}[Erased environment]\label{def:tyenv-erased}
+An environment $(\Sigma_e, \Gamma_e)$ is \emph{an erasure of} the
+environment $(\Sigma, \Gamma)$ (\isa{tyenv\_erased}) if
+\begin{enumerate}[nosep]
+\item the components $\teFunctions$, $\teDatatypes$, $\teDataCtors$
+  and $\teDataCtorsByType$ of $\Sigma_e$, and the component
+  $\teTypeVars$ of $\Gamma_e$, are those of
+  $\fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$;
+  $\sel{\Sigma_e}{\teGlobalVars} = \sel{\Sigma}{\teGlobalVars}$;
+  $\sel{\Gamma_e}{\teRuntimeTypeVars} = \sel{\Gamma}{\teRuntimeTypeVars}$;
+  and $\ghostdts{\Sigma_e;\Gamma_e} = \emptyset$
+  (\isa{tyenv\_decls\_erased});
+\item $\Gamma_e$ and $\Gamma$ have the same $\teReturnType$,
+  $\teFunctionGhost$ and $\teFunctionImpure$;
+\item $\sel{\Gamma_e}{\teGhostLocals} = \emptyset$; and
+\item for every name $x$ for which
+  $\fn{tyenv\_var\_ghost}((\Sigma,\Gamma), x)$ does not hold:
+  $\sel{\Gamma_e}{\teLocalVars}(x)$ and $\sel{\Gamma}{\teLocalVars}(x)$
+  are the same type or both undefined, and $x$ is in
+  $\sel{\Gamma_e}{\teConstLocals}$ if and only if it is in
+  $\sel{\Gamma}{\teConstLocals}$.
+\end{enumerate}
+\end{definition}
+
+The relation says nothing of a name that is a ghost local variable of
+$\Gamma$: in $\Gamma_e$ it may be unbound, or bound to what the ghost
+declaration hid. It does not mention the abstract types either. If
+$\Gamma$ has no ghost local variables, then
+$\fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$ is an erasure of
+$(\Sigma, \Gamma)$ (\isa{tyenv\_erased\_erase\_ghost\_tyenv}).
+
+\begin{theorem}[\isain{core\_term\_type\_erased}{EraseGhostTyping}]
+\label{thm:erase-term-typing}
+Let $(\Sigma, \Gamma)$ be well-formed and $(\Sigma_e, \Gamma_e)$ an
+erasure of it. If $\tyterm{\Gamma}{\NotGhost}{t}{\tau}$ in
+$(\Sigma, \Gamma)$, then
+$\tyterm{\Gamma_e}{\NotGhost}{\erase{\Phi}{t}}{\tau}$ in
+$(\Sigma_e, \Gamma_e)$, where $\Phi = \sel{\Sigma}{\teFunctions}$.
+\end{theorem}
+
+\begin{theorem}[\isain{erase\_ghost\_statement\_list\_typed}{EraseGhostStmtTyping}]
+\label{thm:erase-stmt-typing}
+Let $(\Sigma, \Gamma)$ be well-formed and $(\Sigma_e, \Gamma_e)$ an
+erasure of it. If $\tystmts{\Gamma}{\NotGhost}{\seq{s}}{\Gamma'}$ in
+$(\Sigma, \Gamma)$, then there is a context $\Gamma'_e$ such that
+$\tystmts{\Gamma_e}{\NotGhost}{\erase{\Phi}{\seq{s}}}{\Gamma'_e}$ in
+$(\Sigma_e, \Gamma_e)$, where $\Phi = \sel{\Sigma}{\teFunctions}$, and
+$(\Sigma_e, \Gamma'_e)$ is an erasure of $(\Sigma, \Gamma')$.
+\end{theorem}
+
+Both theorems are about code that is typed in executable mode. The
+type of a term does not change, and it exists in the erased
+environment: a type of executable code is a runtime type
+(\cref{sec:typing-props}), and mentions no ghost datatype and no type
+variable that was removed.
+
+\begin{theorem}[\isain{erase\_ghost\_module\_well\_typed}{EraseGhostModuleTyping}]
+\label{thm:erase-module-typing}
+Let $m$ be a well-typed module (\cref{def:module-typed}) whose
+substitution $\sel{m}{\cmTypeSubst}$ is empty. Then the module
+$\fn{erase\_ghost\_module}(m)$ is well-typed.
+\end{theorem}
+
+The theorem is about normalised modules (\cref{sec:normalize}); the
+erasure of a module that still has definitions of abstract types is
+not covered. One of its ingredients is stated by itself: if
+$(\Sigma, \Gamma)$ is well-formed and at module scope
+(\cref{sec:module-invariant}), then
+$\fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$ is well-formed
+(\isa{erase\_ghost\_tyenv\_well\_formed}). With local variables this
+would fail, because a ghost local variable can have a type that does
+not exist after erasure.
+
+\section{Erased states}\label{sec:erased-states}
+
+The run of a program and the run of its erasure do not go through the
+same states. The full program has cells for its ghost variables, and
+the erased program has not, so that even the addresses differ. The
+relation between a state $S$ of the full run and a state $S_e$ of the
+erased run is taken with respect to an environment $(\Sigma, \Gamma)$
+of the full program, which says which local variables are ghost, and
+to an \emph{embedding} $\eta$: a list of addresses of $S$, one for
+each cell of $S_e$. The cell $i$ of the erased store corresponds to
+the cell $\eta(i)$ of the full store, and the cells of the full store
+that are not in $\eta$ are the ghost cells. Values contain no
+addresses, and corresponding cells hold the same value.
+
+\begin{definition}[Erased state]\label{def:state-erased}
+The state $S_e$ is \emph{an erasure of} the state $S$ for the
+environment $(\Sigma, \Gamma)$ and the embedding $\eta$
+(\isa{state\_erased}) if
+\begin{enumerate}
+\item $S_e$ and $S$ have the same $\isGlobals$, $\isDataCtors$,
+  $\isDataCtorsByType$, $\isWorld$ and $\isExternAlloc$;
+\item for every function $f$ with
+  $\sel{\Sigma}{\teFunctions}(f) = \phi$ and
+  $\sel{\phi}{\fiGhost} = \NotGhost$: either $f$ is defined in neither
+  state, or $\sel{S}{\isFunctions}(f) = F$ and
+  \[
+  \sel{S_e}{\isFunctions}(f) = \fn{erase\_ghost\_interp\_fun}(\Phi, f, F)
+  \qquad\text{with } \Phi = \sel{\Sigma}{\teFunctions} ,
+  \]
+  which is $F$ with the parameters
+  $\fn{erase\_ghost\_args}(\Phi, f, \sel{F}{\ifArgs})$,
+  with the body $\erase{\Phi}{\seq{s}}$ if the
+  body of $F$ is a list of statements $\seq{s}$ and the same extern
+  function otherwise, without a decreases-term, and with empty
+  $\ifRequires$ and $\ifEnsures$ (\isa{funs\_erased});
+\item $\len{\eta} = \len{\sel{S_e}{\isStore}}$, the addresses of
+  $\eta$ are distinct, and for every $i < \len{\eta}$:
+  $\eta(i) < \len{\sel{S}{\isStore}}$ and
+  $\sel{S_e}{\isStore}(i) = \sel{S}{\isStore}(\eta(i))$
+  (\isa{store\_erased});
+\item $\sel{S_e}{\isTyArgs} = \sel{S}{\isTyArgs}$ and
+  $\sel{S_e}{\isGhost} = \sel{S}{\isGhost}$;
+\item for every name $x$ for which
+  $\fn{tyenv\_var\_ghost}((\Sigma,\Gamma), x)$ does not hold: $x$ is
+  in $\dom(\sel{S_e}{\isLocals})$ if and only if it is in
+  $\dom(\sel{S}{\isLocals})$, and then
+  $\sel{S_e}{\isLocals}(x) = i$ and $\sel{S}{\isLocals}(x) = \eta(i)$
+  for some $i < \len{\eta}$; $x$ is in $\dom(\sel{S_e}{\isRefs})$ if
+  and only if it is in $\dom(\sel{S}{\isRefs})$, and then
+  $\sel{S_e}{\isRefs}(x) = (i, \seq{\pi})$ and
+  $\sel{S}{\isRefs}(x) = (\eta(i), \seq{\pi})$ for some
+  $i < \len{\eta}$ and the same path; and $x$ is in
+  $\sel{S_e}{\isConstLocals}$ if and only if it is in
+  $\sel{S}{\isConstLocals}$ (\isa{locals\_erased});
+\item for every name $x$ for which
+  $\fn{tyenv\_var\_ghost}((\Sigma,\Gamma), x)$ holds: if
+  $\sel{S}{\isLocals}(x) = a$, or
+  $\sel{S}{\isRefs}(x) = (a, \seq{\pi})$, then
+  $a < \len{\sel{S}{\isStore}}$ and $a$ is not an address of $\eta$
+  (\isa{ghost\_locals\_separate}).
+\end{enumerate}
+Conditions 1 to 3 alone are the relation \isa{heap\_erased}: the part
+that does not concern the variables of the function that is being
+executed.
+\end{definition}
+
+The relation does not mention the decreases-entries. The full program
+sets them and the erased program, whose functions have no
+decreases-terms, never does. It does not mention $\isDatatypes$
+either. Of a ghost function it says nothing, since the erased program
+does not call one, and of a ghost local variable it says only that its
+cell is a ghost cell; in the erased state the name may still stand
+for what the ghost declaration hid.
+
+The outcomes of a list of statements and of its erasure are related
+as follows (\isa{result\_erased}). A normal outcome $r_e$ is
+\emph{an erasure of} a normal outcome $r$, for $(\Sigma, \Gamma)$ and
+$\eta$, if
+\begin{itemize}[nosep]
+\item $r = \exCont{S'}$ and $r_e = \exCont{S'_e}$, and $S'_e$ is an
+  erasure of $S'$ for $(\Sigma, \Gamma)$ and an embedding
+  $\eta \cdot \eta'$ that extends $\eta$; or
+\item $r = \exRet{S'}{v}$ and $r_e = \exRet{S'_e}{v}$ with the same
+  value, and conditions 1 to 3 of \cref{def:state-erased} hold of
+  $S'$ and $S'_e$ for $(\Sigma, \Gamma)$ and an embedding
+  $\eta \cdot \eta'$ that extends $\eta$.
+\end{itemize}
+After a $\kw{return}$ the variables of the function are about to be
+discarded, and nothing is asked of them.
+
+\section{The simulation}\label{sec:erase-simulation}
+
+Two theorems say that the erased program does what the full program
+does. The first is about the code that erasure removes.
+
+\begin{theorem}[\isain{ghost\_statement\_invisible}{GhostInvisible}]
+\label{thm:ghost-invisible}
+Let $\tystmt{\Gamma}{\Ghost}{s}{\Gamma'}$ in an environment
+$(\Sigma, \Gamma)$ with $\sel{\Gamma}{\teFunctionGhost} = \NotGhost$,
+and let $S_e$ be an erasure of $S$ for $(\Sigma, \Gamma)$ and $\eta$.
+Suppose that the functions of $S$ have the parameter flags of their
+signatures: for every $f$ with $\sel{\Sigma}{\teFunctions}(f) = \phi$
+and $\sel{S}{\isFunctions}(f) = F$, the lists $\sel{F}{\ifArgs}$ and
+$\sel{\phi}{\fiTmArgs}$ have the same length and the same flags
+$\vr_i$ and $g_i$ (\isa{fun\_param\_flags\_agree}); and that they
+respect the purity of the signatures,
+$\fn{funs\_respect\_purity}(\sel{\Sigma}{\teFunctions},
+\sel{S}{\isFunctions})$ (\cref{sec:props-world}). If $s$ has a normal
+outcome in $S$, then the outcome is $\exCont{S'}$ for some $S'$, and
+$S_e$ is an erasure of $S'$ for $(\Sigma, \Gamma')$ and the same
+$\eta$. The same holds of a list of statements with
+$\tystmts{\Gamma}{\Ghost}{\seq{s}}{\Gamma'}$
+(\isa{ghost\_statement\_list\_invisible}).
+\end{theorem}
+
+A ghost statement in a function that is not ghost is invisible to the
+erased program: it does not return, and when it has run, the erased
+state that corresponded to the state before it corresponds to the
+state after it, with the same embedding. It declares only ghost
+variables, whose cells are outside the embedding; it writes only to
+lvalues with a ghost variable at the root (\isa{ghost\_lvalue\_ok},
+\cref{sec:typing-lvalues}); a call that it makes changes only the
+cells that are passed by reference (\cref{thm:frame-calls}), which are
+ghost again, and is the call of a function that is not impure, which
+leaves the world as it was (\cref{thm:pure-call-world}). Both
+hypotheses on the functions follow from condition 5 of
+\cref{tab:state-matches-env}
+(\isa{funs\_exist\_in\_state\_param\_flags\_agree},
+\isa{funs\_exist\_in\_state\_respect\_purity}).
+
+Every statement that erasure removes from well-typed executable code
+is covered: if $\erase{\Phi}{s}$ is the empty list and
+$\tystmt{\Gamma}{\NotGhost}{s}{\Gamma'}$, then
+$\tystmt{\Gamma}{\Ghost}{s}{\Gamma'}$
+(\isa{erased\_statement\_ghost\_mode}), and the theorem applies
+(\isa{erased\_statement\_invisible}).
+
+\begin{theorem}[\isain{erase\_ghost\_simulation}{EraseGhostSimulation}]
+\label{thm:erase-simulation}
+Let $\tystmts{\Gamma}{\NotGhost}{\seq{s}}{\Gamma'}$ in an environment
+$(\Sigma, \Gamma)$ with $\sel{\Gamma}{\teFunctionGhost} = \NotGhost$.
+Let $S$ be a state that satisfies condition 5 of
+\cref{tab:state-matches-env} for $(\Sigma, \Gamma)$
+(\isa{funs\_exist\_in\_state}: every function of the signature is
+defined in $S$ by a definition that implements its signature), and let
+$S_e$ be an erasure of $S$ for $(\Sigma, \Gamma)$ and $\eta$. If
+$\exstmts{S}{\seq{s}}{r}$ and $r$ is a normal outcome, then there is a
+normal outcome $r_e$ with
+\[
+\exstmts{S_e}{\erase{\sel{\Sigma}{\teFunctions}}{\seq{s}}}{r_e}
+\]
+such that $r_e$ is an erasure of $r$ for $(\Sigma, \Gamma')$ and
+$\eta$.
+\end{theorem}
+
+In the theories the erased run is at the depth and the fuel of the
+full run. The hypothesis on $S$ is a part of the agreement of a state
+with an environment, and the theorem is stated with the whole
+agreement as well
+(\isa{erase\_ghost\_simulation\_state\_matches}).
+
+\paragraph{What the theorem says.}
+Take a list of statements of a function that is not ghost, typed in
+executable mode, and run it. If the run comes to a normal end, the
+erased statements, run in the erased state, come to a normal end of
+the same kind. The global variables, the world and the oracle are the
+same at the end of both runs, the stores correspond cell by cell under
+an embedding that extends the one at the start, and a value that is
+returned is the same value. In particular the world at the end is the
+same: what the program does to the world does not depend on its ghost
+code. The functions of the erased state are the erased
+functions of the full state (condition 2 of
+\cref{def:state-erased}), so that the theorem is about the erased
+program as a whole and not only about the erased list of statements.
+The two states are in the same mode, and nothing is assumed about
+which mode that is.
+
+An extern function is called by the erased program without its ghost
+arguments. That it then does the same to the world and returns the
+same is the third condition of the contract of extern functions
+(\cref{sec:extern-contract}), which is part of the hypothesis on $S$.
+
+\paragraph{What it does not say.}
+\begin{itemize}
+\item It is a simulation in one direction, and for runs that succeed.
+  If the full run has the outcome $\oerror$ or has no outcome, the
+  theorem says nothing of the erased run. The erased program has
+  fewer checks: it evaluates no assertion, no invariant, no contract
+  and no decreases-term, and it may well go on where the full program
+  stops with $\oerror$, or run for ever where a decreases check stops
+  the full program.
+\item It does not say that the full run succeeds whenever the erased
+  run does.
+\item It says nothing of termination by itself. The termination
+  theorem (\cref{thm:core-termination,thm:core-termination-statements})
+  does not apply to a state of an erased program that has a function,
+  since erasure removes every decreases-term. For a run of the full
+  program that has a normal outcome, the simulation gives a normal
+  outcome of the erased program.
+\item It starts from two states that are related. The theories
+  state no theorem that the initial state of an erased module
+  (\cref{sec:initial-state}) is an erasure of the initial state of
+  the module.
+\item It is about the code of functions that are not ghost, typed in
+  executable mode. Ghost functions are not in the erased program.
+\end{itemize}
