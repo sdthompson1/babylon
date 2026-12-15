@@ -410,7 +410,7 @@ of \cref{sec:tuples} are the records that are meant. The mathematical
 integers have no least element, and the convention that a negative
 one is an $\oerror$ is what bounds them from below. The values that
 the function finds $\owrong$ do not occur as the value of a
-decreases-term that is well-typed (\cref{ch:typing-statements}).
+decreases-term that is well-typed (\cref{sec:ts-while}).
 
 Two values are compared only if they have the same \emph{shape}:
 $\fn{same\_shape}(v, u)$ holds if both are booleans; or both are
@@ -603,7 +603,7 @@ statements $\sFix{x}{\tau}$ and $\sUse{t}$, and the assertion
 $\sAssert{\assertStar}{\seq{s}}$ without a condition, have no rule:
 their outcome is $\owrong$. They are meant to occur in the body of an
 assertion, where nothing is executed: the typing rules of
-\cref{ch:typing-statements} accept them only where there is a proof
+\cref{sec:ts-proof} accept them only where there is a proof
 goal, which the body of an assertion with a condition has and the body
 of a function, by itself, has not (\cref{sec:fun-matches}).
 

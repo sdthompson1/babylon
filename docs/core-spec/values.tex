@@ -268,7 +268,7 @@ of type $\tyArray{\tau}{\dimFixed{3}}$ to
 $\tyArray{\tau}{\dimUnknown}$ and assign an array of five elements
 through the view. Only ghost code can attempt this; in executable code
 an assignment at an incomplete type is not well-typed
-(\cref{ch:typing-statements}).
+(\rref{TS-Assign}).
 
 \paragraph{The type at a path.}
 $\fn{type\_at\_path}(\tau, \seq{\pi})$ is the type of the part that
@@ -665,7 +665,7 @@ environment (\isa{fun\_info\_matches\_interp\_fun}). This holds if:
   every postcondition has the type $\tyBool$ in ghost mode, in the
   body environment of the function for the positional names of the
   parameters (\isa{contracts\_typed\_in}; the names and the
-  environments are defined in \cref{ch:typing-statements});
+  environments are defined in \cref{sec:contract-typing});
 \item if the body of $F$ is a list of statements $\seq{s}$, then
   $\seq{s}$ is well-typed, in the mode $\sel{\phi}{\fiGhost}$, in the
   body environment $\fn{body\_env\_for}((\Sigma,\Gamma), \seq{x}, \phi)$
@@ -678,7 +678,7 @@ environment (\isa{fun\_info\_matches\_interp\_fun}). This holds if:
   $\fn{body\_env\_for}((\Sigma,\Gamma), \seq{x}, \phi)$, and its type is
   a valid decreases type (\isa{has\_valid\_decreases\_type}, the
   condition on the decreases-term of a loop, which is defined in
-  \cref{ch:typing-statements}).
+  \cref{sec:ts-while}).
 \end{enumerate}
 The last condition does not ask what the body of $F$ is: the
 decreases-term of a function whose body is an extern function is typed

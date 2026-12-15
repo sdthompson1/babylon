@@ -58,9 +58,11 @@ own, and \cref{app:correspondence} gives the constant behind each.
 A rule is named after the constructor of the syntax that it is about:
 \rref{T-Let} is the typing rule for the constructor \isa{CoreTm\_Let},
 \rref{E-Let} its evaluation rule, and the rules for the evaluation of
-lvalues begin with \textsc{L}. The rules for the execution of
-statements begin with \textsc{X}, as in \rref{X-Assign} for
-\isa{CoreStmt\_Assign}, and those for calls with \textsc{C}.
+lvalues begin with \textsc{L}. The typing rules for statements begin
+with \textsc{TS} and the rules for their execution with \textsc{X},
+as in \rref{TS-Assign} and \rref{X-Assign} for
+\isa{CoreStmt\_Assign}; the rules for the execution of calls begin
+with \textsc{C}.
 When the clause of the theory for one constructor can succeed in
 several ways, there is a rule for each, and the name says which.
 The premises of a rule are in the order in which the clause makes its
@@ -96,15 +98,20 @@ other way that is known.
   (\cref{ch:environments}), and leaves $\Sigma$ out of a judgement
   when it does not change.
 
-\item \emph{Abbreviations that the theories write out.} Three pieces
+\item \emph{Abbreviations that the theories write out.} Four pieces
   of notation stand for record updates or formulas that the theories
   repeat in full wherever they occur: the binding of a variable,
   $\bind{\Gamma}{x}{\tau}{g}{c}$ (\cref{sec:context}); the scope of a
   declaration, $\scopeof{\Gamma}{\seq{\alpha}}$ (\cref{sec:scopes});
-  and the condition $\runtimeif{\Gamma}{g}{\tau}$, ``a runtime type,
-  if the mode is executable'' (\cref{sec:runtime-types}). The
+  the condition $\runtimeif{\Gamma}{g}{\tau}$, ``a runtime type,
+  if the mode is executable'' (\cref{sec:runtime-types}); and the
+  condition $\modele{g}{g'}$ on the flag of a statement
+  (\cref{sec:ts-flags}). The
   companion condition $\completeif{g}{\tau}$ is the abbreviation
-  \isa{complete\_if\_executable} of the theories.
+  \isa{complete\_if\_executable} of the theories. In the same way
+  the condition that the typing of a call puts on one argument, which
+  the theories write as a case distinction inside the definition, is a
+  small judgement with two rules (\cref{sec:ts-calls}).
 
 \item \emph{Equalities folded into the rules.} Where a clause computes
   two types and compares them, a rule uses the same meta-variable

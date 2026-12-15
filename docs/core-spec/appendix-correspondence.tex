@@ -80,6 +80,27 @@ notation & constant & theory \\
 \corrfn{$\patcompat{p}{\sigma}$}{pattern\_compatible}{\isa{CoreTypecheck}}
 \corrfn{$\fn{is\_writable\_lvalue}(\Gamma, t)$}{is\_writable\_lvalue}{\isa{CoreTypeProps}}
 \corrfn{$\fn{ghost\_lvalue\_ok}(\Gamma, g, t)$}{ghost\_lvalue\_ok}{\isa{CoreTypeProps}}
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:typing-statements}}} \\
+\corrfn{$\tystmt{\Gamma}{g}{s}{\Gamma'}$}{core\_statement\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\tystmts{\Gamma}{g}{\seq{s}}{\Gamma'}$}{core\_statement\_list\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\modele{g}{g'}$}{core\_statement\_type}{an implication, written
+  out in the clauses}
+\corrfn{$\tycall{\Gamma}{g}{f}{\seq{\tau}}{\seq{t}}{\tau}$}{core\_impure\_call\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\tyarg{\Gamma}{g}{\vr}{t}{\tau}$}{core\_impure\_call\_type}{the
+  condition on one argument, written out in the definition}
+\corrfn{$\fn{cast\_result\_type}$}{cast\_result\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\fn{has\_valid\_decreases\_type}$}{has\_valid\_decreases\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\fn{is\_valid\_decreases\_type}$}{is\_valid\_decreases\_type}{\isa{CoreTypecheck}}
+\corrfn{$\fn{module\_body\_env\_for}$}{module\_body\_env\_for}{\isa{ModuleBodyEnv}}
+\corrfn{$\fn{contract\_arg\_names}(n)$}{contract\_arg\_names}{\isa{ContractNames}}
+\corrfn{$\fn{contract\_old\_names}(n)$}{contract\_old\_names}{\isa{ContractNames}}
+\corrfn{$\fn{contract\_post\_names}(n)$}{contract\_post\_names}{\isa{ContractNames}}
+\corrfn{$\fn{post\_funinfo}(\phi)$}{post\_funinfo}{\isa{ModuleBodyEnv}}
+\corrfn{well-typed contract}{fun\_contracts\_well\_typed}{\isa{CoreContractTypecheck};
+  an instance of \isa{contracts\_typed\_in}}
+\corrfn{$f$ (a function definition)}{CoreFunction}{\isa{CoreModule}}
+\corrfn{well-typed function definition}{module\_functions\_well\_typed}{\isa{CoreModuleTypecheck};
+  the condition on one function}
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:values}}} \\
 \corrfn{$v$}{CoreValue}{\isa{CoreValue}; the grammar of
   \cref{sec:values} gives the constructors}
@@ -220,7 +241,7 @@ clause, which is named by the constructor that it is about. Where a
 clause gives several rules, the last column says which path through
 the clause the rule is.
 
-\begin{longtable}{@{}l@{\;\;}r@{\;\;}l@{\;\;}>{\raggedright\arraybackslash}p{0.33\textwidth}@{}}
+\begin{longtable}{@{}l@{\;\;}r@{\;\;}l@{\;\;}>{\raggedright\arraybackslash}p{0.3\textwidth}@{}}
 \toprule
 rule & page & constant & clause \\
 \midrule
@@ -254,6 +275,29 @@ rule & page & constant & clause \\
 \corr{T-Match}{core\_term\_type}{\isa{CoreTm\_Match}}
 \corr{T-Allocated}{core\_term\_type}{\isa{CoreTm\_Allocated}, the clause for \isa{Ghost}}
 \corr{T-Default}{core\_term\_type}{\isa{CoreTm\_Default}}
+\multicolumn{4}{@{}l}{\emph{Typing of statements (\cref{ch:typing-statements})}} \\
+\corr{TS-List-Nil}{core\_statement\_list\_type}{the empty list}
+\corr{TS-List-Cons}{core\_statement\_list\_type}{a non-empty list}
+\corr{TS-Block}{core\_statement\_type}{\isa{CoreStmt\_Block}}
+\corr{TS-VarDecl-Var}{core\_statement\_type}{\isa{CoreStmt\_VarDecl} with \isa{Var}}
+\corr{TS-VarDeclCall}{core\_statement\_type}{\isa{CoreStmt\_VarDeclCall}}
+\corr{TS-VarDecl-Ref}{core\_statement\_type}{\isa{CoreStmt\_VarDecl} with \isa{Ref}}
+\corr{TS-Call}{core\_impure\_call\_type}{the whole definition}
+\corr{TS-Arg-Var}{core\_impure\_call\_type}{the condition on an argument, a \isa{Var} parameter}
+\corr{TS-Arg-Ref}{core\_impure\_call\_type}{the condition on an argument, a \isa{Ref} parameter}
+\corr{TS-Assign}{core\_statement\_type}{\isa{CoreStmt\_Assign}}
+\corr{TS-AssignCall}{core\_statement\_type}{\isa{CoreStmt\_AssignCall}}
+\corr{TS-Swap}{core\_statement\_type}{\isa{CoreStmt\_Swap}}
+\corr{TS-Return}{core\_statement\_type}{\isa{CoreStmt\_Return}}
+\corr{TS-Match}{core\_statement\_type}{\isa{CoreStmt\_Match}}
+\corr{TS-While}{core\_statement\_type}{\isa{CoreStmt\_While}}
+\corr{TS-Obtain}{core\_statement\_type}{\isa{CoreStmt\_Obtain}}
+\corr{TS-Assert}{core\_statement\_type}{\isa{CoreStmt\_Assert} with a condition}
+\corr{TS-Assert-Star}{core\_statement\_type}{\isa{CoreStmt\_Assert} without a condition}
+\corr{TS-Assume}{core\_statement\_type}{\isa{CoreStmt\_Assume}}
+\corr{TS-ShowHide}{core\_statement\_type}{\isa{CoreStmt\_ShowHide}}
+\corr{TS-Fix}{core\_statement\_type}{\isa{CoreStmt\_Fix}}
+\corr{TS-Use}{core\_statement\_type}{\isa{CoreStmt\_Use}}
 \multicolumn{4}{@{}l}{\emph{Evaluation of terms (\cref{ch:eval-terms})}} \\
 \corr{E-List-Nil}{interp\_term\_list}{the empty list}
 \corr{E-List-Cons}{interp\_term\_list}{a non-empty list}

@@ -274,6 +274,27 @@
 \newcommand{\dimcastok}[2]{#1 \rightsquigarrow #2}
 
 % ---------------------------------------------------------------------
+% Typing of statements
+% ---------------------------------------------------------------------
+
+% The order on modes: \modele{g}{g'} says that g = Ghost implies g' = Ghost.
+\newcommand{\modele}[2]{#1 \sqsubseteq #2}
+% \tystmt{Gamma}{g}{s}{Gamma'}: typing of a statement, with the context
+% after it; \tystmts for a list.
+\newcommand{\tystmt}[4]{#1 \vdash_{#2} #3 \dashv #4}
+\newcommand{\tystmts}[4]{#1 \vdash_{#2} #3 \dashv #4}
+% \tycall{Gamma}{g}{f}{tys}{ts}{ty}: typing of the call of a statement.
+\newcommand{\tycall}[6]{#1 \vdash^{\kw{call}}_{#2} \callpartnocast{#3}{#4}{#5} : #6}
+% \tyarg{Gamma}{g}{vr}{t}{ty}: typing of an argument for a parameter with
+% the flag vr.
+\newcommand{\tyarg}[5]{#1 \vdash^{#3}_{#2} #4 : #5}
+
+% The fields of a function definition (CoreFunction).
+\newcommand{\cfArgs}{\fld{CF\_Args}{args}}
+\newcommand{\cfBody}{\fld{CF\_Body}{body}}
+\newcommand{\cfDecreases}{\fld{CF\_Decreases}{decreases}}
+
+% ---------------------------------------------------------------------
 % Values
 % ---------------------------------------------------------------------
 

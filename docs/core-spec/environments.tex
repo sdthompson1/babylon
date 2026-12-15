@@ -42,7 +42,7 @@ $\sel{\phi}{\fiEnsures}$ & the postconditions, a list of terms \\
 A signature has no names for the parameters. The terms of the contract
 refer to the parameters by position, through names that are reserved
 for the purpose; they are described with the typing of contracts
-(\cref{ch:typing-statements}). Every function has a result type; there
+(\cref{sec:contract-typing}). Every function has a result type; there
 is no separate notion of a procedure.
 
 A call is typed, and evaluated, in a mode, and each argument of the
@@ -126,7 +126,7 @@ $\sel{\Gamma}{\teProofTopLevel}$ & a boolean: whether the statement
 \end{tabular}
 \end{center}
 The last two components are used only by the typing of proof statements
-(\cref{ch:typing-statements}). The typing of terms does not depend on
+(\cref{sec:ts-proof}). The typing of terms does not depend on
 them (\isa{core\_term\_type\_TE\_ProofGoal\_irrelevant},
 \isa{core\_term\_type\_TE\_ProofTopLevel\_irrelevant}).
 
@@ -322,7 +322,7 @@ Some remarks on the conditions.
   $\sel{\Gamma}{\teConstLocals}$, or of
   $\sel{\Gamma}{\teProofGoal}$. That the contracts are well-typed is a
   property of modules, not of environments
-  (\cref{ch:typing-statements}).
+  (\cref{sec:fun-def-typing,ch:modules}).
 \end{itemize}
 
 A datatype that is not ghost has runtime payload types, in the scope of
