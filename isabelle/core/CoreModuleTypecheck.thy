@@ -64,8 +64,7 @@ definition module_globals_well_typed :: "CoreTyEnv \<Rightarrow> (string, CoreVa
    CoreContractTypecheck.thy).
 
    The decreases-term, if there is one, is a Ghost term of a valid decreases
-   type in the body environment. An extern function may have one too: its body
-   environment is that of its parameters, under the names of CF_Args.
+   type in the body environment.
 
    Only the *defined* functions are checked here. That is enough for the
    interpreter, which runs a closed linked program in which every declared

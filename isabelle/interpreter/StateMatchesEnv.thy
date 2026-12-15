@@ -150,7 +150,7 @@ definition fun_info_matches_interp_fun :: "CoreTyEnv \<Rightarrow> FunInfo \<Rig
      | Inr externFun \<Rightarrow>
          extern_fun_contract env funInfo externFun) \<and>
     \<comment> \<open>The decreases-term, if there is one, is a Ghost term of a valid
-        decreases type in the body env (for an extern function too).\<close>
+        decreases type in the body env.\<close>
     has_valid_decreases_type
       (body_env_for env (map fst (IF_Args interpFun)) funInfo) (IF_Decreases interpFun))"
 

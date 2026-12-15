@@ -1017,8 +1017,7 @@ lemma eval_decreases_Inl:
 
 
 (* Make the decreases check for a call of fnName. The state st is the one in which
-   the arguments are bound. The check does not look at the function's body, so it
-   is the same for an extern function.
+   the arguments are bound.
    On success: returns Inr with the value of the decreases-term, or None if there isn't a
    decreases-term.
    On failure: returns Inl RuntimeError if the value didn't decrease or was invalid (e.g.
@@ -1210,8 +1209,6 @@ lemma check_conditions_Nil [simp]: "check_conditions ev [] args st = None"
    We first check all the preconditions of f, in the cleared state (but with Ghost mode set
    and with fnName's decreases-entry updated). If any fail, the error is returned as the
    result, and bodyResult is not used.
-   (For an extern function, the contract is all that its decreases-term bounds: a call of
-   fnName made by a pre- or postcondition has to decrease below m.)
 
    Otherwise, if bodyResult was successful, the postconditions are checked, in an appropriate
    state (based on the bodyResult). If any postcondition fails, the error is returned as the
@@ -1328,8 +1325,7 @@ definition call_body ::
             Inl err)
     | Inr externFun \<Rightarrow>
         \<comment> \<open>For an external function, we need to call the externFun and apply any ref updates
-           that it gives us. The external 'world' might change as well. The preCallState
-           (and the decreases-entry in it) is not used: an externFun makes no Core calls.\<close>
+           that it gives us. The external 'world' might change as well.\<close>
         (let vals = rights valResults;
              refs = rights (map (\<lambda>((_, vr, _), refResult).
                                     if vr = Ref then refResult else Inl TypeError)
@@ -1339,7 +1335,8 @@ definition call_body ::
         | Some (newWorld, refUpdates, retVal) \<Rightarrow>
             (case apply_ref_updates (state \<lparr> IS_World := newWorld \<rparr>) refs refUpdates of
               Inr finalState \<Rightarrow>
-                \<comment> \<open>Nor must an external function called by executable code (R4).\<close>
+                \<comment> \<open>A function called by executable code must not return an
+                   allocated value (R4).\<close>
                 (case value_position state (Inr retVal) of
                    Inl err \<Rightarrow> Inl err
                  | Inr _ \<Rightarrow> Inr (finalState, retVal))
