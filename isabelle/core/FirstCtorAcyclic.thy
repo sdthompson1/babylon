@@ -1,0 +1,169 @@
+theory FirstCtorAcyclic
+  imports CoreTyEnv TypeSubst
+begin
+
+(* The datatypes are "acyclic through their first constructor": no datatype
+   reaches itself by going from a datatype to a datatype mentioned in the
+   payload type of its first constructor. This is the condition under which
+   every type has a default value (default_value_has_outcome,
+   interpreter/DefaultValueOutcome.thy), since the default value of a datatype
+   is built from its first constructor:
+
+     datatype IntList = Nil | Cons(int, IntList)     qualifies,
+     datatype IntList = Cons(int, IntList) | Nil     does not.
+
+   The condition is stated about the two constructor tables only, so that a
+   type environment and an interpreter state can both use it. It is not a
+   clause of tyenv_well_formed. *)
+
+
+(* ========================================================================== *)
+(* The datatypes mentioned in a type *)
+(* ========================================================================== *)
+
+(* Every datatype name that occurs anywhere in a type: also inside type
+   arguments, record fields and array element types. *)
+fun type_datatype_list :: "CoreType \<Rightarrow> string list" where
+  "type_datatype_list (CoreTy_Datatype dtName args) = dtName # concat (map type_datatype_list args)"
+| "type_datatype_list (CoreTy_Record flds) = concat (map (\<lambda>fld. type_datatype_list (snd fld)) flds)"
+| "type_datatype_list (CoreTy_Array elemTy dims) = type_datatype_list elemTy"
+| "type_datatype_list _ = []"
+
+(* Substitution only adds the datatypes of the substituted types. *)
+lemma type_datatype_list_subst:
+  "set (type_datatype_list (apply_subst subst ty))
+   \<subseteq> set (type_datatype_list ty) \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
+proof (induction ty)
+  case (CoreTy_Datatype dtName args)
+  show ?case
+  proof
+    fix d assume "d \<in> set (type_datatype_list (apply_subst subst (CoreTy_Datatype dtName args)))"
+    then consider "d = dtName"
+      | arg where "arg \<in> set args" "d \<in> set (type_datatype_list (apply_subst subst arg))"
+      by auto
+    then show "d \<in> set (type_datatype_list (CoreTy_Datatype dtName args))
+               \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
+    proof cases
+      case 1 then show ?thesis by simp
+    next
+      case 2
+      with CoreTy_Datatype.IH[OF 2(1)] show ?thesis by auto
+    qed
+  qed
+next
+  case (CoreTy_Record flds)
+  have IH: "\<And>fld. fld \<in> set flds \<Longrightarrow>
+       set (type_datatype_list (apply_subst subst (snd fld)))
+       \<subseteq> set (type_datatype_list (snd fld)) \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
+    using CoreTy_Record.IH snds.intros by blast
+  show ?case
+  proof
+    fix d assume "d \<in> set (type_datatype_list (apply_subst subst (CoreTy_Record flds)))"
+    then obtain fld where fld: "fld \<in> set flds"
+      and d: "d \<in> set (type_datatype_list (apply_subst subst (snd fld)))"
+      by (auto simp: case_prod_beta)
+    with IH[OF fld] show "d \<in> set (type_datatype_list (CoreTy_Record flds))
+                           \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
+      by auto
+  qed
+next
+  case (CoreTy_Array elemTy dims)
+  then show ?case by simp
+next
+  case (CoreTy_Var v)
+  show ?case
+  proof (cases "fmlookup subst v")
+    case None then show ?thesis by simp
+  next
+    case (Some t)
+    hence "t \<in> fmran' subst" by (rule fmran'I)
+    with Some show ?thesis by auto
+  qed
+qed simp_all
+
+
+(* ========================================================================== *)
+(* The condition *)
+(* ========================================================================== *)
+
+(* (d', d) is in the relation when d' is mentioned in the payload type of the
+   first constructor of d. The arguments are the tables TE_DataCtors and
+   TE_DataCtorsByType (or IS_DataCtors and IS_DataCtorsByType). *)
+definition first_ctor_deps ::
+    "(string, string \<times> string list \<times> CoreType) fmap \<Rightarrow> (string, string list) fmap
+     \<Rightarrow> (string \<times> string) set" where
+  "first_ctor_deps ctors byType =
+    {(d', d). \<exists>c cs dt tyvars payloadTy.
+        fmlookup byType d = Some (c # cs)
+      \<and> fmlookup ctors c = Some (dt, tyvars, payloadTy)
+      \<and> d' \<in> set (type_datatype_list payloadTy)}"
+
+definition first_ctor_acyclic ::
+    "(string, string \<times> string list \<times> CoreType) fmap \<Rightarrow> (string, string list) fmap \<Rightarrow> bool" where
+  "first_ctor_acyclic ctors byType \<longleftrightarrow> acyclic (first_ctor_deps ctors byType)"
+
+(* The condition for a type environment. *)
+definition tyenv_first_ctor_acyclic :: "CoreTyEnv \<Rightarrow> bool" where
+  "tyenv_first_ctor_acyclic env \<longleftrightarrow>
+     first_ctor_acyclic (TE_DataCtors env) (TE_DataCtorsByType env)"
+
+lemma first_ctor_depsI:
+  assumes "fmlookup byType d = Some (c # cs)"
+    and "fmlookup ctors c = Some (dt, tyvars, payloadTy)"
+    and "d' \<in> set (type_datatype_list payloadTy)"
+  shows "(d', d) \<in> first_ctor_deps ctors byType"
+  using assms unfolding first_ctor_deps_def by blast
+
+(* The relation is finite: there are finitely many datatypes, and a payload
+   type mentions finitely many. *)
+lemma finite_first_ctor_deps: "finite (first_ctor_deps ctors byType)"
+proof -
+  let ?S = "\<Union>d \<in> fset (fmdom byType). \<Union>c \<in> fset (fmdom ctors).
+              (case fmlookup ctors c of
+                 Some (dt, tyvars, payloadTy) \<Rightarrow> set (type_datatype_list payloadTy) \<times> {d}
+               | None \<Rightarrow> {})"
+  have "first_ctor_deps ctors byType \<subseteq> ?S"
+  proof
+    fix p assume "p \<in> first_ctor_deps ctors byType"
+    then obtain d' d c cs dt tyvars payloadTy where p: "p = (d', d)"
+      and d: "fmlookup byType d = Some (c # cs)"
+      and c: "fmlookup ctors c = Some (dt, tyvars, payloadTy)"
+      and d': "d' \<in> set (type_datatype_list payloadTy)"
+      unfolding first_ctor_deps_def by blast
+    have "d \<in> fset (fmdom byType)" using d by (simp add: fmdomI)
+    moreover have "c \<in> fset (fmdom ctors)" using c by (simp add: fmdomI)
+    moreover have "p \<in> (case fmlookup ctors c of
+                          Some (dt, tyvars, payloadTy) \<Rightarrow> set (type_datatype_list payloadTy) \<times> {d}
+                        | None \<Rightarrow> {})"
+      using c d' by (simp add: p)
+    ultimately show "p \<in> ?S" by blast
+  qed
+  moreover have "finite ?S"
+    by (intro finite_UN_I finite_fset) (auto split: option.splits)
+  ultimately show ?thesis by (rule finite_subset)
+qed
+
+(* Hence acyclic and well-founded are the same; the proofs use the latter. *)
+lemma first_ctor_acyclic_wf:
+  "first_ctor_acyclic ctors byType \<longleftrightarrow> wf (first_ctor_deps ctors byType)"
+  unfolding first_ctor_acyclic_def
+  using finite_acyclic_wf[OF finite_first_ctor_deps] wf_acyclic by blast
+
+(* A rank that goes down from a datatype to every datatype in the payload of
+   its first constructor shows the condition. *)
+lemma first_ctor_acyclic_rankI:
+  fixes r :: "string \<Rightarrow> nat"
+  assumes "\<And>d c cs dt tyvars payloadTy d'.
+             fmlookup byType d = Some (c # cs)
+             \<Longrightarrow> fmlookup ctors c = Some (dt, tyvars, payloadTy)
+             \<Longrightarrow> d' \<in> set (type_datatype_list payloadTy) \<Longrightarrow> r d' < r d"
+  shows "first_ctor_acyclic ctors byType"
+proof -
+  have "first_ctor_deps ctors byType \<subseteq> inv_image less_than r"
+    unfolding first_ctor_deps_def using assms by auto
+  hence "wf (first_ctor_deps ctors byType)"
+    by (rule wf_subset[rotated]) simp
+  thus ?thesis by (simp add: first_ctor_acyclic_wf)
+qed
+
+end
