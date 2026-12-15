@@ -150,10 +150,9 @@ definition fun_info_matches_interp_fun :: "CoreTyEnv \<Rightarrow> FunInfo \<Rig
      | Inr externFun \<Rightarrow>
          extern_fun_contract env funInfo externFun) \<and>
     \<comment> \<open>The decreases-term, if there is one, is a Ghost term of a valid
-        decreases type in the body env. An extern function has none.\<close>
+        decreases type in the body env (for an extern function too).\<close>
     has_valid_decreases_type
-      (body_env_for env (map fst (IF_Args interpFun)) funInfo) (IF_Decreases interpFun) \<and>
-    (\<forall>externFun. IF_Body interpFun = Inr externFun \<longrightarrow> IF_Decreases interpFun = None))"
+      (body_env_for env (map fst (IF_Args interpFun)) funInfo) (IF_Decreases interpFun))"
 
 (* Lemma: extern_fun_contract does not depend on TE_ProofGoal. *)
 lemma extern_fun_contract_TE_ProofGoal_irrelevant [simp]:

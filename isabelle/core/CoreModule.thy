@@ -26,12 +26,14 @@ begin
    parameters. This is computed whenever the function is called, and must decrease
    at recursive calls (RuntimeError otherwise).
    If CF_Decreases is None then no check is made (in this case, recursion might
-   not terminate). *)
+   not terminate).
+   An extern function may have a decreases-term too. It has no body to recurse in,
+   so the term bounds the calls that its pre- and postconditions make. *)
 
 record CoreFunction =
   CF_Args :: "string list"                   (* term parameter names *)
   CF_Body :: "CoreStatement list option"     (* None for extern functions *)
-  CF_Decreases :: "CoreTerm option"          (* None for extern functions *)
+  CF_Decreases :: "CoreTerm option"          (* optional decreases-term *)
 
 
 (* CoreModule: the main record representing a Core program fragment. It contains:

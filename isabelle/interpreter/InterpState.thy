@@ -37,7 +37,8 @@ record 'w InterpFun =
   IF_Body :: "CoreStatement list + 'w ExternFunc"
 
   (* The function's decreases-term, if it has one (CF_Decreases). It refers to
-     the parameters by their own names, as the body does. *)
+     the parameters by their own names, as the body does. An extern function
+     may have one: it bounds the calls that the function's contract makes. *)
   IF_Decreases :: "CoreTerm option"
 
   (* Whether the function is marked "impure" (i.e. is allowed to read or
