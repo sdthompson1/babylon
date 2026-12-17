@@ -1955,26 +1955,47 @@ an extern function can be called from ghost code.
 `codegen_correct` (section 8) and of the well-formedness of the
 interpreter's state that type soundness starts from
 (`MakeInterpStateCorrect.thy`), speaks of the function applied to all
-three, and each of its clauses of the inputs at which the function is
-defined: like `extern_rep`, each is an implication from the equation `E w
-tys vs = Some (w', refUpds, ret)` and asks nothing where `E w tys vs =
-None`. Its typing clause `extern_fun_well_typed` says: for every world,
-every list `tys` of ground, well-kinded types, one for each type
-parameter, and all values typed at the parameter types instantiated by
-`tys`, if `E w tys vs = Some (w', refUpds, ret)` then `ret` and `refUpds`
-have the return type and the types of the `ref` parameters instantiated
-by `tys`. The other two clauses are stated for all type arguments. A
-function that is not `impure` returns the world it was given, wherever it
-returns (whether it returns may depend on the world). And where the
-function is defined with its ghost arguments, it is defined without them,
-at the same type arguments, and gives the same results. That clause has
-one direction only: of a function whose `requires` mentions a ghost
-parameter (`f(x: i32, ghost p: int) requires x < p`) the converse is
-false, as without `p` it cannot be undefined where `x < p` fails; the
-direction that is asked is the one that the simulation of ghost erasure
-uses. `extern_rep` is stated for the same application: its `tys` is the
-instantiation that the interpreter passes. The contract does not say
-where a function is defined (section 10).
+three. It has three clauses. The first two are about the inputs at which
+the function is defined: like `extern_rep`, each is an implication from
+the equation `E w tys vs = Some (w', refUpds, ret)` and asks nothing
+where `E w tys vs = None`. The typing clause `extern_fun_well_typed`
+says: for every world, every list `tys` of ground, well-kinded types, one
+for each type parameter, and all values typed at the parameter types
+instantiated by `tys`, if `E w tys vs = Some (w', refUpds, ret)` then
+`ret` and `refUpds` have the return type and the types of the `ref`
+parameters instantiated by `tys`. The other two clauses are stated for
+all type arguments. A function that is not `impure` returns the world it
+was given, wherever it returns (whether it returns may depend on the
+world).
+
+The third clause, ghost independence (`extern_fun_ghost_independent`), is
+an equation, for every world, all type arguments and every list `vs` with
+one value for each parameter:
+
+    E w tys (drop_ghost (param_ghost_flags info) vs)
+      = map_option (λ(w', refUpds, ret).
+            (w', drop_ghost (ref_param_ghost_flags info) refUpds, ret))
+          (E w tys vs)
+
+The call without the ghost arguments is the full call with the updates of
+the ghost `ref` parameters dropped: it is defined exactly where the full
+call is, at the same type arguments, with the same world and return
+value. The C function is not given the ghost arguments, so neither its
+results nor whether it has any can depend on them. Three lemmas read the
+equation: `extern_fun_ghost_independentD` (from a defined full call to
+the short one, the direction that the simulation of ghost erasure uses),
+`extern_fun_ghost_independent_NoneD` (an undefined full call is undefined
+without the ghost arguments) and `extern_fun_ghost_independent_SomeE` (a
+result of the short call comes from a result of the full call). Two full
+argument lists that differ only in ghost arguments have the same short
+list, so `E` is defined at both or at neither. Of a function without
+ghost parameters the equation says only that a defined call hands back at
+most one update for each `ref` parameter (`ghost_independentI` of
+`ExternModels.thy`).
+
+`extern_rep` is stated for the same application: its `tys` is the
+instantiation that the interpreter passes. Beyond ghost independence the
+contract does not say where a function is defined (section 10).
 
 A Core function with the behaviour of `alloc_array` satisfies the contract:
 `alloc_array_core_contract` (`interpreter/ExternContractExample.thy`), for
@@ -1999,8 +2020,9 @@ values. In the interpreter the call is then a `RuntimeError`
 (`call_body`): the error arises where the function is applied, after the
 arguments have been evaluated, the aliasing check has passed and, in a
 program that still has its contracts, the `requires` of the function
-hold; before `apply_ref_updates`. The contract and `extern_rep` ask
-nothing at such an input, so the model may do anything there, return
+hold; before `apply_ref_updates`. `extern_rep` asks nothing at such an
+input, and the contract only that the call without the ghost arguments is
+`None` as well, so the model may do anything there, return
 `None` (undefined behaviour) included; and `codegen_correct`, which
 starts from a normal Core run, says nothing of a run that reaches such a
 call. For a function that is defined everywhere the interpreter, the
@@ -2028,6 +2050,16 @@ memory that represents no Core value (`alloc_array` at size 0, below).
 Where a Core function is defined is not tied
 to the declaration, though: it may be defined outside the `requires` (the
 other functions below are defined everywhere) and undefined inside it.
+And where a `requires` mentions a ghost parameter (`f(x: i32, ghost p:
+int) requires x < p`), a function with the contract cannot be `None`
+exactly outside it: by ghost independence it is defined at `[x, p]` for
+every `p` or for none. The honest function is then `None`, with or
+without `p`, at the `x` at which no `p` makes the `requires` true: the
+inputs that the C function, which sees `x` alone, need not handle. At any
+other `x` it may be defined, and is then defined at `[x, p]` also where
+the `requires` is false: the full program never applies it there (the
+false `requires` is the error), and the erased program, if it comes to
+the call, runs it.
 A model has no outcome "the program stops". A C function that aborts
 (`Test.c`'s `alloc_array` aborts when `calloc` fails, which it must when
 `dim * |T|` is `2^64` or more, a size at which no array has a
@@ -2811,7 +2843,8 @@ Deferred:
   written.
 - Where an extern function must be defined. `extern_fun_contract` says
   what the results of a Core function are like where it has results, and
-  nothing of where it is defined: a function may be undefined inside its
+  of where it is defined only that the ghost arguments do not decide it
+  (ghost independence, section 6.2): a function may be undefined inside its
   declared `requires` (one that aborts when the heap is exhausted would
   be), and a function that is `None` everywhere has the contract (section
   6.2). No theorem of the session needs more: the full program checks the
