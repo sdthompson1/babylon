@@ -15,75 +15,6 @@ begin
 
 
 (* ========================================================================== *)
-(* The datatypes mentioned in a type *)
-(* ========================================================================== *)
-
-(* Every datatype name that occurs anywhere in a type: also inside type
-   arguments, record fields and array element types. *)
-fun type_datatype_list :: "CoreType \<Rightarrow> string list" where
-  "type_datatype_list (CoreTy_Datatype dtName args) = dtName # concat (map type_datatype_list args)"
-| "type_datatype_list (CoreTy_Record flds) = concat (map (\<lambda>fld. type_datatype_list (snd fld)) flds)"
-| "type_datatype_list (CoreTy_Array elemTy dims) = type_datatype_list elemTy"
-| "type_datatype_list _ = []"
-
-(* As a set it is type_datatypes (CoreFreeVars.thy). *)
-lemma set_type_datatype_list: "set (type_datatype_list ty) = type_datatypes ty"
-  by (induction ty) (auto simp: case_prod_beta)
-
-(* Substitution only adds the datatypes of the substituted types. *)
-lemma type_datatype_list_subst:
-  "set (type_datatype_list (apply_subst subst ty))
-   \<subseteq> set (type_datatype_list ty) \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-proof (induction ty)
-  case (CoreTy_Datatype dtName args)
-  show ?case
-  proof
-    fix d assume "d \<in> set (type_datatype_list (apply_subst subst (CoreTy_Datatype dtName args)))"
-    then consider "d = dtName"
-      | arg where "arg \<in> set args" "d \<in> set (type_datatype_list (apply_subst subst arg))"
-      by auto
-    then show "d \<in> set (type_datatype_list (CoreTy_Datatype dtName args))
-               \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-    proof cases
-      case 1 then show ?thesis by simp
-    next
-      case 2
-      with CoreTy_Datatype.IH[OF 2(1)] show ?thesis by auto
-    qed
-  qed
-next
-  case (CoreTy_Record flds)
-  have IH: "\<And>fld. fld \<in> set flds \<Longrightarrow>
-       set (type_datatype_list (apply_subst subst (snd fld)))
-       \<subseteq> set (type_datatype_list (snd fld)) \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-    using CoreTy_Record.IH snds.intros by blast
-  show ?case
-  proof
-    fix d assume "d \<in> set (type_datatype_list (apply_subst subst (CoreTy_Record flds)))"
-    then obtain fld where fld: "fld \<in> set flds"
-      and d: "d \<in> set (type_datatype_list (apply_subst subst (snd fld)))"
-      by (auto simp: case_prod_beta)
-    with IH[OF fld] show "d \<in> set (type_datatype_list (CoreTy_Record flds))
-                           \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-      by auto
-  qed
-next
-  case (CoreTy_Array elemTy dims)
-  then show ?case by simp
-next
-  case (CoreTy_Var v)
-  show ?case
-  proof (cases "fmlookup subst v")
-    case None then show ?thesis by simp
-  next
-    case (Some t)
-    hence "t \<in> fmran' subst" by (rule fmran'I)
-    with Some show ?thesis by auto
-  qed
-qed simp_all
-
-
-(* ========================================================================== *)
 (* The condition *)
 (* ========================================================================== *)
 
@@ -99,6 +30,7 @@ definition first_ctor_deps ::
       \<and> fmlookup ctors c = Some (dt, tyvars, payloadTy)
       \<and> d' \<in> set (type_datatype_list payloadTy)}"
 
+(* The first_ctor_acyclic condition *)
 definition first_ctor_acyclic ::
     "(string, string \<times> string list \<times> CoreType) fmap \<Rightarrow> (string, string list) fmap \<Rightarrow> bool" where
   "first_ctor_acyclic ctors byType \<longleftrightarrow> acyclic (first_ctor_deps ctors byType)"
@@ -178,6 +110,23 @@ lemma tyenv_first_ctor_acyclic_cong:
   shows "tyenv_first_ctor_acyclic env' = tyenv_first_ctor_acyclic env"
   unfolding tyenv_first_ctor_acyclic_def assms ..
 
+lemma tyenv_first_ctor_acyclic_simps [simp]:
+  "tyenv_first_ctor_acyclic (TE_LocalVars_update f1 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_GlobalVars_update f2 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_GhostLocals_update f3 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_ConstLocals_update f4 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_TypeVars_update f5 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_RuntimeTypeVars_update f6 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_ReturnType_update f7 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_FunctionGhost_update f8 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_FunctionImpure_update f9 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_ProofGoal_update f10 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_ProofTopLevel_update f11 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_Functions_update f12 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_Datatypes_update f13 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_AbstractAllocLevels_update f14 env) = tyenv_first_ctor_acyclic env"
+  by (rule tyenv_first_ctor_acyclic_cong; simp)+
+
 (* Tables with fewer entries, or with payloads that mention fewer datatypes,
    have fewer dependencies: every first constructor of the smaller tables is
    the first constructor of the same datatype in the larger ones, and its
@@ -221,30 +170,7 @@ lemma first_ctor_acyclic_mono:
   using assms(1) acyclic_subset[OF _ first_ctor_deps_mono[OF assms(2)]]
   unfolding first_ctor_acyclic_def by blast
 
-(* Substitution only adds datatypes to a type (type_datatype_list_subst is the
-   bound in the other direction). *)
-lemma type_datatype_list_subst_mono:
-  "set (type_datatype_list ty) \<subseteq> set (type_datatype_list (apply_subst subst ty))"
-proof (induction ty)
-  case (CoreTy_Datatype dtName args)
-  then show ?case by fastforce
-next
-  case (CoreTy_Record flds)
-  have IH: "\<And>fld. fld \<in> set flds \<Longrightarrow>
-       set (type_datatype_list (snd fld))
-       \<subseteq> set (type_datatype_list (apply_subst subst (snd fld)))"
-    using CoreTy_Record.IH snds.intros by blast
-  show ?case
-  proof
-    fix d assume "d \<in> set (type_datatype_list (CoreTy_Record flds))"
-    then obtain fld where fld: "fld \<in> set flds" and d: "d \<in> set (type_datatype_list (snd fld))"
-      by auto
-    with IH[OF fld] show "d \<in> set (type_datatype_list (apply_subst subst (CoreTy_Record flds)))"
-      by (auto simp: case_prod_beta intro!: bexI[of _ fld])
-  qed
-qed simp_all
-
-(* Hence the tables before a substitution into the payloads are below the
+(* The tables before a substitution into the payloads are below the
    tables after it. *)
 lemma first_ctor_tables_le_subst:
   "first_ctor_tables_le ctors byType

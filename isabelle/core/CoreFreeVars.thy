@@ -17,6 +17,15 @@ fun type_datatypes :: "CoreType \<Rightarrow> string set" where
 | "type_datatypes (CoreTy_Var n) = {}"
 | "type_datatypes (CoreTy_Extern _ _) = {}"
 
+fun type_datatype_list :: "CoreType \<Rightarrow> string list" where
+  "type_datatype_list (CoreTy_Datatype dtName args) = dtName # concat (map type_datatype_list args)"
+| "type_datatype_list (CoreTy_Record flds) = concat (map (\<lambda>fld. type_datatype_list (snd fld)) flds)"
+| "type_datatype_list (CoreTy_Array elemTy dims) = type_datatype_list elemTy"
+| "type_datatype_list _ = []"
+
+lemma set_type_datatype_list: "set (type_datatype_list ty) = type_datatypes ty"
+  by (induction ty) (auto simp: case_prod_beta)
+
 
 (* ========================================================================== *)
 (* Type variables of a type                                                   *)

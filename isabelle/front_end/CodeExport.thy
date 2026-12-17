@@ -121,10 +121,7 @@ fun cg_error_to_strings :: "CGError \<Rightarrow> string list" where
    match compilation pass (every non-flat match has a variable scrutinee) should
    also always be true, but neither of these facts is proved yet. Therefore, they
    are checked at runtime below, and an internal compiler error is reported if
-   a check fails. (One check of the link is that the datatypes are acyclic
-   through their first constructors, LinkFirstCtorCycle: a clause of
-   tyenv_well_formed that holds of a link only because the linker tests it.)
-   The acyclicity parts of sizeable_check cannot fail on
+   a check fails. The acyclicity parts of sizeable_check cannot fail on
    elaborator output either, but the size bound computed by sizeable_check is a
    property of the program and does genuinely have to be checked. *)
 fun run_compiler :: "(string \<times> string) list \<Rightarrow> CompileResult"

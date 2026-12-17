@@ -206,7 +206,7 @@ definition realization_alloc_ok :: "CoreTyEnv \<Rightarrow> string \<Rightarrow>
    payload of the env, so it can make a datatype depend on itself through first
    constructors (tyenv_first_ctor_acyclic, core/FirstCtorAcyclic.thy) where it did
    not before: e.g. "type T; datatype D = C(T);" followed by "type T = D;".
-   sort_declarations (ElabModule.thy) rejects such declarations beforehand, but
+   ElabModule.thy (in sort_declarations) rejects such declarations beforehand, but
    that is not proved, so the elaborator checks the env that the realization
    would give ("belt and braces" again). The check is only made where the target
    can mention a datatype. *)

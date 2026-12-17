@@ -34,10 +34,11 @@ datatype LinkError =
      Payload = the offending abstract-type names. *)
   | LinkAllocLevel "string list"
 
-  (* First-constructor cycle: in the linked module, after the abstract types are
-     resolved, some datatype is mentioned in the payload type of its own first
+  (* Datatype first constructor cycle: in the linked module, after the abstract types
+     are resolved, some datatype is mentioned in the payload type of its own first
      constructor, directly or through the first constructors of other datatypes.
-     Such a datatype has no value.
+     CoreTm_Default would loop for such a datatype, and this is not allowed (Core
+     assumes that every type has a default value).
      Payload = the datatypes of one cycle. *)
   | LinkFirstCtorCycle "string list"
 

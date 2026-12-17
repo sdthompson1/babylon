@@ -2,13 +2,12 @@ theory FirstCtorCycle
   imports FirstCtorAcyclic "../graph/DependencyRel"
 begin
 
-(* The executable check of first_ctor_acyclic (FirstCtorAcyclic.thy):
-   first_ctor_cycle returns None if the first-constructor relation of the two
-   constructor tables is acyclic, and otherwise the datatypes of a cycle. It
-   uses the generic dependency analysis of graph/Dependency.thy, as
-   merge_all_substs and datatype_cycle (codegen/DatatypeAcyclic.thy) do.
+(* An executable algorithm to compute whether first_ctor_acyclic (FirstCtorAcyclic.thy)
+   holds.
 
-   The linker runs it (link_first_ctor_ok, LinkModules.thy). *)
+   first_ctor_cycle returns None if the first-constructor relation of the two
+   constructor tables is acyclic. Otherwise, it returns the datatypes of a cycle
+   (for error reporting). *)
 
 
 (* ========================================================================== *)
@@ -33,9 +32,9 @@ definition first_ctor_dep_list ::
           | None \<Rightarrow> [])
      | _ \<Rightarrow> [])"
 
-(* None if there is no cycle, otherwise the datatypes of one: a strongly
-   connected component of more than one datatype, or a datatype that depends on
-   itself. *)
+(* The algorithm itself. Returns None if there is no cycle, otherwise the datatypes of
+   one. A cycle can result from a strongly connected component of more than one datatype,
+   or a datatype that depends on itself. *)
 definition first_ctor_cycle ::
     "(string, string \<times> string list \<times> CoreType) fmap \<Rightarrow> (string, string list) fmap
      \<Rightarrow> string list option" where
