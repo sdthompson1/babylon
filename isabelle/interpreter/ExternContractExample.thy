@@ -127,9 +127,7 @@ next
   show "extern_fun_ghost_independent info (alloc_array_core dflt :: 'w ExternFunc)"
     unfolding extern_fun_ghost_independent_def
   proof (intro allI impI)
-    fix world newWorld :: 'w and tys :: "CoreType list" and vals refUpdates :: "CoreValue list"
-      and retVal :: CoreValue
-    assume call: "alloc_array_core dflt world tys vals = Some (newWorld, refUpdates, retVal)"
+    fix world :: 'w and tys :: "CoreType list" and vals :: "CoreValue list"
     assume "length vals = length (FI_TmArgs info)"
     then obtain a b where vals: "vals = [a, b]"
       unfolding tm by (auto simp: length_Suc_conv)
@@ -140,8 +138,10 @@ next
     obtain u where res: "alloc_array_core dflt world tys vals = Some (world, [u], CV_Record [])"
       using alloc_array_core_shape[of dflt world tys vals] by blast
     show "alloc_array_core dflt world tys (drop_ghost (param_ghost_flags info) vals)
-            = Some (newWorld, drop_ghost (ref_param_ghost_flags info) refUpdates, retVal)"
-      using call[unfolded res] unfolding dv res by (auto simp: du)
+            = map_option (\<lambda>(newWorld, refUpdates, retVal).
+                  (newWorld, drop_ghost (ref_param_ghost_flags info) refUpdates, retVal))
+                (alloc_array_core dflt world tys vals)"
+      unfolding dv res by (simp add: du)
   qed
 qed
 
