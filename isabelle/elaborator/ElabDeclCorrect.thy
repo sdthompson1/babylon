@@ -10915,9 +10915,9 @@ proof -
     by (rule module_context_env_link_pair[OF link I_norm idemM scope_I])
   note fL = link_modules_result_fields[OF link]
   have linkI: "link_modules [I] = Inr I"
-    using link_modules_singleton[OF invI] .
+    using link_modules_singleton_of_input[OF link _ invI] by simp
   have linkM1: "link_modules [M] = Inr M"
-    using link_modules_singleton[OF invM] .
+    using link_modules_singleton_of_input[OF link _ invM] by simp
   have setMS: "set [I, M] = set [I] \<union> set [M]" by auto
 
   \<comment> \<open>Intersecting with a subset of a disjoint set.\<close>
@@ -11126,9 +11126,9 @@ proof -
   have normI: "normalize_module I = I"
     using normalize_module_id_when_empty[OF I_norm] .
   have linkI: "link_modules [I] = Inr I"
-    using link_modules_singleton[OF invI] .
+    using link_modules_singleton_of_input[OF link _ invI] by simp
   have linkM1: "link_modules [M] = Inr M"
-    using link_modules_singleton[OF invM] .
+    using link_modules_singleton_of_input[OF link _ invM] by simp
   have setMS: "set [I, M] = set [I] \<union> set [M]" by auto
   have wfIn: "tyenv_well_formed (CM_TyEnv (normalize_module I))"
     unfolding normI by (rule wfI)
@@ -11201,9 +11201,9 @@ proof -
   have normI: "normalize_module I = I"
     using normalize_module_id_when_empty[OF I_norm] .
   have linkI: "link_modules [I] = Inr I"
-    using link_modules_singleton[OF invI] .
+    using link_modules_singleton_of_input[OF link _ invI] by simp
   have linkM1: "link_modules [M] = Inr M"
-    using link_modules_singleton[OF invM] .
+    using link_modules_singleton_of_input[OF link _ invM] by simp
   have setMS: "set [I, M] = set [I] \<union> set [M]" by auto
   have wfIn: "tyenv_well_formed (CM_TyEnv (normalize_module I))"
     unfolding normI by (rule wfI)
@@ -11372,9 +11372,9 @@ proof -
   have normI: "normalize_module I = I"
     using normalize_module_id_when_empty[OF I_norm] .
   have linkI: "link_modules [I] = Inr I"
-    using link_modules_singleton[OF invI] .
+    using link_modules_singleton_of_input[OF link _ invI] by simp
   have linkM1: "link_modules [M] = Inr M"
-    using link_modules_singleton[OF invM] .
+    using link_modules_singleton_of_input[OF link _ invM] by simp
   have setMS: "set [I, M] = set [I] \<union> set [M]" by auto
   have subI: "set [I] \<subseteq> set [I, M]" by auto
   have wfIn: "tyenv_well_formed (CM_TyEnv (normalize_module I))"
