@@ -1,6 +1,6 @@
 theory ElabDecl
   imports ElabStmt ConstFold "../core/CoreModuleTypecheck" "../core/CoreAllocLevel"
-    BabContractRename BabMapDims
+    "../core/FirstCtorCycle" BabContractRename BabMapDims
 begin
 
 (* Declaration elaborator.
@@ -213,6 +213,14 @@ definition realization_alloc_ok :: "CoreTyEnv \<Rightarrow> string \<Rightarrow>
 definition realization_cyclic :: "CoreTyEnv \<Rightarrow> string \<Rightarrow> CoreType \<Rightarrow> bool" where
   "realization_cyclic env name target =
      (\<not> tyenv_first_ctor_acyclic (apply_subst_to_tyenv (fmupd name target fmempty) env))"
+
+(* Executable form: the cycle search of core/FirstCtorCycle.thy. *)
+lemma realization_cyclic_code [code]:
+  "realization_cyclic env name target =
+     (let env' = apply_subst_to_tyenv (fmupd name target fmempty) env
+      in first_ctor_cycle (TE_DataCtors env') (TE_DataCtorsByType env') \<noteq> None)"
+  unfolding realization_cyclic_def Let_def
+  by (simp add: tyenv_first_ctor_acyclic_iff_no_cycle)
 
 definition apply_realization ::
   "string \<Rightarrow> CoreType \<Rightarrow> CoreTyEnv \<Rightarrow> ElabEnv \<Rightarrow> CoreModule

@@ -188,8 +188,12 @@ proof -
   finally show ?thesis .
 qed
 
-(* Hence the condition of an environment is executable. *)
-lemma tyenv_first_ctor_acyclic_code [code]:
+(* The same for an environment. This is not a [code] equation of
+   tyenv_first_ctor_acyclic: the exported module of that constant
+   (FirstCtorAcyclic) would then import this one, which imports it. The
+   executable forms are those of the constants that use the condition
+   (link_first_ctor_ok, LinkModules.thy; realization_cyclic, ElabDecl.thy). *)
+lemma tyenv_first_ctor_acyclic_iff_no_cycle:
   "tyenv_first_ctor_acyclic env
    \<longleftrightarrow> first_ctor_cycle (TE_DataCtors env) (TE_DataCtorsByType env) = None"
   unfolding tyenv_first_ctor_acyclic_def by (simp add: first_ctor_cycle_None_iff)
