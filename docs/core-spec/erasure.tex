@@ -537,9 +537,14 @@ The two states are in the same mode, and nothing is assumed about
 which mode that is.
 
 An extern function is called by the erased program without its ghost
-arguments. That it then does the same to the world and returns the
-same is the third condition of the contract of extern functions
-(\cref{sec:extern-contract}), which is part of the hypothesis on $S$.
+arguments. That it is then defined, does the same to the world and
+returns the same is the third condition of the contract of extern
+functions (\cref{sec:extern-contract}), which is part of the
+hypothesis on $S$. The theorem uses the condition in this direction
+only, from the full call to the call without the ghost arguments
+(\isa{extern\_fun\_ghost\_independentD}). The condition also says that
+the call without the ghost arguments is undefined where the full call
+is; no theorem of this document uses that.
 
 \paragraph{What it does not say.}
 \begin{itemize}

@@ -729,8 +729,9 @@ about evaluation hold only if the extern functions of the state behave.
 The \emph{contract of extern functions} (\isa{extern\_fun\_contract})
 says what is assumed of an extern function $E$ that implements the
 signature $\phi$. It is an obligation of whoever provides $E$, and it
-is the conjunction of three conditions. Each of them speaks of the
-inputs at which $E$ is defined only.
+is the conjunction of three conditions. The first two ask something
+of $E$ only where it is defined. The third also says where it is
+defined.
 \begin{enumerate}
 \item \emph{Typing} (\isa{extern\_fun\_well\_typed}). Let $\omega$ be a
   world, $\seq{\tau}$ a list of types and $\seq{v}$ a list of values
@@ -749,24 +750,48 @@ inputs at which $E$ is defined only.
 \item \emph{Purity} (\isa{extern\_fun\_respects\_purity}). If
   $\sel{\phi}{\fiImpure}$ is false and
   $E(\omega, \seq{\tau}, \seq{v}) = (\omega', \seq{u}, v)$, then
-  $\omega' = \omega$. This is asked for all inputs, well-typed or not.
+  $\omega' = \omega$. This is asked for all inputs, well-typed or not,
+  and with a list $\seq{v}$ of any length.
 
 \item \emph{Independence of ghost arguments}
   (\isa{extern\_fun\_ghost\_independent}). If
-  $\len{\seq{v}} = \len{\sel{\phi}{\fiTmArgs}}$ and
-  $E(\omega, \seq{\tau}, \seq{v}) = (\omega', \seq{u}, v)$, then
+  $\len{\seq{v}} = \len{\sel{\phi}{\fiTmArgs}}$, then
   \[
-  E(\omega, \seq{\tau}, \seq{v}^{-}) = (\omega', \seq{u}^{-}, v)
+  E(\omega, \seq{\tau}, \seq{v}^{-}) =
+  \begin{cases}
+  (\omega', \seq{u}^{-}, v) &
+    \text{if } E(\omega, \seq{\tau}, \seq{v}) = (\omega', \seq{u}, v) \\
+  \none & \text{if } E(\omega, \seq{\tau}, \seq{v}) = \none
+  \end{cases}
   \]
   where $\seq{v}^{-}$ is $\seq{v}$ without the values of the ghost
   parameters, and $\seq{u}^{-}$ is $\seq{u}$ without the values that
   belong to ghost reference parameters. (In the theories these are
   \isa{drop\_ghost} applied to the flags
   \isa{param\_ghost\_flags} of $\phi$ and $\seq{v}$, and to the flags
-  \isa{ref\_param\_ghost\_flags} of $\phi$ and $\seq{u}$.)
+  \isa{ref\_param\_ghost\_flags} of $\phi$ and $\seq{u}$.) This is
+  asked for all lists $\seq{v}$ of that length, well-typed or not.
 \end{enumerate}
 The type arguments of the first condition need not be runtime types,
-since an extern function may be called from ghost code. The third
-condition is what makes an extern function survive the erasure of
-ghost code (\cref{ch:erasure}): called without its ghost arguments, it
-does the same to the world and returns the same.
+since an extern function may be called from ghost code.
+
+The third condition is what makes an extern function survive the
+erasure of ghost code (\cref{ch:erasure}): called without its ghost
+arguments, it is defined exactly where the full call is, and there it
+does the same to the world and returns the same. The reason for
+asking it is that an implementation of the function outside Core, a C
+function for example, is never given the ghost arguments, so that
+nothing that it does can depend on them, and neither can whether its
+behaviour is defined. Two lists of arguments that differ in the
+values of ghost parameters only have the same list $\seq{v}^{-}$, and
+so the condition has this consequence: $E$ is defined at both or at
+neither, and where it is defined it gives the same world, the same
+result and the same new values for the reference parameters that are
+not ghost. In particular, an extern function cannot be undefined
+exactly where a precondition that mentions a ghost parameter is
+false: at given values of the other arguments it is defined for every
+value of the ghost parameter or for none. Nothing is lost by this
+while the program has its contracts: the preconditions are checked
+before the function is applied, and a call with a false precondition
+is an $\oerror$ whatever the function is
+(\cref{sec:exec-call-checked}).
