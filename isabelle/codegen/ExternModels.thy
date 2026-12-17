@@ -50,16 +50,25 @@ lemma ghost_independentI:
   shows "extern_fun_ghost_independent info E"
   unfolding extern_fun_ghost_independent_def
 proof (intro allI impI)
-  fix world w' :: 'w and tys :: "CoreType list" and vals us :: "CoreValue list" and r :: CoreValue
+  fix world :: 'w and tys :: "CoreType list" and vals :: "CoreValue list"
   assume l: "length vals = length (FI_TmArgs info)"
-    and res: "E world tys vals = Some (w', us, r)"
   have dv: "drop_ghost (param_ghost_flags info) vals = vals"
     by (rule drop_ghost_all) (use ng l in \<open>auto simp: param_ghost_flags_def split_beta\<close>)
-  have du: "drop_ghost (ref_param_ghost_flags info) us = us"
-    by (rule drop_ghost_all) (use ng len[OF res] in \<open>auto simp: ref_param_ghost_flags_def split_beta\<close>)
   show "E world tys (drop_ghost (param_ghost_flags info) vals)
-          = Some (w', drop_ghost (ref_param_ghost_flags info) us, r)"
-    unfolding dv du by (rule res)
+          = map_option (\<lambda>(newWorld, refUpdates, retVal).
+                (newWorld, drop_ghost (ref_param_ghost_flags info) refUpdates, retVal))
+              (E world tys vals)"
+  proof (cases "E world tys vals")
+    case None
+    then show ?thesis by (simp add: dv)
+  next
+    case (Some res)
+    obtain w' us r where res: "res = (w', us, r)" by (cases res)
+    have du: "drop_ghost (ref_param_ghost_flags info) us = us"
+      by (rule drop_ghost_all)
+         (use ng len[OF Some[unfolded res]] in \<open>auto simp: ref_param_ghost_flags_def split_beta\<close>)
+    show ?thesis by (simp add: dv Some res du)
+  qed
 qed
 
 (* The results of a function with one ref parameter and the unit type. *)
