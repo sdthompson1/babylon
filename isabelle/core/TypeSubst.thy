@@ -87,51 +87,9 @@ lemma is_finite_integer_type_apply_subst:
   "is_finite_integer_type ty \<Longrightarrow> apply_subst subst ty = ty"
   by (cases ty) auto
 
-(* Type variables after applying a substitution come from:
-   - type variables in ty that are not in dom(subst), OR
-   - type variables in the range of subst (for substituted vars) *)
-lemma apply_subst_tyvars_result:
-  "type_tyvars (apply_subst subst ty) \<subseteq>
-   (type_tyvars ty - fset (fmdom subst)) \<union> subst_range_tyvars subst"
-proof (induction ty)
-  case (CoreTy_Record flds)
-  show ?case
-  proof
-    fix x assume "x \<in> type_tyvars (apply_subst subst (CoreTy_Record flds))"
-    then obtain name ty where mem: "(name, ty) \<in> set flds"
-      and x_in: "x \<in> type_tyvars (apply_subst subst ty)"
-      by auto
-    from CoreTy_Record.IH mem
-    have "type_tyvars (apply_subst subst ty) \<subseteq>
-          (type_tyvars ty - fset (fmdom subst)) \<union> subst_range_tyvars subst"
-      by auto
-    with x_in have "x \<in> (type_tyvars ty - fset (fmdom subst)) \<union> subst_range_tyvars subst"
-      by auto
-    moreover have "type_tyvars ty \<subseteq> type_tyvars (CoreTy_Record flds)"
-      using mem by auto
-    ultimately show "x \<in> (type_tyvars (CoreTy_Record flds) - fset (fmdom subst)) \<union> subst_range_tyvars subst"
-      by auto
-  qed
-next
-  case (CoreTy_Var n)
-  then show ?case by (cases "fmlookup subst n"; auto simp: subst_range_tyvars_def fmran'I)
-qed (auto)
-
-(* Corollary: If n is in dom(subst) and not in range(subst), it's eliminated from result *)
-corollary apply_subst_eliminates_dom:
-  assumes "n \<in> fset (fmdom subst)"
-      and "n \<notin> subst_range_tyvars subst"
-  shows "n \<notin> type_tyvars (apply_subst subst ty)"
-proof -
-  have "type_tyvars (apply_subst subst ty) \<subseteq>
-        (type_tyvars ty - fset (fmdom subst)) \<union> subst_range_tyvars subst"
-    by (rule apply_subst_tyvars_result)
-  thus ?thesis using assms by auto
-qed
-
-(* Decomposition (converse refinement of apply_subst_tyvars_result): every type
-   variable of apply_subst subst ty either survives from ty untouched (in ty, outside
-   dom subst), or arises by substituting some domain variable a that occurs in ty. *)
+(* Decomposition: every type variable of apply_subst subst ty either survives from
+   ty untouched (in ty, outside dom subst), or arises by substituting some domain
+   variable a that occurs in ty. *)
 lemma type_tyvars_apply_subst_decompose:
   assumes "c \<in> type_tyvars (apply_subst subst ty)"
   shows "(c \<in> type_tyvars ty \<and> c |\<notin>| fmdom subst)
@@ -177,37 +135,40 @@ next
   then show ?case by auto
 qed auto
 
-(* Substitution is identity when domain is disjoint from the type's type variables *)
-lemma apply_subst_disjoint_id:
-  "type_tyvars ty \<inter> fset (fmdom subst) = {} \<Longrightarrow> apply_subst subst ty = ty"
-proof (induction ty)
-  case (CoreTy_Datatype name tyargs)
-  hence "\<forall>arg \<in> set tyargs. apply_subst subst arg = arg" by auto
-  thus ?case using CoreTy_Datatype by (simp add: map_idI)
-next
-  case (CoreTy_Record flds)
-  have disjoint: "\<And>name ty. (name, ty) \<in> set flds \<Longrightarrow> type_tyvars ty \<inter> fset (fmdom subst) = {}"
-  proof -
-    fix name ty assume "(name, ty) \<in> set flds"
-    hence "type_tyvars ty \<subseteq> type_tyvars (CoreTy_Record flds)" by auto
-    thus "type_tyvars ty \<inter> fset (fmdom subst) = {}"
-      using CoreTy_Record.prems by auto
+(* A coarser form of the decomposition. Type variables after applying a
+   substitution come from:
+   - type variables in ty that are not in dom(subst), OR
+   - type variables in the range of subst (for substituted vars) *)
+lemma apply_subst_tyvars_result:
+  "type_tyvars (apply_subst subst ty) \<subseteq>
+   (type_tyvars ty - fset (fmdom subst)) \<union> subst_range_tyvars subst"
+proof
+  fix c assume "c \<in> type_tyvars (apply_subst subst ty)"
+  from type_tyvars_apply_subst_decompose[OF this]
+  consider "c \<in> type_tyvars ty" and "c |\<notin>| fmdom subst"
+    | a where "a |\<in>| fmdom subst"
+        and "c \<in> type_tyvars (apply_subst subst (CoreTy_Var a))"
+    by blast
+  then show "c \<in> (type_tyvars ty - fset (fmdom subst)) \<union> subst_range_tyvars subst"
+  proof cases
+    case 1
+    then show ?thesis by simp
+  next
+    case (2 a)
+    from 2(1) obtain t where t: "fmlookup subst a = Some t"
+      by (auto simp: fmlookup_dom_iff)
+    from t 2(2) have "c \<in> type_tyvars t" by simp
+    moreover have "t \<in> fmran' subst" using t by (rule fmran'I)
+    ultimately show ?thesis unfolding subst_range_tyvars_def by auto
   qed
-  hence "\<And>name ty. (name, ty) \<in> set flds \<Longrightarrow> apply_subst subst ty = ty"
-    using CoreTy_Record.IH by auto
-  hence "map (\<lambda>(name, ty). (name, apply_subst subst ty)) flds = flds"
-    by (induction flds) auto
-  thus ?case by simp
-next
-  case (CoreTy_Var n)
-  thus ?case by (simp add: fmdom_notD)
-qed (simp_all)
+qed
 
-(* Special case: If n doesn't occur in ty, then applying singleton_subst n ty'
-   leaves ty unchanged *)
-corollary apply_subst_singleton_no_occurs:
-  "\<not> occurs n ty \<Longrightarrow> apply_subst (singleton_subst n ty') ty = ty"
-  using apply_subst_disjoint_id occurs_def singleton_subst_def by simp
+(* Corollary: If n is in dom(subst) and not in range(subst), it's eliminated from result *)
+corollary apply_subst_eliminates_dom:
+  assumes "n \<in> fset (fmdom subst)"
+      and "n \<notin> subst_range_tyvars subst"
+  shows "n \<notin> type_tyvars (apply_subst subst ty)"
+  using apply_subst_tyvars_result[of subst ty] assms by auto
 
 (* If s1 and s2 have the same *effect* on each type variable of ty - that is,
    apply_subst s1 (Var v) = apply_subst s2 (Var v) - then they agree on ty. This is
@@ -254,6 +215,27 @@ proof (rule apply_subst_cong_on_tyvars_val)
   thus "apply_subst s1 (CoreTy_Var v) = apply_subst s2 (CoreTy_Var v)"
     using assms by simp
 qed
+
+(* Substitution is identity when domain is disjoint from the type's type variables:
+   on those variables it agrees with the empty substitution. *)
+lemma apply_subst_disjoint_id:
+  assumes "type_tyvars ty \<inter> fset (fmdom subst) = {}"
+  shows "apply_subst subst ty = ty"
+proof -
+  have "apply_subst subst ty = apply_subst fmempty ty"
+  proof (rule apply_subst_cong_on_tyvars)
+    fix v assume "v \<in> type_tyvars ty"
+    with assms have "v |\<notin>| fmdom subst" by blast
+    then show "fmlookup subst v = fmlookup fmempty v" by (simp add: fmdom_notD)
+  qed
+  then show ?thesis by simp
+qed
+
+(* Special case: If n doesn't occur in ty, then applying singleton_subst n ty'
+   leaves ty unchanged *)
+corollary apply_subst_singleton_no_occurs:
+  "\<not> occurs n ty \<Longrightarrow> apply_subst (singleton_subst n ty') ty = ty"
+  using apply_subst_disjoint_id occurs_def singleton_subst_def by simp
 
 (* Substituting runtime types preserves runtime-ness (stated in terms of is_runtime_type_g).
    Here, ty is judged with ghost set G and runtime variables R, and the result with G'
@@ -456,141 +438,6 @@ next
   qed
 qed
 
-(* Helper: map_of on zipped lists with mapped second component *)
-lemma map_of_zip_map:
-  assumes "length vars = length tys"
-  shows "map_of (zip vars (map f tys)) = map_option f \<circ> map_of (zip vars tys)"
-proof
-  fix n
-  show "map_of (zip vars (map f tys)) n = (map_option f \<circ> map_of (zip vars tys)) n"
-    using assms by (induction vars tys rule: list_induct2) auto
-qed
-
-lemma fmlookup_zip_map:
-  assumes "length vars = length tys"
-      and "fmlookup (fmap_of_list (zip vars tys)) n = Some ty"
-  shows "fmlookup (fmap_of_list (zip vars (map f tys))) n = Some (f ty)"
-  using assms map_of_zip_map[OF assms(1), of f]
-  by (simp add: fmlookup_of_list)
-
-(* Applying a substitution built from (vars -> map (apply_subst s) tys) is the same
-   as first applying the (vars -> tys) substitution, then applying s.
-
-   This is the capture-avoiding form: the type may mention type variables outside `vars`,
-   provided `s` is the identity on them (they are not in s's domain). Concretely, a
-   payload/signature type may mention module-level abstract types (outside the function/ctor's
-   own type parameters `vars`), and as long as the outer substitution `s` does not touch those
-   abstract types, the two substitution orders still commute.
-
-   See also the specialized form, apply_subst_compose_zip, below. *)
-lemma apply_subst_compose_zip_extra:
-  assumes len_eq: "length vars = length tys"
-      and tyvars_ok: "\<And>n. n \<in> type_tyvars ty \<Longrightarrow> n \<in> set vars \<or> n |\<notin>| fmdom s"
-      and distinct_vars: "distinct vars"
-  shows "apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) ty
-       = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) ty)"
-  using assms
-proof (induction ty)
-  case (CoreTy_Var n)
-  show ?case
-  proof (cases "n \<in> set vars")
-    case True
-    then obtain i where i_bound: "i < length vars" and vars_i: "vars ! i = n"
-      by (metis in_set_conv_nth)
-    with len_eq have i_bound_tys: "i < length tys" by simp
-    have lookup_eq: "fmlookup (fmap_of_list (zip vars tys)) n = Some (tys ! i)"
-      using i_bound i_bound_tys vars_i distinct_vars
-      by (metis fmap_of_list.rep_eq len_eq map_of_zip_nth)
-    hence "fmlookup (fmap_of_list (zip vars (map (apply_subst s) tys))) n
-         = Some (apply_subst s (tys ! i))"
-      by (simp add: len_eq fmlookup_zip_map)
-    thus ?thesis using lookup_eq by simp
-  next
-    case False
-    \<comment> \<open>n not among vars: not in either zip's domain, and s fixes it. \<close>
-    from False have not_in_zip: "fmlookup (fmap_of_list (zip vars tys)) n = None"
-      by (simp add: fmlookup_of_list len_eq)
-    from False have not_in_zip2: "fmlookup (fmap_of_list (zip vars (map (apply_subst s) tys))) n = None"
-      by (simp add: fmlookup_of_list len_eq)
-    from CoreTy_Var.prems(2)[of n] False have "n |\<notin>| fmdom s" by simp
-    hence "fmlookup s n = None" by (simp add: fmdom_notD)
-    thus ?thesis using not_in_zip not_in_zip2 by simp
-  qed
-next
-  case (CoreTy_Datatype name tyargs)
-  have "\<And>arg. arg \<in> set tyargs \<Longrightarrow>
-          apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) arg
-        = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) arg)"
-    using CoreTy_Datatype.IH CoreTy_Datatype.prems(2) distinct_vars len_eq by auto
-  thus ?case by simp
-next
-  case (CoreTy_Record flds)
-  have "\<And>nm t. (nm, t) \<in> set flds \<Longrightarrow>
-          apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) t
-        = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) t)"
-  proof -
-    fix nm t assume mem: "(nm, t) \<in> set flds"
-    have "\<And>n. n \<in> type_tyvars t \<Longrightarrow> n \<in> set vars \<or> n |\<notin>| fmdom s"
-      using CoreTy_Record.prems(2) mem by force
-    thus "apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) t
-        = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) t)"
-      using CoreTy_Record.IH mem distinct_vars len_eq by simp
-  qed
-  hence "map (\<lambda>(nm, t). (nm, apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) t)) flds
-       = map (\<lambda>(nm, t). (nm, apply_subst s (apply_subst (fmap_of_list (zip vars tys)) t))) flds"
-    by (induction flds) auto
-  also have "... = map ((\<lambda>(nm, t). (nm, apply_subst s t)) \<circ>
-                        (\<lambda>(nm, t). (nm, apply_subst (fmap_of_list (zip vars tys)) t))) flds"
-    by (simp add: case_prod_unfold comp_def)
-  finally show ?case by simp
-next
-  case (CoreTy_Array elemTy dims)
-  thus ?case by simp
-qed simp_all
-
-(* Corollary of apply_subst_compose_zip_extra for mapping over a list of types: each
-   type may mention variables outside `vars` provided `s` fixes them. *)
-lemma map_apply_subst_compose_zip_extra:
-  assumes len_eq: "length vars = length tys"
-      and tyvars_ok: "\<And>t n. t \<in> set ts \<Longrightarrow> n \<in> type_tyvars t \<Longrightarrow> n \<in> set vars \<or> n |\<notin>| fmdom s"
-      and distinct_vars: "distinct vars"
-  shows "map (apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys)))) ts
-       = map (apply_subst s) (map (apply_subst (fmap_of_list (zip vars tys))) ts)"
-proof -
-  have "\<And>t. t \<in> set ts \<Longrightarrow>
-          apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) t
-          = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) t)"
-  proof -
-    fix t assume t_in: "t \<in> set ts"
-    have "\<And>n. n \<in> type_tyvars t \<Longrightarrow> n \<in> set vars \<or> n |\<notin>| fmdom s"
-      using tyvars_ok t_in by blast
-    thus "apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) t
-          = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) t)"
-      using apply_subst_compose_zip_extra[OF len_eq _ distinct_vars] by blast
-  qed
-  thus ?thesis by simp
-qed
-
-(* Specialization of apply_subst_compose_zip_extra: when all type variables of ty are in vars,
-   the side condition on s's domain is trivially satisfied. *)
-lemma apply_subst_compose_zip:
-  assumes "length vars = length tys"
-      and "type_tyvars ty \<subseteq> set vars"
-      and "distinct vars"
-  shows "apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) ty
-       = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) ty)"
-  using assms apply_subst_compose_zip_extra[where vars = vars and tys = tys and ty = ty and s = s]
-  by blast
-
-(* Corollary for mapping over a list of types *)
-lemma map_apply_subst_compose_zip:
-  assumes "length vars = length tys"
-      and "\<forall>t \<in> set ts. type_tyvars t \<subseteq> set vars"
-      and "distinct vars"
-  shows "map (apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys)))) ts
-       = map (apply_subst s) (map (apply_subst (fmap_of_list (zip vars tys))) ts)"
-  using assms by (induction ts) (auto simp: apply_subst_compose_zip)
-
 
 (* ========================================================================== *)
 (* type_datatypes / type_datatype_list and apply_subst *)
@@ -671,53 +518,13 @@ qed auto
 lemma type_datatype_list_subst:
   "set (type_datatype_list (apply_subst subst ty))
    \<subseteq> set (type_datatype_list ty) \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-proof (induction ty)
-  case (CoreTy_Datatype dtName args)
-  show ?case
-  proof
-    fix d assume "d \<in> set (type_datatype_list (apply_subst subst (CoreTy_Datatype dtName args)))"
-    then consider "d = dtName"
-      | arg where "arg \<in> set args" "d \<in> set (type_datatype_list (apply_subst subst arg))"
-      by auto
-    then show "d \<in> set (type_datatype_list (CoreTy_Datatype dtName args))
-               \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-    proof cases
-      case 1 then show ?thesis by simp
-    next
-      case 2
-      with CoreTy_Datatype.IH[OF 2(1)] show ?thesis by auto
-    qed
-  qed
-next
-  case (CoreTy_Record flds)
-  have IH: "\<And>fld. fld \<in> set flds \<Longrightarrow>
-       set (type_datatype_list (apply_subst subst (snd fld)))
-       \<subseteq> set (type_datatype_list (snd fld)) \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-    using CoreTy_Record.IH snds.intros by blast
-  show ?case
-  proof
-    fix d assume "d \<in> set (type_datatype_list (apply_subst subst (CoreTy_Record flds)))"
-    then obtain fld where fld: "fld \<in> set flds"
-      and d: "d \<in> set (type_datatype_list (apply_subst subst (snd fld)))"
-      by (auto simp: case_prod_beta)
-    with IH[OF fld] show "d \<in> set (type_datatype_list (CoreTy_Record flds))
-                           \<union> (\<Union>t \<in> fmran' subst. set (type_datatype_list t))"
-      by auto
-  qed
-next
-  case (CoreTy_Array elemTy dims)
-  then show ?case by simp
-next
-  case (CoreTy_Var v)
-  show ?case
-  proof (cases "fmlookup subst v")
-    case None then show ?thesis by simp
-  next
-    case (Some t)
-    hence "t \<in> fmran' subst" by (rule fmran'I)
-    with Some show ?thesis by auto
-  qed
-qed simp_all
+proof -
+  have "type_datatypes (apply_subst subst (CoreTy_Var v)) \<subseteq> (\<Union>t \<in> fmran' subst. type_datatypes t)"
+    for v
+    by (auto split: option.splits dest: fmran'I)
+  with type_datatypes_apply_subst_bound[of subst ty] show ?thesis
+    unfolding set_type_datatype_list by blast
+qed
 
 
 
@@ -809,23 +616,7 @@ lemma fmlookup_compose_subst_None1:
 (* The domain of the composed substitution is the union of the two component domains. *)
 lemma fmdom_compose_subst:
   "fmdom (compose_subst s2 s1) = fmdom s2 |\<union>| fmdom s1"
-proof (rule fset_eqI)
-  fix n
-  show "n |\<in>| fmdom (compose_subst s2 s1) \<longleftrightarrow> n |\<in>| fmdom s2 |\<union>| fmdom s1"
-  proof (cases "fmlookup s1 n")
-    case None
-    hence "fmlookup (compose_subst s2 s1) n = fmlookup s2 n"
-      by (rule fmlookup_compose_subst_None1)
-    thus ?thesis using None
-      by (auto simp: fmlookup_dom_iff)
-  next
-    case (Some ty1)
-    hence "fmlookup (compose_subst s2 s1) n = Some (apply_subst s2 ty1)"
-      by (rule fmlookup_compose_subst_Some1)
-    thus ?thesis using Some
-      by (auto simp: fmlookup_dom_iff)
-  qed
-qed
+  unfolding compose_subst_def by simp
 
 (* The range of the composed substitution *)
 lemma compose_subst_range:
@@ -864,44 +655,16 @@ lemma compose_subst_empty_right [simp]:
 (* Composition of substitutions is associative *)
 lemma compose_subst_assoc:
   "compose_subst s3 (compose_subst s2 s1) = compose_subst (compose_subst s3 s2) s1"
-proof (intro fmap_ext)
+proof (rule fmap_ext)
   fix n
   show "fmlookup (compose_subst s3 (compose_subst s2 s1)) n =
         fmlookup (compose_subst (compose_subst s3 s2) s1) n"
   proof (cases "fmlookup s1 n")
     case None
-    \<comment> \<open>LHS: lookup in compose_subst s3 (compose_subst s2 s1)\<close>
-    have lhs: "fmlookup (compose_subst s3 (compose_subst s2 s1)) n =
-               (case fmlookup s2 n of
-                  Some ty \<Rightarrow> Some (apply_subst s3 ty)
-                | None \<Rightarrow> fmlookup s3 n)"
-      using None by (simp add: fmlookup_compose_subst)
-    \<comment> \<open>RHS: lookup in compose_subst (compose_subst s3 s2) s1\<close>
-    have rhs: "fmlookup (compose_subst (compose_subst s3 s2) s1) n =
-               fmlookup (compose_subst s3 s2) n"
-      using None by (simp add: fmlookup_compose_subst)
-    have rhs': "fmlookup (compose_subst s3 s2) n =
-                (case fmlookup s2 n of
-                   Some ty \<Rightarrow> Some (apply_subst s3 ty)
-                 | None \<Rightarrow> fmlookup s3 n)"
-      by (simp add: fmlookup_compose_subst)
-    show ?thesis using lhs rhs rhs' by simp
+    then show ?thesis by (simp add: fmlookup_compose_subst)
   next
     case (Some ty1)
-    \<comment> \<open>LHS: first lookup in compose_subst s2 s1, then apply s3\<close>
-    have step1: "fmlookup (compose_subst s2 s1) n = Some (apply_subst s2 ty1)"
-      using Some by (simp add: fmlookup_compose_subst)
-    have lhs: "fmlookup (compose_subst s3 (compose_subst s2 s1)) n =
-               Some (apply_subst s3 (apply_subst s2 ty1))"
-      using step1 by (simp add: fmlookup_compose_subst)
-    \<comment> \<open>RHS: lookup in s1, then apply compose_subst s3 s2\<close>
-    have rhs: "fmlookup (compose_subst (compose_subst s3 s2) s1) n =
-               Some (apply_subst (compose_subst s3 s2) ty1)"
-      using Some by (simp add: fmlookup_compose_subst)
-    \<comment> \<open>Now show these are equal using compose_subst_correct\<close>
-    have eq: "apply_subst s3 (apply_subst s2 ty1) = apply_subst (compose_subst s3 s2) ty1"
-      by (simp add: compose_subst_correct)
-    show ?thesis using lhs rhs eq by simp
+    then show ?thesis by (simp add: fmlookup_compose_subst compose_subst_correct)
   qed
 qed
 
@@ -1031,8 +794,119 @@ qed
 
 
 (* ========================================================================== *)
-(* Another variant of apply_subst_compose_zip *)
+(* Commuting a substitution with a zip-built instantiation *)
 (* ========================================================================== *)
+
+(* Helper: map_of on zipped lists with mapped second component *)
+lemma map_of_zip_map:
+  assumes "length vars = length tys"
+  shows "map_of (zip vars (map f tys)) = map_option f \<circ> map_of (zip vars tys)"
+proof
+  fix n
+  show "map_of (zip vars (map f tys)) n = (map_option f \<circ> map_of (zip vars tys)) n"
+    using assms by (induction vars tys rule: list_induct2) auto
+qed
+
+lemma fmlookup_zip_map:
+  assumes "length vars = length tys"
+      and "fmlookup (fmap_of_list (zip vars tys)) n = Some ty"
+  shows "fmlookup (fmap_of_list (zip vars (map f tys))) n = Some (f ty)"
+  using assms map_of_zip_map[OF assms(1), of f]
+  by (simp add: fmlookup_of_list)
+
+(* Lookup in a zip-built substitution whose types have been mapped. *)
+lemma fmlookup_zip_map_option:
+  assumes "length vars = length tys"
+  shows "fmlookup (fmap_of_list (zip vars (map f tys))) n
+       = map_option f (fmlookup (fmap_of_list (zip vars tys)) n)"
+  using map_of_zip_map[OF assms, of f] by (simp add: fmlookup_of_list)
+
+(* Applying a substitution built from (vars -> map (apply_subst s) tys) is the same
+   as first applying the (vars -> tys) substitution, then applying s.
+
+   This is the capture-avoiding form: the type may mention type variables outside `vars`,
+   provided `s` is the identity on them (they are not in s's domain). Concretely, a
+   payload/signature type may mention module-level abstract types (outside the function/ctor's
+   own type parameters `vars`), and as long as the outer substitution `s` does not touch those
+   abstract types, the two substitution orders still commute.
+
+   See also the specialized form, apply_subst_compose_zip, below. *)
+lemma apply_subst_compose_zip_extra:
+  assumes len_eq: "length vars = length tys"
+      and tyvars_ok: "\<And>n. n \<in> type_tyvars ty \<Longrightarrow> n \<in> set vars \<or> n |\<notin>| fmdom s"
+      and distinct_vars: "distinct vars"
+  shows "apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) ty
+       = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) ty)"
+proof -
+  let ?Z = "fmap_of_list (zip vars tys)"
+  let ?Z' = "fmap_of_list (zip vars (map (apply_subst s) tys))"
+  \<comment> \<open>On the type variables of ty, ?Z' looks up the same as "?Z, then s".\<close>
+  have "apply_subst ?Z' ty = apply_subst (compose_subst s ?Z) ty"
+  proof (rule apply_subst_cong_on_tyvars)
+    fix n assume n_in: "n \<in> type_tyvars ty"
+    have "fmlookup ?Z' n = map_option (apply_subst s) (fmlookup ?Z n)"
+      by (rule fmlookup_zip_map_option[OF len_eq])
+    also have "... = fmlookup (compose_subst s ?Z) n"
+    proof (cases "fmlookup ?Z n")
+      case None
+      \<comment> \<open>n is not among vars, so s fixes it.\<close>
+      then have "n \<notin> set vars" by (simp add: fmlookup_of_list len_eq)
+      with tyvars_ok[OF n_in] have "n |\<notin>| fmdom s" by blast
+      then have "fmlookup s n = None" by (rule fmdom_notD)
+      with None show ?thesis by (simp add: fmlookup_compose_subst)
+    next
+      case (Some t)
+      then show ?thesis by (simp add: fmlookup_compose_subst)
+    qed
+    finally show "fmlookup ?Z' n = fmlookup (compose_subst s ?Z) n" .
+  qed
+  also have "... = apply_subst s (apply_subst ?Z ty)"
+    by (rule compose_subst_correct)
+  finally show ?thesis .
+qed
+
+(* Corollary of apply_subst_compose_zip_extra for mapping over a list of types: each
+   type may mention variables outside `vars` provided `s` fixes them. *)
+lemma map_apply_subst_compose_zip_extra:
+  assumes len_eq: "length vars = length tys"
+      and tyvars_ok: "\<And>t n. t \<in> set ts \<Longrightarrow> n \<in> type_tyvars t \<Longrightarrow> n \<in> set vars \<or> n |\<notin>| fmdom s"
+      and distinct_vars: "distinct vars"
+  shows "map (apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys)))) ts
+       = map (apply_subst s) (map (apply_subst (fmap_of_list (zip vars tys))) ts)"
+proof -
+  have "\<And>t. t \<in> set ts \<Longrightarrow>
+          apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) t
+          = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) t)"
+  proof -
+    fix t assume t_in: "t \<in> set ts"
+    have "\<And>n. n \<in> type_tyvars t \<Longrightarrow> n \<in> set vars \<or> n |\<notin>| fmdom s"
+      using tyvars_ok t_in by blast
+    thus "apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) t
+          = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) t)"
+      using apply_subst_compose_zip_extra[OF len_eq _ distinct_vars] by blast
+  qed
+  thus ?thesis by simp
+qed
+
+(* Specialization of apply_subst_compose_zip_extra: when all type variables of ty are in vars,
+   the side condition on s's domain is trivially satisfied. *)
+lemma apply_subst_compose_zip:
+  assumes "length vars = length tys"
+      and "type_tyvars ty \<subseteq> set vars"
+      and "distinct vars"
+  shows "apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) ty
+       = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) ty)"
+  using assms apply_subst_compose_zip_extra[where vars = vars and tys = tys and ty = ty and s = s]
+  by blast
+
+(* Corollary for mapping over a list of types *)
+lemma map_apply_subst_compose_zip:
+  assumes "length vars = length tys"
+      and "\<forall>t \<in> set ts. type_tyvars t \<subseteq> set vars"
+      and "distinct vars"
+  shows "map (apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys)))) ts
+       = map (apply_subst s) (map (apply_subst (fmap_of_list (zip vars tys))) ts)"
+  using assms by (induction ts) (auto simp: apply_subst_compose_zip)
 
 (* A second capture-avoiding composition form, for types that are themselves
    rewritten by the outer substitution: instantiating the binders `vars` with
@@ -1053,73 +927,46 @@ lemma apply_subst_compose_zip_subst:
       and distinct_vars: "distinct vars"
   shows "apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) (apply_subst s ty)
        = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) ty)"
-proof (induction ty)
-  case (CoreTy_Var n)
-  show ?case
-  proof (cases "n \<in> set vars")
-    case True
-    then obtain i where i_bound: "i < length vars" and vars_i: "vars ! i = n"
-      by (metis in_set_conv_nth)
-    with len_eq have i_bound_tys: "i < length tys" by simp
-    have lookup_eq: "fmlookup (fmap_of_list (zip vars tys)) n = Some (tys ! i)"
-      using i_bound i_bound_tys vars_i distinct_vars
-      by (metis fmap_of_list.rep_eq len_eq map_of_zip_nth)
-    hence lookup_eq2:
-      "fmlookup (fmap_of_list (zip vars (map (apply_subst s) tys))) n
-         = Some (apply_subst s (tys ! i))"
-      by (simp add: len_eq fmlookup_zip_map)
-    from True vars_dom have "fmlookup s n = None" by (simp add: fmdom_notD)
-    thus ?thesis using lookup_eq lookup_eq2 by simp
-  next
-    case False
-    from False have not_in_zip: "fmlookup (fmap_of_list (zip vars tys)) n = None"
-      by (simp add: fmlookup_of_list len_eq)
-    from False have not_in_zip2:
-      "fmlookup (fmap_of_list (zip vars (map (apply_subst s) tys))) n = None"
-      by (simp add: fmlookup_of_list len_eq)
-    show ?thesis
+proof -
+  let ?Z = "fmap_of_list (zip vars tys)"
+  let ?Z' = "fmap_of_list (zip vars (map (apply_subst s) tys))"
+  \<comment> \<open>"s, then ?Z'" and "?Z, then s" are the same substitution.\<close>
+  have eq: "compose_subst ?Z' s = compose_subst s ?Z"
+  proof (rule fmap_ext)
+    fix n
+    show "fmlookup (compose_subst ?Z' s) n = fmlookup (compose_subst s ?Z) n"
     proof (cases "fmlookup s n")
       case None
-      thus ?thesis using not_in_zip not_in_zip2 by simp
+      moreover have "fmlookup ?Z' n = map_option (apply_subst s) (fmlookup ?Z n)"
+        by (rule fmlookup_zip_map_option[OF len_eq])
+      ultimately show ?thesis
+        by (simp add: fmlookup_compose_subst split: option.splits)
     next
-      case (Some sn)
-      \<comment> \<open>s rewrites n to the range type sn; sn's type variables avoid vars,
-          so the zip substitution leaves sn untouched.\<close>
-      have "sn \<in> fmran' s" using Some by (rule fmran'I)
-      hence "type_tyvars sn \<subseteq> subst_range_tyvars s"
+      case (Some t)
+      \<comment> \<open>s rewrites n to the range type t, so n is not among vars; t's type
+          variables avoid vars, so the zip substitution leaves t untouched.\<close>
+      have "n |\<in>| fmdom s" using Some by (rule fmdomI)
+      then have "n \<notin> set vars" using vars_dom by blast
+      then have Z_none: "fmlookup ?Z n = None"
+        by (simp add: fmlookup_of_list len_eq)
+      have "t \<in> fmran' s" using Some by (rule fmran'I)
+      then have "type_tyvars t \<subseteq> subst_range_tyvars s"
         unfolding subst_range_tyvars_def by auto
-      hence "type_tyvars sn \<inter> set vars = {}"
+      then have "type_tyvars t \<inter> set vars = {}"
         using vars_rng by auto
-      hence "type_tyvars sn
-               \<inter> fset (fmdom (fmap_of_list (zip vars (map (apply_subst s) tys)))) = {}"
+      then have "type_tyvars t \<inter> fset (fmdom ?Z') = {}"
         using fmdom_fmap_of_list_zip[of vars "map (apply_subst s) tys"] len_eq by simp
-      hence "apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) sn = sn"
+      then have "apply_subst ?Z' t = t"
         by (rule apply_subst_disjoint_id)
-      thus ?thesis using Some not_in_zip by simp
+      with Some Z_none show ?thesis by (simp add: fmlookup_compose_subst)
     qed
   qed
-next
-  case (CoreTy_Datatype name tyargs)
-  have "\<And>arg. arg \<in> set tyargs \<Longrightarrow>
-          apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) (apply_subst s arg)
-        = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) arg)"
-    using CoreTy_Datatype.IH by blast
-  thus ?case by simp
-next
-  case (CoreTy_Record flds)
-  have "\<And>nm t. (nm, t) \<in> set flds \<Longrightarrow>
-          apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys))) (apply_subst s t)
-        = apply_subst s (apply_subst (fmap_of_list (zip vars tys)) t)"
-    using CoreTy_Record.IH by force
-  hence "map (\<lambda>(nm, t). (nm, apply_subst (fmap_of_list (zip vars (map (apply_subst s) tys)))
-                                (apply_subst s t))) flds
-       = map (\<lambda>(nm, t). (nm, apply_subst s (apply_subst (fmap_of_list (zip vars tys)) t))) flds"
-    by (induction flds) auto
-  thus ?case by (simp add: case_prod_unfold comp_def)
-next
-  case (CoreTy_Array elemTy dims)
-  thus ?case by simp
-qed simp_all
+  have "apply_subst ?Z' (apply_subst s ty) = apply_subst (compose_subst ?Z' s) ty"
+    by (rule compose_subst_correct[symmetric])
+  also have "... = apply_subst s (apply_subst ?Z ty)"
+    unfolding eq by (rule compose_subst_correct)
+  finally show ?thesis .
+qed
 
 (* The workhorse form of the above, with the binder-avoidance condition
    phrased as subst_names-disjointness - exactly the shape supplied by
@@ -1170,14 +1017,7 @@ lemma idempotent_subst_empty [simp]:
 lemma apply_subst_idem_dom_free:
   assumes "idempotent_subst s"
   shows "type_tyvars (apply_subst s ty) \<inter> fset (fmdom s) = {}"
-proof -
-  have "type_tyvars (apply_subst s ty) \<subseteq>
-        (type_tyvars ty - fset (fmdom s)) \<union> subst_range_tyvars s"
-    by (rule apply_subst_tyvars_result)
-  moreover have "subst_range_tyvars s \<inter> fset (fmdom s) = {}"
-    using assms unfolding idempotent_subst_def .
-  ultimately show ?thesis by auto
-qed
+  using apply_subst_tyvars_result[of s ty] assms[unfolded idempotent_subst_def] by auto
 
 (* Applying an idempotent substitution twice is the same as applying it once.
    (This is the "other" definition of idempotency.) *)
