@@ -3,19 +3,16 @@ theory ExternContract
 begin
 
 (* This file defines the obligations that all extern functions are expected to satisfy.
-   Discharging these is the responsibility of whoever provides the extern functions.
-   The typing and purity obligations are about the inputs at which the function is
-   defined (returns Some), and ask nothing of it where it returns None. Ghost
-   independence also relates the inputs at which it is undefined. *)
+   Discharging these is the responsibility of whoever provides the extern functions. *)
 
-(* Typing: for every valid input (type args, term args, world) at which it is
-   defined, the extern function returns a valid return value of the (substituted)
-   return type, together with a valid list of ref updates (one per Ref parameter)
-   at the (substituted) Ref-parameter types.
-   "Valid input" means that there is one type arg for each type parameter, that the
-   type args are ground, well-kinded types (but not necessarily runtime types;
-   extern functions can be called from ghost code), and that the term args (values)
-   have the substituted parameter types. *)
+(* Typing: for every well-typed input, the output is either "None", or "Some" with
+   well-typed outputs.
+   "Well-typed input" more specifically means that there is one type arg for each
+   type parameter, that the type args are ground, well-kinded types (but not necessarily
+   runtime types - extern functions can be called from ghost code), and that the term
+   args (values) have the substituted parameter types.
+   "Well-typed outputs" more specifically means a return value of the substituted return
+   type, and the correct number of ref updates, of the substituted ref arg types. *)
 definition extern_fun_well_typed :: "CoreTyEnv \<Rightarrow> FunInfo \<Rightarrow> 'w ExternFunc \<Rightarrow> bool" where
   "extern_fun_well_typed env funInfo externFun =
    (\<forall>world tys vals.
@@ -39,19 +36,24 @@ definition extern_fun_well_typed :: "CoreTyEnv \<Rightarrow> FunInfo \<Rightarro
                     (map (\<lambda>(ty, _). apply_subst tySubst ty)
                          (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs funInfo)))))"
 
-(* An extern function marked "pure" returns the same world that was passed
-   into it, wherever it is defined. (This holds for all inputs, not just
-   well-typed ones.) *)
+(* Purity: If an extern function is marked "pure" then whenever it returns Some, the
+   world it returns must be equal to the one that was passed in. This holds for all
+   inputs, not just well-typed ones, or ones of the correct length. *)
 definition extern_fun_respects_purity :: "FunInfo \<Rightarrow> 'w ExternFunc \<Rightarrow> bool" where
   "extern_fun_respects_purity funInfo externFun =
    (\<not> FI_Impure funInfo \<longrightarrow> (\<forall>world tys vals newWorld refUpdates retVal.
         externFun world tys vals = Some (newWorld, refUpdates, retVal) \<longrightarrow> newWorld = world))"
 
-(* Ghost independence: this says that the result of an extern function is unchanged
-   by ghost erasure. Specifically, a call with all the "ghost" arguments omitted is
-   defined exactly where the full call is, and returns the same results, except that
-   the ghost ref-updates are omitted. (This holds for all inputs of the correct
-   length, not just well-typed ones.) *)
+(* Ghost independence: If an extern function has ghost arguments, then any call with the
+   ghost arguments omitted must give exactly the same result as when they are provided,
+   except that if the result is "Some" then the ghost ref updates are omitted when the
+   ghost argument inputs were omitted.
+
+   This holds for all inputs of the correct length, not just well-typed ones.
+
+   The justification for this rule is that any real implementation of the extern function
+   (e.g. a C function) would not see the ghost arguments, and so the results (and even
+   whether the behaviour is defined or not) cannot depend on the ghost arguments' values. *)
 definition extern_fun_ghost_independent :: "FunInfo \<Rightarrow> 'w ExternFunc \<Rightarrow> bool" where
   "extern_fun_ghost_independent funInfo externFun =
    (\<forall>world tys vals. length vals = length (FI_TmArgs funInfo) \<longrightarrow>
