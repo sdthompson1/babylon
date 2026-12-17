@@ -132,24 +132,18 @@ A state $S$ meets the \emph{termination conditions} if
   $\kw{while}$ statement in it has a decreases-term, where the
   statements inside the body of an $\kw{assert}$ do not count, because
   that body is never executed;
-\item the datatypes of $S$ are \emph{acyclic through their first
-  constructors}: no datatype is reached from itself in one or more steps, where a step
-  goes from a datatype $D$ to a datatype whose name occurs anywhere in
-  the payload type $\sigma$ of the first constructor of $D$, that is,
-  $\sel{S}{\isDataCtors}(C) = (D', \seq{\alpha}, \sigma)$ for the first
-  element $C$ of the list $\sel{S}{\isDataCtorsByType}(D)$.
+\item the tables $\sel{S}{\isDataCtors}$ and
+  $\sel{S}{\isDataCtorsByType}$ are acyclic through first constructors
+  (\cref{def:first-ctor-acyclic}).
 \end{enumerate}
 \end{definition}
 
 In the theories this is the predicate
 \isain{termination\_conditions}{TerminationBasics}. Its second
 condition is \isain{stmts\_loops\_decrease}{LoopsDecrease}, and its
-third is \isain{first\_ctor\_acyclic}{FirstCtorAcyclic}, a predicate
-of the two tables.
-
-A datatype of lists whose first constructor is the one for the empty
-list meets the third condition. With its two constructors in the other
-order it does not.
+third is \isain{first\_ctor\_acyclic}{FirstCtorAcyclic}, the predicate
+of two tables that well-formed environments satisfy
+(\cref{tab:wf-env}, condition 21).
 
 \begin{theorem}[\isain{core\_termination}{CoreTermination}]
 \label{thm:core-termination}
@@ -166,6 +160,9 @@ decreases-term, counted as in condition 2; that part belongs to
 The outcome need not be a value. The theorem assumes nothing about
 types: the state need not agree with an environment
 (\cref{sec:state-matches-env}), and its decreases-entries can be anything.
+If the state does agree with a well-formed environment, the third
+condition holds, because the two tables of the state are then those of
+the signature (\cref{tab:state-matches-env}, condition 10).
 A decreases-term does not make a loop or a recursion end by itself
 either. What ends it is a check: the value of the term has to go down
 from one iteration to the next, and from a call of a function to a
@@ -174,11 +171,15 @@ that is well-founded (\isain{decreases\_lt\_wf}{DecreasesOrder}), and
 where it does not, the outcome is $\oerror$. So the theorem says that
 evaluation ends, not that it succeeds.
 
-The termination conditions are not demanded anywhere. They are no part
-of typing or of the agreement of a state with an environment, and Core
-gives a meaning to programs that do not meet them: a decreases-term is
-ghost code, and the erasure of ghost code (\cref{ch:erasure}) removes
-it from every loop and every function.
+The first two termination conditions are not demanded anywhere. They
+are no part of typing or of the agreement of a state with an
+environment, and Core gives a meaning to programs that do not meet
+them: a decreases-term is ghost code, and the erasure of ghost code
+(\cref{ch:erasure}) removes it from every loop and every function.
+The third is different. It is part of the well-formedness of an
+environment, which the typing of a module asks
+(\cref{def:normalized-module-typed}), and erasure keeps it
+(\cref{sec:erase-typing}).
 
 \section{Outcomes, and how to read the rules}\label{sec:outcomes}
 
@@ -949,13 +950,13 @@ define the function with a fuel argument, and it is to be read here
 as the interpreter is in \cref{def:evaluation}: it has the result $r$
 if the function of the theories returns $r$ for some fuel, and the
 result is then the same for all greater fuels
-(\isa{default\_value\_fuel\_mono}). If the datatypes of $S$ are acyclic
-through their first constructors
+(\isa{default\_value\_fuel\_mono}). If the two tables of $S$ are
+acyclic through first constructors
 (\cref{def:termination-conditions}, condition 3), this does not happen:
 the function has a result at every type, which can be $\owrong$
-(\isain{default\_value\_has\_outcome}{DefaultValueOutcome}).
-\Cref{app:limitations} comes back to datatypes without a default
-value.
+(\isain{default\_value\_has\_outcome}{DefaultValueOutcome}). In
+particular it does not happen in a state that agrees with a
+well-formed environment (\cref{sec:eval-relation}).
 
 In executable mode a default value is not allocated for most types:
 the default arrays of allocatable type are empty, and the default

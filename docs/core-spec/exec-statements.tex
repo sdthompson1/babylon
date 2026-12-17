@@ -1520,11 +1520,10 @@ module $m$ meets the \emph{termination conditions for modules}
 \item for every such definition that has a body, every $\kw{while}$
   statement in the body has a decreases-term, counted as in condition
   2 of \cref{def:termination-conditions}; and
-\item the datatypes of the environment of $m$ are acyclic through
-  their first constructors, as in condition 3 of
-  \cref{def:termination-conditions}, with the tables
-  $\teDataCtors$ and $\teDataCtorsByType$ of the signature
-  (\isa{tyenv\_first\_ctor\_acyclic}).
+\item the environment of $m$ satisfies condition 21 of
+  \cref{tab:wf-env}: the two tables of constructors of its signature
+  are acyclic through first constructors
+  (\cref{def:first-ctor-acyclic}).
 \end{enumerate}
 
 \begin{theorem}[\isain{make\_interp\_state\_termination\_conditions}{ModuleTermination}]
@@ -1544,4 +1543,8 @@ if its normalised form does
 does, because normalising replaces abstract types in the payload types
 by their definitions, and these may mention datatypes. The theorem has
 no hypothesis about typing, and neither has
-\cref{thm:core-termination}.
+\cref{thm:core-termination}. A well-typed module meets the third
+condition without being asked: the environment of its normalised form
+is well-formed (\cref{def:normalized-module-typed}), and the condition
+is one of those of a well-formed environment. What is left to ask of
+a well-typed module is the decreases-terms.

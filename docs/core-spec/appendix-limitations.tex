@@ -59,40 +59,6 @@ be relied on.
 
 \section{What typing permits}\label{sec:lim-typing}
 
-\paragraph{Datatypes without a value, and types without a default value.}
-Core does not forbid a datatype whose payload types mention the
-datatype itself. A well-formed environment gives every datatype at
-least one constructor (\cref{tab:wf-env}, condition 20) and asks
-nothing more of this kind. Two things follow.
-
-A datatype may have no value: one with the single constructor $C$
-whose payload type is the datatype has none, since a value is a finite
-tree.
-
-A type may have no default value. The function $\fn{default\_value}$
-goes through the first constructor of a datatype
-(\cref{sec:default-value}), and where the first constructor of $D$
-has a payload whose default value needs that of $D$ again, the
-function is undefined. The term $\tmDefault{\tau}$ is well-typed at
-such a type (\rref{T-Default}) and has no outcome: a well-typed term
-without a call and without a quantifier whose evaluation does not
-terminate. The condition that excludes this is that the datatypes are
-acyclic through their first constructors
-(\cref{def:termination-conditions}, condition 3; for an environment,
-\isain{tyenv\_first\_ctor\_acyclic}{FirstCtorAcyclic}). It is a
-hypothesis of the termination theorem
-(\cref{thm:core-termination}) and is not a condition of
-well-formedness; nothing else in the theories of Core assumes it. It
-depends on the order of the constructors: a datatype of lists has a
-default value if its first constructor is the one for the empty list,
-and none if it is the other.
-
-The compiler makes a stronger check before it generates code, that no
-datatype is mentioned in a payload type of itself, directly or through
-others (\isain{datatypes\_acyclic}{DatatypeAcyclic}, which implies the
-condition above by \isa{datatypes\_acyclic\_first\_ctor}). That check
-belongs to code generation and is no part of Core.
-
 \paragraph{The default value of an extern type of unknown level.}
 In executable code a default value must not be allocated (rule R3,
 \cref{sec:default-value}). For most types this cannot fail: the
@@ -189,14 +155,16 @@ an erased module is an erasure of the initial state of the module
 The termination theorem promises an outcome, which may be $\owrong$;
 type soundness excludes $\owrong$ and promises no outcome. The
 theories state no corollary for a state that meets the hypotheses of
-both (\cref{sec:props-termination}). The termination conditions
-themselves are not demanded by typing, and a program from which ghost
-code has been erased does not meet them if it has a function
-(\cref{sec:erase-simulation}).
+both (\cref{sec:props-termination}). The decreases-terms that the
+termination conditions ask for are not demanded by typing, and a
+program from which ghost code has been erased does not meet the
+conditions if it has a function (\cref{sec:erase-simulation}).
 
 \paragraph{Linking does not check typing.}
 The definition of linking (\cref{def:linking}) asks nothing about the
-typing of the modules or of the result. That linking well-typed
+typing of the modules or of the result, with one exception: its
+condition 6 is one of the conditions of a well-formed environment,
+for the normalised result. That linking well-typed
 modules gives a well-typed module is a theorem
 (\cref{thm:link-well-typed}), stated for modules that are themselves
 results of linking; \cref{sec:link-props} says how it applies to two
@@ -207,7 +175,11 @@ A few sentences of the document draw a conclusion from the theorems
 of the theories that the theories do not state themselves, by the
 argument given where each stands: the determinism of lists of terms
 and of lvalues (\cref{sec:props-determinism}); that a call inside a
-term leaves the store as it was (\cref{sec:eval-let}); what type
+term leaves the store as it was (\cref{sec:eval-let}); that a state
+which agrees with a well-formed environment meets the third
+termination condition, and a well-typed module the third termination
+condition for modules
+(\cref{sec:eval-relation,sec:default-value,sec:initial-state}); what type
 soundness gives for a call in the initial state, and for a term that
 is typed in executable mode and evaluated in a ghost state
 (\cref{sec:type-soundness}); when the initial state is defined

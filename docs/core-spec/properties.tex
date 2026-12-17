@@ -650,8 +650,9 @@ the hypotheses of both, the two together say that there is an outcome
 and that it is sound, that is, a result of the right type or
 $\oerror$. The theories state no corollary that combines them.
 
-The termination conditions are no part of typing
-(\cref{sec:eval-relation}). A well-typed program that does not meet
-them has a meaning wherever its evaluation has an outcome, and all the
-theorems of this chapter apply to it; they say nothing of an
-evaluation that has no outcome.
+The first two termination conditions, the decreases-terms, are no part
+of typing (\cref{sec:eval-relation}); the third holds of every state
+that agrees with a well-formed environment. A well-typed program
+without decreases-terms has a meaning wherever its evaluation has an
+outcome, and all the theorems of this chapter apply to it; they say
+nothing of an evaluation that has no outcome.

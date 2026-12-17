@@ -69,6 +69,11 @@ notation & constant & theory \\
   written out in the theories}
 \corrfn{well-formed environment}{tyenv\_well\_formed}{\isa{CoreTyEnvWellFormed};
   \cref{tab:wf-env} names the conjuncts}
+\corrfn{depends through its first constructor}{first\_ctor\_deps}{\isa{FirstCtorAcyclic};
+  the names that occur in a type are \isa{type\_datatype\_list}
+  (\isa{CoreFreeVars})}
+\corrfn{acyclic through first constructors}{first\_ctor\_acyclic}{\isa{FirstCtorAcyclic};
+  of an environment, \isa{tyenv\_first\_ctor\_acyclic}}
 \corrfn{$\applysubst{\theta}{\phi}$}{apply\_subst\_to\_funinfo}{\isa{TypeSubstEnv}}
 \corrfn{$\applysubst{\theta}{(\Sigma,\Gamma)}$}{apply\_subst\_to\_tyenv}{\isa{TypeSubstEnv}}
 \corrfn{agreement on the fixed part}{tyenv\_fixed\_eq}{\isa{CoreTyEnv}}
@@ -162,6 +167,11 @@ notation & constant & theory \\
 \corrfn{$\linkresult{\seq{m}}{\sigma}$}{link\_result}{\isa{LinkModules}}
 \corrfn{runtime definitions}{link\_runtime\_ok}{\isa{LinkModules}}
 \corrfn{compatible definitions}{link\_alloc\_ok}{\isa{LinkModules}}
+\corrfn{acyclic datatypes of the result}{link\_first\_ctor\_ok}{\isa{LinkModules};
+  the function tests it by the search for a cycle
+  \isa{first\_ctor\_cycle} (\isa{FirstCtorCycle}), which finds none
+  exactly when the tables are acyclic
+  (\isa{first\_ctor\_cycle\_None\_iff})}
 \corrfn{$\links{\seq{m}}{m}$}{link\_modules}{\isa{LinkModules};
   \cref{def:linking} is its characterisation
   \isa{link\_modules\_Inr\_iff\_closure}; the function returns the

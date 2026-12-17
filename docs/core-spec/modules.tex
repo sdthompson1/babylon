@@ -637,7 +637,8 @@ substitutions of the modules are put together and are resolved against
 each other; an abstract type that now has a definition stops being a
 type variable of the environment; and the definition of an abstract
 type must keep what its declaration promised, about being a runtime
-type and about its alloc level. Linking substitutes nothing into the
+type and about its alloc level; and with the definitions in place the
+datatypes must still be acyclic through their first constructors. Linking substitutes nothing into the
 types and the terms of the modules. That is left to normalisation
 (\cref{sec:normalize}), applied to the result.
 
@@ -793,7 +794,7 @@ mention the abstract types by name.
 A module that declares an abstract type says two things about it that
 its other declarations and its code may rely on: whether it is a
 runtime type, by listing it in $\teRuntimeTypeVars$ or not, and its
-alloc level. The last two conditions ask the definition of the type
+alloc level. Two conditions ask the definition of the type
 to agree with both. Let $(\Sigma', \Gamma')$ be the environment of
 $\fn{normalize\_module}(\linkresult{\seq{m}}{\sigma})$.
 \begin{itemize}
@@ -817,6 +818,24 @@ condition. A type variable without a declared level that occurs in a
 definition counts with the level $\allocUnknown$, as in every type
 (\cref{sec:alloc-levels}).
 
+\paragraph{Keeping the datatypes acyclic.}
+A third condition is asked of the same environment
+(\isa{link\_first\_ctor\_ok}): the tables
+$\sel{\Sigma'}{\teDataCtors}$ and $\sel{\Sigma'}{\teDataCtorsByType}$
+are acyclic through first constructors
+(\cref{def:first-ctor-acyclic}). This is condition 21 of a well-formed
+environment (\cref{tab:wf-env}), for the normalised result. It is
+asked at the link because the modules can each satisfy it while the
+result does not: the dependencies of a datatype are read off the
+payload type of its first constructor, and normalising puts the
+definition of an abstract type in the place of its name. Let one
+module declare an abstract type $\alpha$ and a datatype $D$ without
+type parameters whose first constructor has the payload type
+$\tyVar{\alpha}$, and let the substitution of another be
+$[\alpha \mapsto \tyDatatype{D}{}]$. In the first module $D$ depends
+on no datatype. In the normalised link the payload type is
+$\tyDatatype{D}{}$, and $D$ depends on itself.
+
 \begin{definition}[Linking]\label{def:linking}
 The modules $\seq{m} = m_1,\dots,m_k$ \emph{link} to the module $m$,
 written $\links{\seq{m}}{m}$, if there is a substitution $\sigma$ such
@@ -832,7 +851,9 @@ that
   (\isa{link\_runtime\_ok}, for $\seq{m}$ and $\sigma$);
 \item the definitions of abstract types are compatible with the
   declared levels (\isa{link\_alloc\_ok}, for $\seq{m}$ and $\sigma$);
-  and
+\item the datatypes of the normalised result are acyclic through their
+  first constructors (\isa{link\_first\_ctor\_ok}, for $\seq{m}$ and
+  $\sigma$); and
 \item $m = \linkresult{\seq{m}}{\sigma}$.
 \end{enumerate}
 \end{definition}
@@ -866,6 +887,8 @@ error & returned if \\
   conditions 1 to 3 hold and condition 4 fails \\
 \isa{LinkAllocLevel} &
   conditions 1 to 4 hold and condition 5 fails \\
+\isa{LinkFirstCtorCycle} &
+  conditions 1 to 5 hold and condition 6 fails \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -878,7 +901,7 @@ message, and no theorem speaks of them.
 
 Linking does not type anything. It reads the names that the modules
 declare and define, the type parameters of their declarations, their
-substitutions, and, for the last two conditions, the payload types of
+substitutions, and, for conditions 4 to 6, the payload types of
 their datatypes. It does not look at a signature beyond its type
 parameters, nor at the body of a function or the value of a global
 variable. Whether the result is well-typed is the subject of
@@ -900,12 +923,23 @@ repetition: a list in which a module occurs twice does not link,
 unless the module declares and defines nothing.
 
 A module is the result of linking itself, if it satisfies the module
-invariant: if $m$ satisfies \cref{def:module-invariant}, then
-$\links{m}{m}$ (\isa{link\_modules\_singleton}). Without the
+invariant and its datatypes are acyclic: if $m$ satisfies
+\cref{def:module-invariant} and the environment of
+$\fn{normalize\_module}(m)$ satisfies condition 21 of
+\cref{tab:wf-env}, then $\links{m}{m}$
+(\isa{link\_modules\_singleton}). Without the
 invariant the result can be another module, because a linked module
 has the local context of a module scope and has no abstract type that
 is both a type variable of its environment and defined by its
-substitution.
+substitution. The second hypothesis is condition 6 of
+\cref{def:linking} for the list of one module, and the invariant does
+not give it. It holds of every module of a list that links, if the
+substitution of the module is idempotent
+(\isa{link\_modules\_input\_first\_ctor\_acyclic}): a module of the
+list has fewer datatypes than the result, and its own substitution
+puts fewer names into the payload types than the merged one. So a
+module of a list that links, if it satisfies the module invariant,
+links to itself (\isa{link\_modules\_singleton\_of\_input}).
 
 \begin{theorem}[\isain{link\_modules\_invariant}{LinkPreservesWellTyped}]
 \label{thm:link-invariant}
@@ -949,7 +983,12 @@ Some remarks on the theorem.
   $a$ and $b$ were linked, each of them once.
 
 \item \emph{That the modules link is a hypothesis.} Well-typed parts
-  may fail to link, by each of the errors of \cref{sec:linking}.
+  may fail to link, by each of the errors of \cref{sec:linking}. In
+  particular, that the datatypes of $m$ are acyclic through their
+  first constructors, which the well-formedness of its normalised
+  environment asks (\cref{tab:wf-env}, condition 21), is not derived
+  from the same fact about $a$ and $b$. It is condition 6 of
+  \cref{def:linking} for the list $\seq{m}$.
 
 \item \emph{The linked module is well-typed, not normalised.} Its
   types and terms mention the abstract types that its substitution
@@ -965,8 +1004,9 @@ Some remarks on the theorem.
 \end{itemize}
 
 With the one-module lists $\seq{a} = a$ and $\seq{b} = b$, which link
-to $a$ and to $b$ because well-typed modules satisfy the module
-invariant, the theorem says that the link of two well-typed modules,
+to $a$ and to $b$ because a well-typed module satisfies the module
+invariant and has a normalised environment that is well-formed, the
+theorem says that the link of two well-typed modules,
 if they link, is well-typed.
 
 The last theorem relates linking in steps to linking at once.

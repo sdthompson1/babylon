@@ -354,7 +354,10 @@ $(\Sigma, \Gamma)$ is well-formed and at module scope
 $\fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$ is well-formed
 (\isa{erase\_ghost\_tyenv\_well\_formed}). With local variables this
 would fail, because a ghost local variable can have a type that does
-not exist after erasure.
+not exist after erasure. The datatypes stay acyclic through their
+first constructors (\cref{tab:wf-env}, condition 21), because erasure
+removes entries of the two tables of constructors and changes no
+payload type.
 
 \section{Erased states}\label{sec:erased-states}
 

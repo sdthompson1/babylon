@@ -197,7 +197,7 @@ $\teRuntimeTypeVars$.
 \section{Well-formed environments}\label{sec:wf-env}
 
 An environment is \emph{well-formed} (\isa{tyenv\_well\_formed}) if it
-satisfies the twenty conditions of \cref{tab:wf-env}. Each is a
+satisfies the twenty-one conditions of \cref{tab:wf-env}. Each is a
 definition of its own in the theory, and the table gives the names.
 The typing rules of the next chapters do not assume a well-formed
 environment; the theorems about them do.
@@ -275,12 +275,44 @@ environment; the theorems about them do.
       \dom(\sel{\Sigma}{\teDataCtorsByType})$, and no list in the range
       of $\sel{\Sigma}{\teDataCtorsByType}$ is empty.
   & \isa{tyenv\_datatypes\_nonempty} \\
+21 & The tables $\sel{\Sigma}{\teDataCtors}$ and
+     $\sel{\Sigma}{\teDataCtorsByType}$ are acyclic through first
+     constructors (\cref{def:first-ctor-acyclic}).
+  & \isa{tyenv\_first\_ctor\_acyclic} \\
 \bottomrule
 \end{tabular}
 \caption{The conditions of a well-formed environment $(\Sigma, \Gamma)$,
 in the order of the definition \isa{tyenv\_well\_formed}.}
 \label{tab:wf-env}
 \end{table}
+
+Condition 21 is about the two tables of constructors and about nothing
+else in the environment. It is defined for any two such tables, because
+a state has the same two tables (\cref{sec:state}) and the condition
+is asked of them as well (\cref{def:termination-conditions}).
+
+\begin{definition}[Acyclic through first constructors]
+\label{def:first-ctor-acyclic}
+Let $M$ be a map from constructor names to triples
+$(D, \seq{\alpha}, \sigma)$ and $B$ a map from datatype names to lists
+of constructor names. A datatype $D$ \emph{depends through its first
+constructor} on a datatype $D'$ if the list $B(D)$ is not empty, its
+first element $C$ has an entry $M(C) = (D'', \seq{\alpha}, \sigma)$,
+and the name $D'$ occurs in the payload type $\sigma$, anywhere: also
+inside the type arguments of a datatype, the fields of a record and
+the element type of an array. The tables $M$ and $B$ are \emph{acyclic
+through first constructors} if no datatype is reached from itself in
+one or more such steps.
+\end{definition}
+
+In the theories the steps are the relation
+\isain{first\_ctor\_deps}{FirstCtorAcyclic} and the condition is
+\isain{first\_ctor\_acyclic}{FirstCtorAcyclic}; the names that occur in
+a type are \isain{type\_datatype\_list}{CoreFreeVars}. A datatype of
+lists whose first constructor is the one for the empty list meets the
+condition. With its two constructors in the other order it does not:
+the payload type of the first constructor then mentions the datatype
+itself.
 
 Some remarks on the conditions.
 
@@ -296,16 +328,26 @@ Some remarks on the conditions.
   names have the same domain (\isa{tyenv\_bytype\_dom\_subset} is the
   inclusion that is not condition 20), and that every datatype has a
   first constructor (\isa{tyenv\_datatypes\_nonempty\_first\_ctor}),
-  which is the one that its default value is built with. They do not
-  imply that every datatype has a value: nothing in Core forbids a
-  datatype whose payload types mention the datatype itself, and a
-  datatype with the single constructor $C$ whose payload type is the
-  datatype has none (\cref{app:limitations}). Nor do they imply that
-  every datatype has a default value. The condition for that is that
-  the datatypes are acyclic through their first constructors
-  (\cref{def:termination-conditions}, condition 3; for an environment,
-  \isa{tyenv\_first\_ctor\_acyclic}), and it is not a condition of
-  well-formedness.
+  which is the one that its default value is built with.
+
+\item Condition 21 is what makes the construction of a default value
+  come to an end (\cref{sec:default-value}): the default value of a
+  datatype is its first constructor applied to the default value of
+  the payload type, and without the condition the payload could ask
+  for the default value of the datatype again. A datatype may still be
+  recursive. The condition restricts the first constructor only, and
+  the payload type of any other constructor may mention the datatype
+  itself, directly or through other datatypes. It depends on the
+  order of the constructors for that reason. (The compiler makes a
+  stronger check before it generates code, that no datatype is
+  mentioned in a payload type of itself, directly or through others:
+  \isain{datatypes\_acyclic}{DatatypeAcyclic}, which implies
+  condition 21 by \isa{datatypes\_acyclic\_first\_ctor}. That check
+  belongs to code generation and is no part of Core.) The condition changes
+  when abstract types are replaced by their definitions, since a
+  definition can bring the name of a datatype into a payload type;
+  this is why linking has a check of its own for it
+  (\cref{def:linking}, condition 6).
 
 \item Condition 9 is what makes completeness independent of the
   environment (\cref{sec:complete-types}).
