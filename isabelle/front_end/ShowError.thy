@@ -207,6 +207,9 @@ fun link_error_to_string :: "LinkError \<Rightarrow> string" where
 | "link_error_to_string (LinkAllocLevel names) =
      ''type might be allocated, but this was not declared in the interface: ''
        @ intercalate '', '' (map quote names)"
+| "link_error_to_string (LinkFirstCtorCycle names) =
+     ''datatype contains itself through its first constructor: ''
+       @ intercalate '', '' (map quote names)"
 
 
 (*-----------------------------------------------------------------------------*)

@@ -500,7 +500,7 @@ proof -
               tyenv_fun_return_types_complete_def
               tyenv_ctor_tyvars_fresh_def tyenv_fun_tyvars_fresh_def
               tyenv_runtime_tyvars_subset_def tyenv_abstract_types_subset_def
-              tyenv_datatypes_nonempty_def empty_module_tyenv_def
+              tyenv_datatypes_nonempty_def tyenv_first_ctor_acyclic_def empty_module_tyenv_def
     by simp
   have scope: "tyenv_module_scope empty_module_tyenv"
     unfolding tyenv_module_scope_def empty_module_tyenv_def by simp

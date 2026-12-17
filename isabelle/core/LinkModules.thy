@@ -1,5 +1,5 @@
 theory LinkModules
-  imports CoreModule MergeAllSubsts CoreAllocLevel
+  imports CoreModule MergeAllSubsts CoreAllocLevel SubstAbsorption FirstCtorCycle
 begin
 
 (* The **link_modules** function merges a list of CoreModules into a single
@@ -60,6 +60,14 @@ begin
    the type that T resolves to must have alloc level \<le> L. This is checked by
    link_alloc_ok (with a separate executable version, link_alloc_ok_code).
 
+   Linking also checks first-constructor acyclicity (LinkFirstCtorCycle on
+   failure): in the normalized result, no datatype may be mentioned in the
+   payload type of its own first constructor, directly or through the first
+   constructors of other datatypes (tyenv_first_ctor_acyclic,
+   FirstCtorAcyclic.thy). The inputs can each satisfy this while their link
+   does not, because resolving an abstract type adds dependencies. This is
+   checked by link_first_ctor_ok (executable version: link_first_ctor_ok_code).
+
    link_modules is **executable**. Its behaviour on success is specified by:
 
      link_modules_Inr_iff:
@@ -69,6 +77,7 @@ begin
          \<and> (\<exists>\<sigma>. merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>
                \<and> link_runtime_ok ms \<sigma>
                \<and> link_alloc_ok ms \<sigma>
+               \<and> link_first_ctor_ok ms \<sigma>
                \<and> m = link_result ms \<sigma>)
 
    (and link_modules_Inr_iff_closure, the same statement with merge_all_substs
@@ -85,7 +94,8 @@ begin
       error for any non-empty m.
 
     - link_modules_singleton: link_modules [m] = Inr m, under the standing
-      module invariant (core_module_invariant, CoreModule.thy).
+      module invariant (core_module_invariant, CoreModule.thy) and
+      first-constructor acyclicity of the normalized m.
 
    Note the raw result of link_modules is generally NOT independently
    well-kinded - its types may still mention abstract names that linking has
@@ -586,6 +596,144 @@ qed
 
 
 (* ========================================================================== *)
+(* The first-constructor check                                                *)
+(* ========================================================================== *)
+
+(* After merge_all_substs succeeds with \<sigma>, the datatypes of the normalized
+   result must be acyclic through their first constructors
+   (FirstCtorAcyclic.thy). As for the two checks above, the env is the
+   normalized one: the dependencies of a datatype are read off its payload
+   types, and resolving an abstract type adds to them. *)
+definition link_first_ctor_ok :: "CoreModule list \<Rightarrow> TypeSubst \<Rightarrow> bool" where
+  "link_first_ctor_ok ms \<sigma> =
+     tyenv_first_ctor_acyclic (CM_TyEnv (normalize_module (link_result ms \<sigma>)))"
+
+(* Executable form: the cycle search of FirstCtorCycle.thy. *)
+lemma link_first_ctor_ok_code [code]:
+  "link_first_ctor_ok ms \<sigma> =
+     (let env = CM_TyEnv (normalize_module (link_result ms \<sigma>))
+      in first_ctor_cycle (TE_DataCtors env) (TE_DataCtorsByType env) = None)"
+  unfolding link_first_ctor_ok_def tyenv_first_ctor_acyclic_def Let_def
+  by (simp add: first_ctor_cycle_None_iff)
+
+(* The datatypes of a cycle, for the LinkFirstCtorCycle payload. Purely
+   diagnostic. *)
+definition link_first_ctor_cycle_names :: "CoreModule list \<Rightarrow> TypeSubst \<Rightarrow> string list" where
+  "link_first_ctor_cycle_names ms \<sigma> =
+     (let env = CM_TyEnv (normalize_module (link_result ms \<sigma>))
+      in case first_ctor_cycle (TE_DataCtors env) (TE_DataCtorsByType env) of
+           Some cycle \<Rightarrow> cycle
+         | None \<Rightarrow> [])"
+
+(* The check depends only on the multiset of inputs (with a fixed \<sigma>). *)
+lemma link_first_ctor_ok_mset_cong:
+  assumes m: "mset ms = mset ms'"
+      and disj: "link_fields_disjoint ms"
+  shows "link_first_ctor_ok ms \<sigma> = link_first_ctor_ok ms' \<sigma>"
+  unfolding link_first_ctor_ok_def
+  by (simp add: link_result_mset_cong[OF m disj])
+
+(* The two constructor tables of the normalized result. *)
+lemma normalize_link_result_DataCtors:
+  "TE_DataCtors (CM_TyEnv (normalize_module (link_result ms \<sigma>)))
+     = fmmap (apply_subst_to_datactor \<sigma>) (fmlist_union (map (\<lambda>x. TE_DataCtors (CM_TyEnv x)) ms))"
+  by (simp add: normalize_module_def link_result_def apply_subst_to_tyenv_def)
+
+lemma normalize_link_result_DataCtorsByType:
+  "TE_DataCtorsByType (CM_TyEnv (normalize_module (link_result ms \<sigma>)))
+     = fmlist_union (map (\<lambda>x. TE_DataCtorsByType (CM_TyEnv x)) ms)"
+  by (simp add: normalize_module_def link_result_def apply_subst_to_tyenv_def)
+
+(* The check passes from a list of inputs to a sub-list with a less resolving
+   substitution: the sub-list has fewer datatypes, and its payloads mention
+   fewer. *)
+lemma link_first_ctor_ok_sublist:
+  assumes ok: "link_first_ctor_ok ms \<sigma>"
+      and disj: "link_fields_disjoint ms"
+      and sub: "set as \<subseteq> set ms"
+      and le: "\<And>ty. set (type_datatype_list (apply_subst \<sigma>' ty))
+                     \<subseteq> set (type_datatype_list (apply_subst \<sigma> ty))"
+  shows "link_first_ctor_ok as \<sigma>'"
+proof -
+  let ?C = "\<lambda>xs. fmlist_union (map (\<lambda>x. TE_DataCtors (CM_TyEnv x)) xs)"
+  let ?B = "\<lambda>xs. fmlist_union (map (\<lambda>x. TE_DataCtorsByType (CM_TyEnv x)) xs)"
+  have djC: "fmdisjoint_list (map (\<lambda>x. TE_DataCtors (CM_TyEnv x)) ms)"
+   and djB: "fmdisjoint_list (map (\<lambda>x. TE_DataCtorsByType (CM_TyEnv x)) ms)"
+    using disj unfolding link_fields_disjoint_def by blast+
+  have subf: "set (map f as) \<subseteq> set (map f ms)" for f :: "CoreModule \<Rightarrow> 'b"
+    using sub by auto
+  have lkC: "\<And>k v. fmlookup (?C as) k = Some v \<Longrightarrow> fmlookup (?C ms) k = Some v"
+    using fmlist_union_sublist_lookup[OF djC subf] .
+  have lkB: "\<And>k v. fmlookup (?B as) k = Some v \<Longrightarrow> fmlookup (?B ms) k = Some v"
+    using fmlist_union_sublist_lookup[OF djB subf] .
+  have "first_ctor_tables_le (fmmap (apply_subst_to_datactor \<sigma>') (?C as)) (?B as)
+                             (fmmap (apply_subst_to_datactor \<sigma>) (?C ms)) (?B ms)"
+    unfolding first_ctor_tables_le_def
+  proof (intro allI impI)
+    fix d c cs dt tyvars payloadTy
+    assume d: "fmlookup (?B as) d = Some (c # cs)"
+       and c: "fmlookup (fmmap (apply_subst_to_datactor \<sigma>') (?C as)) c
+                 = Some (dt, tyvars, payloadTy)"
+    from c obtain entry where e: "fmlookup (?C as) c = Some entry"
+        and e': "apply_subst_to_datactor \<sigma>' entry = (dt, tyvars, payloadTy)"
+      by (cases "fmlookup (?C as) c") auto
+    obtain dt0 tyvars0 payload0 where entry: "entry = (dt0, tyvars0, payload0)"
+      by (cases entry) auto
+    have p: "payloadTy = apply_subst \<sigma>' payload0" using e' entry by simp
+    have "fmlookup (fmmap (apply_subst_to_datactor \<sigma>) (?C ms)) c
+            = Some (dt0, tyvars0, apply_subst \<sigma> payload0)"
+      using lkC[OF e] entry by simp
+    with lkB[OF d] le[of payload0] p
+    show "\<exists>cs' dt' tyvars' payloadTy'.
+            fmlookup (?B ms) d = Some (c # cs')
+          \<and> fmlookup (fmmap (apply_subst_to_datactor \<sigma>) (?C ms)) c
+                = Some (dt', tyvars', payloadTy')
+          \<and> set (type_datatype_list payloadTy) \<subseteq> set (type_datatype_list payloadTy')"
+      by blast
+  qed
+  with ok show ?thesis
+    unfolding link_first_ctor_ok_def tyenv_first_ctor_acyclic_def
+              normalize_link_result_DataCtors normalize_link_result_DataCtorsByType
+    by (rule first_ctor_acyclic_mono)
+qed
+
+(* The substitution condition of link_first_ctor_ok_sublist, for the merged
+   substitutions of a list and of a sub-multiset of it: the larger closure
+   absorbs the smaller one (closure_absorb_type_raw), and substitution only
+   adds datatypes. *)
+lemma merge_all_substs_sublist_absorb:
+  assumes merge_ss: "merge_all_substs ss = Inr \<sigma>"
+      and merge_us: "merge_all_substs us = Inr \<sigma>'"
+      and sub: "mset us \<subseteq># mset ss"
+  shows "apply_subst \<sigma> (apply_subst \<sigma>' ty) = apply_subst \<sigma> ty"
+proof -
+  have acyc_us: "acyclic_subst_deps (fmlist_union us)"
+   and clos_us: "is_subst_closure (fmlist_union us) \<sigma>'"
+    using merge_us merge_all_substs_Inr_iff[of us \<sigma>'] by blast+
+  have disj_ss: "fmdisjoint_list ss"
+   and clos_ss: "is_subst_closure (fmlist_union ss) \<sigma>"
+    using merge_ss merge_all_substs_Inr_iff[of ss \<sigma>] by blast+
+  have set_sub: "set us \<subseteq> set ss"
+    using sub by (metis set_mset_mono set_mset_mset)
+  have "fmlist_union ss ++\<^sub>f fmlist_union us = fmlist_union ss"
+    using fmadd_absorb_submap fmlist_union_sublist_lookup[OF disj_ss set_sub] by blast
+  then have clos_add: "is_subst_closure (fmlist_union ss ++\<^sub>f fmlist_union us) \<sigma>"
+    using clos_ss by simp
+  show ?thesis
+    using closure_absorb_type_raw[OF acyc_us clos_us clos_add] .
+qed
+
+lemma merge_all_substs_sublist_datatypes:
+  assumes "merge_all_substs ss = Inr \<sigma>"
+      and "merge_all_substs us = Inr \<sigma>'"
+      and "mset us \<subseteq># mset ss"
+  shows "set (type_datatype_list (apply_subst \<sigma>' ty))
+         \<subseteq> set (type_datatype_list (apply_subst \<sigma> ty))"
+  using type_datatype_list_subst_mono[of "apply_subst \<sigma>' ty" \<sigma>]
+  unfolding merge_all_substs_sublist_absorb[OF assms] .
+
+
+(* ========================================================================== *)
 (* Definition of link_modules                                                 *)
 (* ========================================================================== *)
 
@@ -596,9 +744,11 @@ qed
    capture-avoidance (LinkCapture otherwise); then merge the abstract-type
    substitutions (a LinkConflict or LinkCycle from merge_all_substs propagates);
    then, with the merged \<sigma> in hand, check that no runtime (non-ghost) abstract
-   type resolves to a ghost type (LinkGhostResolution otherwise) and that every
+   type resolves to a ghost type (LinkGhostResolution otherwise), that every
    declared abstract type resolves to a type of a compatible alloc level
-   (LinkAllocLevel otherwise); on success, assemble the field-wise union. *)
+   (LinkAllocLevel otherwise), and that the datatypes of the normalized result
+   are acyclic through their first constructors (LinkFirstCtorCycle otherwise);
+   on success, assemble the field-wise union. *)
 definition link_modules :: "CoreModule list \<Rightarrow> (LinkError, CoreModule) sum" where
   "link_modules ms =
      (if \<not> link_fields_disjoint ms
@@ -612,6 +762,8 @@ definition link_modules :: "CoreModule list \<Rightarrow> (LinkError, CoreModule
                then Inl (LinkGhostResolution (link_ghost_resolution_names ms \<sigma>))
                else if \<not> link_alloc_ok ms \<sigma>
                then Inl (LinkAllocLevel (link_alloc_level_names ms \<sigma>))
+               else if \<not> link_first_ctor_ok ms \<sigma>
+               then Inl (LinkFirstCtorCycle (link_first_ctor_cycle_names ms \<sigma>))
                else Inr (link_result ms \<sigma>))"
 
 
@@ -631,116 +783,25 @@ theorem link_modules_Inr_iff:
      \<and> (\<exists>\<sigma>. merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>
            \<and> link_runtime_ok ms \<sigma>
            \<and> link_alloc_ok ms \<sigma>
+           \<and> link_first_ctor_ok ms \<sigma>
            \<and> m = link_result ms \<sigma>)"
-proof (cases "link_fields_disjoint ms")
+proof (cases "link_fields_disjoint ms \<and> link_capture_ok ms")
   case False
-  then have "link_modules ms = Inl (LinkConflict (link_conflict_names ms))"
-    unfolding link_modules_def by simp
-  then show ?thesis using False by simp
+  then show ?thesis unfolding link_modules_def by auto
 next
-  case disj: True
+  case True
+  then have disj: "link_fields_disjoint ms" and cap: "link_capture_ok ms" by blast+
   show ?thesis
-  proof (cases "link_capture_ok ms")
-    case False
-    then have "link_modules ms = Inl (LinkCapture (link_capture_names ms))"
-      unfolding link_modules_def using disj by simp
-    then show ?thesis using False by simp
+  proof (cases "merge_all_substs (map CM_TypeSubst ms)")
+    case (Inl e)
+    then show ?thesis unfolding link_modules_def using disj cap by auto
   next
-    case cap: True
-    show ?thesis
-    proof (cases "merge_all_substs (map CM_TypeSubst ms)")
-      case (Inl e)
-      then have "link_modules ms = Inl e"
-        unfolding link_modules_def using disj cap by simp
-      then show ?thesis using Inl by auto
-    next
-      case (Inr \<sigma>)
-      show ?thesis
-      proof (cases "link_runtime_ok ms \<sigma>")
-        case rok: True
-        show ?thesis
-        proof (cases "link_alloc_ok ms \<sigma>")
-          case aok: True
-          have lhs: "link_modules ms = Inr (link_result ms \<sigma>)"
-            unfolding link_modules_def using disj cap Inr rok aok by simp
-          show ?thesis
-          proof
-            assume "link_modules ms = Inr m"
-            then have "m = link_result ms \<sigma>" using lhs by simp
-            then show "link_fields_disjoint ms
-                       \<and> link_capture_ok ms
-                       \<and> (\<exists>\<sigma>'. merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>'
-                              \<and> link_runtime_ok ms \<sigma>'
-                              \<and> link_alloc_ok ms \<sigma>'
-                              \<and> m = link_result ms \<sigma>')"
-              using disj cap Inr rok aok by blast
-          next
-            assume "link_fields_disjoint ms
-                    \<and> link_capture_ok ms
-                    \<and> (\<exists>\<sigma>'. merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>'
-                           \<and> link_runtime_ok ms \<sigma>'
-                           \<and> link_alloc_ok ms \<sigma>'
-                           \<and> m = link_result ms \<sigma>')"
-            then obtain \<sigma>' where "merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>'"
-                             and "m = link_result ms \<sigma>'" by blast
-            then have "m = link_result ms \<sigma>" using Inr by simp
-            then show "link_modules ms = Inr m" using lhs by simp
-          qed
-        next
-          case aok: False
-          then have lhs: "link_modules ms = Inl (LinkAllocLevel (link_alloc_level_names ms \<sigma>))"
-            unfolding link_modules_def using disj cap Inr rok by simp
-          show ?thesis
-          proof
-            assume "link_modules ms = Inr m"
-            then show "link_fields_disjoint ms
-                       \<and> link_capture_ok ms
-                       \<and> (\<exists>\<sigma>'. merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>'
-                              \<and> link_runtime_ok ms \<sigma>'
-                              \<and> link_alloc_ok ms \<sigma>'
-                              \<and> m = link_result ms \<sigma>')"
-              using lhs by simp
-          next
-            assume "link_fields_disjoint ms
-                    \<and> link_capture_ok ms
-                    \<and> (\<exists>\<sigma>'. merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>'
-                           \<and> link_runtime_ok ms \<sigma>'
-                           \<and> link_alloc_ok ms \<sigma>'
-                           \<and> m = link_result ms \<sigma>')"
-            then obtain \<sigma>' where "merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>'"
-                             and "link_alloc_ok ms \<sigma>'" by blast
-            then have "link_alloc_ok ms \<sigma>" using Inr by simp
-            with aok show "link_modules ms = Inr m" by simp
-          qed
-        qed
-      next
-        case rok: False
-        then have lhs: "link_modules ms = Inl (LinkGhostResolution (link_ghost_resolution_names ms \<sigma>))"
-          unfolding link_modules_def using disj cap Inr by simp
-        show ?thesis
-        proof
-          assume "link_modules ms = Inr m"
-          then show "link_fields_disjoint ms
-                     \<and> link_capture_ok ms
-                     \<and> (\<exists>\<sigma>'. merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>'
-                            \<and> link_runtime_ok ms \<sigma>'
-                            \<and> link_alloc_ok ms \<sigma>'
-                            \<and> m = link_result ms \<sigma>')"
-            using lhs by simp
-        next
-          assume "link_fields_disjoint ms
-                  \<and> link_capture_ok ms
-                  \<and> (\<exists>\<sigma>'. merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>'
-                         \<and> link_runtime_ok ms \<sigma>'
-                         \<and> link_alloc_ok ms \<sigma>'
-                         \<and> m = link_result ms \<sigma>')"
-          then obtain \<sigma>' where "merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>'"
-                           and "link_runtime_ok ms \<sigma>'" by blast
-          then have "link_runtime_ok ms \<sigma>" using Inr by simp
-          with rok show "link_modules ms = Inr m" by simp
-        qed
-      qed
-    qed
+    case (Inr \<sigma>)
+    have lhs: "link_modules ms = Inr m \<longleftrightarrow>
+                 link_runtime_ok ms \<sigma> \<and> link_alloc_ok ms \<sigma> \<and> link_first_ctor_ok ms \<sigma>
+                 \<and> m = link_result ms \<sigma>"
+      unfolding link_modules_def using disj cap Inr by auto
+    show ?thesis unfolding lhs using disj cap Inr by auto
   qed
 qed
 
@@ -758,6 +819,7 @@ corollary link_modules_Inr_iff_closure:
      \<and> (\<exists>\<sigma>. is_subst_closure (fmlist_union (map CM_TypeSubst ms)) \<sigma>
            \<and> link_runtime_ok ms \<sigma>
            \<and> link_alloc_ok ms \<sigma>
+           \<and> link_first_ctor_ok ms \<sigma>
            \<and> m = link_result ms \<sigma>)"
   unfolding link_modules_Inr_iff merge_all_substs_Inr_iff by blast
 
@@ -805,6 +867,7 @@ proof -
         and mer: "merge_all_substs (map CM_TypeSubst xs) = Inr \<sigma>"
         and rok: "link_runtime_ok xs \<sigma>"
         and aok: "link_alloc_ok xs \<sigma>"
+        and fok: "link_first_ctor_ok xs \<sigma>"
         and meq: "m = link_result xs \<sigma>"
       using ok link_modules_Inr_iff[of xs m] by blast
     have disj': "link_fields_disjoint ys"
@@ -817,10 +880,12 @@ proof -
       using link_runtime_ok_mset_cong[OF eq disj] rok by simp
     have aok': "link_alloc_ok ys \<sigma>"
       using link_alloc_ok_mset_cong[OF eq disj] aok by simp
+    have fok': "link_first_ctor_ok ys \<sigma>"
+      using link_first_ctor_ok_mset_cong[OF eq disj] fok by simp
     have meq': "m = link_result ys \<sigma>"
       using meq link_result_mset_cong[OF eq disj] by simp
     show ?thesis
-      using disj' cap' mer' rok' aok' meq' link_modules_Inr_iff[of ys m] by blast
+      using disj' cap' mer' rok' aok' fok' meq' link_modules_Inr_iff[of ys m] by blast
   qed
   show ?thesis using one[OF _ perm] one[OF _ perm[symmetric]] by blast
 qed
@@ -850,11 +915,14 @@ corollary link_modules_perm_fails:
      TE_TypeVars); for the same reason the alloc-level check is vacuous;
    - the type env is at module scope, so the "current scope" fields hold
      their inert module-level values.
+   The first-constructor check is of the normalized m itself, and is a
+   hypothesis: the module invariant does not give it.
    The unconditional form is false: link_result pins the inert fields to
    their conventional values and subtracts the subst domain from the tyvar
    fields, so a module violating the invariant is not returned verbatim. *)
 lemma link_modules_singleton:
   assumes inv: "core_module_invariant m"
+      and acyc: "tyenv_first_ctor_acyclic (CM_TyEnv (normalize_module m))"
   shows "link_modules [m] = Inr m"
 proof -
   have idem: "idempotent_subst (CM_TypeSubst m)"
@@ -1056,8 +1124,58 @@ proof -
       by simp
   qed
 
+  have first_ctor_ok: "link_first_ctor_ok [m] (CM_TypeSubst m)"
+    unfolding link_first_ctor_ok_def mod_eq by (rule acyc)
+
   show ?thesis
-    using disj cap_ok merge runtime_ok alloc_ok mod_eq link_modules_Inr_iff by simp
+    using disj cap_ok merge runtime_ok alloc_ok first_ctor_ok mod_eq link_modules_Inr_iff by simp
+qed
+
+(* The normalized result of a successful link is acyclic through first
+   constructors: the last clause of tyenv_well_formed for a linked env. *)
+lemma link_modules_first_ctor_acyclic:
+  assumes "link_modules ms = Inr m"
+  shows "tyenv_first_ctor_acyclic (CM_TyEnv (normalize_module m))"
+  using assms link_modules_Inr_iff[of ms m] unfolding link_first_ctor_ok_def by blast
+
+(* The hypothesis of link_modules_singleton holds of every input of a
+   successful link: an input has fewer datatypes than the link, and its own
+   substitution resolves less than the merged one. *)
+lemma link_modules_input_first_ctor_acyclic:
+  assumes ok: "link_modules ms = Inr L"
+      and m_in: "m \<in> set ms"
+      and idem: "idempotent_subst (CM_TypeSubst m)"
+  shows "tyenv_first_ctor_acyclic (CM_TyEnv (normalize_module m))"
+proof -
+  obtain \<sigma> where disj: "link_fields_disjoint ms"
+      and mer: "merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>"
+      and fok: "link_first_ctor_ok ms \<sigma>"
+    using ok link_modules_Inr_iff[of ms L] by blast
+  have mer1: "merge_all_substs [CM_TypeSubst m] = Inr (CM_TypeSubst m)"
+    using merge_all_substs_singleton[OF idem] .
+  have sub: "mset [CM_TypeSubst m] \<subseteq># mset (map CM_TypeSubst ms)"
+    using m_in by simp
+  have "link_first_ctor_ok [m] (CM_TypeSubst m)"
+    by (rule link_first_ctor_ok_sublist[OF fok disj _
+              merge_all_substs_sublist_datatypes[OF mer mer1 sub]])
+       (use m_in in simp)
+  then show ?thesis
+    unfolding link_first_ctor_ok_def tyenv_first_ctor_acyclic_def
+              normalize_link_result_DataCtors normalize_link_result_DataCtorsByType
+    by (simp add: normalize_module_def apply_subst_to_tyenv_def)
+qed
+
+(* Hence an input of a successful link links on its own. *)
+lemma link_modules_singleton_of_input:
+  assumes ok: "link_modules ms = Inr L"
+      and m_in: "m \<in> set ms"
+      and inv: "core_module_invariant m"
+  shows "link_modules [m] = Inr m"
+proof -
+  have "idempotent_subst (CM_TypeSubst m)"
+    using inv unfolding core_module_invariant_def by blast
+  from link_modules_singleton[OF inv link_modules_input_first_ctor_acyclic[OF ok m_in this]]
+  show ?thesis .
 qed
 
 

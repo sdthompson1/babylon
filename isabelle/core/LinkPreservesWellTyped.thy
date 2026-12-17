@@ -3136,6 +3136,10 @@ proof -
               fmlookup (TE_DataCtorsByType ?envM) dtName = Some ctors \<longrightarrow> ctors \<noteq> []"
         using H2 by blast
     qed
+  next
+    \<comment> \<open>The last clause is the link's own check: it does not follow from the two sides.\<close>
+    show "tyenv_first_ctor_acyclic ?envM"
+      by (rule link_modules_first_ctor_acyclic[OF linkM])
   qed
 qed
 
