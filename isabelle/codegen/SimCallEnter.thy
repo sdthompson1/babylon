@@ -59,7 +59,8 @@ proof -
       \<and> tyenv_payloads_complete ?e \<and> tyenv_ctor_tyvars_distinct ?e \<and> tyenv_ctor_tyvars_fresh ?e
       \<and> tyenv_ctors_by_type_consistent ?e \<and> tyenv_fun_types_well_kinded ?e \<and> tyenv_fun_tyvars_distinct ?e
       \<and> tyenv_fun_tyvars_fresh ?e \<and> tyenv_fun_ghost_constraint ?e \<and> tyenv_fun_return_types_complete ?e
-      \<and> tyenv_runtime_tyvars_subset ?e \<and> tyenv_abstract_types_subset ?e \<and> tyenv_datatypes_nonempty ?e"
+      \<and> tyenv_runtime_tyvars_subset ?e \<and> tyenv_abstract_types_subset ?e \<and> tyenv_datatypes_nonempty ?e
+      \<and> tyenv_first_ctor_acyclic ?e"
     using W unfolding tyenv_return_type_well_kinded_def
       tyenv_return_type_runtime_def tyenv_return_type_complete_def
       tyenv_ctors_consistent_def
@@ -72,7 +73,7 @@ proof -
       tyenv_ctor_tyvars_fresh_def tyenv_fun_tyvars_fresh_def
       tyenv_runtime_tyvars_subset_def
       tyenv_abstract_types_subset_def
-      tyenv_datatypes_nonempty_def
+      tyenv_datatypes_nonempty_def tyenv_first_ctor_acyclic_def
     by (simp add: wk rt wk0 rt0 scope_wk scope_rt) (elim conjE, intro conjI; assumption)
   show ?thesis unfolding tyenv_well_formed_def using v1 v2 v3 rest by blast
 qed

@@ -514,9 +514,15 @@ proof -
     using a19 unfolding tyenv_datatypes_nonempty_def
     by (auto split: if_splits)
 
+  \<comment> \<open>Erasure removes entries of the two constructor tables and changes no payload.\<close>
+  have c20: "tyenv_first_ctor_acyclic ?E"
+    using tyenv_well_formed_first_ctor_acyclic[OF wf]
+    unfolding tyenv_first_ctor_acyclic_def erase_ghost_tyenv_def
+    by (simp add: first_ctor_acyclic_mono[OF _ first_ctor_tables_le_filter])
+
   show ?thesis
     unfolding tyenv_well_formed_def
-    using c1 c2 c3 c4 c5 c6 c7 c8 c8cp c9 c10 c11 c12 c13 c14 c15 c16 c17 c18 c19
+    using c1 c2 c3 c4 c5 c6 c7 c8 c8cp c9 c10 c11 c12 c13 c14 c15 c16 c17 c18 c19 c20
     by blast
 qed
 

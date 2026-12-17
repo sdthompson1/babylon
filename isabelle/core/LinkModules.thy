@@ -1131,6 +1131,13 @@ proof -
     using disj cap_ok merge runtime_ok alloc_ok first_ctor_ok mod_eq link_modules_Inr_iff by simp
 qed
 
+(* The normalized result of a successful link is acyclic through first
+   constructors: the last clause of tyenv_well_formed for a linked env. *)
+lemma link_modules_first_ctor_acyclic:
+  assumes "link_modules ms = Inr m"
+  shows "tyenv_first_ctor_acyclic (CM_TyEnv (normalize_module m))"
+  using assms link_modules_Inr_iff[of ms m] unfolding link_first_ctor_ok_def by blast
+
 (* The hypothesis of link_modules_singleton holds of every input of a
    successful link: an input has fewer datatypes than the link, and its own
    substitution resolves less than the merged one. *)

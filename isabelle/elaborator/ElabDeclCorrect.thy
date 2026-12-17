@@ -611,11 +611,13 @@ proof -
       using base mono by blast
   qed
 
+  have fca': "tyenv_first_ctor_acyclic ?env'"
+    using tyenv_well_formed_first_ctor_acyclic[OF wf] by simp
   show ?thesis
     unfolding tyenv_well_formed_def
     using vars_wk' vars_rt' ghost_sub' ret_wk' ret_rt' ctors_cons' pay_wk' pay_cp' ctor_dist'
           bytype' fun_wk' fun_dist' fun_ghost' ctor_fresh' fun_fresh' rtv_sub' abs_sub' dt_ne'
-          ret_cp' fun_cp'
+          ret_cp' fun_cp' fca'
     by blast
 qed
 
@@ -1619,10 +1621,12 @@ proof -
     by (simp add: tyenv_add_global_def)
   have rrc': "tyenv_return_type_complete ?env'"
     using rrc unfolding tyenv_return_type_complete_def by (simp add: proj)
+  have fca': "tyenv_first_ctor_acyclic ?env'"
+    using tyenv_well_formed_first_ctor_acyclic[OF wf] by (simp add: tyenv_add_global_def)
   show ?thesis
     unfolding tyenv_well_formed_def
     using vwk' vrt' gvs' rwk' rrt' cons' pwk' pcp' ctd' cbt' fwk' ftd' fgc' ctf'
-          ftf' rts' ats' dne' rrc' frc'
+          ftf' rts' ats' dne' rrc' frc' fca'
     by blast
 qed
 
@@ -2700,10 +2704,12 @@ proof -
     by (simp add: tyenv_add_function_def)
   have rrc': "tyenv_return_type_complete ?env'"
     using rrc unfolding tyenv_return_type_complete_def by (simp add: proj)
+  have fca': "tyenv_first_ctor_acyclic ?env'"
+    using tyenv_well_formed_first_ctor_acyclic[OF wf] by (simp add: tyenv_add_function_def)
   show ?thesis
     unfolding tyenv_well_formed_def
     using vwk' vrt' gvs' rwk' rrt' cons' pwk' pcp' ctd' cbt' fwk' ftd' fgc' ctf'
-          ftf' rts' ats' dne' rrc' frc'
+          ftf' rts' ats' dne' rrc' frc' fca'
     by blast
 qed
 
@@ -6297,6 +6303,48 @@ proof -
   qed
 qed
 
+(* A realization by a type that mentions no datatype adds no dependency
+   between datatypes, so the elaborator's check (realization_cyclic) is not
+   needed for it: the case of an extern type. *)
+lemma realization_not_cyclic_no_datatypes:
+  assumes acyc: "tyenv_first_ctor_acyclic env"
+      and nodt: "type_datatypes target = {}"
+  shows "\<not> realization_cyclic env name target"
+proof -
+  let ?s = "fmupd name target fmempty"
+  have ran: "fmran' ?s = {target}"
+    using fmran'_singleton_subst[of name target] unfolding singleton_subst_def .
+  have le: "first_ctor_tables_le
+              (fmmap (apply_subst_to_datactor ?s) (TE_DataCtors env)) (TE_DataCtorsByType env)
+              (TE_DataCtors env) (TE_DataCtorsByType env)"
+    unfolding first_ctor_tables_le_def
+  proof (intro allI impI)
+    fix d c cs dt tyvars payloadTy
+    assume d: "fmlookup (TE_DataCtorsByType env) d = Some (c # cs)"
+       and c: "fmlookup (fmmap (apply_subst_to_datactor ?s) (TE_DataCtors env)) c
+                 = Some (dt, tyvars, payloadTy)"
+    from c obtain entry where e: "fmlookup (TE_DataCtors env) c = Some entry"
+        and e': "apply_subst_to_datactor ?s entry = (dt, tyvars, payloadTy)"
+      by (cases "fmlookup (TE_DataCtors env) c") auto
+    obtain dt0 tyvars0 payload0 where entry: "entry = (dt0, tyvars0, payload0)"
+      by (cases entry) auto
+    have p: "payloadTy = apply_subst ?s payload0" using e' entry by simp
+    have "set (type_datatype_list payloadTy) \<subseteq> set (type_datatype_list payload0)"
+      using type_datatype_list_subst[of ?s payload0] nodt
+      unfolding p ran by (simp add: set_type_datatype_list)
+    with d e entry
+    show "\<exists>cs' dt' tyvars' payloadTy'.
+            fmlookup (TE_DataCtorsByType env) d = Some (c # cs')
+          \<and> fmlookup (TE_DataCtors env) c = Some (dt', tyvars', payloadTy')
+          \<and> set (type_datatype_list payloadTy) \<subseteq> set (type_datatype_list payloadTy')"
+      by blast
+  qed
+  show ?thesis
+    unfolding realization_cyclic_def tyenv_first_ctor_acyclic_def
+    using first_ctor_acyclic_mono[OF acyc[unfolded tyenv_first_ctor_acyclic_def] le]
+    by (simp add: apply_subst_to_tyenv_def)
+qed
+
 (* Recording a realization "name |-> target" of one of the module's own
    abstract types preserves the invariant, given the elaborator's checks:
    the target is well-kinded (in particular its type variables are in scope,
@@ -6314,6 +6362,7 @@ lemma apply_realization_invariant:
       and nocap: "\<not> realization_captures env elabEnv name target"
       and res: "apply_realization name target env elabEnv m = (env', elabEnv', m')"
       and cp_t: "is_complete_type target"
+      and nocyc: "\<not> realization_cyclic env name target"
   shows "elab_decls_invariant env0 ownAbstract ctxGlobals env' elabEnv' m'"
 proof -
   let ?s = "fmupd name target fmempty"
@@ -6431,9 +6480,13 @@ proof -
       unfolding tv_env' abs_env' abs_tv by simp
     have rtv_target: "TE_RuntimeTypeVars env' |\<subseteq>| TE_TypeVars env'"
       unfolding tv_env' rtv_env' using rtv_sub by auto
+    \<comment> \<open>The last clause is the elaborator's check of the realized env.\<close>
+    have acyc': "tyenv_first_ctor_acyclic env'"
+      using nocyc unfolding realization_cyclic_def env'_eq by simp
     have "tyenv_well_formed (apply_subst_to_module_env ?s env' env)"
       by (rule tyenv_well_formed_apply_subst_to_module_env
                  [OF wf ok ok_rt cp_s abs_tv abs_target rtv_target])
+         (simp add: absorb acyc')
     then show ?thesis unfolding absorb .
   qed
 
@@ -7698,10 +7751,58 @@ proof -
   qed
   have rrc': "tyenv_return_type_complete ?env'"
     using rrc unfolding tyenv_return_type_complete_def by (simp add: proj)
+  \<comment> \<open>The new datatype makes no first-constructor cycle: no payload mentions it
+      (the payloads, old and new, are well-kinded in env, where it is not
+      declared), and the old datatypes keep their first constructors.\<close>
+  have fca': "tyenv_first_ctor_acyclic ?env'"
+    unfolding tyenv_first_ctor_acyclic_def
+  proof (rule first_ctor_acyclic_add_datatype[where name = name,
+            OF tyenv_well_formed_first_ctor_acyclic[OF wf, unfolded tyenv_first_ctor_acyclic_def]])
+    fix d c cs dt tvs p
+    assume d: "fmlookup (TE_DataCtorsByType ?env') d = Some (c # cs)"
+       and c: "fmlookup (TE_DataCtors ?env') c = Some (dt, tvs, p)"
+       and ne: "d \<noteq> name"
+    have d0: "fmlookup (TE_DataCtorsByType env) d = Some (c # cs)"
+      using d ne unfolding bt_new by simp
+    have "c \<in> set (c # cs)" by simp
+    then obtain tv0 p0 where c0: "fmlookup (TE_DataCtors env) c = Some (d, tv0, p0)"
+      using cbt d0 unfolding tyenv_ctors_by_type_consistent_def by blast
+    have "c \<notin> fst ` set ctors"
+      using fresh_ctors c0 by (blast dest: fmdomI)
+    then have "fmlookup (TE_DataCtors ?env') c = fmlookup (TE_DataCtors env) c"
+      unfolding dc_new by (rule fold_ctor_upd_lookup_fresh)
+    with c c0 have "p0 = p" by simp
+    with d0 c0
+    show "\<exists>cs' dt' tyvars' payloadTy'.
+            fmlookup (TE_DataCtorsByType env) d = Some (c # cs')
+          \<and> fmlookup (TE_DataCtors env) c = Some (dt', tyvars', payloadTy')
+          \<and> set (type_datatype_list p) \<subseteq> set (type_datatype_list payloadTy')"
+      by blast
+  next
+    fix d c cs dt tvs p
+    assume c: "fmlookup (TE_DataCtors ?env') c = Some (dt, tvs, p)"
+    have "type_datatypes p \<subseteq> fset (fmdom (TE_Datatypes env))"
+      using entry_cases[OF c]
+    proof
+      assume "(c, p) \<in> set ctors \<and> dt = name \<and> tvs = tyvars"
+      then have "is_well_kinded (env \<lparr> TE_TypeVars := TE_AbstractTypes env
+                                          |\<union>| fset_of_list tyvars \<rparr>) p"
+        using wk_p by blast
+      from is_well_kinded_type_datatypes_subset[OF this] show ?thesis by simp
+    next
+      assume "fmlookup (TE_DataCtors env) c = Some (dt, tvs, p)"
+      then have "is_well_kinded (env \<lparr> TE_TypeVars := TE_AbstractTypes env
+                                          |\<union>| fset_of_list tvs \<rparr>) p"
+        using pwk unfolding tyenv_payloads_well_kinded_def by blast
+      from is_well_kinded_type_datatypes_subset[OF this] show ?thesis by simp
+    qed
+    then show "name \<notin> set (type_datatype_list p)"
+      using fresh_dt by (auto simp: set_type_datatype_list)
+  qed
   show ?thesis
     unfolding tyenv_well_formed_def
     using vwk' vrt' gvs' rwk' rrt' cons' pwk' pcp' ctd' cbt' fwk' ftd' fgc' ctf'
-          ftf' rts' ats' dne' rrc' frc'
+          ftf' rts' ats' dne' rrc' frc' fca'
     by blast
 qed
 
@@ -8449,6 +8550,10 @@ lemma elab_datatype_decl_Inr_elim:
        (tyenv_add_datatype (DD_Name dd) (DD_TyArgs dd)
           (map (\<lambda>(cn, pay, _). (cn, pay)) ctorInfo) env)
        (DD_Name dd) (CoreTy_Datatype (DD_Name dd) [])"
+    "\<not> realization_cyclic
+         (tyenv_add_datatype (DD_Name dd) (DD_TyArgs dd)
+            (map (\<lambda>(cn, pay, _). (cn, pay)) ctorInfo) env)
+         (DD_Name dd) (CoreTy_Datatype (DD_Name dd) [])"
   | (Plain) ctorInfo where
     "DD_Name dd |\<notin>| TE_TypeVars env"
     "\<not> type_name_in_scope env elabEnv (DD_Name dd)"
@@ -8519,7 +8624,8 @@ proof (cases rule: elab_datatype_decl_Inr_elim)
       unfolding tv0 by (rule realization_captures_add_datatype_nil[OF g11]) simp
     have cp1: "is_complete_type (CoreTy_Datatype ?name [])" by simp
     show ?thesis
-      by (rule apply_realization_invariant[OF inv1 own tv1 wk1 noself1 rt1 nocap1 res cp1])
+      by (rule apply_realization_invariant[OF inv1 own tv1 wk1 noself1 rt1 nocap1 res cp1
+                                              Realize(15)])
 next
   case (Plain ctorInfo)
   \<comment> \<open>An ordinary (non-realizing) datatype declaration.\<close>
@@ -8866,6 +8972,7 @@ lemma elab_typedef_decl_Inr_elim:
     "apply_realization (DT_Name dt) target env elabEnv m = (env', elabEnv', m')"
     "is_complete_type target"
     "realization_alloc_ok env (DT_Name dt) target"
+    "\<not> realization_cyclic env (DT_Name dt) target"
   | (NewAbstract)
     "\<not> DT_Extern dt"
     "DT_Name dt |\<notin>| TE_TypeVars env"
@@ -9012,14 +9119,18 @@ proof -
       using ok unfolding elab_typedef_decl_def Let_def
       by (cases "realization_captures env elabEnv (DT_Name dt) target")
          (auto simp: g1 True own dtdef noargs et noself rt_ok' cp aok)
+    have nocyc: "\<not> realization_cyclic env (DT_Name dt) target"
+      using ok unfolding elab_typedef_decl_def Let_def
+      by (cases "realization_cyclic env (DT_Name dt) target")
+         (auto simp: g1 True own dtdef noargs et noself rt_ok' cp aok nocap)
     have res: "apply_realization (DT_Name dt) target env elabEnv m
                  = (env', elabEnv', m')"
       using ok unfolding elab_typedef_decl_def Let_def
-      by (auto simp: g1 True own dtdef noargs et noself rt_ok' cp aok nocap)
+      by (auto simp: g1 True own dtdef noargs et noself rt_ok' cp aok nocap nocyc)
     have rt_ok: "DT_Name dt |\<in>| TE_RuntimeTypeVars env \<longrightarrow> is_runtime_type env target"
       using rt_ok' by blast
     show thesis
-      by (rule Realize[OF g1 True own dtdef noargs et noself rt_ok nocap res cp aok])
+      by (rule Realize[OF g1 True own dtdef noargs et noself rt_ok nocap res cp aok nocyc])
   next
     case False
     have notin: "\<not> type_name_in_scope env elabEnv (DT_Name dt)"
@@ -9104,7 +9215,7 @@ proof (cases rule: elab_typedef_decl_Inr_elim)
     using elab_type_is_well_kinded(1)[OF td wf et] .
   show ?thesis
     by (rule apply_realization_invariant
-               [OF inv own Realize(2) wk noself rt_ok nocap res Realize(11)])
+               [OF inv own Realize(2) wk noself rt_ok nocap res Realize(11) Realize(13)])
 next
   case NewAbstract
   note notin = NewAbstract(3) and nobind = NewAbstract(6)
@@ -9153,9 +9264,15 @@ next
   have rt_ok: "DT_Name dt |\<in>| TE_RuntimeTypeVars env \<longrightarrow> is_runtime_type env ?target"
     by simp
   have cp: "is_complete_type ?target" by simp
+  \<comment> \<open>An extern type mentions no datatype, so it cannot close a cycle.\<close>
+  have wf: "tyenv_well_formed env"
+    using inv unfolding elab_decls_invariant_def by blast
+  have nocyc: "\<not> realization_cyclic env (DT_Name dt) ?target"
+    by (rule realization_not_cyclic_no_datatypes
+               [OF tyenv_well_formed_first_ctor_acyclic[OF wf]]) simp
   show ?thesis
     by (rule apply_realization_invariant
-               [OF inv own ExternRealize(4) wk noself rt_ok nocap res cp])
+               [OF inv own ExternRealize(4) wk noself rt_ok nocap res cp nocyc])
 next
   case ExternNew
   \<comment> \<open>A new extern type is a parameterless typedef whose target is well-kinded

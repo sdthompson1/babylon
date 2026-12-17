@@ -26,6 +26,10 @@ fun type_datatype_list :: "CoreType \<Rightarrow> string list" where
 | "type_datatype_list (CoreTy_Array elemTy dims) = type_datatype_list elemTy"
 | "type_datatype_list _ = []"
 
+(* As a set it is type_datatypes (CoreFreeVars.thy). *)
+lemma set_type_datatype_list: "set (type_datatype_list ty) = type_datatypes ty"
+  by (induction ty) (auto simp: case_prod_beta)
+
 (* Substitution only adds the datatypes of the substituted types. *)
 lemma type_datatype_list_subst:
   "set (type_datatype_list (apply_subst subst ty))
@@ -250,6 +254,72 @@ lemma first_ctor_tables_le_subst:
 
 lemma first_ctor_tables_le_refl: "first_ctor_tables_le ctors byType ctors byType"
   unfolding first_ctor_tables_le_def by auto
+
+(* Tables from which entries are filtered out are below the full tables. *)
+lemma first_ctor_tables_le_filter:
+  "first_ctor_tables_le (fmfilter P ctors) (fmfilter Q byType) ctors byType"
+  unfolding first_ctor_tables_le_def by (auto split: if_splits)
+
+(* A new datatype that no first-constructor payload mentions, its own included,
+   makes no cycle: nothing depends on it. The other datatypes keep their first
+   constructors, with payloads that mention no more datatypes than before. *)
+lemma first_ctor_acyclic_add_datatype:
+  assumes acyc: "first_ctor_acyclic ctors byType"
+    and old: "\<And>d c cs dt tyvars payloadTy.
+                fmlookup byType' d = Some (c # cs) \<Longrightarrow> fmlookup ctors' c = Some (dt, tyvars, payloadTy)
+                \<Longrightarrow> d \<noteq> name
+                \<Longrightarrow> \<exists>cs' dt' tyvars' payloadTy'.
+                      fmlookup byType d = Some (c # cs')
+                    \<and> fmlookup ctors c = Some (dt', tyvars', payloadTy')
+                    \<and> set (type_datatype_list payloadTy) \<subseteq> set (type_datatype_list payloadTy')"
+    and unmentioned: "\<And>d c cs dt tyvars payloadTy.
+                fmlookup byType' d = Some (c # cs) \<Longrightarrow> fmlookup ctors' c = Some (dt, tyvars, payloadTy)
+                \<Longrightarrow> name \<notin> set (type_datatype_list payloadTy)"
+  shows "first_ctor_acyclic ctors' byType'"
+proof -
+  let ?R = "first_ctor_deps ctors byType" and ?R' = "first_ctor_deps ctors' byType'"
+  have no_out: "\<And>x. (name, x) \<notin> ?R'"
+    unfolding first_ctor_deps_def using unmentioned by blast
+  have into_old: "\<And>a b. (a, b) \<in> ?R' \<Longrightarrow> b \<noteq> name \<Longrightarrow> (a, b) \<in> ?R"
+  proof -
+    fix a b assume ab: "(a, b) \<in> ?R'" and b: "b \<noteq> name"
+    from ab obtain c cs dt tyvars payloadTy where
+      "fmlookup byType' b = Some (c # cs)" "fmlookup ctors' c = Some (dt, tyvars, payloadTy)"
+      and a: "a \<in> set (type_datatype_list payloadTy)"
+      unfolding first_ctor_deps_def by blast
+    from old[OF this(1,2) b] a show "(a, b) \<in> ?R"
+      by (blast intro: first_ctor_depsI)
+  qed
+  have lift: "(a, b) \<in> ?R'\<^sup>+ \<Longrightarrow> b \<noteq> name \<Longrightarrow> (a, b) \<in> ?R\<^sup>+" for a b
+  proof (induction rule: trancl.induct)
+    case (r_into_trancl a b)
+    then show ?case using into_old by blast
+  next
+    case (trancl_into_trancl a b c)
+    have "b \<noteq> name" using trancl_into_trancl.hyps(2) no_out by blast
+    from trancl_into_trancl.IH[OF this] into_old[OF trancl_into_trancl.hyps(2) trancl_into_trancl.prems]
+    show ?case by (rule trancl.trancl_into_trancl)
+  qed
+  show ?thesis
+    unfolding first_ctor_acyclic_def
+  proof (rule acyclicI, intro allI notI)
+    fix z assume z: "(z, z) \<in> ?R'\<^sup>+"
+    show False
+    proof (cases "z = name")
+      case True
+      with z obtain x where "(name, x) \<in> ?R'" by (meson tranclD)
+      with no_out show False by blast
+    next
+      case False
+      from lift[OF z False] acyc show False
+        unfolding first_ctor_acyclic_def acyclic_def by blast
+    qed
+  qed
+qed
+
+(* No datatypes: no dependencies. *)
+lemma first_ctor_acyclic_empty [simp]: "first_ctor_acyclic ctors fmempty"
+  unfolding first_ctor_acyclic_def first_ctor_deps_def by (simp add: acyclic_def)
 
 lemma first_ctor_tables_le_trans:
   assumes "first_ctor_tables_le c1 b1 c2 b2" and "first_ctor_tables_le c2 b2 c3 b3"

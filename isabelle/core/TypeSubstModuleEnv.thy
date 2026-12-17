@@ -2950,7 +2950,10 @@ next
 qed
 
 
-(* The main preservation lemma: the substituted module env is well-formed. *)
+(* The main preservation lemma: the substituted module env is well-formed.
+   Acyclicity through first constructors is a hypothesis about the result
+   (acyc): substitution into the payloads adds dependencies, so it does not
+   follow from that of env. *)
 lemma tyenv_well_formed_apply_subst_to_module_env:
   assumes wf: "tyenv_well_formed env"
       and ok: "module_env_subst_ok subst targetEnv env"
@@ -2959,6 +2962,7 @@ lemma tyenv_well_formed_apply_subst_to_module_env:
       and abs_env: "TE_AbstractTypes env = TE_TypeVars env"
       and abs_target: "TE_AbstractTypes targetEnv = TE_TypeVars targetEnv"
       and rtv_target: "TE_RuntimeTypeVars targetEnv |\<subseteq>| TE_TypeVars targetEnv"
+      and acyc: "tyenv_first_ctor_acyclic (apply_subst_to_module_env subst targetEnv env)"
   shows "tyenv_well_formed (apply_subst_to_module_env subst targetEnv env)"
 proof -
   let ?me = "apply_subst_to_module_env subst targetEnv env"
@@ -3463,7 +3467,7 @@ proof -
 
   show ?thesis
     unfolding tyenv_well_formed_def
-    using c1 c2 c3 c4 c5 c5cp c6 c7 c7cp c8 c9 c10 c11 c12 c12cp c13 c14 c15 c16 c17
+    using c1 c2 c3 c4 c5 c5cp c6 c7 c7cp c8 c9 c10 c11 c12 c12cp c13 c14 c15 c16 c17 acyc
     by blast
 qed
 

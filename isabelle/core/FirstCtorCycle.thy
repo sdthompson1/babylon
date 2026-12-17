@@ -188,4 +188,10 @@ proof -
   finally show ?thesis .
 qed
 
+(* Hence the condition of an environment is executable. *)
+lemma tyenv_first_ctor_acyclic_code [code]:
+  "tyenv_first_ctor_acyclic env
+   \<longleftrightarrow> first_ctor_cycle (TE_DataCtors env) (TE_DataCtorsByType env) = None"
+  unfolding tyenv_first_ctor_acyclic_def by (simp add: first_ctor_cycle_None_iff)
+
 end

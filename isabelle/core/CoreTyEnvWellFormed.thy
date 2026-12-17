@@ -1,5 +1,5 @@
 theory CoreTyEnvWellFormed
-  imports CoreKindcheck
+  imports CoreKindcheck FirstCtorAcyclic
 begin
 
 (* All term variables' types are well-kinded.
@@ -145,6 +145,8 @@ definition tyenv_fun_return_types_complete :: "CoreTyEnv \<Rightarrow> bool" whe
     (1) Every datatype listed in TE_Datatypes also has a constructor-list
         in TE_DataCtorsByType.
     (2) All of the constructor-lists in TE_DataCtorsByType are non-empty.
+   Together with tyenv_first_ctor_acyclic (the last clause of
+   tyenv_well_formed), this gives every datatype a value.
    Note that the reverse inclusion, fmdom (TE_DataCtorsByType env) |\<subseteq>|
    fmdom (TE_Datatypes env), is proved in tyenv_bytype_dom_subset below. *)
 definition tyenv_datatypes_nonempty :: "CoreTyEnv \<Rightarrow> bool" where
@@ -187,7 +189,31 @@ definition tyenv_well_formed :: "CoreTyEnv \<Rightarrow> bool" where
      tyenv_fun_return_types_complete env \<and>
      tyenv_runtime_tyvars_subset env \<and>
      tyenv_abstract_types_subset env \<and>
-     tyenv_datatypes_nonempty env)"
+     tyenv_datatypes_nonempty env \<and>
+     \<comment> \<open>The datatypes are acyclic through their first constructors (FirstCtorAcyclic.thy).\<close>
+     tyenv_first_ctor_acyclic env)"
+
+lemma tyenv_well_formed_first_ctor_acyclic:
+  "tyenv_well_formed env \<Longrightarrow> tyenv_first_ctor_acyclic env"
+  unfolding tyenv_well_formed_def by blast
+
+(* The clause reads only the two constructor tables. *)
+lemma tyenv_first_ctor_acyclic_simps [simp]:
+  "tyenv_first_ctor_acyclic (TE_LocalVars_update f1 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_GlobalVars_update f2 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_GhostLocals_update f3 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_ConstLocals_update f4 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_TypeVars_update f5 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_RuntimeTypeVars_update f6 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_ReturnType_update f7 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_FunctionGhost_update f8 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_FunctionImpure_update f9 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_ProofGoal_update f10 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_ProofTopLevel_update f11 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_Functions_update f12 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_Datatypes_update f13 env) = tyenv_first_ctor_acyclic env"
+  "tyenv_first_ctor_acyclic (TE_AbstractAllocLevels_update f14 env) = tyenv_first_ctor_acyclic env"
+  by (rule tyenv_first_ctor_acyclic_cong; simp)+
 
 
 (* The two clauses the substitution engines (TypeSubstHelpers.thy,
@@ -475,6 +501,8 @@ proof -
     unfolding tyenv_abstract_types_subset_def by simp
   moreover have "tyenv_datatypes_nonempty ?env'" using rest(12)
     unfolding tyenv_datatypes_nonempty_def by simp
+  moreover have "tyenv_first_ctor_acyclic ?env'"
+    using wf unfolding tyenv_well_formed_def by simp
   ultimately show ?thesis unfolding tyenv_well_formed_def by auto
 qed
 
@@ -537,7 +565,7 @@ proof -
     tyenv_ctor_tyvars_fresh_def tyenv_fun_tyvars_fresh_def
     tyenv_runtime_tyvars_subset_def
     tyenv_abstract_types_subset_def
-    tyenv_datatypes_nonempty_def
+    tyenv_datatypes_nonempty_def tyenv_first_ctor_acyclic_def
     by (simp add: assms wk rt scope_wk scope_rt)
 qed
 
@@ -801,6 +829,8 @@ proof -
     by (simp add: abs_eq) blast
   moreover have "tyenv_datatypes_nonempty ?env'"
     using dt_nonempty unfolding tyenv_datatypes_nonempty_def by simp
+  moreover have "tyenv_first_ctor_acyclic ?env'"
+    using assms(1) unfolding tyenv_well_formed_def by simp
   ultimately show ?thesis unfolding tyenv_well_formed_def by auto
 qed
 
