@@ -504,6 +504,7 @@ proof -
     clos_L: "is_subst_closure (fmlist_union (map CM_TypeSubst (as @ [m]))) \<sigma>" and
     rok_L: "link_runtime_ok (as @ [m]) \<sigma>" and
     aok_L: "link_alloc_ok (as @ [m]) \<sigma>" and
+    fok_L: "link_first_ctor_ok (as @ [m]) \<sigma>" and
     L_eq: "L = link_result (as @ [m]) \<sigma>"
     using ok_L link_modules_Inr_iff_closure by blast
 
@@ -711,8 +712,13 @@ proof -
       using lr_eq by simp
   qed
 
+  \<comment> \<open>(7) The first-constructor check on the pair: the linked envs agree by (1).\<close>
+  have fok_am: "link_first_ctor_ok [a, m] \<sigma>"
+    using fok_L unfolding link_first_ctor_ok_def lr_eq .
+
   show ?thesis
-    using disj_am cap_am merge_am rok_am aok_am L_am link_modules_Inr_iff[of "[a, m]" L]
+    using disj_am cap_am merge_am rok_am aok_am fok_am L_am
+          link_modules_Inr_iff[of "[a, m]" L]
     by blast
 qed
 
@@ -819,7 +825,9 @@ qed
 (* Every sub-multiset whose own members are substitution-free links whenever
    the full list does: field disjointness restricts to sub-multisets, and the
    remaining checks (capture, substitution merge, runtime resolution) are
-   trivial when every *sub-list* input's substitution is empty. Note the
+   trivial when every *sub-list* input's substitution is empty; the
+   first-constructor check passes to a sub-list with a less resolving
+   substitution (link_first_ctor_ok_sublist). Note the
    emptiness hypothesis is on the sub-list only - the enclosing link may
    contain non-empty-substitution members (implementation faces carrying
    realizations), as the whole-program link does. This is how the derived
@@ -875,8 +883,14 @@ proof -
     unfolding link_runtime_ok_def by simp
   have aok: "link_alloc_ok as fmempty"
     unfolding link_alloc_ok_def by simp
+  \<comment> \<open>The first-constructor check: fewer datatypes, unsubstituted payloads.\<close>
+  obtain \<sigma> where fok_ms: "link_first_ctor_ok ms \<sigma>"
+    using ok link_modules_Inr_iff[of ms m] by blast
+  have fok: "link_first_ctor_ok as fmempty"
+    by (rule link_first_ctor_ok_sublist[OF fok_ms disj_ms set_sub])
+       (simp add: type_datatype_list_subst_mono)
   show ?thesis
-    using disj_as cap merge rok aok link_modules_Inr_iff[of as] by blast
+    using disj_as cap merge rok aok fok link_modules_Inr_iff[of as] by blast
 qed
 
 (* Substitution-merge success restricts to sub-multisets unconditionally:
@@ -938,7 +952,8 @@ qed
 (* The generalized sublink lemma: a sub-multiset of a successful link links
    successfully provided its own merged substitution passes the runtime-
    resolution and alloc-level checks. Field disjointness, the capture check,
-   and merge success all restrict to sub-multisets unconditionally (above);
+   merge success (above) and the first-constructor check
+   (link_first_ctor_ok_sublist) all restrict to sub-multisets unconditionally;
    the runtime and alloc-level checks do NOT - is_runtime_type and
    alloc_level_compatible are evaluated in the sub-link's smaller env, where
    a resolution target's datatype or type variable may have lost its
@@ -977,8 +992,15 @@ proof -
       using cap_ms names_sub abs_sub bound_sub unfolding link_capture_ok_def
       by blast
   qed
+  obtain \<sigma>m where merge_ms: "merge_all_substs (map CM_TypeSubst ms) = Inr \<sigma>m"
+      and fok_ms: "link_first_ctor_ok ms \<sigma>m"
+    using ok link_modules_Inr_iff[of ms m] by blast
+  have fok: "link_first_ctor_ok as \<sigma>"
+    using link_first_ctor_ok_sublist[OF fok_ms disj_ms set_sub
+            merge_all_substs_sublist_datatypes[OF merge_ms merge msub]] .
   show ?thesis
-    using disj_as cap_as merge rt aok link_modules_Inr_iff[of as "link_result as \<sigma>"]
+    using disj_as cap_as merge rt aok fok
+          link_modules_Inr_iff[of as "link_result as \<sigma>"]
     by blast
 qed
 

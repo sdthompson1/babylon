@@ -1,6 +1,6 @@
 theory ElabDecl
   imports ElabStmt ConstFold "../core/CoreModuleTypecheck" "../core/CoreAllocLevel"
-    BabContractRename BabMapDims
+    "../core/FirstCtorCycle" BabContractRename BabMapDims
 begin
 
 (* Declaration elaborator.
@@ -201,6 +201,26 @@ definition tyenv_add_datatype ::
 definition realization_alloc_ok :: "CoreTyEnv \<Rightarrow> string \<Rightarrow> CoreType \<Rightarrow> bool" where
   "realization_alloc_ok env name target =
      alloc_level_compatible env (declared_alloc_level env name) target"
+
+(* Note: The realization "name \<mapsto> target" is substituted into every constructor
+   payload of the env, so it can make a datatype depend on itself through first
+   constructors (tyenv_first_ctor_acyclic, core/FirstCtorAcyclic.thy) where it did
+   not before: e.g. "type T; datatype D = C(T);" followed by "type T = D;".
+   ElabModule.thy (in sort_declarations) rejects such declarations beforehand, but
+   that is not proved, so the elaborator checks the env that the realization
+   would give ("belt and braces" again). The check is only made where the target
+   can mention a datatype. *)
+definition realization_cyclic :: "CoreTyEnv \<Rightarrow> string \<Rightarrow> CoreType \<Rightarrow> bool" where
+  "realization_cyclic env name target =
+     (\<not> tyenv_first_ctor_acyclic (apply_subst_to_tyenv (fmupd name target fmempty) env))"
+
+(* Executable form: the cycle search of core/FirstCtorCycle.thy. *)
+lemma realization_cyclic_code [code]:
+  "realization_cyclic env name target =
+     (let env' = apply_subst_to_tyenv (fmupd name target fmempty) env
+      in first_ctor_cycle (TE_DataCtors env') (TE_DataCtorsByType env') \<noteq> None)"
+  unfolding realization_cyclic_def Let_def
+  by (simp add: tyenv_first_ctor_acyclic_iff_no_cycle)
 
 definition apply_realization ::
   "string \<Rightarrow> CoreType \<Rightarrow> CoreTyEnv \<Rightarrow> ElabEnv \<Rightarrow> CoreModule
@@ -887,6 +907,11 @@ definition elab_datatype_decl ::
                                       else if isRealization \<and>
                                          \<not> realization_alloc_ok env1 name (CoreTy_Datatype name [])
                                       then Inl [TyErr_IncompatibleAllocLevel loc name]
+                                      \<comment> \<open>The realization must not make a datatype contain itself
+                                         (see realization_cyclic).\<close>
+                                      else if isRealization \<and>
+                                         realization_cyclic env1 name (CoreTy_Datatype name [])
+                                      then Inl [TyErr_RecursiveDeclarations loc [name]]
                                       else if isRealization
                                       then Inr (apply_realization name
                                                   (CoreTy_Datatype name []) env1 elabEnv1 m1)
@@ -974,6 +999,10 @@ definition elab_typedef_decl ::
                            \<comment> \<open>Variable capture check.\<close>
                            else if realization_captures env elabEnv name target
                            then Inl [TyErr_TypeVarCapture loc name]
+                           \<comment> \<open>The realization must not make a datatype contain itself
+                              (see realization_cyclic).\<close>
+                           else if realization_cyclic env name target
+                           then Inl [TyErr_RecursiveDeclarations loc [name]]
                            \<comment> \<open>Success: apply the realization.\<close>
                            else Inr (apply_realization name target env elabEnv m)))
         \<comment> \<open>Declaration of new abstract type, or a new ordinary typedef.

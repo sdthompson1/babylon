@@ -1988,7 +1988,8 @@ run out at some fuel for every type (`default_value_terminates`, from
 `default_value_has_outcome` of `interpreter/DefaultValueOutcome.thy`,
 which asks only that the datatypes are acyclic through their first
 constructors; `datatypes_acyclic_first_ctor` says that acyclic datatypes
-are); `dflt_of st ty` is its result at the least such fuel, and it has
+are, and the condition is also the last clause of `tyenv_well_formed`);
+`dflt_of st ty` is its result at the least such fuel, and it has
 the type (`dflt_of_typed`). The state is read only for its datatype
 tables.
 
@@ -2464,7 +2465,16 @@ numbers are referred to from elsewhere and do not change.
     function order itself and fails on a cycle. The elaborator also
     rejects recursive functions and recursive datatypes (`check_sccs`),
     but nothing is proved about that and nothing needs to be (section
-    3.9).
+    3.9). A weaker condition is part of typing: `tyenv_well_formed` asks
+    that the datatypes are acyclic through their first constructors
+    (`tyenv_first_ctor_acyclic`, `core/FirstCtorAcyclic.thy`), which
+    with `tyenv_datatypes_nonempty` gives every datatype a value. It
+    holds of a linked module because `link_modules` tests it on the
+    normalized result (`link_first_ctor_ok`; the error is
+    `LinkFirstCtorCycle`, an internal compiler error if the whole-program
+    link reports it), and of the elaborator's environments because the
+    elaborator tests it when it records the realization of an abstract
+    type (`realization_cyclic`, `elaborator/ElabDecl.thy`).
 11. **The printer is unverified.** Precedence, integer literal syntax
     (`INT64_MIN`), integer promotion, the shift helpers and the aliasing
     obligation P1 of section 5.2 are all places for silent errors. (The

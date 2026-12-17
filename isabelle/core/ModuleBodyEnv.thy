@@ -595,6 +595,10 @@ proof -
     show "tyenv_datatypes_nonempty ?be"
       using wf unfolding tyenv_well_formed_def tyenv_datatypes_nonempty_def
       by (simp add: module_body_env_for_def)
+  next
+    show "tyenv_first_ctor_acyclic ?be"
+      using wf unfolding tyenv_well_formed_def tyenv_first_ctor_acyclic_def
+      by (simp add: module_body_env_for_def)
   qed
 qed
 

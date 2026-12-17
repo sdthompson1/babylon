@@ -24,10 +24,6 @@ begin
    the design: no unchecked hypothesis on the Core input. *)
 
 
-(* type_datatype_list (every datatype name that occurs anywhere in a type) and
-   type_datatype_list_subst are in core/FirstCtorAcyclic.thy. *)
-
-
 section \<open>The dependency graph and the check\<close>
 
 (* The datatypes of the environment: the keys of TE_DataCtorsByType. *)

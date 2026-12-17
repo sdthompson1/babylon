@@ -1,6 +1,10 @@
 theory CoreTyEnvWellFormed
-  imports CoreKindcheck
+  imports CoreKindcheck FirstCtorAcyclic
 begin
+
+(* =================================================================== *)
+(* The components of core_tyenv_well_formed *)
+(* =================================================================== *)
 
 (* All term variables' types are well-kinded.
    - Local variables typecheck in the current env (with both the TE_AbstractTypes, and
@@ -145,6 +149,8 @@ definition tyenv_fun_return_types_complete :: "CoreTyEnv \<Rightarrow> bool" whe
     (1) Every datatype listed in TE_Datatypes also has a constructor-list
         in TE_DataCtorsByType.
     (2) All of the constructor-lists in TE_DataCtorsByType are non-empty.
+   Together with tyenv_first_ctor_acyclic (the last clause of tyenv_well_formed),
+   this implies that every datatype is inhabited.
    Note that the reverse inclusion, fmdom (TE_DataCtorsByType env) |\<subseteq>|
    fmdom (TE_Datatypes env), is proved in tyenv_bytype_dom_subset below. *)
 definition tyenv_datatypes_nonempty :: "CoreTyEnv \<Rightarrow> bool" where
@@ -165,7 +171,13 @@ definition tyenv_abstract_types_subset :: "CoreTyEnv \<Rightarrow> bool" where
   "tyenv_abstract_types_subset env =
     (TE_AbstractTypes env |\<subseteq>| TE_TypeVars env)"
 
-(* A type environment is well-formed if all the above conditions hold. *)
+
+(* =================================================================== *)
+(* The definition of core_tyenv_well_formed *)
+(* =================================================================== *)
+
+(* A type environment is well-formed if all the above conditions, plus
+   tyenv_first_ctor_acyclic from FirstCtorAcyclic.thy, hold. *)
 definition tyenv_well_formed :: "CoreTyEnv \<Rightarrow> bool" where
   "tyenv_well_formed env =
     (tyenv_vars_well_kinded env \<and>
@@ -187,8 +199,17 @@ definition tyenv_well_formed :: "CoreTyEnv \<Rightarrow> bool" where
      tyenv_fun_return_types_complete env \<and>
      tyenv_runtime_tyvars_subset env \<and>
      tyenv_abstract_types_subset env \<and>
-     tyenv_datatypes_nonempty env)"
+     tyenv_datatypes_nonempty env \<and>
+     tyenv_first_ctor_acyclic env)"
 
+
+(* =================================================================== *)
+(* Lemmas *)
+(* =================================================================== *)
+
+lemma tyenv_well_formed_first_ctor_acyclic:
+  "tyenv_well_formed env \<Longrightarrow> tyenv_first_ctor_acyclic env"
+  unfolding tyenv_well_formed_def by blast
 
 (* The two clauses the substitution engines (TypeSubstHelpers.thy,
    TypeSubstModuleEnv.thy) need of an env: distinct binders in every
@@ -475,6 +496,8 @@ proof -
     unfolding tyenv_abstract_types_subset_def by simp
   moreover have "tyenv_datatypes_nonempty ?env'" using rest(12)
     unfolding tyenv_datatypes_nonempty_def by simp
+  moreover have "tyenv_first_ctor_acyclic ?env'"
+    using wf unfolding tyenv_well_formed_def by simp
   ultimately show ?thesis unfolding tyenv_well_formed_def by auto
 qed
 
@@ -537,7 +560,7 @@ proof -
     tyenv_ctor_tyvars_fresh_def tyenv_fun_tyvars_fresh_def
     tyenv_runtime_tyvars_subset_def
     tyenv_abstract_types_subset_def
-    tyenv_datatypes_nonempty_def
+    tyenv_datatypes_nonempty_def tyenv_first_ctor_acyclic_def
     by (simp add: assms wk rt scope_wk scope_rt)
 qed
 
@@ -801,6 +824,8 @@ proof -
     by (simp add: abs_eq) blast
   moreover have "tyenv_datatypes_nonempty ?env'"
     using dt_nonempty unfolding tyenv_datatypes_nonempty_def by simp
+  moreover have "tyenv_first_ctor_acyclic ?env'"
+    using assms(1) unfolding tyenv_well_formed_def by simp
   ultimately show ?thesis unfolding tyenv_well_formed_def by auto
 qed
 
