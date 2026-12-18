@@ -1274,7 +1274,7 @@ qed
 (* The hypothesis on the code: the function table of the state is
    quantifier-free (funs_quantifier_free), and so is the term or statement
    that is run. A module from which the ghost code has been erased has such a
-   function table (see ghost_erasure/GhostFreeTables.thy). *)
+   function table (see ghost_erasure/GhostFreeQuantifierFree.thy). *)
 
 lemma tables_sub_okE:
   assumes "tables_sub small big" and "funs_quantifier_free (IS_Functions big)"

@@ -125,6 +125,7 @@ session Babylon = "HOL-Library" +
     "ghost_erasure/ErasedState"
     "ghost_erasure/ErasedSteps"
     "ghost_erasure/GhostFree"
+    "ghost_erasure/GhostFreeQuantifierFree"
     "ghost_erasure/GhostInvisible"
 
     (* graph *)
