@@ -328,4 +328,5 @@ session Babylon = "HOL-Library" +
     "front_end/FrontEnd"
     "front_end/ShowError"
     "front_end/CompileModules"
+    "front_end/CompileModulesCorrect"
     "front_end/CodeExport"
