@@ -544,7 +544,8 @@ hypothesis on $S$. The theorem uses the condition in this direction
 only, from the full call to the call without the ghost arguments
 (\isa{extern\_fun\_ghost\_independentD}). The condition also says that
 the call without the ghost arguments is undefined where the full call
-is; no theorem of this document uses that.
+is. That half is used by \cref{thm:extern-contract-erased}, which is
+about the contract itself after erasure.
 
 \paragraph{What it does not say.}
 \begin{itemize}
@@ -567,8 +568,10 @@ is; no theorem of this document uses that.
   of an erased module (\cref{sec:initial-state}) is in general not an
   erasure of the initial state of the module, because its tables of
   constructors are smaller; \cref{sec:erase-tables} has what the
-  theories prove about that difference. They state no theorem about a
-  run from the initial state of an erased module.
+  theories prove about that difference, and \cref{sec:erase-externs}
+  what they prove about the extern functions of the erased program.
+  They state no theorem about a run from the initial state of an
+  erased module.
 \item It is about the code of functions that are not ghost, typed in
   executable mode. Ghost functions are not in the erased program.
 \end{itemize}
@@ -695,3 +698,154 @@ At the snapshot the theories go no further. They do not show that the
 initial state of an erased module is a state with smaller tables than
 an erasure of the initial state of the module, and they state no
 theorem that combines \cref{thm:erase-simulation,thm:tables-sub}.
+
+\section{The extern functions of an erased program}\label{sec:erase-externs}
+
+An erased module keeps the definitions without a body of the functions
+that are not ghost (\cref{sec:erase-modules}). The extern functions
+that stand for the bodies are not part of a module: they are given
+when the program is run (\cref{sec:initial-state}), and erasure does
+not touch them. What is asked of an extern function, the contract of \cref{sec:extern-contract}, is
+relative to a signature and to an environment, and for the erased
+program these are an erased signature and an erased environment. The
+theorem of this section says that an extern function which satisfies
+the contract for the full program satisfies it for the erased one.
+
+\paragraph{Types and values in the erased environment.}
+Let $(\Sigma_e, \Gamma_e) = \fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$.
+A type that is well-kinded in $(\Sigma_e, \Gamma_e)$ is well-kinded in
+$(\Sigma, \Gamma)$ (\isa{is\_well\_kinded\_erase\_ghost\_tyenvD}), and
+no ghost datatype of $(\Sigma, \Gamma)$ occurs in it
+(\isa{is\_well\_kinded\_erase\_ghost\_tyenv\_datatypes}). For ground
+types this is all: a ground type that is well-kinded in
+$(\Sigma, \Gamma)$ and in which no ghost datatype of $(\Sigma, \Gamma)$
+occurs is well-kinded in $(\Sigma_e, \Gamma_e)$
+(\isa{is\_well\_kinded\_erase\_ghost\_tyenv\_ground}).
+
+The typing of values (\cref{sec:value-typing}) moves between the two
+environments as follows.
+\begin{itemize}[nosep]
+\item If $\vty{v}{\tau}$ in $(\Sigma_e, \Gamma_e)$, then $\vty{v}{\tau}$
+  in $(\Sigma, \Gamma)$.
+\item If $(\Sigma, \Gamma)$ is well-formed, $\vty{v}{\tau}$ in
+  $(\Sigma, \Gamma)$, and $\tau$ is well-kinded in
+  $(\Sigma_e, \Gamma_e)$, then $\vty{v}{\tau}$ in
+  $(\Sigma_e, \Gamma_e)$.
+\end{itemize}
+These are the lemmas \isa{value\_has\_type\_erase\_ghost\_tyenvD} and
+\isa{value\_has\_type\_erase\_ghost\_tyenv} of the theory
+\isa{EraseGhostValueTyping}.
+The first has no hypothesis: the tables of the erased environment are
+parts of the tables of the full one. The second needs its condition
+on the type, since a value of a ghost datatype has no type in the
+erased environment. A value of a datatype that is not ghost keeps its
+type, and so does the value inside it: in a well-formed environment
+the payload types of such a datatype are runtime types
+(\isa{nonghost\_ctor\_payload\_runtime}), in which no ghost datatype
+occurs.
+
+\begin{theorem}[\isain{extern\_fun\_contract\_erase\_ghost}{ExternContractErasure}]
+\label{thm:extern-contract-erased}
+Let $(\Sigma, \Gamma)$ be a well-formed environment with
+$\sel{\Sigma}{\teAbstractTypes} = \emptyset$, and let
+$\sel{\Sigma}{\teFunctions}(f) = \phi$ with
+$\sel{\phi}{\fiGhost} = \NotGhost$. If an extern function $E$
+satisfies the contract of extern functions for $\phi$ in
+$(\Sigma, \Gamma)$,
+\[
+\fn{extern\_fun\_contract}((\Sigma,\Gamma), \phi, E) ,
+\]
+then it satisfies the contract for the erased signature in the erased
+environment:
+\[
+\fn{extern\_fun\_contract}(\fn{erase\_ghost\_tyenv}(\Sigma,\Gamma),\;
+  \fn{erase\_ghost\_funinfo}(\phi),\; E) .
+\]
+\end{theorem}
+
+The function $E$ is the same on both sides. The erased signature has
+the parameters of $\phi$ that are not ghost, and the erased program
+applies $E$ to arguments for these alone. The three conditions of the
+contract come out as follows.
+\begin{itemize}
+\item \emph{Purity.} The flag $\fiImpure$ is not changed by erasure,
+  and the condition is the same.
+\item \emph{Independence of ghost arguments.} The erased signature has
+  no ghost parameter, and the condition says only that $E$ returns no
+  more new values than the signature has reference parameters
+  (\cref{sec:extern-contract}). It holds because a result of $E$ at a
+  list of arguments for the parameters that are not ghost is, by the
+  third condition for $\phi$, a result at a list for all the
+  parameters, without the new values of the ghost reference
+  parameters.
+\item \emph{Typing.} This is the condition with content. Take
+  arguments that are well-typed for the erased signature in the erased
+  environment, at which $E$ is defined. They are extended to a list
+  for all the parameters of $\phi$, with some value of the right type
+  for each ghost parameter; there is one by \cref{thm:type-inhabited}.
+  By the third condition for $\phi$, $E$ is defined at the long list
+  as well, with the same world and the same result, and with new
+  values for the reference parameters of which those of the short
+  call are the ones that are not ghost. The first condition for
+  $\phi$ gives the result and the new values their types in
+  $(\Sigma, \Gamma)$; it applies because the type arguments of the
+  call, which are well-kinded in the erased environment, are
+  well-kinded in $(\Sigma, \Gamma)$. The result
+  type and the types of the parameters that are not ghost are runtime
+  types (\cref{tab:wf-env}, condition 16), so that with the type
+  arguments of the call put in they are well-kinded in the erased
+  environment, and the typing moves there by the second fact above.
+\end{itemize}
+The step from the short list to the long one uses the third condition
+in the direction that the simulation does not use
+(\cref{sec:erase-simulation}): where $E$ is defined without the ghost
+arguments, it is defined with them, whatever they are.
+
+\paragraph{The hypotheses.}
+The name $f$ does not occur in the conclusion. The hypothesis on it
+says that $\phi$ is a signature of the environment, of which the
+conditions of a well-formed environment then speak. A ghost function
+has no signature in the erased environment, and the theorem is about
+the functions that are not ghost.
+
+The hypothesis on the abstract types is needed. Let $\alpha$ be an
+abstract type, and let $\phi$ be the signature of a function that is
+not ghost, with one parameter, a ghost parameter of the type
+$\tyVar{\alpha}$, and with a finite integer type as its result type. A
+well-formed environment can have such a signature: condition 16 asks
+nothing of the type of a ghost parameter. No value has the type
+$\tyVar{\alpha}$, so that no list of arguments is well-typed for
+$\phi$, and the first condition of the contract says nothing. The
+extern function that is defined everywhere, returns the world as it
+is, no new values and the value $\vBool{\true}$ therefore satisfies
+the contract for $\phi$. The erased signature has no parameter, the
+empty list of arguments is well-typed for it, and the first condition
+fails. Without abstract types every ground, well-kinded type has a
+value, and the first condition for $\phi$ cannot be empty in this way.
+
+The hypothesis holds where the theorem is meant to be used. For a
+module that is well-typed and closed, the environment of the normalised
+module is well-formed (\cref{def:normalized-module-typed}) and the
+normalised module is closed (\cref{sec:closed}), and such an
+environment has no abstract types (\cref{sec:value-typing}).
+
+\paragraph{What the theorem is for.}
+\Cref{thm:initial-state-matches} asks that the extern functions of a
+program satisfy the contract for the signatures of the normalised
+module. Let $m$ be a module with an empty substitution and the
+environment $(\Sigma, \Gamma)$. Its erasure has an empty substitution
+too and is its own normalised form (\cref{sec:normalize}); its
+environment is $\fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$, and the
+signatures of that environment are the erased signatures of the
+functions that are not ghost (\cref{sec:erase-modules}). So if
+$(\Sigma, \Gamma)$ is well-formed and has no abstract types, and the
+extern functions satisfy the contract for the signatures of $m$, they
+satisfy it for the signatures of the erased module, by
+\cref{thm:extern-contract-erased}: whoever provides an extern function
+has one obligation, at the full signature, and it covers the program
+with and without its ghost code.
+
+At the snapshot the theories do not make this application. They state
+no theorem about the initial state of an erased module
+(\cref{sec:erase-tables}), and the theorem of this section is not used
+by another.

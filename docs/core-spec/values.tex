@@ -152,6 +152,34 @@ have any valid sizes; an array of a fixed type has the sizes that the
 type says. The typing of values knows nothing of completeness, of
 runtime types or of modes.
 
+A ground, well-kinded type need not have a value at all. If the
+environment has an abstract type $\alpha$ and a datatype $D$ whose
+only constructor has the payload type $\tyVar{\alpha}$, the type
+$\tyDatatype{D}{}$ is ground and no value has it, because no value has
+the type $\tyVar{\alpha}$. In an environment without abstract types
+this does not happen.
+
+\begin{theorem}[\isain{ground\_type\_inhabited}{TypeInhabited}]
+\label{thm:type-inhabited}
+Let $(\Sigma, \Gamma)$ be a well-formed environment
+(\cref{sec:wf-env}) with $\sel{\Sigma}{\teAbstractTypes} = \emptyset$.
+Then for every ground type $\tau$ with $\wk{\Gamma}{\tau}$ there is a
+value $v$ with $\vty{v}{\tau}$.
+\end{theorem}
+
+The theorem is about values and environments only: no state and no
+evaluation is involved. Of the conditions of a well-formed
+environment it is condition 21 of \cref{tab:wf-env} that carries it. A
+datatype has a first constructor, and a value of the payload type of
+that constructor is found by induction along the steps of
+\cref{def:first-ctor-acyclic}; a datatype whose only constructor has
+the datatype itself as its payload type, which the condition excludes,
+has no value. The hypothesis on the abstract types holds of the
+environment of a closed module (\cref{sec:closed}) when that
+environment is well-formed, since the abstract types of a well-formed
+environment are type variables of it (\cref{tab:wf-env},
+condition 19) and a closed module has none in scope.
+
 \section{Paths}\label{sec:paths}
 
 A \emph{path} leads from a value to one of its parts. It is a list
@@ -770,7 +798,9 @@ defined.
   \isa{drop\_ghost} applied to the flags
   \isa{param\_ghost\_flags} of $\phi$ and $\seq{v}$, and to the flags
   \isa{ref\_param\_ghost\_flags} of $\phi$ and $\seq{u}$.) This is
-  asked for all lists $\seq{v}$ of that length, well-typed or not.
+  asked for all lists $\seq{v}$ of that length, well-typed or not. A
+  value of $\seq{u}$ beyond the number of the reference parameters
+  belongs to no parameter, and $\seq{u}^{-}$ is without it as well.
 \end{enumerate}
 The type arguments of the first condition need not be runtime types,
 since an extern function may be called from ghost code.
@@ -795,3 +825,15 @@ while the program has its contracts: the preconditions are checked
 before the function is applied, and a call with a false precondition
 is an $\oerror$ whatever the function is
 (\cref{sec:exec-call-checked}).
+
+For a signature without ghost parameters the third condition is not
+empty. Nothing is taken from $\seq{v}$, and the condition says that
+$\seq{u}^{-} = \seq{u}$: where $E$ is defined at a list of arguments
+of the right length, it returns no more new values than there are
+reference parameters. The first condition says more, but only at
+arguments that are well-typed.
+
+The contract is relative to a signature and, in its first condition,
+to an environment. Ghost erasure changes both, and in an environment
+without abstract types an extern function that satisfies the contract
+before erasure satisfies it after (\cref{thm:extern-contract-erased}).
