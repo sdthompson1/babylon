@@ -525,4 +525,84 @@ proof -
           funs_ok[unfolded funPairs_def] externs_ok'])
 qed
 
+
+(* ========================================================================== *)
+(* make_interp_state succeeds                                                 *)
+(* ========================================================================== *)
+
+(* build_interp_funs succeeds when every listed function has a signature in
+   the type environment, and every listed function without a body has an
+   ExternFunc. *)
+lemma build_interp_funs_succeeds:
+  assumes decl: "\<And>name f. (name, f) \<in> set pairs \<Longrightarrow> name |\<in>| fmdom (TE_Functions env)"
+      and ext: "\<And>name f. \<lbrakk> (name, f) \<in> set pairs; CF_Body f = None \<rbrakk>
+                  \<Longrightarrow> name |\<in>| fmdom externs"
+  shows "\<exists>funs. build_interp_funs externs env pairs = Inr funs"
+  using decl ext
+proof (induction pairs)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons p rest)
+  obtain name f where p_eq: "p = (name, f)" by (cases p) auto
+  from Cons.prems(1)[of name f] p_eq obtain info where
+    info_lk: "fmlookup (TE_Functions env) name = Some info"
+    by (auto simp: fmlookup_dom_iff)
+  have "\<exists>acc. build_interp_funs externs env rest = Inr acc"
+    by (rule Cons.IH) (auto intro: Cons.prems)
+  then obtain acc where
+    rest_ok: "build_interp_funs externs env rest = Inr acc" by blast
+  show ?case
+  proof (cases "CF_Body f")
+    case None
+    with Cons.prems(2)[of name f] p_eq obtain externFun where
+      "fmlookup externs name = Some externFun"
+      by (auto simp: fmlookup_dom_iff)
+    with None show ?thesis
+      by (simp add: p_eq info_lk rest_ok)
+  next
+    case (Some body)
+    then show ?thesis
+      by (simp add: p_eq info_lk rest_ok)
+  qed
+qed
+
+(* make_interp_state succeeds on a closed module when an ExternFunc is
+   supplied for every extern (CF_Body = None) function. Closedness gives every
+   function of CM_Functions a signature, so ISE_MissingFunDecl cannot happen;
+   normalize_module changes neither the domains nor which functions have a
+   body. *)
+lemma make_interp_state_succeeds:
+  assumes closed: "core_module_closed m"
+      and externs: "\<And>f cf. \<lbrakk> fmlookup (CM_Functions m) f = Some cf; CF_Body cf = None \<rbrakk>
+                      \<Longrightarrow> f |\<in>| fmdom externs"
+  shows "\<exists>st. make_interp_state world externs externAlloc m = Inr st"
+proof -
+  define m' where "m' = normalize_module m"
+  have "core_module_closed m'"
+    using closed unfolding m'_def by simp
+  then have fdom: "fmdom (TE_Functions (CM_TyEnv m')) = fmdom (CM_Functions m')"
+    unfolding core_module_closed_def by blast
+  have decl: "name |\<in>| fmdom (TE_Functions (CM_TyEnv m'))"
+    if "(name, f) \<in> set (sorted_list_of_fmap (CM_Functions m'))" for name f
+    using that unfolding fdom by (auto simp: sorted_list_of_fmap_mem_iff intro: fmdomI)
+  have ext: "name |\<in>| fmdom externs"
+    if mem: "(name, f) \<in> set (sorted_list_of_fmap (CM_Functions m'))"
+      and no_body: "CF_Body f = None" for name f
+  proof -
+    from mem have "fmlookup (CM_Functions m') name = Some f"
+      by (simp add: sorted_list_of_fmap_mem_iff)
+    then obtain cf where "fmlookup (CM_Functions m) name = Some cf"
+      and "CF_Body f = map_option (apply_subst_to_statement_list (CM_TypeSubst m)) (CF_Body cf)"
+      unfolding m'_def normalize_module_def by auto
+    with no_body show ?thesis
+      by (auto intro: externs)
+  qed
+  have "\<exists>funs. build_interp_funs externs (CM_TyEnv m')
+                 (sorted_list_of_fmap (CM_Functions m')) = Inr funs"
+    by (rule build_interp_funs_succeeds) (fact decl, fact ext)
+  then show ?thesis
+    unfolding make_interp_state_def Let_def m'_def by auto
+qed
+
 end

@@ -125,6 +125,7 @@ session Babylon = "HOL-Library" +
     "ghost_erasure/ErasedState"
     "ghost_erasure/ErasedSteps"
     "ghost_erasure/GhostFree"
+    "ghost_erasure/GhostFreeQuantifierFree"
     "ghost_erasure/GhostInvisible"
 
     (* graph *)
@@ -146,6 +147,7 @@ session Babylon = "HOL-Library" +
     "interpreter/CoreInterpLvalueRel"
     "interpreter/CoreInterpPreservation"
     "interpreter/CoreInterpQuantifier"
+    "interpreter/CoreInterpTables"
     "interpreter/CoreInterpWorld"
     "interpreter/CoreTermination"
     "interpreter/DecreasesOrder"
@@ -321,4 +323,5 @@ session Babylon = "HOL-Library" +
     "front_end/BabRenamer"
     "front_end/FrontEnd"
     "front_end/ShowError"
+    "front_end/CompileModules"
     "front_end/CodeExport"
