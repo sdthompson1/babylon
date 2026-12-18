@@ -1,6 +1,7 @@
 module Main where
 
-import CodeExport
+import CodeExport (run_compiler)
+import CompileModules (CompileResult(..))
 import MiniCPrint (print_program, default_print_opts, pO_Uninit_update, UninitPrint(..),
                    extern_clashes, extern_clash_message)
 import MiniCExample (minic_examples)

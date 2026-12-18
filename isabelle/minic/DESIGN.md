@@ -105,9 +105,13 @@ the cases are described, in sections 12.8 to 12.11.
 All of them are part of the main `Babylon` session (`isabelle/ROOT`). To
 iterate on one theory without rebuilding the session, use
 `isabelle process -d . -l Babylon -T minic/<Theory>` from `isabelle/`.
-`front_end/CodeExport.thy` exports the compiler pipeline `run_compiler`,
-`print_program`, `extern_clashes` and `minic_examples` to Haskell, and the
-driver `isabelle/Main.hs` runs them (section 11.1).
+`front_end/CompileModules.thy` has `compile_modules`, the compiler after
+the front end (from the renamed Babylon modules to a MiniC program), with
+the error messages and the two checks on `main` (section 3.8).
+`front_end/CodeExport.thy` has `run_compiler` (the front end, then
+`compile_modules`) and exports it, `print_program`, `extern_clashes` and
+`minic_examples` to Haskell; the driver `isabelle/Main.hs` runs them
+(section 11.1).
 
 
 ## 1. The MiniC language
@@ -450,7 +454,7 @@ Every failure is a value of the structured type `CGError`
 `CGE_DollarName`, `CGE_NameIsFunction`, `CGE_GlobalIsFunction`,
 `CGE_DuplicateParam`, `CGE_ParamCount`, `CGE_GlobalHandle`,
 `CGE_GlobalAllocated`, `CGE_Ghost`, `CGE_RefCast f x`, `CGE_Internal f
-msg`), which `cg_error_to_strings` in `CodeExport.thy` turns into a
+msg`), which `cg_error_to_strings` in `CompileModules.thy` turns into a
 message in the user's terms. What is a `CGError` and what is not: a
 `CGError` is an internal error that is not expected to happen
 (`CGE_Internal`, `CGE_Ghost`, `CGE_ParamCount`), a refusal of Core that
@@ -589,7 +593,7 @@ sizes are monotone in the pointer size (`type_size_mono`), so `P` bounds
 every smaller pointer size, and the soundness lemmas below are stated for
 every `P' ≤ P`. The checker and the lemmas take `P` as a variable; the
 pipeline fixes it in one place, the constant `codegen_ptr_size_bound` (8)
-next to the call of the checker in `run_compiler` (`CodeExport.thy`). This
+next to the call of the checker in `compile_modules` (`CompileModules.thy`). This
 is a hypothesis of the theorems about the target, not an assumption about
 the C implementation (section 5.2).
 
@@ -1184,11 +1188,39 @@ the globals zero-filled, call `main`, return its `int`.
 **As definitions (`CodeGen.thy`).** `main_fun mainName init`
 is the `MFun` above; `check_main` requires `mainName` to be in
 `CM_Functions` and `TE_Functions` with no type parameters, no parameters
-and return type `{}`, else `CGE_MainMissing` or `CGE_MainWrongType` (this
-rejects `test/cases/typechecker/MissingMain.b` and `MainWrongType.b`, as
-`bab compile` does). The Core name of the root module's `main` is
-`main:Root.main`: the loader puts the modules into a package named `main`
-(`run_compiler` in `CodeExport.thy`).
+and return type `{}`, else `CGE_MainMissing` or `CGE_MainWrongType`. The
+Core name of the root module's `main` is `main:Root.main`: the loader puts
+the modules into a package named `main` (`run_compiler` in
+`CodeExport.thy`).
+
+**The checks on `main` before the generator (`CompileModules.thy`).**
+`check_main` sees the erased module, and that is too late for the user's
+errors: a ghost parameter of `main` is gone, a ghost `main` is gone
+altogether, and in Core a declared return type `{}` is the return type of
+a function without one. So `compile_modules` checks `main` twice more.
+
+- `check_main_declaration mods mainName`, on the Babylon declaration, is
+  the check for the user, and it is the one of `bab compile`
+  (`typecheck_main_function`, `src/typechecker.c`). The name must be bound
+  by a declaration in the interface of a module, else `CGE_MainMissing`
+  (`test/cases/typechecker/MissingMain.b`; a `main` in the implementation
+  only is missing too). The declaration must be a function that is not
+  ghost and has no type parameters, no parameters (ghost or not) and no
+  declared return type, else `CGE_MainWrongType` (`MainWrongType.b`). It
+  may be extern. The renamer has made every declared name the qualified
+  one (section 3.9), so the name identifies the module. The search is
+  among the term-level names (`decl_term_names`: a constant, a function,
+  the constructors of a datatype), because types have a namespace of
+  their own and a type named `main` is no obstacle. It runs after
+  `elab_program` has succeeded, so type errors are reported first.
+- `check_main_signature m mainName`, on the normalized linked module,
+  requires `mainName` in `TE_Functions` with `FI_Ghost = NotGhost`, no
+  type parameters, no parameters and return type `{}`
+  (`check_main_signature_None`). These are the facts that a theorem about
+  the Core `main` needs, and they follow from the first check by
+  `elab_fun_signature` (`ElabDecl.thy`), but that is not proved; so it is
+  a run-time check whose failure is an internal compiler error, by the
+  principle of section 3.9.
 
 ### 3.9 Extern functions and their C names
 
@@ -1213,7 +1245,7 @@ qualified name `Mod.name`, which is exactly the key `elab_function_decl`
 (`ElabDecl.thy`) uses for `TE_Functions` and `CM_Functions`, so the map
 agrees with the elaborator's naming without touching the elaborator or any
 of its theorems (the string hoisting that `elab_program` applies first
-does not rename functions). `run_compiler` passes `extern_name_map
+does not rename functions). `compile_modules` passes `extern_name_map
 babModules` to `codegen_module`, which uses the entry of each `CF_Body =
 None` function and falls back to `unqualified f` if there is none. This
 keeps `CoreModule`, `InterpFun`, the linker and all their proofs
@@ -1225,7 +1257,7 @@ touches every construction site of `CoreFunction` in the elaborator and
 linker. Explicit C names are validated: `invalid_extern_names` lists the
 declarations whose explicit C name is not a C identifier (non-empty; a
 letter, then letters, digits and `_`; `is_valid_extern_name`, as in
-`src/typechecker.c`), and `run_compiler` reports them before elaboration,
+`src/typechecker.c`), and `compile_modules` reports them before elaboration,
 which rejects `test/cases/typechecker/ExternName.b`.
 
 *The checks on the generator's input, as definitions (`CodeGen.thy`).*
@@ -2241,7 +2273,7 @@ the step of the induction, and the start: section 12.6).
 at pointer size `P`, which includes acyclicity of the call graph and of the
 datatypes, the tag-size bound, and the facts that every closed type of the
 program, every type of a body and every data buffer of a global's value
-has a byte size below `2^64` at the bounds). `sizeable_check` in `run_compiler` establishes
+has a byte size below `2^64` at the bounds). `sizeable_check` in `compile_modules` establishes
 `core_module_sizeable codegen_ptr_size_bound m`, and `enc_ptr_size enc ≤ P`
 is the hypothesis that connects it to the encoding. The aliasing condition
 is a `RuntimeError` of the Core check (section 3.4), so it is covered by
@@ -2586,8 +2618,8 @@ numbers are referred to from elsewhere and do not change.
 16. **Pipeline order** (section 10). Ghost erasure must run on the
     normalized module: a datatype whose payload is an abstract type
     realized by a runtime type is ghost until the substitution is applied,
-    and erasing first would delete it. Settled: `run_compiler` normalizes
-    first.
+    and erasing first would delete it. Settled: `compile_modules`
+    normalizes first.
 17. **Extern argument disjointness** (section 6.2). An extern call
     `f(x, x)` is a normal Core run, and the call site passes the place of
     `x` twice. Settled: `args_rep` asks only that the pieces of the call
@@ -2656,12 +2688,18 @@ generator (and `src/codegen.c`) with it. Most are also rules of the C
 verifier; the agreement between Core and the verifier is by inspection,
 since nothing about the verifier is formalised.
 
-**The pipeline order.** `run_compiler` runs: front end, the check of
-extern C names, elaboration, link, normalization, ghost erasure, match
+**The pipeline order.** `run_compiler` (`CodeExport.thy`) runs the front
+end and then `compile_modules` (`CompileModules.thy`), which runs: the
+check of extern C names, elaboration, the check of the declaration of
+`main`, link, normalization, the check of the Core signature of `main`
+(section 3.8), ghost erasure, the check of the match scrutinees, match
 compilation, `sizeable_check`, `codegen_module`. Normalization must come
 before ghost erasure (risk 16), and the erasure and match-compilation
 theorems assume a normalized module. The size check runs on the module
-that is generated from.
+that is generated from. Three of the steps check at run time a fact that
+is true of elaborator output but not proved, and report an internal
+compiler error if it fails: the link, the Core signature of `main`, and
+the match scrutinees.
 
 **Aliased arguments are a `RuntimeError`** (section 3.4), and no pass may
 change which arguments are lvalues.
@@ -2876,8 +2914,8 @@ Deferred:
   `make_interp_state_match_compile` have the same form of hypothesis, so
   nothing in its statement stands in the way. The printer from MiniC to C
   is not verified (section 11).
-- `check_main` accepts a `main` without a body (an extern function). The
-  theorem covers it; whether the front end should reject it is undecided.
+- A `main` without a body (an extern function) is accepted, by
+  `check_main_declaration` and by `check_main`. The theorem covers it.
 - That the generated program does not leak. The relation holds the heap
   blocks as a set (`FM_Heap`, section 12.3) with an inclusion and not an
   equation; a block that an extern function allocated and that no `ref`
@@ -2915,9 +2953,8 @@ The compiler mode of the driver is
 
     Main [--uninit=memset|omit] [-o out.c] [Name=]Root.b [[Name=]Other.b ...]
 
-which runs the whole pipeline of `run_compiler` (`CodeExport.thy`: front
-end, the extern-name check, elaboration, link, normalization, ghost
-erasure, match compilation, `sizeable_check`, `codegen_module`), then
+which runs `run_compiler` (`CodeExport.thy`: the front end, then
+`compile_modules`, whose steps are listed in section 10), then
 `extern_clashes` on the generated program, reporting each clash on stderr
 and exiting with status 1 if there are any, and, if `-o` was given,
 prints the program to the file with the chosen `MS_Uninit` mode. Without

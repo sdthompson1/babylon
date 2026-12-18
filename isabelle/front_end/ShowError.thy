@@ -1,7 +1,7 @@
 (* ShowError converts the various compiler error types into human-readable strings.
 
-   This is used by CodeExport.thy to report errors back to the driver program
-   (Main.hs).
+   This is used by CompileModules.thy and CodeExport.thy to report errors back
+   to the driver program (Main.hs).
 *)
 
 theory ShowError

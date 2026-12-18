@@ -323,4 +323,5 @@ session Babylon = "HOL-Library" +
     "front_end/BabRenamer"
     "front_end/FrontEnd"
     "front_end/ShowError"
+    "front_end/CompileModules"
     "front_end/CodeExport"
