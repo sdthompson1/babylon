@@ -7,7 +7,8 @@ begin
 
    The result is ghost-free (ErasedIsGhostFree.thy), well-typed (EraseGhostTyping.thy,
    EraseGhostStmtTyping.thy, EraseGhostModuleTyping.thy), and its semantics is related
-   to the original code by a simulation theorem (EraseGhostSimulation.thy).
+   to the original code by a simulation theorem (EraseGhostSimulation.thy, and
+   EraseGhostModuleSimulation.thy for a module).
 
    Which arguments of a call are ghost is recorded only in the signature of
    the function that is called. So the functions below take a table of

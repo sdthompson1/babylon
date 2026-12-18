@@ -2939,8 +2939,19 @@ Deferred:
   simulation theorems of ghost erasure and match compilation, and with the
   elaborator, is not done; `match_compile_simulation_call` and
   `make_interp_state_match_compile` have the same form of hypothesis, so
-  nothing in its statement stands in the way. The printer from MiniC to C
-  is not verified (section 11).
+  nothing in its statement stands in the way. Both passes have their
+  theorem for a function without parameters that is run from the state
+  that `make_interp_state` builds for the module, which is the form that
+  the composition takes: `match_compile_module_simulation_noargs`
+  (`core_passes/MatchCompilePassSimulation.thy`) and
+  `erase_ghost_module_simulation_noargs`
+  (`ghost_erasure/EraseGhostModuleSimulation.thy`). The second says that
+  a call that succeeds in the state of a closed, well-typed module `m`
+  succeeds in the state of `erase_ghost_module m`, at the same fuel, with
+  the same return value and the same final world; it asks for the extern
+  contract at both signatures, and section 6.2 has the lemma that gives
+  the erased one from the full one. The printer from MiniC to C is not
+  verified (section 11).
 - A `main` without a body (an extern function) is accepted, by
   `check_main_declaration` and by `check_main`. The theorem covers it.
 - That the generated program does not leak. The relation holds the heap
