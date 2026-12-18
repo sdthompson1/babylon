@@ -31,7 +31,14 @@ code_identifier
    succeeds, compile_modules (CompileModules.thy), which does everything else:
    from the elaboration of the modules to the generation of the MiniC program.
    The main function is the function main of the root module. The driver runs
-   extern_clashes on the program and prints it (minic/DESIGN.md, section 11). *)
+   extern_clashes on the program and prints it (minic/DESIGN.md, section 11).
+
+   What is proved of the result is about compile_modules
+   (compile_modules_correct, CompileModulesCorrect.thy; minic/DESIGN.md,
+   section 8.1). The front end before it, the printer and extern_clashes
+   are not covered by a theorem; the facts about elaborator output that are
+   not proved are checked at runtime by compile_modules, and are listed in
+   its comment. *)
 fun run_compiler :: "(string \<times> string) list \<Rightarrow> CompileResult"
   where
 "run_compiler [] = CR_Errors [''no input modules'']"

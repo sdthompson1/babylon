@@ -203,7 +203,15 @@ lemma check_main_signature_None:
    reported if a check fails. The acyclicity parts of sizeable_check cannot
    fail on elaborator output either, but the size bound computed by
    sizeable_check is a property of the program and does genuinely have to
-   be checked. *)
+   be checked.
+
+   What a successful result means is proved in CompileModulesCorrect.thy:
+   compile_modules_elab (the modules were elaborated and linked into a
+   well-typed Core module with a main of the expected signature) and
+   compile_modules_correct (if the Core main runs to a normal result, the
+   MiniC program terminates without undefined behaviour in the same
+   world). Both are about a successful run, and take the three facts above
+   from the runtime checks. *)
 definition compile_modules :: "string \<Rightarrow> BabModule list \<Rightarrow> CompileResult" where
   "compile_modules mainName babModules =
     (if invalid_extern_names babModules \<noteq> []
