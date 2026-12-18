@@ -87,6 +87,41 @@ lemma is_finite_integer_type_apply_subst:
   "is_finite_integer_type ty \<Longrightarrow> apply_subst subst ty = ty"
   by (cases ty) auto
 
+(* The type variables of a substituted type are exactly those of the images of the
+   type's own variables. (For a variable v outside dom subst, the image is
+   CoreTy_Var v itself.) *)
+lemma type_tyvars_apply_subst:
+  "type_tyvars (apply_subst subst ty)
+     = (\<Union>v \<in> type_tyvars ty. type_tyvars (apply_subst subst (CoreTy_Var v)))"
+proof (induction ty)
+  case (CoreTy_Datatype name tyargs)
+  have "type_tyvars (apply_subst subst (CoreTy_Datatype name tyargs))
+          = (\<Union>arg \<in> set tyargs. type_tyvars (apply_subst subst arg))"
+    by simp
+  also have "\<dots> = (\<Union>arg \<in> set tyargs. \<Union>v \<in> type_tyvars arg.
+                        type_tyvars (apply_subst subst (CoreTy_Var v)))"
+    using CoreTy_Datatype.IH by simp
+  also have "\<dots> = (\<Union>v \<in> type_tyvars (CoreTy_Datatype name tyargs).
+                        type_tyvars (apply_subst subst (CoreTy_Var v)))"
+    by simp
+  finally show ?case .
+next
+  case (CoreTy_Record flds)
+  have IH: "\<And>fld. fld \<in> set flds \<Longrightarrow> type_tyvars (apply_subst subst (snd fld))
+              = (\<Union>v \<in> type_tyvars (snd fld). type_tyvars (apply_subst subst (CoreTy_Var v)))"
+    using CoreTy_Record.IH by (metis prod.collapse snds.intros)
+  have "type_tyvars (apply_subst subst (CoreTy_Record flds))
+          = (\<Union>fld \<in> set flds. type_tyvars (apply_subst subst (snd fld)))"
+    by (simp add: comp_def case_prod_beta)
+  also have "\<dots> = (\<Union>fld \<in> set flds. \<Union>v \<in> type_tyvars (snd fld).
+                        type_tyvars (apply_subst subst (CoreTy_Var v)))"
+    using IH by simp
+  also have "\<dots> = (\<Union>v \<in> type_tyvars (CoreTy_Record flds).
+                        type_tyvars (apply_subst subst (CoreTy_Var v)))"
+    by (simp add: comp_def)
+  finally show ?case .
+qed simp_all
+
 (* Decomposition: every type variable of apply_subst subst ty either survives from
    ty untouched (in ty, outside dom subst), or arises by substituting some domain
    variable a that occurs in ty. *)
@@ -95,45 +130,22 @@ lemma type_tyvars_apply_subst_decompose:
   shows "(c \<in> type_tyvars ty \<and> c |\<notin>| fmdom subst)
        \<or> (\<exists>a \<in> type_tyvars ty. a |\<in>| fmdom subst
               \<and> c \<in> type_tyvars (apply_subst subst (CoreTy_Var a)))"
-  using assms
-proof (induction ty)
-  case (CoreTy_Var n)
-  show ?case
-  proof (cases "n |\<in>| fmdom subst")
-    case True
-    \<comment> \<open>n itself is the domain variable; c comes from substituting it. \<close>
-    with CoreTy_Var show ?thesis by auto
+proof -
+  from assms obtain a where a: "a \<in> type_tyvars ty"
+      and c: "c \<in> type_tyvars (apply_subst subst (CoreTy_Var a))"
+    unfolding type_tyvars_apply_subst[of subst ty] by blast
+  show ?thesis
+  proof (cases "fmlookup subst a")
+    case None
+    with c have "c = a" by simp
+    moreover have "a |\<notin>| fmdom subst" using None by (simp add: fmdom_notI)
+    ultimately show ?thesis using a by simp
   next
-    case False
-    then have "apply_subst subst (CoreTy_Var n) = CoreTy_Var n"
-      by (simp add: fmdom_notD)
-    with CoreTy_Var False show ?thesis by simp
+    case (Some t)
+    then have "a |\<in>| fmdom subst" by (simp add: fmdomI)
+    then show ?thesis using a c by blast
   qed
-next
-  case (CoreTy_Datatype name tyargs)
-  then obtain arg where arg: "arg \<in> set tyargs"
-    and c_arg: "c \<in> type_tyvars (apply_subst subst arg)" by auto
-  from CoreTy_Datatype.IH[OF arg c_arg] arg show ?case by force
-next
-  case (CoreTy_Record flds)
-  then obtain nm t where mem: "(nm, t) \<in> set flds"
-    and c_t: "c \<in> type_tyvars (apply_subst subst t)" by auto
-  have snds: "t \<in> Basic_BNFs.snds (nm, t)" by simp
-  have sub: "type_tyvars t \<subseteq> type_tyvars (CoreTy_Record flds)"
-    using mem by auto
-  from CoreTy_Record.IH[OF mem snds c_t] show ?case
-  proof (elim disjE conjE bexE)
-    assume "c \<in> type_tyvars t" and "c |\<notin>| fmdom subst"
-    then show ?case using sub by auto
-  next
-    fix a assume "a \<in> type_tyvars t" and "a |\<in>| fmdom subst"
-      and "c \<in> type_tyvars (apply_subst subst (CoreTy_Var a))"
-    then show ?case using sub by auto
-  qed
-next
-  case (CoreTy_Array elemTy dims)
-  then show ?case by auto
-qed auto
+qed
 
 (* A coarser form of the decomposition. Type variables after applying a
    substitution come from:
@@ -169,6 +181,25 @@ corollary apply_subst_eliminates_dom:
       and "n \<notin> subst_range_tyvars subst"
   shows "n \<notin> type_tyvars (apply_subst subst ty)"
   using apply_subst_tyvars_result[of subst ty] assms by auto
+
+(* In the other direction: the variables of a type are variables of the
+   substituted type, or substituted away. *)
+lemma type_tyvars_subset_apply_subst:
+  "type_tyvars ty \<subseteq> type_tyvars (apply_subst subst ty) \<union> fset (fmdom subst)"
+proof
+  fix v assume v: "v \<in> type_tyvars ty"
+  show "v \<in> type_tyvars (apply_subst subst ty) \<union> fset (fmdom subst)"
+  proof (cases "fmlookup subst v")
+    case None
+    then have "v \<in> type_tyvars (apply_subst subst (CoreTy_Var v))" by simp
+    with v have "v \<in> type_tyvars (apply_subst subst ty)"
+      unfolding type_tyvars_apply_subst[of subst ty] by blast
+    then show ?thesis by simp
+  next
+    case (Some t)
+    then show ?thesis by (simp add: fmdomI)
+  qed
+qed
 
 (* If s1 and s2 have the same *effect* on each type variable of ty - that is,
    apply_subst s1 (Var v) = apply_subst s2 (Var v) - then they agree on ty. This is

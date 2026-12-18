@@ -24,61 +24,6 @@ begin
 
 
 (* ========================================================================== *)
-(* Theorems about type_datatypes (CoreFreeVars.thy) *)
-(* ========================================================================== *)
-
-(* A well-kinded type mentions only declared datatypes. *)
-lemma is_well_kinded_type_datatypes_subset:
-  assumes "is_well_kinded env ty"
-  shows "type_datatypes ty \<subseteq> fset (fmdom (TE_Datatypes env))"
-  using assms
-proof (induction ty)
-  case (CoreTy_Datatype name argTypes)
-  from CoreTy_Datatype.prems obtain n where
-      lk: "fmlookup (TE_Datatypes env) name = Some n"
-      and args_wk: "list_all (is_well_kinded env) argTypes"
-    by (auto split: option.splits)
-  have "name \<in> fset (fmdom (TE_Datatypes env))"
-    using fmdomI[OF lk] by simp
-  moreover have "\<And>arg. arg \<in> set argTypes
-                   \<Longrightarrow> type_datatypes arg \<subseteq> fset (fmdom (TE_Datatypes env))"
-    using CoreTy_Datatype.IH args_wk unfolding list_all_iff by blast
-  ultimately show ?case by auto
-next
-  case (CoreTy_Record flds)
-  have wk: "\<And>fld. fld \<in> set flds \<Longrightarrow> is_well_kinded env (snd fld)"
-    using CoreTy_Record.prems by (auto simp: list_all_iff)
-  have "\<And>fld. fld \<in> set flds
-          \<Longrightarrow> type_datatypes (snd fld) \<subseteq> fset (fmdom (TE_Datatypes env))"
-    using CoreTy_Record.IH wk by (simp add: snds.intros)
-  then show ?case by (auto simp: comp_def)
-qed auto
-
-(* The variables of a type are variables of the substituted type, or
-   substituted away. *)
-lemma type_tyvars_subset_apply_subst:
-  "type_tyvars ty \<subseteq> type_tyvars (apply_subst s ty) \<union> fset (fmdom s)"
-proof (induction ty)
-  case (CoreTy_Record flds)
-  show ?case
-  proof
-    fix x assume "x \<in> type_tyvars (CoreTy_Record flds)"
-    then obtain nm ty where in_f: "(nm, ty) \<in> set flds" and x_ty: "x \<in> type_tyvars ty"
-      by auto
-    have "x \<in> (type_tyvars \<circ> snd) (nm, apply_subst s ty) \<union> fset (fmdom s)"
-      using CoreTy_Record.IH[OF in_f] x_ty by auto
-    moreover have "(nm, apply_subst s ty) \<in> (\<lambda>(name, ty). (name, apply_subst s ty)) ` set flds"
-      using in_f by force
-    ultimately show "x \<in> type_tyvars (apply_subst s (CoreTy_Record flds)) \<union> fset (fmdom s)"
-      unfolding apply_subst.simps type_tyvars.simps set_map by blast
-  qed
-next
-  case (CoreTy_Var n)
-  then show ?case by (cases "fmlookup s n") (auto intro: fmdomI)
-qed auto
-
-
-(* ========================================================================== *)
 (* Projections of summaries                                                   *)
 (* ========================================================================== *)
 
