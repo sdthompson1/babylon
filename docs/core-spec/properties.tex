@@ -17,7 +17,7 @@ definition is. They are not repeated here:
   \cref{thm:decreases-wf,thm:core-termination,thm:core-termination-statements},
   of which \cref{sec:props-termination} says a little more;
 \item on the initial state of a program,
-  \cref{thm:initial-state-matches,thm:initial-state-termination};
+  \cref{thm:initial-state-defined,thm:initial-state-matches,thm:initial-state-termination};
 \item on linking,
   \cref{thm:subst-closure,thm:link-perm,thm:link-invariant,thm:link-well-typed,thm:link-collapse};
 \item on the erasure of ghost code, the theorems of \cref{ch:erasure}.
@@ -282,13 +282,15 @@ outside an array, violate a contract or copy an allocated value, and
 to show that it does not is the task of a verifier, for which Core has
 no definition at the snapshot (\cref{sec:exec-proof}). And it does not
 say that the state which the theorem needs exists; for the initial
-state of a program that is \cref{thm:initial-state-matches}. The
-theories state no corollary that puts the two together for a whole
-program. Read together, they give this: the initial state $S_0$ of a
-well-typed, closed module, with extern functions that satisfy their
-contract, agrees with the environment $(\Sigma, \Gamma)$ of the
-normalised module under the empty store typing, that environment is
-well-formed, and $\sel{S_0}{\isGhost} = \NotGhost$; so part 6 applies,
+state of a program that is
+\cref{thm:initial-state-defined,thm:initial-state-matches}. The
+theories state no corollary that puts the three together for a whole
+program. Read together, they give this: a well-typed, closed module
+has an initial state $S_0$ when it is given an extern function for
+each of its functions without a body; if the extern functions satisfy
+their contract, $S_0$ agrees with the environment $(\Sigma, \Gamma)$ of
+the normalised module under the empty store typing, that environment
+is well-formed, and $\sel{S_0}{\isGhost} = \NotGhost$; so part 6 applies,
 with $g = \NotGhost$, to every call in $S_0$ whose arguments are typed
 in $(\Sigma, \Gamma)$ as hypotheses (a) to (f) ask.
 

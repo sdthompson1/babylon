@@ -352,6 +352,11 @@ notation & constant & theory \\
 \corrfn{erasure of a function of a state}{erase\_ghost\_interp\_fun}{\isa{ErasedState}}
 \corrfn{erasure of a state (\cref{def:state-erased})}{state\_erased}{\isa{ErasedState}}
 \corrfn{erasure of an outcome}{result\_erased}{\isa{ErasedState}}
+\corrfn{state with smaller tables (\cref{def:tables-sub})}{tables\_sub}{\isa{CoreInterpTables}}
+\corrfn{quantifier-free terms}{core\_term\_quantifier\_free}{\isa{CoreInterpTables}}
+\corrfn{quantifier-free statements}{core\_statement\_quantifier\_free}{\isa{CoreInterpTables},
+  with \isa{core\_statement\_list\_quantifier\_free}}
+\corrfn{quantifier-free table of functions}{funs\_quantifier\_free}{\isa{CoreInterpTables}}
 \end{longtable}
 
 \section{Rules}
@@ -536,6 +541,7 @@ theorem & name in the theories & theory \\
 \corrthm{thm:obtain-outcome}{obtain\_outcome\_iff}{CoreInterpQuantifier}
 \corrthm{thm:core-termination-statements}{core\_termination}{CoreTermination}
 \corrthm{thm:core-termination-statements}{statement\_has\_outcome}{CoreTermination}
+\corrthm{thm:initial-state-defined}{make\_interp\_state\_succeeds}{MakeInterpStateCorrect}
 \corrthm{thm:initial-state-matches}{make\_interp\_state\_matches\_env}{MakeInterpStateCorrect}
 \corrthm{thm:initial-state-termination}{make\_interp\_state\_termination\_conditions}{ModuleTermination}
 \corrthm{thm:mode-weakening}{core\_term\_type\_NotGhost\_imp\_Ghost}{CoreTypecheckLemmas}
@@ -562,6 +568,13 @@ theorem & name in the theories & theory \\
 \corrthm{thm:ghost-invisible}{ghost\_statement\_invisible}{GhostInvisible}
 \corrthm{thm:ghost-invisible}{ghost\_statement\_list\_invisible}{GhostInvisible}
 \corrthm{thm:erase-simulation}{erase\_ghost\_simulation}{EraseGhostSimulation}
+\corrthm{thm:tables-sub}{interp\_term\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_term\_list\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_lvalue\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_statement\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_statement\_list\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_function\_call\_tables\_sub\_strong}{CoreInterpTables}
+\corrthm{thm:ghost-free-quantifier-free}{make\_interp\_state\_funs\_quantifier\_free}{GhostFreeQuantifierFree}
 \end{longtable}
 
 The characterisation of linking is a definition in the document

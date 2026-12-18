@@ -998,8 +998,10 @@ Some remarks on the theorem.
 
 \item \emph{Nothing is said about closed modules.} A linked module is
   a whole program when it is closed (\cref{sec:closed}), which linking
-  does not check. A module that is well-typed and closed has an
-  initial state that agrees with its environment
+  does not check. A closed module has an initial state when every
+  function without a body is given an extern function
+  (\cref{thm:initial-state-defined}), and if the module is well-typed
+  as well, that state agrees with its environment
   (\cref{thm:initial-state-matches}).
 \end{itemize}
 

@@ -147,9 +147,12 @@ of the full program with a normal outcome is matched by a run of the
 erased program. It says nothing of a full run that is $\oerror$ or
 has no outcome, and it does not say that the full program succeeds
 where the erased one does. It starts from a state and an erasure of
-that state: the theories state no theorem that the initial state of
-an erased module is an erasure of the initial state of the module
-(\cref{sec:erase-simulation}).
+that state, and the initial state of an erased module is in general
+not an erasure of the initial state of the module: its tables of
+constructors are smaller. The theories compare a run with smaller
+tables to the run with the larger ones (\cref{thm:tables-sub}), and
+they state no theorem about a run from the initial state of an erased
+module (\cref{sec:erase-simulation,sec:erase-tables}).
 
 \paragraph{Termination and type soundness are not combined.}
 The termination theorem promises an outcome, which may be $\owrong$;
@@ -182,8 +185,7 @@ condition for modules
 (\cref{sec:eval-relation,sec:default-value,sec:initial-state}); what type
 soundness gives for a call in the initial state, and for a term that
 is typed in executable mode and evaluated in a ghost state
-(\cref{sec:type-soundness}); when the initial state is defined
-(\cref{sec:initial-state}); the theorem on linking for two well-typed
+(\cref{sec:type-soundness}); the theorem on linking for two well-typed
 modules (\cref{sec:link-props}); what a module without ghost code
 does not check at run time (\cref{sec:ghost-free}); and the
 characterisation of the summaries of datatypes, from which their alloc

@@ -1475,6 +1475,28 @@ The functions are \isa{make\_interp\_state}, \isa{make\_interp\_fun},
 and the functions are put in, all of the theory
 \isa{MakeInterpState}.
 
+\begin{theorem}[\isain{make\_interp\_state\_succeeds}{MakeInterpStateCorrect}]
+\label{thm:initial-state-defined}
+Let $m$ be a closed module (\cref{sec:closed}), and suppose that $X$
+has an extern function for every function that $m$ defines without a
+body: if $\sel{m}{\cmFunctions}(n) = f$ and $f$ has no body, then
+$n \in \dom(X)$. Then the initial state
+$\fn{make\_interp\_state}(\omega, X, A, m)$ is defined, for every
+world $\omega$ and every allocation oracle $A$.
+\end{theorem}
+
+In a closed module the functions that are defined are the functions
+that have a signature (condition 2 of \cref{sec:closed}), which is the
+first of the two conditions on a name; the hypothesis on $X$ is the
+second. The theorem asks nothing about typing. Its hypothesis is about
+$m$ and the definition is about the normalised module, which makes no
+difference: normalising changes neither the names that a module
+defines nor which of the definitions have a body. In the other
+direction, the second condition is itself a part of the definition, so
+that the initial state of a closed module is defined exactly when $X$
+has an extern function for every function without a body. The
+theories state the direction of the theorem only.
+
 \begin{theorem}[\isain{make\_interp\_state\_matches\_env}{MakeInterpStateCorrect}]
 \label{thm:initial-state-matches}
 Let $m$ be a module that is well-typed (\cref{def:module-typed}) and
@@ -1503,11 +1525,9 @@ well-formed, since the module is well-typed
 module scope, so that it has no local variables; the function bodies
 are typed in the environments of \cref{sec:fun-matches}.
 
-The theorem does not say that the state is defined. In a well-typed
-module every function that is defined has a signature
-(\cref{def:normalized-module-typed}, condition 4), so the state is
-defined exactly when $X$ has an extern function for every function
-without a body; the theories do not state this as a lemma.
+The theorem does not say that the state is defined. That is
+\cref{thm:initial-state-defined}, and the module of this theorem,
+being closed, meets its hypothesis on the module.
 
 \paragraph{Programs that terminate.}
 The termination conditions of a state

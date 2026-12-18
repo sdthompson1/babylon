@@ -563,10 +563,135 @@ is; no theorem of this document uses that.
   since erasure removes every decreases-term. For a run of the full
   program that has a normal outcome, the simulation gives a normal
   outcome of the erased program.
-\item It starts from two states that are related. The theories
-  state no theorem that the initial state of an erased module
-  (\cref{sec:initial-state}) is an erasure of the initial state of
-  the module.
+\item It starts from two states that are related. The initial state
+  of an erased module (\cref{sec:initial-state}) is in general not an
+  erasure of the initial state of the module, because its tables of
+  constructors are smaller; \cref{sec:erase-tables} has what the
+  theories prove about that difference. They state no theorem about a
+  run from the initial state of an erased module.
 \item It is about the code of functions that are not ghost, typed in
   executable mode. Ghost functions are not in the erased program.
 \end{itemize}
+
+\section{The tables of an erased program}\label{sec:erase-tables}
+
+An erasure of a state has the tables of constructors of that state
+(\cref{def:state-erased}, condition 1). The initial state of an erased
+module has other tables: those of the erased environment
+(\cref{sec:erase-modules,sec:initial-state}), from which the ghost
+datatypes and their constructors are gone. Two theorems are about
+this difference. The first is about the interpreter alone, and
+involves neither typing nor erasure.
+
+\begin{definition}[Smaller tables]\label{def:tables-sub}
+The state $S_1$ is \emph{$S$ with smaller tables} (\isa{tables\_sub})
+if $S_1$ and $S$ differ at most in the components $\isDatatypes$,
+$\isDataCtors$ and $\isDataCtorsByType$, every entry of
+$\sel{S_1}{\isDataCtors}$ is an entry of $\sel{S}{\isDataCtors}$, and
+every entry of $\sel{S_1}{\isDataCtorsByType}$ is an entry of
+$\sel{S}{\isDataCtorsByType}$.
+\end{definition}
+
+Nothing is asked of $\sel{S_1}{\isDatatypes}$. Every state is itself
+with smaller tables (\isa{tables\_sub\_refl}).
+
+A term is \emph{quantifier-free}
+(\isa{core\_term\_quantifier\_free}) if no quantifier occurs in it. A
+statement, or a list of statements, is quantifier-free
+(\isa{core\_statement\_quantifier\_free},
+\isa{core\_statement\_list\_quantifier\_free}) if no $\kw{obtain}$
+occurs in it and every term in it is quantifier-free: the conditions,
+invariants and decreases-terms of loops are terms in it, and the
+statements inside the body of an $\kw{assert}$ are statements in it,
+although that body is never executed. A table of functions of a state
+(\cref{sec:state}) is quantifier-free
+(\isa{funs\_quantifier\_free}) if every function definition $F$ in its
+range has empty $\ifRequires$ and $\ifEnsures$ and no decreases-term,
+and a quantifier-free body if its body is a list of statements.
+
+\begin{theorem}[\isain{interp\_term\_tables\_sub}{CoreInterpTables}]
+\label{thm:tables-sub}
+Let $S_1$ be $S$ with smaller tables, let the table
+$\sel{S}{\isFunctions}$ be quantifier-free, and let $d$ be a depth and
+$k$ a fuel.
+\begin{enumerate}
+\item For a quantifier-free term $t$, \isa{interp\_term} $d$ $k$ $S_1$
+  $t$ is \isa{TypeError}, or it is equal to \isa{interp\_term} $d$ $k$
+  $S$ $t$. The same holds of \isa{interp\_term\_list} for a list of
+  quantifier-free terms (\isa{interp\_term\_list\_tables\_sub}), and
+  of \isa{interp\_lvalue} for a quantifier-free term, with either
+  boolean (\isa{interp\_lvalue\_tables\_sub}).
+\item For a quantifier-free statement $s$, one of three things holds
+  of \isa{interp\_statement} $d$ $k$ $S_1$ $s$ and
+  \isa{interp\_statement} $d$ $k$ $S$ $s$: the first is
+  \isa{TypeError}; or both are the same failure; or they are
+  $\exCont{S_1'}$ and $\exCont{S'}$, or $\exRet{S_1'}{v}$ and
+  $\exRet{S'}{v}$ with the same value $v$, where $S_1'$ is $S'$ with
+  smaller tables (\isa{interp\_statement\_tables\_sub}). The same holds
+  of \isa{interp\_statement\_list} for a quantifier-free list of
+  statements (\isa{interp\_statement\_list\_tables\_sub}).
+\item For a function name $f$, type arguments $\seq{\tau}$ and a list
+  $\seq{t}$ of quantifier-free terms, one of three things holds of
+  \isa{interp\_function\_call} $d$ $k$ $S_1$ $f$ $\seq{\tau}$ $\seq{t}$
+  and \isa{interp\_function\_call} $d$ $k$ $S$ $f$ $\seq{\tau}$
+  $\seq{t}$: the first is \isa{TypeError}; or both are the same
+  failure; or they are $(S_1', v)$ and $(S', v)$ with the same value
+  $v$, where $S_1'$ is $S'$ with smaller tables
+  (\isa{interp\_function\_call\_tables\_sub\_strong}).
+\end{enumerate}
+\end{theorem}
+
+The theorem compares the two runs at the same depth and the same
+fuel, and a failure is any of the three of \cref{sec:eval-relation},
+\isa{InsufficientFuel} included. For the relations of this document it
+says that code which has an outcome in $S$ has in $S_1$ that outcome
+or the outcome $\owrong$, where the states of the two outcomes of a
+statement or a call are related as $S_1$ and $S$ are; and that code
+without an outcome in $S$ has in $S_1$ the outcome $\owrong$ or none.
+For a call that returns in $S$ the third part is stated once more by
+itself (\isa{interp\_function\_call\_tables\_sub}): the call in $S_1$
+is \isa{TypeError} or returns the same value.
+
+Quantifier-free code reads the tables in one place, the default
+value of a datatype (\cref{sec:default-value}). A lookup that fails in
+the smaller tables makes the default value $\owrong$, and one that
+succeeds finds the entry of the larger tables
+(\isa{default\_value\_tables}). A quantifier and an $\kw{obtain}$
+range over the values of a type, a set that depends on
+$\isDatatypes$ and $\isDataCtors$ (\cref{sec:eval-quantifiers}), and
+with other tables they range over another set; this is why the theorem
+excludes them. The contracts and the decreases-terms of the functions
+are asked to be absent, and not only to be quantifier-free; an erased
+program has none. The theorem has no hypothesis about typing. Its first
+alternative is the outcome that type soundness
+(\cref{thm:type-soundness}) excludes for well-typed code in a state
+that agrees with an environment.
+
+The second theorem says that the programs which ghost erasure
+produces meet the hypothesis on the functions.
+
+\begin{theorem}[\isain{make\_interp\_state\_funs\_quantifier\_free}{GhostFreeQuantifierFree}]
+\label{thm:ghost-free-quantifier-free}
+Let $m$ be a module that is well-typed (\cref{def:module-typed}) and
+ghost-free (\cref{def:ghost-free}), and whose substitution
+$\sel{m}{\cmTypeSubst}$ is empty. If the initial state
+$S_0 = \fn{make\_interp\_state}(\omega, X, A, m)$ is defined
+(\cref{sec:initial-state}), then the table $\sel{S_0}{\isFunctions}$
+is quantifier-free.
+\end{theorem}
+
+A ghost-free module has no contract and no decreases-term
+(\cref{def:ghost-free}, conditions 1 and 5), and $\kw{obtain}$ is not
+a ghost-free statement. A quantifier is excluded by typing: it has a
+type in ghost mode only (\rref{T-Quantifier}), and when a ghost-free
+statement is typed in executable mode, so is every term in it, the
+arguments of calls included, since no function has a ghost parameter
+(\isa{ghost\_free\_typed\_quantifier\_free}).
+The erasure of a well-typed module with an empty substitution is such
+a module, by \cref{thm:erased-ghost-free,thm:erase-module-typing} and
+because erasure keeps the substitution.
+
+At the snapshot the theories go no further. They do not show that the
+initial state of an erased module is a state with smaller tables than
+an erasure of the initial state of the module, and they state no
+theorem that combines \cref{thm:erase-simulation,thm:tables-sub}.
