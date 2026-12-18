@@ -15,3 +15,10 @@ for doing such a thing is another question.)
 
 The document is *not* aimed at end users -- the language reference, and the
 example programs provided, would be a better resource for learning the language.
+
+The document is written in LaTeX. To make a PDF version, run "make" in this
+directory. `latexmk`, and a LaTeX install (with appropriate packages) are required.
+Output is sent to `build/core-spec.pdf`. Note that this Makefile is *not* part of
+the main Makefile at the top level of the distribution; it has to be run
+separately (because not everyone will have LaTeX installed, and most people won't
+want to read the document anyway).
