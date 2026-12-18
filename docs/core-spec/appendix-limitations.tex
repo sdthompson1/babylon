@@ -155,8 +155,9 @@ well, and it is about the call of a function without parameters and
 without type parameters, in a module with an empty substitution. It
 assumes the contract of the extern functions for the erased program
 next to the contract for the full one; that the first follows from
-the second is \cref{thm:extern-contract-erased}, which the theories do
-not apply there
+the second is \cref{thm:extern-contract-erased}, which the theories
+apply only where the theorem is used, in the proof of the correctness
+theorem of the compiler
 (\cref{sec:erase-simulation,sec:erase-externs,sec:erase-module-simulation}).
 
 \paragraph{Termination and type soundness are not combined.}
@@ -192,12 +193,14 @@ soundness gives for a call in the initial state, and for a term that
 is typed in executable mode and evaluated in a ghost state
 (\cref{sec:type-soundness}); the theorem on linking for two well-typed
 modules (\cref{sec:link-props}); what a module without ghost code
-does not check at run time (\cref{sec:ghost-free}); that the
-well-formed environment of a closed module has no abstract types
-(\cref{sec:value-typing}), and what \cref{thm:extern-contract-erased}
-gives for the extern functions of an erased module and for the second
-hypothesis of \cref{thm:erase-module-simulation}
+does not check at run time (\cref{sec:ghost-free}); what
+\cref{thm:extern-contract-erased} gives for the extern functions of an
+erased module and for the second hypothesis of
+\cref{thm:erase-module-simulation}
 (\cref{sec:erase-externs,sec:erase-module-simulation}); and the
 characterisation of the summaries of datatypes, from which their alloc
 levels are computed, as a least fixed point (\cref{sec:alloc-levels}).
-These are not lemmas of the theories.
+These are not lemmas of the theories. The statement about the extern
+functions of an erased module is the one that comes nearest: the proof
+of the correctness theorem of the compiler makes its argument, for the
+normalised module of a program, and states no lemma for it.

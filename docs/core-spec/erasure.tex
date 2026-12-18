@@ -874,11 +874,16 @@ satisfy it for the signatures of the erased module, by
 has one obligation, at the full signature, and it covers the program
 with and without its ghost code.
 
-At the snapshot the theories do not make this application: the theorem
-of this section is not used by another. The theorem about a run of an
-erased module (\cref{thm:erase-module-simulation}) assumes the
-contract for the signatures of the erased module, next to the contract
-for those of the module.
+The theories make this application in one place, which is outside
+Core: the correctness theorem of the compiler,
+\isain{compile\_modules\_correct}{CompileModulesCorrect}, assumes the
+contract for the signatures of the normalised module only, and its
+proof obtains the contract for the erased module by the theorem of
+this section (the compiler and its theorem are not covered here,
+\cref{sec:not-covered}). The theorem about a run of an erased module
+(\cref{thm:erase-module-simulation}) assumes the contract for the
+signatures of the erased module, next to the contract for those of the
+module.
 
 \section{The simulation for a module}\label{sec:erase-module-simulation}
 
@@ -1030,8 +1035,11 @@ $\Sigma_e$ is $\fn{erase\_ghost\_funinfo}(\phi)$ for the signature
 $\phi = \sel{\Sigma}{\teFunctions}(n)$, which is not that of a ghost
 function (\cref{sec:erase-modules}); and
 \cref{thm:extern-contract-erased} takes the contract from $\phi$ to
-$\phi'$. This is the argument of \cref{sec:erase-externs}. The theories
-do not make it at the snapshot, and the theorem has both hypotheses.
+$\phi'$. This is the argument of \cref{sec:erase-externs}. The theorem
+has both hypotheses all the same. The theories make the argument where
+the theorem is used, in the proof of the correctness theorem of the
+compiler, \isa{compile\_modules\_correct}, which assumes the first
+only (\cref{sec:erase-externs}).
 
 \paragraph{What it does not say.}
 \begin{itemize}
