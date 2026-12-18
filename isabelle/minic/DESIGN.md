@@ -2372,7 +2372,10 @@ about extern functions quantifies over every name of `coreExterns` that
 has a signature, which is the form that `make_interp_state_matches_env`
 takes; `make_interp_state` consults `coreExterns` only for the functions
 of the module without a body, so a user of the theorem can leave every
-other entry out. `main` itself may be an extern function (`check_main`
+other entry out. In the other direction, a closed module whose functions
+without a body all have an entry in `coreExterns` has a state
+(`make_interp_state_succeeds`, `MakeInterpStateCorrect.thy`); the
+theorem takes the state as a hypothesis all the same. `main` itself may be an extern function (`check_main`
 does not look at the body); the theorem covers that.
 
 *How it is proved* (section 12.6 has the details). The locale of the
