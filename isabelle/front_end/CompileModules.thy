@@ -64,8 +64,11 @@ fun size_error_to_strings :: "SizeError \<Rightarrow> string list" where
       @ '' may need more than 18446744073709551615 bytes'']"
 
 (* The code generator's errors in the user's terms (CodeGen.thy, section
-   3.9 of minic/DESIGN.md). The two errors about main are also those of the
-   checks on main below. *)
+   3.9 of minic/DESIGN.md). 
+
+   CGE_MainMissing and CGE_MainWrongType can also be raised directly by
+   check_main_declaration, below (they are not strictly speaking code generator
+   errors in that case). *)
 fun cg_error_to_strings :: "CGError \<Rightarrow> string list" where
   "cg_error_to_strings (CGE_MainMissing f) =
      [''main function '' @ quote f @ '' not found (or not exported in module interface)'']"
@@ -98,31 +101,29 @@ fun cg_error_to_strings :: "CGError \<Rightarrow> string list" where
 
 
 (* ========================================================================== *)
-(* The check on main, on the Babylon declaration                              *)
+(* Check main's signature, at the Babylon level *)
 (* ========================================================================== *)
 
-(* The term-level names that a declaration binds. (Types have a namespace
-   of their own: a type named like main is no obstacle.) After the renamer
-   these are the qualified names (rename_declaration, BabRenamer.thy). *)
+(* Get the list of (term-namespace) names bound by a declaration.
+   After the renamer, these are the qualified names. *)
 fun decl_term_names :: "BabDeclaration \<Rightarrow> string list" where
   "decl_term_names (BabDecl_Const dc) = [DC_Name dc]"
 | "decl_term_names (BabDecl_Function df) = [DF_Name df]"
 | "decl_term_names (BabDecl_Datatype dd) = map (\<lambda>(_, name, _). name) (DD_Ctors dd)"
 | "decl_term_names (BabDecl_Typedef _) = []"
 
-(* What a declaration of main must be: a non-ghost function without type
-   parameters, parameters (ghost or not) or a declared return type. It may
-   be extern. *)
+(* Requirements on main: NotGhost, no type or term args, no return type. *)
 fun decl_main_ok :: "BabDeclaration \<Rightarrow> bool" where
   "decl_main_ok (BabDecl_Function df) =
      (DF_Ghost df = NotGhost \<and> DF_TyArgs df = [] \<and> DF_TmArgs df = [] \<and> DF_ReturnType df = None)"
 | "decl_main_ok _ = False"
 
-(* The name mainName must be declared in the interface of a module, by a
-   declaration that is decl_main_ok (as typecheck_main_function in
-   src/typechecker.c requires). On Core the check would be weaker: a ghost
-   parameter is erased, and the declared return type {} is the return type
-   of a function without one. *)
+(* Check that the given name, mainName, is declared by a declaration that is
+   decl_main_ok. 
+
+   Note that each (term-namespace) name can be bound only once (it would be a duplicate
+   definition error otherwise), so using "find" to find the first instance suffices.
+*)
 definition check_main_declaration :: "BabModule list \<Rightarrow> string \<Rightarrow> CGError option" where
   "check_main_declaration mods mainName =
     (case find (\<lambda>d. mainName \<in> set (decl_term_names d)) (concat (map Mod_Interface mods)) of
@@ -153,12 +154,14 @@ qed
 
 
 (* ========================================================================== *)
-(* The same facts on Core                                                     *)
+(* Check main's signature, at the Core level *)
 (* ========================================================================== *)
 
-(* The Core signature that a declaration accepted by check_main_declaration
-   elaborates to (elab_fun_signature, ElabDecl.thy). Nothing proves that
-   the linked module has it, so compile_modules checks. *)
+(* Check that the Core signature for mainName is as expected.
+
+   Theoretically, this check is not needed, because if the Babylon main is correct
+   (check_main_declaration), then the Core main will be correct as well. But this is
+   not proved, so we check it again at runtime. *)
 definition check_main_signature :: "CoreModule \<Rightarrow> string \<Rightarrow> CGError option" where
   "check_main_signature m mainName =
     (case fmlookup (TE_Functions (CM_TyEnv m)) mainName of

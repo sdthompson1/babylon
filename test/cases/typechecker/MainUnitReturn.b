@@ -1,6 +1,6 @@
 module MainUnitReturn
 interface {
-    // A declared return type is not allowed, not even {}.
+    // main cannot return any value, not even {}.
     function main(): {}
     {
         return {};

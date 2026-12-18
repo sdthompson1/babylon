@@ -1,6 +1,6 @@
 module MainGhost
 interface {
-    // A ghost function cannot be the main function.
+    // main is not allowed to be a ghost function.
     ghost function main()
     {
     }
