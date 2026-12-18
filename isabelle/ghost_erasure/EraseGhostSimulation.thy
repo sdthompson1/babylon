@@ -7,7 +7,8 @@ begin
    If a statement list of a non-ghost function is well-typed in NotGhost mode,
    and runs to completion from the full state, then its erasure runs to
    completion from the related erased state, at the same depth and fuel,
-   and the two results are related. See erase_ghost_simulation at the end.
+   and the two results are related. See erase_ghost_simulation at the end,
+   and erase_ghost_simulation_call for a call of a function that is not ghost.
 
    NotGhost typing is what says that executable code reads no ghost variable
    and calls no ghost function. For terms, only the fact that the term has a
@@ -2195,5 +2196,29 @@ proof -
     by (simp add: state_matches_env_def)
   show ?thesis by (rule erase_ghost_simulation[OF assms(1) fes assms(3-5)])
 qed
+
+(* The simulation for a call of a function that is not ghost: the same call
+   without its ghost arguments runs in the erased state, at the same depth and
+   fuel, and returns the same value; the states after it are related. *)
+theorem erase_ghost_simulation_call:
+  fixes full erased :: "'w InterpState"
+  assumes fes: "funs_exist_in_state full env"
+    and rel: "state_erased env emb full erased"
+    and fi: "fmlookup (TE_Functions env) fnName = Some info"
+    and ng: "FI_Ghost info = NotGhost"
+    and args: "call_args_notghost env info argTms"
+    and H: "interp_function_call d fuel full fnName argTys argTms = Inr (newFull, retVal)"
+  shows "\<exists>newErased. interp_function_call d fuel erased fnName argTys
+                       (erase_ghost_args (TE_Functions env) fnName
+                          (map (erase_ghost_term (TE_Functions env)) argTms))
+                       = Inr (newErased, retVal)
+                   \<and> state_erased env emb newFull newErased"
+  by (rule erase_ghost_simulation_aux(6)
+             [OF funs_exist_in_state_param_flags_agree[OF fes]
+                 funs_exist_in_state_bodies_typed[OF fes]
+                 funs_exist_in_state_respect_purity[OF fes]
+                 funs_exist_in_state_param_names_distinct[OF fes]
+                 funs_exist_in_state_extern_ghost_independent[OF fes],
+              rule_format, OF refl refl rel fi ng args H])
 
 end
