@@ -512,13 +512,42 @@ normal outcome $r_e$ with
 \]
 such that $r_e$ is an erasure of $r$ for $(\Sigma, \Gamma')$ and
 $\eta$.
+
+The same holds of a call (\isa{erase\_ghost\_simulation\_call}). Let
+$(\Sigma, \Gamma)$ be an environment, and $S$, $S_e$ and $\eta$ as
+above. Let $\sel{\Sigma}{\teFunctions}(f) = \phi$ with
+$\sel{\phi}{\fiGhost} = \NotGhost$ and the parameters
+$\sel{\phi}{\fiTmArgs} = (\sigma_1, \vr_1, g_1), \dots,
+(\sigma_n, \vr_n, g_n)$, and let $t_1, \dots, t_n$ be terms such that,
+for every $i$, $t_i$ has a type in executable mode in
+$(\Sigma, \Gamma)$ if $g_i = \NotGhost$, and
+$\fn{ghost\_lvalue\_ok}(\Gamma, \Ghost, t_i)$ holds if $g_i = \Ghost$
+and $\vr_i = \vrRef$ (\isa{call\_args\_notghost}). If
+$\evcall{S}{f}{\seq{\tau}}{t_1, \dots, t_n}{S'}{v}$, then there is a
+state $S'_e$ with
+\[
+\evcall{S_e}{f}{\seq{\tau}}
+  {\fn{erase\_ghost\_args}(\Phi, f, (\erase{\Phi}{t_1}, \dots, \erase{\Phi}{t_n}))}
+  {S'_e}{v}
+\qquad\text{where } \Phi = \sel{\Sigma}{\teFunctions} ,
+\]
+with the same value $v$, such that $S'_e$ is an erasure of $S'$ for
+$(\Sigma, \Gamma)$ and $\eta$.
 \end{theorem}
 
 In the theories the erased run is at the depth and the fuel of the
 full run. The hypothesis on $S$ is a part of the agreement of a state
-with an environment, and the theorem is stated with the whole
-agreement as well
-(\isa{erase\_ghost\_simulation\_state\_matches}).
+with an environment, and the first part of the theorem is stated with
+the whole agreement as well
+(\isa{erase\_ghost\_simulation\_state\_matches}). The second part is
+the case of a call in the induction that proves the first, stated by
+itself. Its condition on the arguments is what the typing of a call
+in executable mode gives for them (\rref{TS-Call}, and
+\rref{T-FunctionCall} for a call inside a term); it asks
+nothing of an argument for a ghost parameter that is passed by value,
+which the erased call does not have. After the call the embedding is
+the one before it: the store after a call has the length of the store
+before it (\cref{sec:exec-call-rule}).
 
 \paragraph{What the theorem says.}
 Take a list of statements of a function that is not ghost, typed in
@@ -567,11 +596,11 @@ about the contract itself after erasure.
 \item It starts from two states that are related. The initial state
   of an erased module (\cref{sec:initial-state}) is in general not an
   erasure of the initial state of the module, because its tables of
-  constructors are smaller; \cref{sec:erase-tables} has what the
-  theories prove about that difference, and \cref{sec:erase-externs}
-  what they prove about the extern functions of the erased program.
-  They state no theorem about a run from the initial state of an
-  erased module.
+  constructors are smaller. \Cref{sec:erase-tables} has what the
+  theories prove about that difference, \cref{sec:erase-externs} what
+  they prove about the extern functions of the erased program, and
+  \cref{sec:erase-module-simulation} the simulation for a run from the
+  two initial states.
 \item It is about the code of functions that are not ghost, typed in
   executable mode. Ghost functions are not in the erased program.
 \end{itemize}
@@ -694,10 +723,10 @@ The erasure of a well-typed module with an empty substitution is such
 a module, by \cref{thm:erased-ghost-free,thm:erase-module-typing} and
 because erasure keeps the substitution.
 
-At the snapshot the theories go no further. They do not show that the
-initial state of an erased module is a state with smaller tables than
-an erasure of the initial state of the module, and they state no
-theorem that combines \cref{thm:erase-simulation,thm:tables-sub}.
+\Cref{thm:erase-simulation,thm:tables-sub} are combined in
+\cref{sec:erase-module-simulation}, where the initial state of an
+erased module is a state with smaller tables than an erasure of the
+initial state of the module.
 
 \section{The extern functions of an erased program}\label{sec:erase-externs}
 
@@ -845,7 +874,179 @@ satisfy it for the signatures of the erased module, by
 has one obligation, at the full signature, and it covers the program
 with and without its ghost code.
 
-At the snapshot the theories do not make this application. They state
-no theorem about the initial state of an erased module
-(\cref{sec:erase-tables}), and the theorem of this section is not used
-by another.
+At the snapshot the theories do not make this application: the theorem
+of this section is not used by another. The theorem about a run of an
+erased module (\cref{thm:erase-module-simulation}) assumes the
+contract for the signatures of the erased module, next to the contract
+for those of the module.
+
+\section{The simulation for a module}\label{sec:erase-module-simulation}
+
+The simulation theorem is about two states of which one is an erasure
+of the other (\cref{thm:erase-simulation}). This section is about two
+programs: a module $m$ and the module $\fn{erase\_ghost\_module}(m)$,
+each run from its initial state (\cref{sec:initial-state}), in the
+same world $\omega$, with the same extern functions $X$ and the same
+allocation oracle $A$. Its theorem puts together the simulation
+theorem, the theorem on smaller tables (\cref{thm:tables-sub}) and
+type soundness (\cref{thm:type-soundness}).
+
+\paragraph{The two initial states.}
+Let $m$ be a closed module (\cref{sec:closed}) whose substitution
+$\sel{m}{\cmTypeSubst}$ is empty, with the environment
+$(\Sigma, \Gamma)$, and let the initial state
+$S_0 = \fn{make\_interp\_state}(\omega, X, A, m)$ be defined.
+\begin{itemize}
+\item The module $\fn{erase\_ghost\_module}(m)$ is closed
+  (\isa{core\_module\_closed\_erase\_ghost\_module}; this needs
+  neither the substitution nor $S_0$). Erasure keeps the global
+  variables, and it removes the signatures and the definitions of the
+  same functions, the ghost ones.
+\item The initial state
+  $S_{0e} = \fn{make\_interp\_state}(\omega, X, A, \fn{erase\_ghost\_module}(m))$
+  is defined (\isa{make\_interp\_state\_erase\_ghost\_succeeds}). A
+  function that the erased module defines without a body is defined
+  without a body in $m$, and $X$ has an extern function for it, since
+  $S_0$ is defined; so \cref{thm:initial-state-defined} applies to the
+  erased module.
+\item The functions of $S_{0e}$ are the erased functions of $S_0$:
+  condition 2 of \cref{def:state-erased} holds of $S_0$ and $S_{0e}$
+  for $(\Sigma, \Gamma)$
+  (\isa{make\_interp\_state\_erase\_ghost\_funs\_erased}). The
+  definition that the initial state of the erased module has for a
+  function, built from the erased signature, the erased definition
+  and the erased body (\cref{sec:erase-modules}), is
+  $\fn{erase\_ghost\_interp\_fun}$ of the definition that $S_0$ has
+  for it (\isa{make\_interp\_fun\_erase\_ghost}).
+\end{itemize}
+The state $S_{0e}$ is nevertheless not an erasure of $S_0$ in general:
+its tables of constructors are those of the erased environment, and
+condition 1 of \cref{def:state-erased} asks for the tables of $S_0$.
+Between the two stands the state
+\[
+\begin{aligned}
+S_{\mathit{mid}} = S_{0e}[\,
+  & \isDatatypes := \sel{S_0}{\isDatatypes},\;
+    \isDataCtors := \sel{S_0}{\isDataCtors}, \\
+  & \isDataCtorsByType := \sel{S_0}{\isDataCtorsByType} \,] ,
+\end{aligned}
+\]
+the initial state of the erased module with the tables of the initial
+state of $m$. It is an erasure of $S_0$ for $(\Sigma, \Gamma)$ and the
+empty embedding: the two states have the same global variables, the
+same world and the same oracle, both have an empty store and no local
+variables, and both are in executable mode. And $S_{0e}$ is
+$S_{\mathit{mid}}$ with smaller tables (\cref{def:tables-sub}), since
+the tables of the erased environment are parts of the tables of
+$(\Sigma, \Gamma)$ (\cref{sec:erase-modules}). These two facts are
+steps in the proof of the theorem below, and the theories do not state
+them as lemmas.
+
+\begin{theorem}[\isain{erase\_ghost\_module\_simulation\_noargs}{EraseGhostModuleSimulation}]
+\label{thm:erase-module-simulation}
+Let $m$ be a module that is well-typed (\cref{def:module-typed}) and
+closed (\cref{sec:closed}), and whose substitution
+$\sel{m}{\cmTypeSubst}$ is empty. Let $(\Sigma, \Gamma)$ be its
+environment and
+$(\Sigma_e, \Gamma_e) = \fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$.
+Suppose that every extern function that $X$ has for a function of the
+signature satisfies the contract of extern functions
+(\cref{sec:extern-contract}) for it, before and after erasure:
+\begin{itemize}[nosep]
+\item if $\sel{\Sigma}{\teFunctions}(n) = \phi$ and $X(n) = E$, then
+  $\fn{extern\_fun\_contract}((\Sigma,\Gamma), \phi, E)$; and
+\item if $\sel{\Sigma_e}{\teFunctions}(n) = \phi'$ and $X(n) = E$, then
+  $\fn{extern\_fun\_contract}((\Sigma_e,\Gamma_e), \phi', E)$.
+\end{itemize}
+Let the initial state
+$S_0 = \fn{make\_interp\_state}(\omega, X, A, m)$ be defined, and let
+$f$ be a function with $\sel{\Sigma}{\teFunctions}(f) = \phi$ that is
+not ghost and has no parameters of either kind:
+$\sel{\phi}{\fiGhost} = \NotGhost$, and $\sel{\phi}{\fiTmArgs}$ and
+$\sel{\phi}{\fiTyArgs}$ are empty. If
+\[
+\evcall{S_0}{f}{}{}{S'}{v} ,
+\]
+then the initial state
+$S_{0e} = \fn{make\_interp\_state}(\omega, X, A, \fn{erase\_ghost\_module}(m))$
+is defined, and there is a state $S'_e$ with
+\[
+\evcall{S_{0e}}{f}{}{}{S'_e}{v}
+\qquad\text{and}\qquad
+\sel{S'_e}{\isWorld} = \sel{S'}{\isWorld} .
+\]
+\end{theorem}
+
+In the theories the run of the erased module is at the depth and the
+fuel of the run of $m$.
+
+\paragraph{What the theorem says.}
+Take a whole program whose extern functions satisfy their contract,
+and a function of it that takes no arguments. If the call of the
+function returns when the program is run, then it returns when the
+erased program is run in the same world, with the same extern
+functions and the same oracle; it returns the same value, and it
+leaves the world in the same state. \Cref{thm:erase-simulation} says
+this of two related states. Here the erased program starts in its own
+initial state, which knows nothing of the ghost datatypes: for the
+runs of the full program that succeed, an implementation may drop the
+ghost code, the ghost datatypes included, before it runs a program.
+
+\paragraph{How it follows.}
+The call has no arguments, so that the condition on the arguments in
+the second part of \cref{thm:erase-simulation} is empty, and the
+erased call is the same call. The state $S_0$ agrees with
+$(\Sigma, \Gamma)$ by \cref{thm:initial-state-matches}, with the first
+hypothesis on the extern functions; a module with an empty
+substitution is its own normalised form (\cref{sec:normalize}). This
+gives the hypothesis of the simulation on the functions of $S_0$.
+$S_{\mathit{mid}}$ is an erasure of $S_0$, and the simulation gives
+$\evcall{S_{\mathit{mid}}}{f}{}{}{S'_{\mathit{mid}}}{v}$ for an
+erasure $S'_{\mathit{mid}}$ of $S'$, which has the world of $S'$.
+
+The erased module is well-typed (\cref{thm:erase-module-typing}),
+ghost-free (\cref{thm:erased-ghost-free}) and closed, and it has an
+empty substitution. Its initial state $S_{0e}$ therefore has a
+quantifier-free table of functions
+(\cref{thm:ghost-free-quantifier-free}), which is the table of
+$S_{\mathit{mid}}$ as well, and by the third part of
+\cref{thm:tables-sub} the call in $S_{0e}$ either has the outcome
+$\owrong$, or it has an outcome $(S'_e, v)$ where $S'_e$ is
+$S'_{\mathit{mid}}$ with smaller tables, and so has its world. The
+outcome $\owrong$ is excluded by type soundness: $S_{0e}$ agrees with
+$(\Sigma_e, \Gamma_e)$ by \cref{thm:initial-state-matches} for the
+erased module, with the second hypothesis on the extern functions;
+that environment is well-formed, the state is in executable mode, and
+a call without arguments of a function of the signature that is not
+ghost meets the hypotheses of part 6 of \cref{thm:type-soundness}.
+
+\paragraph{The hypotheses on the extern functions.}
+The first is the hypothesis of \cref{thm:initial-state-matches} for
+$m$, and the second is the same hypothesis for the erased module. The
+second follows from the first. The environment $(\Sigma, \Gamma)$ is
+well-formed and has no abstract types, because $m$ is well-typed and
+closed and is its own normalised form; a signature $\phi'$ of
+$\Sigma_e$ is $\fn{erase\_ghost\_funinfo}(\phi)$ for the signature
+$\phi = \sel{\Sigma}{\teFunctions}(n)$, which is not that of a ghost
+function (\cref{sec:erase-modules}); and
+\cref{thm:extern-contract-erased} takes the contract from $\phi$ to
+$\phi'$. This is the argument of \cref{sec:erase-externs}. The theories
+do not make it at the snapshot, and the theorem has both hypotheses.
+
+\paragraph{What it does not say.}
+\begin{itemize}
+\item As \cref{thm:erase-simulation}, it is a simulation in one
+  direction, for a run that succeeds. It says nothing of the erased
+  program if the call in $S_0$ has the outcome $\oerror$ or no
+  outcome, and it does not say that the full program succeeds where
+  the erased one does.
+\item It is about a call of a function without parameters and without
+  type parameters. The theories state no such theorem for a call with
+  arguments in the initial state.
+\item Of the two final states it gives the worlds only. The proof
+  has more, by the two relations that it goes through (the global
+  variables, for one, are the same), and the theorem does not state it.
+\item It is about a module with an empty substitution, as
+  \cref{thm:erase-module-typing}: the erasure of a module that still
+  has definitions of abstract types is not covered.
+\end{itemize}

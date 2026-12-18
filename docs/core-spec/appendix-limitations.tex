@@ -141,7 +141,7 @@ $\alloclevel{\Sigma}{\tau}$ to $\fn{is\_allocated}$ and to the values
 of the type $\tau$, and no theory of the interpreter mentions the
 function.
 
-\paragraph{Ghost erasure: one direction, and from related states.}
+\paragraph{Ghost erasure: one direction.}
 The simulation theorem (\cref{thm:erase-simulation}) says that a run
 of the full program with a normal outcome is matched by a run of the
 erased program. It says nothing of a full run that is $\oerror$ or
@@ -149,13 +149,15 @@ has no outcome, and it does not say that the full program succeeds
 where the erased one does. It starts from a state and an erasure of
 that state, and the initial state of an erased module is in general
 not an erasure of the initial state of the module: its tables of
-constructors are smaller. The theories compare a run with smaller
-tables to the run with the larger ones (\cref{thm:tables-sub}), and
-they show that the extern functions of the program satisfy their
-contract for the erased program
-(\cref{thm:extern-contract-erased}). They state no theorem about a
-run from the initial state of an erased module
-(\cref{sec:erase-simulation,sec:erase-tables,sec:erase-externs}).
+constructors are smaller. For a run from the two initial states there
+is \cref{thm:erase-module-simulation}. It is in one direction as
+well, and it is about the call of a function without parameters and
+without type parameters, in a module with an empty substitution. It
+assumes the contract of the extern functions for the erased program
+next to the contract for the full one; that the first follows from
+the second is \cref{thm:extern-contract-erased}, which the theories do
+not apply there
+(\cref{sec:erase-simulation,sec:erase-externs,sec:erase-module-simulation}).
 
 \paragraph{Termination and type soundness are not combined.}
 The termination theorem promises an outcome, which may be $\owrong$;
@@ -193,8 +195,9 @@ modules (\cref{sec:link-props}); what a module without ghost code
 does not check at run time (\cref{sec:ghost-free}); that the
 well-formed environment of a closed module has no abstract types
 (\cref{sec:value-typing}), and what \cref{thm:extern-contract-erased}
-gives for the extern functions of an erased module
-(\cref{sec:erase-externs}); and the
+gives for the extern functions of an erased module and for the second
+hypothesis of \cref{thm:erase-module-simulation}
+(\cref{sec:erase-externs,sec:erase-module-simulation}); and the
 characterisation of the summaries of datatypes, from which their alloc
 levels are computed, as a least fixed point (\cref{sec:alloc-levels}).
 These are not lemmas of the theories.
