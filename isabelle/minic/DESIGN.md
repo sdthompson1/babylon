@@ -2029,6 +2029,30 @@ most one update for each `ref` parameter (`ghost_independentI` of
 instantiation that the interpreter passes. Beyond ghost independence the
 contract does not say where a function is defined (section 10).
 
+The contract at the signature of the source program gives the contract at
+the ghost-erased signature, which is the one that the passes after ghost
+erasure work with. `extern_fun_contract_erase_ghost`
+(`ghost_erasure/ExternContractErasure.thy`): in a well-formed environment
+`env` without abstract types, an `E` that has the contract at the
+signature `info` of a function that is not ghost has it at
+`erase_ghost_funinfo info` in `erase_ghost_tyenv env`. The typing clause
+is the one with content. The ghost arguments that a call at the erased
+signature lacks are filled in with a value of their type; ghost
+independence says that the full call has the same result up to the ghost
+`ref` updates; the typing clause at the full signature types that result;
+and the types of the result are well-kinded in the erased environment,
+where a value keeps its type. Two facts carry this.
+`ground_type_inhabited` (`interpreter/TypeInhabited.thy`): in a
+well-formed environment without abstract types every ground, well-kinded
+type has a value. `value_has_type_erase_ghost_tyenv`
+(`ghost_erasure/EraseGhostValueTyping.thy`): a value typed in `env` at a
+type that is well-kinded in `erase_ghost_tyenv env` is typed there
+(`value_has_type_erase_ghost_tyenvD` is the other direction, for any
+type). The environment must have no abstract types: a ghost parameter
+whose type is an abstract type has no value, so the typing clause at the
+full signature would say nothing about the call. The environment of a
+closed, well-typed module has none.
+
 A Core function with the behaviour of `alloc_array` satisfies the contract:
 `alloc_array_core_contract` (`interpreter/ExternContractExample.thy`), for
 the signature above and any `dflt` such that `dflt ty` is a value of every
