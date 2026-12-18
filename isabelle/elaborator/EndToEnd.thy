@@ -19,11 +19,10 @@ begin
    core_module_closed prog, and make_interp_state_matches_env does the rest. *)
 
 (* Note: the hypothesis `mk` (that `make_interp_state` succeeds) is needed only to rule
-   out the case where not all of the required extern functions have been provided. If the
-   first three hypotheses below are true, and additionally the domain of `externs` covers
-   everything needed by the program, then it could be proved that `make_interp_state`
-   will definitely succeed in this case (but we haven't actually formalized this
-   as a theorem). *)
+   out the case where not all of the required extern functions have been provided. The
+   module `prog` is closed (elab_program_closed), so if the domain of `externs` covers
+   every function of `prog` without a body, then `make_interp_state` succeeds: this is
+   make_interp_state_succeeds (in MakeInterpStateCorrect). *)
 
 theorem compile_program_interp_state:
   assumes cp: "elab_program modules = Inr ps"
