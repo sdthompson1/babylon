@@ -1,0 +1,535 @@
+\chapter{Typing of Terms}\label{ch:typing-terms}
+
+The typing judgement for terms is
+\[
+\tyterm{\Sigma;\Gamma}{g}{t}{\tau}
+\]
+``in the environment $(\Sigma, \Gamma)$ and in mode $g$, the term $t$
+has type $\tau$''. The signature is the same in the premises and the
+conclusion of every rule of this chapter, and is left out:
+$\tyterm{\Gamma}{g}{t}{\tau}$.
+
+In the theories the judgement is a function, \isa{core\_term\_type},
+which takes the environment, the mode and the term and returns the type
+or fails. The rules below are its clauses: one rule for every way in
+which a clause can succeed, with the premises in the order in which the
+clause makes its checks. The rules are syntax-directed, and a term has
+at most one type in a given environment and mode.
+
+The mode decides how much is demanded. In ghost mode a term may use
+everything. In executable mode, $g = \NotGhost$, a term may not mention
+a ghost variable or call a ghost function, may not use quantifiers or
+$\kw{allocated}$, the types that it introduces must be runtime types,
+and the types of its value positions must be complete
+(\cref{sec:value-positions}). The two conditions on types are written
+$\runtimeif{\Gamma}{g}{\tau}$ and $\completeif{g}{\tau}$
+(\cref{sec:runtime-types,sec:complete-types}): they demand nothing when
+$g = \Ghost$.
+
+\section{Literals and variables}\label{sec:typing-literals}
+
+\begin{mathpar}
+\Rule{T-LitBool}
+  { }
+  {\tyterm{\Gamma}{g}{\tmLitBool{b}}{\tyBool}}
+\and
+\Rule{T-LitInt}
+  {\fn{get\_type\_for\_int}(n) = (\sg, w)}
+  {\tyterm{\Gamma}{g}{\tmLitInt{n}}{\tyFiniteInt{\sg}{w}}}
+\and
+\Rule{T-Var}
+  {\fn{tyenv\_lookup\_var}(\Gamma, x) = \tau \\
+   g = \NotGhost \text{ implies not } \fn{tyenv\_var\_ghost}(\Gamma, x)}
+  {\tyterm{\Gamma}{g}{\tmVar{x}}{\tau}}
+\and
+\Rule{T-LitArray}
+  {\wk{\Gamma}{\tau} \\
+   \runtimeif{\Gamma}{g}{\tau} \\
+   \completeif{g}{\tau} \\\\
+   \tyterm{\Gamma}{g}{t_i}{\tau} \text{ for } i = 1,\dots,n \\
+   \fn{int\_fits}(\Unsigned, 64, n)}
+  {\tyterm{\Gamma}{g}{\tmLitArray{\tau}{t_1,\dots,t_n}}{\tyArray{\tau}{\dimFixed{n}}}}
+\end{mathpar}
+
+In \rref{T-LitBool}, $b$ is $\true$ or $\false$. An integer literal has
+the first of the types $\tyI{32}$, $\tyU{32}$, $\tyI{64}$, $\tyU{64}$
+that it fits:
+\[
+\fn{get\_type\_for\_int}(n) =
+\begin{cases}
+(\Signed, 32) & \text{if } \fn{int\_fits}(\Signed, 32, n) \\
+(\Unsigned, 32) & \text{otherwise, if } \fn{int\_fits}(\Unsigned, 32, n) \\
+(\Signed, 64) & \text{otherwise, if } \fn{int\_fits}(\Signed, 64, n) \\
+(\Unsigned, 64) & \text{otherwise, if } \fn{int\_fits}(\Unsigned, 64, n) \\
+\none & \text{otherwise}
+\end{cases}
+\]
+A literal that fits none of them has no type. A literal of another
+integer type is written with a cast.
+
+A variable is looked up among the local variables and then among the
+global ones (\cref{sec:context}). Executable code cannot mention a
+ghost variable; this premise of \rref{T-Var} is the root of the
+separation of ghost code from executable code.
+
+An array literal has one dimension, of fixed size, and may be empty.
+Its elements are value positions.
+
+\section{Casts}\label{sec:typing-casts}
+
+\begin{mathpar}
+\Rule{T-Cast}
+  {\tyterm{\Gamma}{g}{t}{\sigma} \\
+   \castok{\Gamma}{\sigma}{\tau} \\
+   \runtimeif{\Gamma}{g}{\tau}}
+  {\tyterm{\Gamma}{g}{\tmCast{\tau}{t}}{\tau}}
+\end{mathpar}
+
+There are two kinds of cast, and $\castok{\Gamma}{\sigma}{\tau}$
+(\isa{cast\_ok}) holds if the cast from $\sigma$ to $\tau$ is of one of
+them:
+\begin{itemize}
+\item a \emph{numeric cast}: $\sigma$ and $\tau$ are both numeric types
+  (\cref{sec:numeric-classes}); or
+\item an \emph{array cast}: $\fn{array\_cast\_ok}(\sigma, \tau)$ and
+  $\wk{\Gamma}{\tau}$.
+\end{itemize}
+A numeric cast converts between any two of the finite integer types,
+$\tyMathInt$ and $\tyMathReal$. The typing rule does not ask that the
+value fit the target type; a cast whose value does not fit is an error
+when it is evaluated (\cref{ch:eval-terms}).
+
+An array cast changes the dimensions of an array type and nothing else:
+\[
+\fn{array\_cast\_ok}(\tyArray{\sigma}{d_1,\dots,d_n},\;
+                     \tyArray{\sigma'}{d'_1,\dots,d'_m})
+\]
+holds if $\sigma = \sigma'$, $n = m$, and $\dimcastok{d_i}{d'_i}$ for
+every $i$, where the relation $\dimcastok{d}{d'}$ (\isa{dim\_cast\_ok})
+is given by the table
+
+\begin{center}
+\begin{tabular}{@{}l@{\qquad}ccc@{}}
+\toprule
+from $d$ \textbackslash{} to $d'$ & $\dimUnknown$ & $\dimAllocatable$ & $\dimFixed{m}$ \\
+\midrule
+$\dimUnknown$ & yes & no & yes \\
+$\dimAllocatable$ & yes & yes & yes \\
+$\dimFixed{n}$ & yes & no & if $n = m$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+and $\fn{array\_cast\_ok}$ is false if either type is not an array type.
+A cast to an unknown dimension \emph{widens}: it forgets the size, and
+produces a view of the array. A cast from an unknown or allocatable
+dimension to a fixed one \emph{narrows}: it claims a size, and the
+claim is checked when the cast is evaluated. Nothing can be cast to an
+allocatable dimension that is not allocatable already. A cast of an
+array type to itself is permitted.
+
+An array cast of an lvalue is an lvalue (\cref{sec:syntax-terms}); a
+numeric cast never is.
+
+\section{Operators}\label{sec:typing-operators}
+
+\begin{mathpar}
+\Rule{T-Unop-Negate}
+  {\tyterm{\Gamma}{g}{t}{\tau} \\
+   \fn{is\_signed\_numeric\_type}(\tau)}
+  {\tyterm{\Gamma}{g}{\tmUnop{\opNegate}{t}}{\tau}}
+\and
+\Rule{T-Unop-Complement}
+  {\tyterm{\Gamma}{g}{t}{\tau} \\
+   \fn{is\_finite\_integer\_type}(\tau)}
+  {\tyterm{\Gamma}{g}{\tmUnop{\opComplement}{t}}{\tau}}
+\and
+\Rule{T-Unop-Not}
+  {\tyterm{\Gamma}{g}{t}{\tyBool}}
+  {\tyterm{\Gamma}{g}{\tmUnop{\opNot}{t}}{\tyBool}}
+\end{mathpar}
+
+The rules for binary operators go by the class of the operator
+(\cref{tab:operators}). In all of them both operands are typed first,
+in the mode of the whole term.
+
+\begin{mathpar}
+\Rule{T-Binop-Arith}
+  {\tyterm{\Gamma}{g}{t_1}{\tau} \\
+   \tyterm{\Gamma}{g}{t_2}{\tau} \\
+   \binop \text{ arithmetic} \\
+   \fn{is\_numeric\_type}(\tau)}
+  {\tyterm{\Gamma}{g}{\tmBinop{\binop}{t_1}{t_2}}{\tau}}
+\and
+\Rule{T-Binop-Modulo}
+  {\tyterm{\Gamma}{g}{t_1}{\tau} \\
+   \tyterm{\Gamma}{g}{t_2}{\tau} \\
+   \fn{is\_integer\_type}(\tau)}
+  {\tyterm{\Gamma}{g}{\tmBinop{\opModulo}{t_1}{t_2}}{\tau}}
+\and
+\Rule{T-Binop-Bitwise}
+  {\tyterm{\Gamma}{g}{t_1}{\tau} \\
+   \tyterm{\Gamma}{g}{t_2}{\tau} \\\\
+   \binop \text{ bitwise or shift} \\
+   \fn{is\_finite\_integer\_type}(\tau)}
+  {\tyterm{\Gamma}{g}{\tmBinop{\binop}{t_1}{t_2}}{\tau}}
+\and
+\Rule{T-Binop-Ordering}
+  {\tyterm{\Gamma}{g}{t_1}{\tau} \\
+   \tyterm{\Gamma}{g}{t_2}{\tau} \\
+   \binop \text{ ordering} \\
+   \fn{is\_numeric\_type}(\tau)}
+  {\tyterm{\Gamma}{g}{\tmBinop{\binop}{t_1}{t_2}}{\tyBool}}
+\and
+\Rule{T-Binop-Equality}
+  {\tyterm{\Gamma}{g}{t_1}{\tau} \\
+   \tyterm{\Gamma}{g}{t_2}{\tau} \\
+   \binop \text{ equality} \\\\
+   g = \Ghost \text{, or } \tau = \tyBool \text{, or } \fn{is\_numeric\_type}(\tau)}
+  {\tyterm{\Gamma}{g}{\tmBinop{\binop}{t_1}{t_2}}{\tyBool}}
+\and
+\Rule{T-Binop-Logical}
+  {\tyterm{\Gamma}{g}{t_1}{\tyBool} \\
+   \tyterm{\Gamma}{g}{t_2}{\tyBool} \\
+   \binop \text{ logical}}
+  {\tyterm{\Gamma}{g}{\tmBinop{\binop}{t_1}{t_2}}{\tyBool}}
+\end{mathpar}
+
+There are no implicit conversions: the operands of an arithmetic,
+bitwise or comparison operator have the same type, and a cast is needed
+where they would not. This holds for the shift operators too, whose
+right operand has the type of the left one. Ghost code can compare
+values of any type for equality; executable code can compare booleans
+and numbers only.
+
+\section{Local bindings and quantifiers}\label{sec:typing-let}
+
+\begin{mathpar}
+\Rule{T-Let}
+  {\tyterm{\Gamma}{g}{t_1}{\tau_1} \\
+   \tyterm{\bind{\Gamma}{x}{\tau_1}{g}{\cConst}}{g}{t_2}{\tau_2} \\
+   \completeif{g}{\tau_2}}
+  {\tyterm{\Gamma}{g}{\tmLet{x}{t_1}{t_2}}{\tau_2}}
+\and
+\Rule{T-Quantifier}
+  {\wk{\Gamma}{\tau} \\
+   \tyterm{\bind{\Gamma}{x}{\tau}{\Ghost}{\cConst}}{\Ghost}{t}{\tyBool}}
+  {\tyterm{\Gamma}{\Ghost}{\tmQuantifier{Q}{x}{\tau}{t}}{\tyBool}}
+\end{mathpar}
+
+The variable of a $\kw{let}$ is a constant, and it is a ghost variable
+exactly if the term is typed in ghost mode. The body of the $\kw{let}$
+is a value position; the bound term $t_1$ is not, and may have an
+incomplete type. A quantifier has a type in ghost mode only, and its
+variable ranges over any well-kinded type, runtime or not.
+
+\section{Function calls}\label{sec:typing-calls}
+
+A call inside a term is the call of a \emph{pure} function: one that is
+not impure and has no reference parameters.
+
+\begin{mathpar}
+\Rule{T-FunctionCall}
+  {\sel{\Sigma}{\teFunctions}(f) = \phi \\
+   \sel{\phi}{\fiTmArgs} = (\sigma_1, \vr_1, g_1), \dots, (\sigma_n, \vr_n, g_n) \\\\
+   \len{\seq{\tau}} = \len{\sel{\phi}{\fiTyArgs}} \\
+   \wk{\Gamma}{\tau_j} \text{ and } \complete{\tau_j}
+      \text{ for every } j \\\\
+   \runtimeif{\Gamma}{g}{\tau_j} \text{ for every } j \\
+   g = \NotGhost \text{ implies } \sel{\phi}{\fiGhost} = \NotGhost \\\\
+   \vr_i = \vrVar \text{ for every } i \\
+   \text{not } \sel{\phi}{\fiImpure} \\
+   \theta = \substof{\sel{\phi}{\fiTyArgs}}{\seq{\tau}} \\\\
+   \tyterm{\Gamma}{\fn{param\_mode}(g, g_i)}{t_i}{\applysubst{\theta}{\sigma_i}}
+      \text{ for } i = 1,\dots,n}
+  {\tyterm{\Gamma}{g}{\tmFunctionCall{f}{\seq{\tau}}{t_1,\dots,t_n}}
+          {\applysubst{\theta}{(\sel{\phi}{\fiReturnType})}}}
+\end{mathpar}
+
+The first line of premises names the signature of $f$ and its
+parameters; the checks follow in the order of the theory. The number
+of arguments is the number of parameters: this is the meaning of
+writing both lists with the index $n$, and it is a check of its own in
+the theory, made after the check that $f$ is not impure. The type
+arguments are given explicitly. They
+must be well-kinded and complete, and in executable mode they must be
+runtime types. An argument for a ghost parameter is typed in ghost mode
+whatever the mode of the call (\cref{sec:funinfo}). The rule does not
+make the arguments value positions.
+
+\section{Datatypes, records and arrays}\label{sec:typing-data}
+
+\begin{mathpar}
+\Rule{T-VariantCtor}
+  {\sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \sigma) \\
+   \len{\seq{\tau}} = \len{\seq{\alpha}} \\\\
+   \wk{\Gamma}{\tau_j} \text{ and } \complete{\tau_j}
+      \text{ for every } j \\
+   \runtimeif{\Gamma}{g}{\tau_j} \text{ for every } j \\\\
+   g = \NotGhost \text{ implies } D \notin \ghostdts{\Sigma;\Gamma} \\
+   \theta = \substof{\seq{\alpha}}{\seq{\tau}} \\\\
+   \tyterm{\Gamma}{g}{t}{\applysubst{\theta}{\sigma}} \\
+   \completeif{g}{\applysubst{\theta}{\sigma}}}
+  {\tyterm{\Gamma}{g}{\tmVariantCtor{C}{\seq{\tau}}{t}}{\tyDatatype{D}{\seq{\tau}}}}
+\and
+\Rule{T-VariantProj}
+  {\tyterm{\Gamma}{g}{t}{\tyDatatype{D}{\seq{\tau}}} \\
+   \sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \sigma) \\
+   \len{\seq{\tau}} = \len{\seq{\alpha}}}
+  {\tyterm{\Gamma}{g}{\tmVariantProj{t}{C}}
+          {\applysubst{\substof{\seq{\alpha}}{\seq{\tau}}}{\sigma}}}
+\and
+\Rule{T-Record}
+  {l_1, \dots, l_n \text{ distinct} \\
+   \tyterm{\Gamma}{g}{t_i}{\tau_i} \text{ and } \completeif{g}{\tau_i}
+      \text{ for } i = 1,\dots,n}
+  {\tyterm{\Gamma}{g}{\tmRecord{l_1 = t_1, \dots, l_n = t_n}}
+          {\tyRecord{l_1 : \tau_1, \dots, l_n : \tau_n}}}
+\and
+\Rule{T-RecordProj}
+  {\tyterm{\Gamma}{g}{t}{\tyRecord{l_1 : \tau_1, \dots, l_n : \tau_n}} \\
+   l = l_j}
+  {\tyterm{\Gamma}{g}{\tmRecordProj{t}{l}}{\tau_j}}
+\and
+\Rule{T-ArrayProj}
+  {\tyterm{\Gamma}{g}{t}{\tyArray{\tau}{d_1,\dots,d_n}} \\
+   \tyterm{\Gamma}{g}{u_i}{\tyU{64}} \text{ for } i = 1,\dots,n}
+  {\tyterm{\Gamma}{g}{\tmArrayProj{t}{u_1,\dots,u_n}}{\tau}}
+\and
+\Rule{T-Sizeof}
+  {\tyterm{\Gamma}{g}{t}{\tyArray{\tau}{d_1,\dots,d_n}}}
+  {\tyterm{\Gamma}{g}{\tmSizeof{t}}{\fn{sizeof\_type}(d_1,\dots,d_n)}}
+\end{mathpar}
+
+A constructor application names the type arguments of its datatype,
+under the same conditions as the type arguments of a call, and in
+executable mode the datatype must not be a ghost datatype. The payload
+is a value position. The fields of a record are value positions, and
+the type of the record lists the fields in the order of the term; the
+empty record is a term, of the empty record type. In \rref{T-Record}
+all the fields are typed before the completeness of any of their types
+is looked at, which makes no difference to whether the rule applies.
+
+A projection has no conditions on the mode. In \rref{T-VariantProj} the
+type of $t$ must be the datatype of the constructor $C$, but nothing is
+said, or can be said by a type, about whether the value of $t$ was
+built with $C$; projecting the payload of a different constructor is an
+error of evaluation. In \rref{T-RecordProj}, should the name $l$ occur
+more than once among the fields of the type, $j$ is the first index
+with $l_j = l$; in a well-kinded type the names are distinct. An array
+projection has as many indices as the array type has dimensions (in the
+rule, both are $n$), and every index has type $\tyU{64}$.
+
+The size of an array is a $\tyU{64}$ if the array has one dimension and
+a tuple of them otherwise (\cref{sec:tuples}):
+\[
+\fn{sizeof\_type}(d_1,\dots,d_n) =
+\begin{cases}
+\tyU{64} & \text{if } n = 1 \\
+\tyRecord{\texttt{"0"} : \tyU{64}, \dots, \texttt{"}n{-}1\texttt{"} : \tyU{64}}
+  & \text{otherwise}
+\end{cases}
+\]
+
+\section{Matching}\label{sec:typing-match}
+
+\begin{mathpar}
+\Rule{T-Match}
+  {\tyterm{\Gamma}{g}{t}{\sigma} \\
+   n \ge 1 \\
+   \patcompat{p_i}{\sigma} \text{ for } i = 1,\dots,n \\\\
+   \tyterm{\Gamma}{g}{t_i}{\tau} \text{ for } i = 1,\dots,n \\
+   \completeif{g}{\tau}}
+  {\tyterm{\Gamma}{g}{\tmMatch{t}{\arm{p_1}{t_1} \armsep \dots \armsep \arm{p_n}{t_n}}}{\tau}}
+\end{mathpar}
+
+A match has at least one arm, every pattern must be compatible with the
+type of the scrutinee, and the arms all have the same type. The arms
+are value positions; the scrutinee is not. Since patterns bind nothing,
+the arms are typed in the context of the match.
+
+The rule does not ask that the patterns be exhaustive, or that an arm
+be reachable. A match in which no pattern matches the value of the
+scrutinee is an error of evaluation.
+
+The relation $\patcompat{p}{\sigma}$ (\isa{pattern\_compatible}),
+``pattern $p$ can be matched against a value of type $\sigma$'', is
+defined by recursion on the pattern. It depends on the signature, for
+the constructors, and not on the local context.
+
+\begin{center}
+\begin{tabular}{@{}l@{\qquad}p{0.7\textwidth}@{}}
+\toprule
+$p$ & $\patcompat{p}{\sigma}$ holds if \\
+\midrule
+$\patWildcard$ & always \\
+$\patBool{\true}$, $\patBool{\false}$ & $\sigma = \tyBool$ \\
+$\patInt{n}$ & $\sigma = \tyFiniteInt{\sg}{w}$ for some $\sg$ and $w$
+  with $\fn{int\_fits}(\sg, w, n)$ \\
+$\patVariant{C}{p'}$ &
+  $\sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \sigma')$,
+  $\sigma = \tyDatatype{D}{\seq{\tau}}$ with
+  $\len{\seq{\tau}} = \len{\seq{\alpha}}$, and
+  $\patcompat{p'}{\applysubst{\substof{\seq{\alpha}}{\seq{\tau}}}{\sigma'}}$ \\
+$\patRecord{l_1 = p_1, \dots, l_n = p_n}$ &
+  $\sigma = \tyRecord{l_1 : \sigma_1, \dots, l_n : \sigma_n}$, with the
+  same names in the same order, and $\patcompat{p_i}{\sigma_i}$ for
+  every $i$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+An integer pattern is compatible with a finite integer type only, and
+must fit it. In particular it is not compatible with $\tyMathInt$: a
+scrutinee of that type can be matched by the wildcard alone
+(\cref{app:limitations}). A record pattern names every field of the
+record type.
+
+\section{Allocation tests and default values}\label{sec:typing-default}
+
+\begin{mathpar}
+\Rule{T-Allocated}
+  {\tyterm{\Gamma}{\Ghost}{t}{\tau} \\
+   \complete{\tau}}
+  {\tyterm{\Gamma}{\Ghost}{\tmAllocated{t}}{\tyBool}}
+\and
+\Rule{T-Default}
+  {\wk{\Gamma}{\tau} \\
+   \runtimeif{\Gamma}{g}{\tau}}
+  {\tyterm{\Gamma}{g}{\tmDefault{\tau}}{\tau}}
+\end{mathpar}
+
+The term $\tmAllocated{t}$ asks whether the value of $t$ owns storage
+(\cref{ch:eval-terms}). It is a term of ghost code only, and the
+question is asked of complete types only. Every well-kinded type has a
+default value term; \rref{T-Default} does not ask for a complete type.
+
+\section{Lvalues that can be written}\label{sec:typing-lvalues}
+
+Being an lvalue is a property of the syntax
+(\cref{sec:syntax-terms}), and an lvalue is typed as the term that it
+is, by the rules above. Two further predicates on lvalues are used by
+the typing of statements (\cref{ch:typing-statements}), wherever a
+statement writes to a place or passes it by reference.
+
+An lvalue can be written if the variable at its root can
+(\isa{is\_writable\_lvalue}):
+\begin{align*}
+\fn{is\_writable\_lvalue}(\Gamma, \tmVar{x}) &\iff \fn{tyenv\_var\_writable}(\Gamma, x) \\
+\fn{is\_writable\_lvalue}(\Gamma, \tmRecordProj{t}{l}) &\iff \fn{is\_writable\_lvalue}(\Gamma, t) \\
+\fn{is\_writable\_lvalue}(\Gamma, \tmVariantProj{t}{C}) &\iff \fn{is\_writable\_lvalue}(\Gamma, t) \\
+\fn{is\_writable\_lvalue}(\Gamma, \tmArrayProj{t}{\seq{u}}) &\iff \fn{is\_writable\_lvalue}(\Gamma, t) \\
+\fn{is\_writable\_lvalue}(\Gamma, \tmCast{\tau}{t}) &\iff
+  \tau \text{ is an array type and } \fn{is\_writable\_lvalue}(\Gamma, t)
+\end{align*}
+and it is false of every other term. So the term must be an lvalue, and
+its root a local variable that is not a constant
+(\cref{sec:context}).
+
+Ghost code may write to ghost variables only
+(\isa{ghost\_lvalue\_ok}):
+\begin{align*}
+\fn{ghost\_lvalue\_ok}(\Gamma, g, t) \iff{}
+& g = \Ghost \text{ implies that, for some } x, \\
+& \fn{lvalue\_base\_name}(t) = x \text{ and } \fn{tyenv\_var\_ghost}(\Gamma, x) .
+\end{align*}
+In executable mode the predicate asks nothing. The converse
+restriction, that executable code does not write to ghost variables,
+needs no predicate: an lvalue with a ghost variable at its root has no
+type in executable mode, by \rref{T-Var}.
+
+\section{Value positions}\label{sec:value-positions}
+
+A subterm is in a \emph{value position} if the construct around it
+needs the value of the subterm, to store it or to compute with it, and
+not merely the place where the value is. The scrutinee of a match, the
+array of an array projection and the operand of $\kw{sizeof}$ are not
+value positions; the field of a record and the body of a $\kw{let}$
+are. In executable code a value that owns storage must not be copied,
+and the definition of Core enforces this in two parts. The dynamic
+part is in the evaluation rules (\cref{ch:eval-terms}). The static
+part is that in executable mode a term in a value position has a
+complete type, and it is this condition, $\completeif{g}{\tau}$, that
+the rules of this chapter carry. They carry it in five places:
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+rule & value positions \\
+\midrule
+\rref{T-LitArray} & the elements of an array literal \\
+\rref{T-Let} & the body of a $\kw{let}$ \\
+\rref{T-VariantCtor} & the payload of a constructor application \\
+\rref{T-Record} & the fields of a record \\
+\rref{T-Match} & the arms of a match \\
+\bottomrule
+\end{tabular}
+\end{center}
+The operands of operators, the indices of an array projection and the
+operand of a numeric cast are value positions too, but their types are
+booleans and numbers, which are complete, and the rules need no
+condition for them.
+
+\section{An example}\label{sec:typing-example}
+
+Let $\Gamma$ have the local variable $a$ of type
+$\tyArray{\tyI{32}}{\dimFixed{4}}$, neither ghost nor constant, and
+consider, in executable mode, the term
+\[
+\tmLet{v}{\tmCast{\tyArray{\tyI{32}}{\dimUnknown}}{a}}
+      {\tmRecord{\mathit{first} = \tmArrayProj{v}{z},\;
+                 \mathit{big} = \tmBinop{\opLess}{10}{\tmArrayProj{v}{z}}}}
+\]
+where $z$ stands for the term $\tmCast{\tyU{64}}{0}$.
+The index is written with a cast because Core has no implicit
+conversions: the literal $0$ has type $\tyI{32}$, and an index must
+have type $\tyU{64}$. Write $\Gamma'$ for
+$\bind{\Gamma}{v}{\tyArray{\tyI{32}}{\dimUnknown}}{\NotGhost}{\cConst}$.
+\begin{enumerate}[nosep]
+\item $\tyterm{\Gamma}{\NotGhost}{a}{\tyArray{\tyI{32}}{\dimFixed{4}}}$,
+  by \rref{T-Var}: $a$ is not a ghost variable.
+\item $\tyterm{\Gamma}{\NotGhost}
+        {\tmCast{\tyArray{\tyI{32}}{\dimUnknown}}{a}}
+        {\tyArray{\tyI{32}}{\dimUnknown}}$,
+  by \rref{T-Cast}: the cast is an array cast that widens, the target
+  type is well-kinded, and it is a runtime type.
+\item $\tyterm{\Gamma'}{\NotGhost}{v}{\tyArray{\tyI{32}}{\dimUnknown}}$
+  by \rref{T-Var}.
+\item $\tyterm{\Gamma'}{\NotGhost}{0}{\tyI{32}}$ by \rref{T-LitInt}, so
+  $\tyterm{\Gamma'}{\NotGhost}{z}{\tyU{64}}$ by \rref{T-Cast}, a
+  numeric cast, and
+  $\tyterm{\Gamma'}{\NotGhost}{\tmArrayProj{v}{z}}{\tyI{32}}$ by
+  \rref{T-ArrayProj}.
+\item $\tyterm{\Gamma'}{\NotGhost}
+        {\tmBinop{\opLess}{10}{\tmArrayProj{v}{z}}}{\tyBool}$
+  by \rref{T-Binop-Ordering}: both operands have type $\tyI{32}$,
+  which is numeric.
+\item $\tyterm{\Gamma'}{\NotGhost}
+        {\tmRecord{\mathit{first} = \tmArrayProj{v}{z},\;
+                   \mathit{big} = \tmBinop{\opLess}{10}{\tmArrayProj{v}{z}}}}
+        {\tyRecord{\mathit{first} : \tyI{32},\; \mathit{big} : \tyBool}}$
+  by \rref{T-Record}: the names are distinct and both field types are
+  complete.
+\item The whole term has the type
+  $\tyRecord{\mathit{first} : \tyI{32},\; \mathit{big} : \tyBool}$ by
+  \rref{T-Let}, since that type is complete.
+\end{enumerate}
+The variable $v$ has an incomplete type, which \rref{T-Let} permits for
+the bound term. Had the body of the $\kw{let}$ been $v$ itself, step 7
+would fail in executable mode, because the body is a value position
+and $\tyArray{\tyI{32}}{\dimUnknown}$ is not complete. In ghost mode
+both terms are well-typed.
+
+\section{Properties of the judgement}\label{sec:typing-props}
+
+Three facts about the judgement are used throughout the definition.
+The first two are proved in the theories for well-formed environments;
+the third holds in every environment.
+\begin{itemize}
+\item The type of a term is well-kinded
+  (\isa{core\_term\_type\_well\_kinded}).
+\item The type of a term that is typed in executable mode is a runtime
+  type (\isa{core\_term\_type\_notghost\_runtime}).
+\item A term that has a type in executable mode has the same type in
+  ghost mode (\isa{core\_term\_type\_NotGhost\_imp\_Ghost}). Every
+  condition that a rule imposes in executable mode is absent or weaker
+  in ghost mode.
+\end{itemize}

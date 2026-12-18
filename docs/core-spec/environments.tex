@@ -1,0 +1,414 @@
+\chapter{Environments}\label{ch:environments}
+
+Terms and statements are typed in an environment. The theories have one
+record for it, \isa{CoreTyEnv}, with sixteen fields. This document
+divides the fields into two groups and treats the environment as a pair
+$(\Sigma, \Gamma)$. The \emph{signature} $\Sigma$ holds what the
+program declares: its functions, datatypes, constructors, global
+variables and abstract types. It does not change while the body of a
+function is typed. The \emph{local context} $\Gamma$ holds the rest:
+the local variables and what is known of them, the type variables in
+scope, and facts about the function whose body is being typed. Where a
+rule of the theories has $\mathit{env}$, this document has $\Sigma$ and
+$\Gamma$, and it leaves $\Sigma$ out wherever a rule does not change it.
+
+The components keep the names of the fields of the record, without the
+prefix: $\sel{\Sigma}{\teFunctions}$ is the field \isa{TE\_Functions},
+and so on.
+
+\section{Function signatures}\label{sec:funinfo}
+
+The signature of a function (\isa{FunInfo}) is a record $\phi$ with
+seven components.
+\begin{center}
+\begin{tabular}{@{}lp{0.72\textwidth}@{}}
+\toprule
+$\sel{\phi}{\fiTyArgs}$ & the type parameters, a list of type variables
+  $\seq{\alpha}$ \\
+$\sel{\phi}{\fiTmArgs}$ & the parameters, a list of triples
+  $(\tau, \vr, g)$: the type of the parameter, whether it is passed by
+  value ($\vrVar$) or by reference ($\vrRef$), and whether it is a
+  ghost parameter \\
+$\sel{\phi}{\fiReturnType}$ & the type of the result \\
+$\sel{\phi}{\fiGhost}$ & a mode: $\Ghost$ if the function is a ghost
+  function, which can be called from ghost code only \\
+$\sel{\phi}{\fiImpure}$ & a boolean: true if the function is impure,
+  that is, may change the world outside the program \\
+$\sel{\phi}{\fiRequires}$ & the preconditions, a list of terms \\
+$\sel{\phi}{\fiEnsures}$ & the postconditions, a list of terms \\
+\bottomrule
+\end{tabular}
+\end{center}
+A signature has no names for the parameters. The terms of the contract
+refer to the parameters by position, through names that are reserved
+for the purpose; they are described with the typing of contracts
+(\cref{sec:contract-typing}). Every function has a result type; there
+is no separate notion of a procedure.
+
+A call is typed, and evaluated, in a mode, and each argument of the
+call in a mode of its own, which is ghost if the parameter is a ghost
+parameter and the mode of the call otherwise (\isa{param\_mode}):
+\[
+\fn{param\_mode}(g, g') =
+\begin{cases}
+\Ghost & \text{if } g' = \Ghost \\
+g & \text{otherwise}
+\end{cases}
+\]
+where $g$ is the mode of the call and $g'$ the flag of the parameter.
+
+\section{The signature}\label{sec:signature}
+
+\begin{center}
+\begin{tabular}{@{}lp{0.66\textwidth}@{}}
+\toprule
+$\sel{\Sigma}{\teFunctions}$ & a finite map from function names to
+  function signatures \\
+$\sel{\Sigma}{\teDatatypes}$ & a finite map from datatype names to
+  natural numbers, the number of type parameters of each datatype \\
+$\sel{\Sigma}{\teDataCtors}$ & a finite map from constructor names to
+  triples $(D, \seq{\alpha}, \tau)$: the datatype that the constructor
+  belongs to, the type parameters of the datatype, and the type of the
+  payload, in which the parameters may occur \\
+$\sel{\Sigma}{\teDataCtorsByType}$ & a finite map from datatype names
+  to lists of constructor names: the constructors of each datatype \\
+$\sel{\Sigma}{\teGlobalVars}$ & a finite map from variable names to
+  types: the global variables, which are constants \\
+$\sel{\Sigma}{\teAbstractAllocLevels}$ & a finite map from type
+  variables to alloc levels: the abstract types, each with the alloc
+  level it was declared with \\
+\bottomrule
+\end{tabular}
+\end{center}
+The domain of the last map is written $\sel{\Sigma}{\teAbstractTypes}$
+(the abbreviation \isa{TE\_AbstractTypes}). An abstract type is a type
+that a module declares without saying what it is. Inside the
+environment it is a type variable, one whose scope is the whole program
+and not a single function. Linking replaces abstract types by their
+definitions (\cref{ch:modules}), and a program that is ready to run has
+none.
+
+The order of the list $\sel{\Sigma}{\teDataCtorsByType}(D)$ matters in
+one place: the default value of a datatype is built with its first
+constructor (\cref{ch:eval-terms}).
+
+A datatype is declared by an entry in each of three maps, and the
+signature may hold a function and a constructor of the same name. The
+maps are required to agree with each other by well-formedness
+(\cref{sec:wf-env}), not by their construction.
+
+\section{The local context}\label{sec:context}
+
+\begin{center}
+\begin{tabular}{@{}lp{0.68\textwidth}@{}}
+\toprule
+$\sel{\Gamma}{\teLocalVars}$ & a finite map from variable names to
+  types: the local variables in scope \\
+$\sel{\Gamma}{\teGhostLocals}$ & a set of variable names: the local
+  variables that are ghost \\
+$\sel{\Gamma}{\teConstLocals}$ & a set of variable names: the local
+  variables that cannot be assigned \\
+$\sel{\Gamma}{\teTypeVars}$ & a set of type variables: those in scope,
+  the abstract types among them \\
+$\sel{\Gamma}{\teRuntimeTypeVars}$ & a set of type variables: those
+  known to stand for runtime types \\
+$\sel{\Gamma}{\teReturnType}$ & the result type of the function whose
+  body is being typed \\
+$\sel{\Gamma}{\teFunctionGhost}$ & a mode: whether that function is a
+  ghost function \\
+$\sel{\Gamma}{\teFunctionImpure}$ & a boolean: whether that function is
+  impure \\
+$\sel{\Gamma}{\teProofGoal}$ & an optional term: what remains to be
+  shown of the innermost assertion whose proof is being typed \\
+$\sel{\Gamma}{\teProofTopLevel}$ & a boolean: whether the statement
+  being typed is at the top level of such a proof \\
+\bottomrule
+\end{tabular}
+\end{center}
+The last two components are used only by the typing of proof statements
+(\cref{sec:ts-proof}). The typing of terms does not depend on
+them (\isa{core\_term\_type\_TE\_ProofGoal\_irrelevant},
+\isa{core\_term\_type\_TE\_ProofTopLevel\_irrelevant}).
+
+\paragraph{Variables.}
+A local variable hides a global variable of the same name. Three
+functions look a variable up:
+\begin{align*}
+\fn{tyenv\_lookup\_var}(\Gamma, x) &=
+  \begin{cases}
+  \sel{\Gamma}{\teLocalVars}(x) & \text{if } x \in \dom(\sel{\Gamma}{\teLocalVars}) \\
+  \sel{\Sigma}{\teGlobalVars}(x) & \text{otherwise, if } x \in \dom(\sel{\Sigma}{\teGlobalVars}) \\
+  \none & \text{otherwise}
+  \end{cases} \\[1ex]
+\fn{tyenv\_var\_ghost}(\Gamma, x) &\iff
+  x \in \dom(\sel{\Gamma}{\teLocalVars}) \text{ and }
+  x \in \sel{\Gamma}{\teGhostLocals} \\[1ex]
+\fn{tyenv\_var\_writable}(\Gamma, x) &\iff
+  x \in \dom(\sel{\Gamma}{\teLocalVars}) \text{ and }
+  x \notin \sel{\Gamma}{\teConstLocals}
+\end{align*}
+So a variable that is not a local variable is neither ghost nor
+writable: the global variables are executable constants.
+
+\paragraph{Binding a variable.}
+The rules that bring a variable into scope all change the same three
+components. For a mode $g$ and $c \in \{\cConst, \cMut\}$ we write
+\[
+\bind{\Gamma}{x}{\tau}{g}{c}
+\]
+for the context that is $\Gamma$ except that
+\begin{itemize}[nosep]
+\item $\teLocalVars$ maps $x$ to $\tau$;
+\item $x$ is put into $\teGhostLocals$ if $g = \Ghost$, and removed
+  from it if $g = \NotGhost$;
+\item $x$ is put into $\teConstLocals$ if $c = \cConst$, and removed
+  from it if $c = \cMut$.
+\end{itemize}
+A variable $x$ that was in scope before is hidden: its type and both of
+its flags are replaced. The theories have no name for this operation
+and write the three updates out in each clause.
+
+\section{Scopes of declarations}\label{sec:scopes}
+
+The types in the signature are not all read in the scope of the local
+context. The type of a global variable, the payload type of a
+constructor and the types in the signature of a function are declared
+at the top of a program, where the type variables of the function being
+typed are not in scope. Two contexts derived from $\Gamma$ describe the
+scope of such a declaration. For a list of type variables
+$\seq{\alpha}$, let $\scopeof{\Gamma}{\seq{\alpha}}$ be $\Gamma$ with
+\begin{align*}
+\teTypeVars &:= \sel{\Sigma}{\teAbstractTypes} \cup \seq{\alpha} \\
+\teRuntimeTypeVars &:=
+  (\sel{\Sigma}{\teAbstractTypes} \cap \sel{\Gamma}{\teRuntimeTypeVars})
+  \cup \seq{\alpha}
+\end{align*}
+and let $\scopeof{\Gamma}{\emptyset}$ be the case of the empty list. So
+$\scopeof{\Gamma}{\emptyset}$ is the scope of a declaration without
+type parameters, in which only the abstract types are in scope, and
+$\scopeof{\Gamma}{\seq{\alpha}}$ is the scope of a declaration with the
+type parameters $\seq{\alpha}$, which count as runtime types there.
+
+The theories write these contexts out as record updates where they are
+used. Where only well-kindedness is asked, they update $\teTypeVars$
+alone; that is the same, since well-kindedness does not look at
+$\teRuntimeTypeVars$.
+
+\section{Well-formed environments}\label{sec:wf-env}
+
+An environment is \emph{well-formed} (\isa{tyenv\_well\_formed}) if it
+satisfies the twenty-one conditions of \cref{tab:wf-env}. Each is a
+definition of its own in the theory, and the table gives the names.
+The typing rules of the next chapters do not assume a well-formed
+environment; the theorems about them do.
+
+\begin{table}[p]
+\centering
+\small
+\begin{tabular}{@{}r>{\raggedright\arraybackslash}p{0.56\textwidth}l@{}}
+\toprule
+ & condition & name in the theory \\
+\midrule
+1 & For every local variable $x$ of type $\tau$:
+    $\wk{\Gamma}{\tau}$. For every global variable of type $\tau$:
+    $\wk{\scopeof{\Gamma}{\emptyset}}{\tau}$.
+  & \isa{tyenv\_vars\_well\_kinded} \\
+2 & For every local variable $x$ of type $\tau$ with
+    $x \notin \sel{\Gamma}{\teGhostLocals}$: $\runtime{\Gamma}{\tau}$.
+    For every global variable of type $\tau$:
+    $\runtime{\scopeof{\Gamma}{\emptyset}}{\tau}$.
+  & \isa{tyenv\_vars\_runtime} \\
+3 & $\sel{\Gamma}{\teGhostLocals} \subseteq \dom(\sel{\Gamma}{\teLocalVars})$.
+  & \isa{tyenv\_ghost\_vars\_subset} \\
+4 & $\wk{\Gamma}{\sel{\Gamma}{\teReturnType}}$.
+  & \isa{tyenv\_return\_type\_well\_kinded} \\
+5 & If $\sel{\Gamma}{\teFunctionGhost} = \NotGhost$ then
+    $\runtime{\Gamma}{\sel{\Gamma}{\teReturnType}}$.
+  & \isa{tyenv\_return\_type\_runtime} \\
+6 & If $\sel{\Gamma}{\teFunctionGhost} = \NotGhost$ then
+    $\complete{\sel{\Gamma}{\teReturnType}}$.
+  & \isa{tyenv\_return\_type\_complete} \\
+\midrule
+\multicolumn{3}{@{}l}{For every constructor $C$ with
+  $\sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \tau)$:} \\
+7 & $\sel{\Sigma}{\teDatatypes}(D) = \len{\seq{\alpha}}$.
+  & \isa{tyenv\_ctors\_consistent} \\
+8 & $\wk{\scopeof{\Gamma}{\seq{\alpha}}}{\tau}$.
+  & \isa{tyenv\_payloads\_well\_kinded} \\
+9 & $\complete{\tau}$.
+  & \isa{tyenv\_payloads\_complete} \\
+10 & The type variables $\seq{\alpha}$ are distinct.
+  & \isa{tyenv\_ctor\_tyvars\_distinct} \\
+11 & None of $\seq{\alpha}$ is in $\sel{\Sigma}{\teAbstractTypes}$.
+  & \isa{tyenv\_ctor\_tyvars\_fresh} \\
+\midrule
+12 & If $\sel{\Sigma}{\teDataCtorsByType}(D) = \seq{C}$, then a name
+     $C$ is in the list $\seq{C}$ if and only if
+     $\sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \tau)$ for some
+     $\seq{\alpha}$ and $\tau$.
+  & \isa{tyenv\_ctors\_by\_type\_consistent} \\
+\midrule
+\multicolumn{3}{@{}l}{For every function $f$ with
+  $\sel{\Sigma}{\teFunctions}(f) = \phi$ and
+  $\seq{\alpha} = \sel{\phi}{\fiTyArgs}$:} \\
+13 & $\wk{\scopeof{\Gamma}{\seq{\alpha}}}{\tau}$ for the type $\tau$ of
+     every parameter and for $\tau = \sel{\phi}{\fiReturnType}$.
+  & \isa{tyenv\_fun\_types\_well\_kinded} \\
+14 & The type variables $\seq{\alpha}$ are distinct.
+  & \isa{tyenv\_fun\_tyvars\_distinct} \\
+15 & None of $\seq{\alpha}$ is in $\sel{\Sigma}{\teAbstractTypes}$.
+  & \isa{tyenv\_fun\_tyvars\_fresh} \\
+16 & If $\sel{\phi}{\fiGhost} = \NotGhost$:
+     $\runtime{\scopeof{\Gamma}{\seq{\alpha}}}{\tau}$ for every
+     parameter $(\tau, \vr, \NotGhost)$ and for
+     $\tau = \sel{\phi}{\fiReturnType}$.
+  & \isa{tyenv\_fun\_ghost\_constraint} \\
+17 & If $\sel{\phi}{\fiGhost} = \NotGhost$:
+     $\complete{\sel{\phi}{\fiReturnType}}$.
+  & \isa{tyenv\_fun\_return\_types\_complete} \\
+\midrule
+18 & $\sel{\Gamma}{\teRuntimeTypeVars} \subseteq \sel{\Gamma}{\teTypeVars}$.
+  & \isa{tyenv\_runtime\_tyvars\_subset} \\
+19 & $\sel{\Sigma}{\teAbstractTypes} \subseteq \sel{\Gamma}{\teTypeVars}$.
+  & \isa{tyenv\_abstract\_types\_subset} \\
+20 & $\dom(\sel{\Sigma}{\teDatatypes}) \subseteq
+      \dom(\sel{\Sigma}{\teDataCtorsByType})$, and no list in the range
+      of $\sel{\Sigma}{\teDataCtorsByType}$ is empty.
+  & \isa{tyenv\_datatypes\_nonempty} \\
+21 & The tables $\sel{\Sigma}{\teDataCtors}$ and
+     $\sel{\Sigma}{\teDataCtorsByType}$ are acyclic through first
+     constructors (\cref{def:first-ctor-acyclic}).
+  & \isa{tyenv\_first\_ctor\_acyclic} \\
+\bottomrule
+\end{tabular}
+\caption{The conditions of a well-formed environment $(\Sigma, \Gamma)$,
+in the order of the definition \isa{tyenv\_well\_formed}.}
+\label{tab:wf-env}
+\end{table}
+
+Condition 21 is about the two tables of constructors and about nothing
+else in the environment. It is defined for any two such tables, because
+a state has the same two tables (\cref{sec:state}) and the condition
+is asked of them as well (\cref{def:termination-conditions}).
+
+\begin{definition}[Acyclic through first constructors]
+\label{def:first-ctor-acyclic}
+Let $M$ be a map from constructor names to triples
+$(D, \seq{\alpha}, \sigma)$ and $B$ a map from datatype names to lists
+of constructor names. A datatype $D$ \emph{depends through its first
+constructor} on a datatype $D'$ if the list $B(D)$ is not empty, its
+first element $C$ has an entry $M(C) = (D'', \seq{\alpha}, \sigma)$,
+and the name $D'$ occurs in the payload type $\sigma$, anywhere: also
+inside the type arguments of a datatype, the fields of a record and
+the element type of an array. The tables $M$ and $B$ are \emph{acyclic
+through first constructors} if no datatype is reached from itself in
+one or more such steps.
+\end{definition}
+
+In the theories the steps are the relation
+\isain{first\_ctor\_deps}{FirstCtorAcyclic} and the condition is
+\isain{first\_ctor\_acyclic}{FirstCtorAcyclic}; the names that occur in
+a type are \isain{type\_datatype\_list}{CoreFreeVars}. A datatype of
+lists whose first constructor is the one for the empty list meets the
+condition. With its two constructors in the other order it does not:
+the payload type of the first constructor then mentions the datatype
+itself.
+
+Some remarks on the conditions.
+
+\begin{itemize}
+\item Conditions 1 to 6 and 18 concern the local context, and 19 ties
+  it to the signature. The others concern the signature alone, apart
+  from one thing: the scopes $\scopeof{\Gamma}{\seq{\alpha}}$ of
+  conditions 2 and 16 take from $\Gamma$ which of the abstract types
+  are runtime types.
+
+\item Conditions 7, 12 and 20 make the three maps that describe
+  datatypes agree. Together they imply that the two maps from datatype
+  names have the same domain (\isa{tyenv\_bytype\_dom\_subset} is the
+  inclusion that is not condition 20), and that every datatype has a
+  first constructor (\isa{tyenv\_datatypes\_nonempty\_first\_ctor}),
+  which is the one that its default value is built with.
+
+\item Condition 21 is what makes the construction of a default value
+  come to an end (\cref{sec:default-value}): the default value of a
+  datatype is its first constructor applied to the default value of
+  the payload type, and without the condition the payload could ask
+  for the default value of the datatype again. A datatype may still be
+  recursive. The condition restricts the first constructor only, and
+  the payload type of any other constructor may mention the datatype
+  itself, directly or through other datatypes. It depends on the
+  order of the constructors for that reason. (The compiler makes a
+  stronger check before it generates code, that no datatype is
+  mentioned in a payload type of itself, directly or through others:
+  \isain{datatypes\_acyclic}{DatatypeAcyclic}, which implies
+  condition 21 by \isa{datatypes\_acyclic\_first\_ctor}. That check
+  belongs to code generation and is no part of Core.) The condition changes
+  when abstract types are replaced by their definitions, since a
+  definition can bring the name of a datatype into a payload type;
+  this is why linking has a check of its own for it
+  (\cref{def:linking}, condition 6).
+
+\item Condition 9 is what makes completeness independent of the
+  environment (\cref{sec:complete-types}).
+
+\item Conditions 11 and 15 say that a type parameter never has the name
+  of an abstract type. Instantiating the parameters of a declaration
+  therefore leaves the abstract types in it alone.
+
+\item A ghost function is unconstrained by conditions 16 and 17, and so
+  is a ghost parameter of an executable function by condition 16. The
+  type of a parameter is not required to be complete by any condition.
+
+\item Nothing is asked of the contracts in the signatures, of
+  $\sel{\Gamma}{\teConstLocals}$, or of
+  $\sel{\Gamma}{\teProofGoal}$. That the contracts are well-typed is a
+  property of modules, not of environments
+  (\cref{sec:fun-def-typing,ch:modules}).
+\end{itemize}
+
+A datatype that is not ghost has runtime payload types, in the scope of
+its declaration: if the environment is well-formed,
+$\sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \tau)$ and
+$D \notin \ghostdts{\Sigma;\Gamma}$, then
+$\runtime{\scopeof{\Gamma}{\seq{\alpha}}}{\tau}$
+(\isa{tyenv\_nonghost\_payloads\_runtime}). This is the least fixed
+point of \cref{sec:runtime-types} unfolded once.
+
+Conditions 10 and 14 together are the predicate
+\isa{tyenv\_binders\_distinct}. Some theorems about substitution and
+linking need only these two, and are stated for environments that are
+not well-formed otherwise.
+
+\section{Operations on environments}\label{sec:env-ops}
+
+\paragraph{Substitution.}
+A type substitution $\theta$ is applied to a function signature
+(\isa{apply\_subst\_to\_funinfo}) by applying it to the types of the
+parameters, to the result type, and to the terms of the preconditions
+and postconditions; the type parameters and the flags stay as they are.
+It is applied to an environment (\isa{apply\_subst\_to\_tyenv}) by
+applying it to
+\begin{itemize}[nosep]
+\item the type of every global variable,
+\item the signature of every function, and
+\item the payload type of every constructor
+  (\isa{apply\_subst\_to\_datactor}).
+\end{itemize}
+Everything else, the whole of the local context included, is left as it
+is. The operation is used to replace abstract types by their
+definitions when a module is normalised (\cref{ch:modules}). The type
+parameters of a signature are binders, and the operation does not
+rename them; the modules to which it is applied are required to keep
+the names of type parameters apart from the type variables that the
+substitution mentions (\isa{capture\_avoiding}).
+
+\paragraph{Agreement on the fixed part.}
+Typing a statement changes the local variables of the context and the
+proof goal, and nothing else. Two environments \emph{agree on their
+fixed part} (\isa{tyenv\_fixed\_eq}) if they have the same signature
+and their local contexts have the same $\teTypeVars$,
+$\teRuntimeTypeVars$, $\teReturnType$, $\teFunctionGhost$ and
+$\teFunctionImpure$. They may differ in $\teLocalVars$,
+$\teGhostLocals$, $\teConstLocals$, $\teProofGoal$ and
+$\teProofTopLevel$.

@@ -1,0 +1,348 @@
+\chapter{Types}\label{ch:types}
+
+This chapter defines the properties of types that the rest of the
+definition is stated in terms of. Three of them carry most of the
+weight. A type is \emph{well-kinded} if it makes sense at all: its
+datatypes exist and have the right number of arguments, and its type
+variables are in scope. A type is \emph{complete} if a value of it can
+be stored. A type is a \emph{runtime} type if a value of it can exist
+when the compiled program runs.
+
+The properties are relative to an environment. Environments are the
+subject of \cref{ch:environments}; this chapter needs to know only that
+an environment has two parts, a \emph{signature} $\Sigma$, which holds
+what a program declares, and a \emph{local context} $\Gamma$, and that
+they have these components:
+\begin{center}
+\begin{tabular}{@{}lp{0.68\textwidth}@{}}
+$\sel{\Sigma}{\teDatatypes}$ & a finite map from the names of datatypes
+  to their numbers of type parameters \\
+$\sel{\Sigma}{\teDataCtors}$ & a finite map from the names of
+  constructors to triples $(D, \seq{\alpha}, \tau)$: the datatype, its
+  type parameters and the type of the payload \\
+$\sel{\Sigma}{\teDataCtorsByType}$ & a finite map from the names of
+  datatypes to the lists of their constructors \\
+$\sel{\Sigma}{\teAbstractTypes}$ & the set of abstract types, which are
+  type variables \\
+$\sel{\Gamma}{\teTypeVars}$ & the set of type variables in scope \\
+$\sel{\Gamma}{\teRuntimeTypeVars}$ & the set of type variables that
+  stand for runtime types
+\end{tabular}
+\end{center}
+A judgement of this chapter is written $\wk{\Gamma}{\tau}$ when the
+signature is the same throughout, which is nearly always, and
+$\wk{\Sigma;\Gamma}{\tau}$ when it has to be named.
+
+\section{Finite integer types}\label{sec:int-range}
+
+The values of the type $\tyFiniteInt{\sg}{w}$ are the integers of the
+range $\fn{int\_range}(\sg, w)$:
+\[
+\fn{int\_range}(\Signed, w) = (-2^{w-1},\; 2^{w-1}-1)
+\qquad\qquad
+\fn{int\_range}(\Unsigned, w) = (0,\; 2^{w}-1)
+\]
+The theory gives the sixteen bounds as numerals. An integer $n$
+\emph{fits} the type, $\fn{int\_fits}(\sg, w, n)$, if
+$\mathit{lo} \le n \le \mathit{hi}$ where
+$(\mathit{lo}, \mathit{hi}) = \fn{int\_range}(\sg, w)$.
+
+\section{Type variables and substitution}\label{sec:subst}
+
+The set $\fn{type\_tyvars}(\tau)$ is the set of type variables that
+occur in $\tau$. A type without type variables is \emph{ground}.
+
+A \emph{type substitution} $\theta$ is a finite map from type variables
+to types (\isa{TypeSubst}). Applying it to a type,
+$\fn{apply\_subst}(\theta, \tau)$, written $\applysubst{\theta}{\tau}$,
+replaces the variables of its domain:
+\begin{align*}
+\applysubst{\theta}{\tyVar{\alpha}} &= \theta(\alpha)
+   &&\text{if } \alpha \in \dom(\theta) \\
+\applysubst{\theta}{\tyVar{\alpha}} &= \tyVar{\alpha}
+   &&\text{otherwise} \\
+\applysubst{\theta}{(\tyDatatype{D}{\tau_1,\dots,\tau_n})}
+   &= \tyDatatype{D}{\applysubst{\theta}{\tau_1},\dots,\applysubst{\theta}{\tau_n}} \\
+\applysubst{\theta}{\tyRecord{l_1:\tau_1,\dots,l_n:\tau_n}}
+   &= \tyRecord{l_1:\applysubst{\theta}{\tau_1},\dots,l_n:\applysubst{\theta}{\tau_n}} \\
+\applysubst{\theta}{(\tyArray{\tau}{\seq{d}})}
+   &= \tyArray{(\applysubst{\theta}{\tau})}{\seq{d}} \\
+\applysubst{\theta}{\tau} &= \tau
+   &&\text{for $\tyBool$, $\tyFiniteInt{\sg}{w}$, $\tyMathInt$,
+           $\tyMathReal$, $\tyExtern{X}{a}$}
+\end{align*}
+The substitution is applied once: the types that it puts in are not
+substituted again.
+
+For a list of type variables $\seq{\alpha}$ and a list of types
+$\seq{\tau}$, the substitution $\substof{\seq{\alpha}}{\seq{\tau}}$ maps
+$\alpha_i$ to $\tau_i$. This is how a polymorphic function or
+constructor is instantiated with its type arguments. In every use of
+the notation in this document the two lists are required to have the
+same length. Should a variable occur twice in $\seq{\alpha}$, its first
+occurrence counts; in a well-formed environment the type parameters of
+a function or a constructor are distinct (\cref{sec:wf-env}).
+
+Substitutions are composed by
+$\fn{compose\_subst}(\theta_2, \theta_1)$, which maps $\alpha$ to
+$\applysubst{\theta_2}{(\theta_1(\alpha))}$ if
+$\alpha \in \dom(\theta_1)$ and to $\theta_2(\alpha)$ if $\alpha$ is in
+the domain of $\theta_2$ only. Applying the composition is the same as
+applying $\theta_1$ and then $\theta_2$ (\isa{compose\_subst\_correct}).
+The set $\fn{subst\_range\_tyvars}(\theta)$ is the set of type variables
+of the types in the range of $\theta$, and $\theta$ is
+\emph{idempotent}, $\fn{idempotent\_subst}(\theta)$, if none of them is
+in $\dom(\theta)$. This is stronger than what the word usually means: it
+also excludes a substitution that maps a variable to itself.
+
+A substitution is applied to a term
+(\isa{apply\_subst\_to\_term}) and to a statement
+(\isa{apply\_subst\_to\_statement}) by applying it to every type that
+occurs in them: the element type of an array literal, the target of a
+cast, the type of a quantified or declared variable, the type arguments
+of calls and constructors, the type of a default value. Nothing in a
+term or a statement binds a type variable, so there is nothing to
+capture and the definition is the evident one. We write
+$\applysubst{\theta}{t}$ and $\applysubst{\theta}{s}$ for these too.
+
+\section{Well-kinded types}\label{sec:well-kinded}
+
+The judgement $\wk{\Gamma}{\tau}$ (\isa{is\_well\_kinded}) is defined by
+recursion on the type:
+
+\begin{center}
+\begin{tabular}{@{}l@{\quad}p{0.6\textwidth}@{}}
+\toprule
+$\tau$ & $\wk{\Gamma}{\tau}$ holds if \\
+\midrule
+$\tyDatatype{D}{\tau_1,\dots,\tau_n}$ &
+  $\sel{\Sigma}{\teDatatypes}(D) = n$, and
+  $\wk{\Gamma}{\tau_i}$ for every $i$ \\
+$\tyBool$, $\tyFiniteInt{\sg}{w}$, $\tyMathInt$, $\tyMathReal$ & always \\
+$\tyRecord{l_1:\tau_1,\dots,l_n:\tau_n}$ &
+  the names $l_1,\dots,l_n$ are distinct, and
+  $\wk{\Gamma}{\tau_i}$ for every $i$ \\
+$\tyArray{\tau}{d_1,\dots,d_n}$ &
+  $\wk{\Gamma}{\tau}$ and
+  $\fn{array\_dims\_well\_kinded}(d_1,\dots,d_n)$ \\
+$\tyVar{\alpha}$ & $\alpha \in \sel{\Gamma}{\teTypeVars}$ \\
+$\tyExtern{X}{a}$ & always \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The dimensions of an array type are well-kinded,
+$\fn{array\_dims\_well\_kinded}(d_1,\dots,d_n)$, if three conditions
+hold:
+\begin{enumerate}[nosep]
+\item $n \ge 1$;
+\item the dimensions are all of the same kind (\isa{dims\_uniform}): all
+  are $\dimUnknown$, or all are $\dimAllocatable$, or all are fixed;
+\item every fixed dimension $\dimFixed{m}$ satisfies
+  $\fn{int\_fits}(\Unsigned, 64, m)$ (\isa{dim\_in\_range}).
+\end{enumerate}
+So $\tyArray{\tyI{32}}{\dimFixed{3},\dimFixed{4}}$ and
+$\tyArray{\tyI{32}}{\dimAllocatable,\dimAllocatable}$ are well-kinded
+and $\tyArray{\tyI{32}}{\dimFixed{3},\dimAllocatable}$ is not. A fixed
+dimension may be $0$.
+
+There is no table of extern types: every extern type is well-kinded.
+An extern type describes itself, by its name and its alloc level, and
+is never looked up.
+
+The function $\fn{allocatable\_dims}(\seq{d})$ is true if some dimension
+of the list is $\dimAllocatable$. For well-kinded dimensions that is the
+same as all of them being so.
+
+\section{Complete types}\label{sec:complete-types}
+
+A type is \emph{complete}, $\complete{\tau}$ (\isa{is\_complete\_type}),
+if no array type inside it has a dimension of unknown size:
+
+\begin{center}
+\begin{tabular}{@{}l@{\qquad}p{0.6\textwidth}@{}}
+\toprule
+$\tau$ & $\complete{\tau}$ holds if \\
+\midrule
+$\tyDatatype{D}{\tau_1,\dots,\tau_n}$ &
+  $\complete{\tau_i}$ for every $i$ \\
+$\tyBool$, $\tyFiniteInt{\sg}{w}$, $\tyMathInt$, $\tyMathReal$ & always \\
+$\tyRecord{l_1:\tau_1,\dots,l_n:\tau_n}$ &
+  $\complete{\tau_i}$ for every $i$ \\
+$\tyArray{\tau}{d_1,\dots,d_n}$ &
+  no $d_i$ is $\dimUnknown$, and $\complete{\tau}$ \\
+$\tyVar{\alpha}$ & always \\
+$\tyExtern{X}{a}$ & always \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The three kinds of dimension differ in who owns the elements of the
+array. A variable of type $\tyArray{\tau}{\dimFixed{n}}$ holds its $n$
+elements itself. A variable of type $\tyArray{\tau}{\dimAllocatable}$
+owns storage for a number of elements that is fixed when the storage is
+allocated, and the variable is responsible for it. A term of type
+$\tyArray{\tau}{\dimUnknown}$ is a view of the elements of an array of
+one of the other two kinds: it comes into being by a cast
+(\cref{sec:typing-casts}), may be given a name by a $\vrRef$
+declaration, and owns nothing. For this reason
+a value of an incomplete type cannot be stored, assigned or swapped in
+executable code: the typing rules demand a complete type at every such
+place, and the places are called \emph{value positions}
+(\cref{sec:value-positions}). Ghost code has no such restriction.
+
+A type variable is complete. This is sound because a type argument is
+always required to be complete (rules \rref{T-FunctionCall},
+\rref{T-VariantCtor} and \rref{TS-Call}), and so is the definition of
+an abstract type (\cref{def:module-typed}), so that a type variable
+never stands for an incomplete type. It makes completeness a property of the type alone,
+without reference to an environment. The payload type of a constructor
+is required to be complete by the well-formedness of the environment
+(\cref{sec:wf-env}), which is why the rule for datatypes looks only at
+the type arguments.
+
+The side condition of a value position occurs in many rules, always in
+the form ``if the mode is executable, the type is complete''
+(\isa{complete\_if\_executable}). We write
+\[
+\completeif{g}{\tau}
+\quad\defeq\quad
+g = \NotGhost \text{ implies } \complete{\tau} .
+\]
+
+\section{Runtime types}\label{sec:runtime-types}
+
+Executable code computes with machine integers, booleans, and the
+records, arrays and datatypes built from them. The mathematical types
+$\tyMathInt$ and $\tyMathReal$ have no representation in a running
+program, and neither has any type that contains one of them. The
+\emph{runtime} types are the ones that have.
+
+Whether a datatype is a runtime type depends on the payload types of
+its constructors, which may mention other datatypes, and the datatype
+itself. The definition therefore proceeds in two steps: first the set
+of \emph{ghost datatypes} of the environment is determined, and then
+the runtime types are defined by recursion on the type, given that set.
+
+\paragraph{Runtime types, given the ghost datatypes.}
+Let $G$ be a set of names of datatypes and $R$ a set of type variables.
+The judgement $\runtimeg{G}{R}{\tau}$ (\isa{is\_runtime\_type\_g}) is
+defined by:
+
+\begin{center}
+\begin{tabular}{@{}l@{\qquad}p{0.6\textwidth}@{}}
+\toprule
+$\tau$ & $\runtimeg{G}{R}{\tau}$ holds if \\
+\midrule
+$\tyDatatype{D}{\tau_1,\dots,\tau_n}$ &
+  $D \notin G$, and $\runtimeg{G}{R}{\tau_i}$ for every $i$ \\
+$\tyBool$, $\tyFiniteInt{\sg}{w}$ & always \\
+$\tyMathInt$, $\tyMathReal$ & never \\
+$\tyRecord{l_1:\tau_1,\dots,l_n:\tau_n}$ &
+  $\runtimeg{G}{R}{\tau_i}$ for every $i$ \\
+$\tyArray{\tau}{d_1,\dots,d_n}$ & $\runtimeg{G}{R}{\tau}$ \\
+$\tyVar{\alpha}$ & $\alpha \in R$ \\
+$\tyExtern{X}{a}$ & always \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A datatype applied to an argument that is not a runtime type is not a
+runtime type, whether or not the argument is used in a payload.
+
+\paragraph{Ghost datatypes.}
+The \emph{constructor entries} of a datatype $D$
+(\isa{datatype\_ctor\_entries}) are the pairs $(\seq{\alpha}, \tau)$ for
+which there is a constructor $C$ in the list
+$\sel{\Sigma}{\teDataCtorsByType}(D)$ with
+$\sel{\Sigma}{\teDataCtors}(C) = (D', \seq{\alpha}, \tau)$ for some
+$D'$. (In a well-formed environment $D' = D$, and every constructor of
+the list has an entry.) A datatype without a list of constructors has
+no entries.
+
+For a set $R$ of type variables, the set of ghost datatypes
+$\ghostdts{R}$ (\isa{ghost\_datatypes\_r}) is the least set $S$ of names
+that is closed under the rule
+\begin{mathpar}
+\inferrule
+  {D \in \dom(\sel{\Sigma}{\teDatatypes}) \\
+   (\seq{\alpha}, \tau) \text{ is a constructor entry of } D \\
+   \text{not } \runtimeg{S}{R \cup \seq{\alpha}}{\tau}}
+  {D \in S}
+\end{mathpar}
+In words: a datatype is ghost if one of its payload types is not a
+runtime type, when the type parameters of the datatype are taken to be
+runtime types and the ghost datatypes are taken to be $S$. The rule has
+a negative premise, but enlarging $S$ can only make fewer types
+runtime, so the premise is monotone in $S$ and the least closed set
+exists (\isa{ghost\_step\_mono}). The theory computes the set by
+iterating the rule from the empty set, and proves that the result is
+the least fixed point (\isa{ghost\_datatypes\_r\_lfp}).
+
+Because the set is the least one, a datatype is ghost only when it is
+forced to be. Datatypes that refer to each other in a cycle, and to
+nothing that is not a runtime type, are runtime types.
+
+\paragraph{Runtime types of an environment.}
+The ghost datatypes of an environment (\isa{ghost\_datatypes}) are
+\[
+\ghostdts{\Sigma;\Gamma} \defeq \ghostdts{R}
+\quad\text{with}\quad
+R = \sel{\Sigma}{\teAbstractTypes} \cap \sel{\Gamma}{\teRuntimeTypeVars} ,
+\]
+and a type is a runtime type of the environment
+(\isa{is\_runtime\_type}) if
+\[
+\runtime{\Gamma}{\tau}
+\quad\defeq\quad
+\runtimeg{\ghostdts{\Sigma;\Gamma}}{\sel{\Gamma}{\teRuntimeTypeVars}}{\tau} .
+\]
+The two sets of type variables differ on purpose. The payload types of
+datatypes are declared at the top of a program, where the only type
+variables that can occur, apart from the parameters of the datatype,
+are abstract types. A type variable that is not an abstract type, such
+as a type parameter of the function whose body is being typed, has no
+influence on which datatypes are ghost.
+
+As for completeness, the form in which the condition occurs in the
+typing rules is ``in executable mode, the type is a runtime type'',
+and we write
+\[
+\runtimeif{\Gamma}{g}{\tau}
+\quad\defeq\quad
+g = \NotGhost \text{ implies } \runtime{\Gamma}{\tau} .
+\]
+The theory has no name for this condition; it writes the implication
+out.
+
+\section{Classes of numeric types}\label{sec:numeric-classes}
+
+The typing rules for operators and casts use five classes of types.
+None of them depends on an environment.
+
+\begin{center}
+\begin{tabular}{@{}lccccl@{}}
+\toprule
+ & $\tyFiniteInt{\Signed}{w}$ & $\tyFiniteInt{\Unsigned}{w}$
+ & $\tyMathInt$ & $\tyMathReal$ \\
+\midrule
+numeric & yes & yes & yes & yes & \isa{is\_numeric\_type} \\
+integer & yes & yes & yes & & \isa{is\_integer\_type} \\
+signed numeric & yes & & yes & yes & \isa{is\_signed\_numeric\_type} \\
+signed integer & yes & & yes & & \isa{is\_signed\_integer\_type} \\
+finite integer & yes & yes & & & \isa{is\_finite\_integer\_type} \\
+\bottomrule
+\end{tabular}
+\end{center}
+No other type is in any of the classes.
+
+\section{Tuple types}\label{sec:tuples}
+
+Core has no tuple types of its own. A tuple is a record whose fields
+are named by the decimal numerals
+$\fn{tuple\_field\_names}(n) = \texttt{"0"}, \texttt{"1"}, \dots,
+\texttt{"}n{-}1\texttt{"}$,
+in this order. The definition produces or expects such records in two
+roles: as the size of an array of several dimensions
+(rule \rref{T-Sizeof}), and as the value of a decreases-term, of a
+loop or of a function (\cref{sec:ts-while,sec:fun-def-typing}).

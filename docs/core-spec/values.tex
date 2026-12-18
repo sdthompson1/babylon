@@ -1,0 +1,839 @@
+\chapter{Values and States}\label{ch:values}
+
+This chapter defines what the evaluation of a Core program computes
+with: values, the store that holds the values of variables, paths into
+stored values, and the state of the interpreter. It ends with the
+relation that connects a state to a typing environment, which is the
+invariant of type soundness (\cref{ch:properties}).
+
+\section{Values}\label{sec:values}
+
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}l@{\qquad}l@{\quad}l@{}}
+$v, u$ & $\bnfdef$ & $\vBool{\true} \bnfor \vBool{\false}$
+    & \isa{CV\_Bool} & a boolean \\
+ & $\bnfor$ & $\vFiniteInt{\sg}{w}{n}$ & \isa{CV\_FiniteInt}
+    & the integer $n$ at the type $\tyFiniteInt{\sg}{w}$ \\
+ & $\bnfor$ & $\vRecord{l_1 = v_1, \dots, l_n = v_n}$ & \isa{CV\_Record}
+    & a record \\
+ & $\bnfor$ & $\vVariant{C}{v}$ & \isa{CV\_Variant}
+    & the constructor $C$ applied to a payload \\
+ & $\bnfor$ & $\vArray{b}{\seq{n}}{m}$ & \isa{CV\_Array}
+    & an array \\
+ & $\bnfor$ & $\vInt{n}$ & \isa{CV\_Int}
+    & a mathematical integer, $n \in \Int$ \\
+ & $\bnfor$ & $\vReal{r}$ & \isa{CV\_Real}
+    & a real number, $r \in \Real$ \\
+ & $\bnfor$ & $\vExtern{X}{a}{h}$ & \isa{CV\_Extern}
+    & a handle $h \in \Nat$ of the extern type $\tyExtern{X}{a}$
+\end{tabular}
+\end{center}
+
+A finite integer carries its signedness and its width, and we write
+$\vI{32}{n}$, $\vU{64}{n}$ and so on with the abbreviations of
+\cref{sec:syntax-types}. The grammar does not ask that $n$ be in the
+range of the type; that is a matter of the typing of values
+(\cref{sec:value-typing}). The values $\vInt{n}$ and $\vReal{r}$ arise
+only when ghost code is evaluated. The fields of a record value are a
+list, like the fields of a record type.
+
+An array value $\vArray{b}{\seq{n}}{m}$ has three components: the
+\emph{allocatable flag} $b$, a boolean; the list $\seq{n}$ of its sizes,
+one integer for each dimension; and a finite map $m$ from index lists
+(lists of integers, one for each dimension) to the elements. Arrays of
+the three kinds of \cref{sec:complete-types} are represented in the
+same way. The flag is $\true$ for an array of a type
+$\tyArray{\tau}{\dimAllocatable}$ and $\false$ for the other two kinds;
+its only purpose is to record which of them the array is, and an array
+cast changes it (\cref{sec:cast-value}).
+
+A value contains no addresses. An array value is the whole array, and
+where the definition moves an array it moves, in principle, all of its
+elements. A view of an array is not a value of a special kind: it is
+the array, with the flag $\false$. A compiler is free to represent
+views and references by pointers; in the definition, references exist
+in the state (\cref{sec:state}) and not in values.
+
+The value $\vExtern{X}{a}{h}$ is an opaque handle to something outside
+the program. The program cannot look inside it: it can pass it to an
+extern function (\cref{sec:extern}), compare it, and ask whether it is
+allocated (\cref{sec:allocated}). The handle $0$ is the default value
+of every extern type.
+
+Functions are not values, and neither are types.
+
+\section{Indices and sizes of arrays}\label{sec:array-helpers}
+
+Four functions of the theory \isa{CoreValue} describe the shape of an
+array value.
+
+The list $\fn{all\_indices}(n_1, \dots, n_k)$ consists of all index
+lists $(i_1, \dots, i_k)$ with $0 \le i_j < n_j$ for every $j$, in
+lexicographic order. For $k = 0$ it consists of the empty index list
+alone, and it is empty if some $n_j \le 0$.
+
+A list of sizes is valid, $\fn{sizes\_valid}(\seq{n})$, if every $n_j$
+satisfies $0 \le n_j \le 2^{64}-1$, the largest value of $\tyU{64}$.
+
+A map agrees with a list of sizes,
+$\fn{fmap\_matches\_sizes}(\seq{n}, m)$, if $\fn{sizes\_valid}(\seq{n})$
+and the domain of $m$ is exactly the set of the index lists of
+$\fn{all\_indices}(\seq{n})$.
+
+A list of sizes agrees with a list of dimensions,
+$\fn{sizes\_match\_dims}(\seq{n}, \seq{d})$, if the two lists have the
+same length and $n_j = k$ wherever $d_j$ is the fixed dimension
+$\dimFixed{k}$. A dimension that is $\dimUnknown$ or $\dimAllocatable$
+agrees with every size.
+
+\section{The types of values}\label{sec:value-typing}
+
+The judgement $\vty{v}{\tau}$ (\isa{value\_has\_type}), ``the value $v$
+has the type $\tau$'', is defined by recursion on the value. It is
+relative to an environment, which is left out of the notation.
+
+\begin{center}
+\begin{tabular}{@{}l@{\quad}p{0.7\textwidth}@{}}
+\toprule
+$v$ & $\vty{v}{\tau}$ holds if \\
+\midrule
+$\vBool{\true}$, $\vBool{\false}$ & $\tau = \tyBool$ \\
+$\vFiniteInt{\sg}{w}{n}$ &
+  $\tau = \tyFiniteInt{\sg}{w}$ and $\fn{int\_fits}(\sg, w, n)$ \\
+$\vRecord{l_1 = v_1, \dots, l_n = v_n}$ &
+  $\tau = \tyRecord{l'_1 : \tau_1, \dots, l'_n : \tau_n}$, a record
+  type with the same number of fields; the names $l'_1,\dots,l'_n$ are
+  distinct; and $l_i = l'_i$ and $\vty{v_i}{\tau_i}$ for every $i$ \\
+$\vVariant{C}{v}$ &
+  $\tau = \tyDatatype{D}{\seq{\tau}}$;
+  $\sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \sigma)$;
+  $\len{\seq{\alpha}} = \len{\seq{\tau}}$;
+  every $\tau_j$ is well-kinded and ground; and
+  $\vty{v}{\applysubst{\substof{\seq{\alpha}}{\seq{\tau}}}{\sigma}}$ \\
+$\vArray{b}{\seq{n}}{m}$ &
+  $\tau = \tyArray{\sigma}{\seq{d}}$;
+  $b = \fn{allocatable\_dims}(\seq{d})$;
+  $\sigma$ is well-kinded and ground;
+  $\vty{m(\seq{\imath})}{\sigma}$ for every index list $\seq{\imath}$
+  in the domain of $m$;
+  $\fn{array\_dims\_well\_kinded}(\seq{d})$;
+  $\fn{fmap\_matches\_sizes}(\seq{n}, m)$; and
+  $\fn{sizes\_match\_dims}(\seq{n}, \seq{d})$ \\
+$\vInt{n}$ & $\tau = \tyMathInt$ \\
+$\vReal{r}$ & $\tau = \tyMathReal$ \\
+$\vExtern{X}{a}{h}$ & $\tau = \tyExtern{X}{a}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+``Well-kinded'' is $\wk{\Gamma}{\tau}$ in the environment that the
+judgement is relative to (\cref{sec:well-kinded}), and a type is ground
+if it has no type variables (\cref{sec:subst}).
+
+The type of a value is ground (\isa{value\_has\_type\_ground}) and, in
+a well-formed environment, well-kinded
+(\isa{value\_has\_type\_well\_kinded}). Since a ground type has no type
+variables to look up, the judgement depends only on the two tables
+$\teDatatypes$ and $\teDataCtors$ of the signature. The theories give
+\isa{value\_has\_type} the whole environment, and prove that it has the
+same meaning in two environments that agree on these two tables and on
+the set of type variables (\isa{value\_has\_type\_cong\_env}).
+
+A value does not have a unique type. A variant value has a type for
+every choice of the type arguments that its payload fits: if the
+constructor $\mathit{Nothing}$ of a datatype $\mathit{Maybe}$ has the
+payload type $\tyRecord{}$, the value
+$\vVariant{\mathit{Nothing}}{\vRecord{}}$ has the type
+$\tyDatatype{\mathit{Maybe}}{\tau}$ for every well-kinded ground
+$\tau$. An array value whose flag is $\false$ and whose sizes are
+$(3)$ has the types $\tyArray{\sigma}{\dimFixed{3}}$ and
+$\tyArray{\sigma}{\dimUnknown}$. An array of an allocatable type may
+have any valid sizes; an array of a fixed type has the sizes that the
+type says. The typing of values knows nothing of completeness, of
+runtime types or of modes.
+
+A ground, well-kinded type need not have a value at all. If the
+environment has an abstract type $\alpha$ and a datatype $D$ whose
+only constructor has the payload type $\tyVar{\alpha}$, the type
+$\tyDatatype{D}{}$ is ground and no value has it, because no value has
+the type $\tyVar{\alpha}$. In an environment without abstract types
+this does not happen.
+
+\begin{theorem}[\isain{ground\_type\_inhabited}{TypeInhabited}]
+\label{thm:type-inhabited}
+Let $(\Sigma, \Gamma)$ be a well-formed environment
+(\cref{sec:wf-env}) with $\sel{\Sigma}{\teAbstractTypes} = \emptyset$.
+Then for every ground type $\tau$ with $\wk{\Gamma}{\tau}$ there is a
+value $v$ with $\vty{v}{\tau}$.
+\end{theorem}
+
+The theorem is about values and environments only: no state and no
+evaluation is involved. Of the conditions of a well-formed
+environment it is condition 21 of \cref{tab:wf-env} that carries it. A
+datatype has a first constructor, and a value of the payload type of
+that constructor is found by induction along the steps of
+\cref{def:first-ctor-acyclic}; a datatype whose only constructor has
+the datatype itself as its payload type, which the condition excludes,
+has no value. The hypothesis on the abstract types holds of the
+environment of a closed module (\cref{sec:closed}) when that
+environment is well-formed, since the abstract types of a well-formed
+environment are type variables of it (\cref{tab:wf-env},
+condition 19) and a closed module has none in scope.
+
+\section{Paths}\label{sec:paths}
+
+A \emph{path} leads from a value to one of its parts. It is a list
+$\seq{\pi}$ of steps:
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}l@{\qquad}l@{\quad}l@{}}
+$\pi$ & $\bnfdef$ & $\pRecordProj{l}$ & \isa{LVPath\_RecordProj}
+    & to the field $l$ of a record \\
+ & $\bnfor$ & $\pVariantProj{C}$ & \isa{LVPath\_VariantProj}
+    & to the payload of a variant built with $C$ \\
+ & $\bnfor$ & $\pArrayProj{\seq{n}}$ & \isa{LVPath\_ArrayProj}
+    & to the element of an array at the index list $\seq{n}$ \\
+ & $\bnfor$ & $\pArrayCast{\seq{d}}$ & \isa{LVPath\_ArrayCast}
+    & to the same array, seen with the dimensions $\seq{d}$
+\end{tabular}
+\end{center}
+The empty path is written $\pempty$, a path that begins with the step
+$\pi$ is written $\pcons{\pi}{\seq{\pi}}$, and one that ends with it
+$\psnoc{\seq{\pi}}{\pi}$. Paths are what lvalues evaluate to
+(\cref{sec:eval-lvalues}): the steps mirror the four forms of an
+lvalue after its variable.
+
+Three functions follow a path: one reads the part of a value at the
+path, one replaces it, and one computes its type. The first two can
+fail, and they fail in the two ways in which evaluation in general can
+fail: with $\oerror$, which is the undefined behaviour of a program,
+or with $\owrong$, which is a failure that typing excludes. The two
+are introduced properly in \cref{sec:outcomes}.
+
+\paragraph{Reading.}
+$\fn{get\_value\_at\_path}(v, \seq{\pi})$ is a value, $\oerror$ or
+$\owrong$. For the empty path it is $v$. For a path
+$\pcons{\pi}{\seq{\pi}}$ it is given by the following table, by the
+form of $v$ and of the first step $\pi$.
+
+\begin{center}
+\small
+\begin{tabular}{@{}ll>{\raggedright\arraybackslash}p{0.56\textwidth}@{}}
+\toprule
+$v$ & $\pi$ & $\fn{get\_value\_at\_path}(v, \pcons{\pi}{\seq{\pi}})$ \\
+\midrule
+$\vRecord{l_1 = v_1, \dots, l_n = v_n}$ & $\pRecordProj{l}$ &
+  $\fn{get\_value\_at\_path}(v_j, \seq{\pi})$ if $j$ is the first index
+  with $l_j = l$; $\owrong$ if there is none \\
+$\vVariant{C'}{v'}$ & $\pVariantProj{C}$ &
+  $\fn{get\_value\_at\_path}(v', \seq{\pi})$ if $C' = C$; otherwise
+  $\oerror$ \\
+$\vArray{b}{\seq{n}}{m}$ & $\pArrayProj{\seq{\imath}}$ &
+  $\fn{get\_value\_at\_path}(m(\seq{\imath}), \seq{\pi})$ if
+  $\seq{\imath} \in \dom(m)$; otherwise $\oerror$ \\
+$\vArray{b}{\seq{n}}{m}$ & $\pArrayCast{\seq{d}}$ &
+  $\owrong$ if $\fn{allocatable\_dims}(\seq{d})$ and $b = \false$;
+  otherwise
+  $\fn{get\_value\_at\_path}(\vArray{b'}{\seq{n}}{m}, \seq{\pi})$ with
+  $b' = \fn{allocatable\_dims}(\seq{d})$, if
+  $\fn{sizes\_match\_dims}(\seq{n}, \seq{d})$; otherwise $\oerror$ \\
+\multicolumn{2}{@{}l}{every other combination} & $\owrong$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Projecting the payload of the wrong constructor, an index outside the
+array and a cast to a fixed size that the array does not have are
+errors. A step that does not fit the kind of the value, a field that
+the record does not have, and a cast of an array that is not
+allocatable to an allocatable type are $\owrong$.
+
+\paragraph{Updating.}
+$\fn{update\_value\_at\_path}(v, \seq{\pi}, v')$ is $v$ with the part
+at $\seq{\pi}$ replaced by $v'$, or $\oerror$, or $\owrong$. For the
+empty path it is $v'$. For a path $\pcons{\pi}{\seq{\pi}}$ it is given
+by the table below. In each row the function is applied to a part of
+the value. If that application fails, the whole update fails in the
+same way; the table says what the result is when the application
+gives a value, which is called $u$.
+
+\begin{center}
+\small
+\begin{tabular}{@{}ll>{\raggedright\arraybackslash}p{0.56\textwidth}@{}}
+\toprule
+$v$ & $\pi$ & $\fn{update\_value\_at\_path}(v, \pcons{\pi}{\seq{\pi}}, v')$ \\
+\midrule
+$\vRecord{l_1 = v_1, \dots, l_n = v_n}$ & $\pRecordProj{l}$ &
+  $\vRecord{l_1 = v_1, \dots, l_j = u, \dots, l_n = v_n}$ if $j$ is
+  the first index with $l_j = l$, where
+  $u = \fn{update\_value\_at\_path}(v_j, \seq{\pi}, v')$;
+  $\owrong$ if there is no such index \\
+$\vVariant{C'}{v''}$ & $\pVariantProj{C}$ &
+  $\vVariant{C'}{u}$ if $C' = C$, where
+  $u = \fn{update\_value\_at\_path}(v'', \seq{\pi}, v')$;
+  otherwise $\oerror$ \\
+$\vArray{b}{\seq{n}}{m}$ & $\pArrayProj{\seq{\imath}}$ &
+  $\vArray{b}{\seq{n}}{m[\seq{\imath} \mapsto u]}$ if
+  $\seq{\imath} \in \dom(m)$, where
+  $u = \fn{update\_value\_at\_path}(m(\seq{\imath}), \seq{\pi}, v')$;
+  otherwise $\oerror$ \\
+$\vArray{b}{\seq{n}}{m}$ & $\pArrayCast{\seq{d}}$ &
+  $\owrong$ if $\fn{allocatable\_dims}(\seq{d})$ and $b = \false$;
+  otherwise $\oerror$ if not $\fn{sizes\_match\_dims}(\seq{n}, \seq{d})$;
+  otherwise, with
+  $u = \fn{update\_value\_at\_path}(\vArray{b'}{\seq{n}}{m}, \seq{\pi}, v')$
+  and $b' = \fn{allocatable\_dims}(\seq{d})$:
+  $\vArray{b}{\seq{n}}{m'}$ if $u = \vArray{b''}{\seq{n}}{m'}$;
+  $\oerror$ if $u$ is an array with other sizes than $\seq{n}$;
+  $\owrong$ if $u$ is not an array \\
+\multicolumn{2}{@{}l}{every other combination} & $\owrong$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The step $\pArrayCast{\seq{d}}$ updates the array as it is seen
+through the cast and then undoes the cast: the result has the flag $b$
+that the array had before. If the update changed the sizes of the
+array, it is an error. Without this check a program could cast an array
+of type $\tyArray{\tau}{\dimFixed{3}}$ to
+$\tyArray{\tau}{\dimUnknown}$ and assign an array of five elements
+through the view. Only ghost code can attempt this; in executable code
+an assignment at an incomplete type is not well-typed
+(\rref{TS-Assign}).
+
+\paragraph{The type at a path.}
+$\fn{type\_at\_path}(\tau, \seq{\pi})$ is the type of the part that
+the path leads to in a value of type $\tau$. It is a partial function,
+and it depends on the signature for the constructors. For the empty
+path it is $\tau$, and for a path $\pcons{\pi}{\seq{\pi}}$:
+
+\begin{center}
+\small
+\begin{tabular}{@{}ll>{\raggedright\arraybackslash}p{0.56\textwidth}@{}}
+\toprule
+$\tau$ & $\pi$ & $\fn{type\_at\_path}(\tau, \pcons{\pi}{\seq{\pi}})$ \\
+\midrule
+$\tyRecord{l_1 : \tau_1, \dots, l_n : \tau_n}$ & $\pRecordProj{l}$ &
+  $\fn{type\_at\_path}(\tau_j, \seq{\pi})$ if $j$ is the first index
+  with $l_j = l$ \\
+$\tyDatatype{D}{\seq{\tau}}$ & $\pVariantProj{C}$ &
+  $\fn{type\_at\_path}(\applysubst{\substof{\seq{\alpha}}{\seq{\tau}}}{\sigma}, \seq{\pi})$
+  if $\sel{\Sigma}{\teDataCtors}(C) = (D, \seq{\alpha}, \sigma)$ \\
+$\tyArray{\sigma}{\seq{d}}$ & $\pArrayProj{\seq{\imath}}$ &
+  $\fn{type\_at\_path}(\sigma, \seq{\pi})$ \\
+$\tyArray{\sigma}{\seq{d}}$ & $\pArrayCast{\seq{d}'}$ &
+  $\fn{type\_at\_path}(\tyArray{\sigma}{\seq{d}'}, \seq{\pi})$ if
+  $\fn{array\_dims\_well\_kinded}(\seq{d}')$, and
+  $\fn{allocatable\_dims}(\seq{d}')$ implies
+  $\fn{allocatable\_dims}(\seq{d})$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The condition of the last row says that the cast does not make an
+array allocatable that was not. In every case that the table does not
+cover the function is undefined. The function does not look at the
+indices of an array
+step, and in the case of a constructor it does not compare the number
+of type arguments with the number of type parameters.
+
+\section{States}\label{sec:state}
+
+The state of the interpreter (\isa{InterpState}) is a record $S$ with
+fourteen components. As for environments, a component has the name of
+the field of the record without its prefix: $\sel{S}{\isStore}$ is the
+field \isa{IS\_Store}.
+
+\begin{center}
+\begin{tabular}{@{}lp{0.68\textwidth}@{}}
+\toprule
+$\sel{S}{\isGlobals}$ & a finite map from variable names to values:
+  the global constants \\
+$\sel{S}{\isLocals}$ & a finite map from variable names to addresses:
+  the local variables that have a store cell of their own \\
+$\sel{S}{\isRefs}$ & a finite map from variable names to pairs
+  $(a, \seq{\pi})$ of an address and a path: the local variables that
+  are references to a part of the cell of another variable \\
+$\sel{S}{\isStore}$ & the store, a list of values; an \emph{address}
+  $a$ is a position in the list, counted from $0$ \\
+$\sel{S}{\isConstLocals}$ & a set of variable names: the local
+  variables that cannot be written \\
+$\sel{S}{\isTyArgs}$ & a type substitution: the types that the type
+  parameters of the function being executed stand for \\
+$\sel{S}{\isGhost}$ & a mode: whether the code being evaluated is ghost
+  code or executable code \\
+$\sel{S}{\isDecreases}$ & a finite map from function names to
+  decreases-entries $e$ (below): what the calls in progress have
+  computed for the decreases-terms of their functions \\
+$\sel{S}{\isDatatypes}$ & \\
+$\sel{S}{\isDataCtors}$ & \\
+$\sel{S}{\isDataCtorsByType}$ & the three tables of datatypes, of the
+  same form as those of a signature (\cref{sec:signature}) \\
+$\sel{S}{\isFunctions}$ & a finite map from function names to function
+  definitions $F$ (below) \\
+$\sel{S}{\isWorld}$ & the world: the state of everything outside the
+  program \\
+$\sel{S}{\isExternAlloc}$ & the allocation oracle, a function from an
+  extern type name, an alloc level and a handle to a boolean \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+We write $\sel{S}{\isStore}(a)$ for the value at the address $a$,
+$\len{\sel{S}{\isStore}}$ for the length of the store, and
+$\upd{S}{c := x}$ for the state that is $S$ except that the component
+$c$ is $x$.
+
+\paragraph{Variables.}
+A variable is found in one of three places. A global constant is
+mapped to its value directly. A local variable declared with $\vrVar$,
+a $\kw{let}$-bound variable or a parameter passed by value is in
+$\isLocals$, and its value is in a store cell that belongs to it. A
+reference parameter, and a variable declared with $\vrRef$ from an
+lvalue whose root variable can be written, is in $\isRefs$:
+it has no cell, and denotes the part at the path $\seq{\pi}$ of the
+value in the cell $a$ of another variable. A variable declared with
+$\vrRef$ from an lvalue that cannot be written is not a reference in
+the state at all: the value is copied into a cell of its own when the
+variable is declared (\cref{ch:exec-statements}). Since nothing can change the original,
+the copy cannot be told from a reference.
+
+The set $\isConstLocals$ is the dynamic counterpart of the component of
+the same name of the local context (\cref{sec:context}); global
+constants are not in it and cannot be written either.
+
+\paragraph{The mode.}
+The component $\isGhost$ decides two things only: whether the check
+of value positions is made (\cref{sec:value-position-eval}), which
+applies to executable code, and whether a call of a ghost function is
+refused, which it is in executable code (\cref{ch:exec-statements}).
+It does not make the
+interpreter refuse the other constructs that only ghost code may use.
+Evaluating a quantifier or a computation on real numbers in the mode
+$\NotGhost$ gives the same result as in the mode $\Ghost$; that
+executable code contains no such thing is ensured by typing.
+
+\paragraph{The decreases-entries.}
+A function definition can have a \emph{decreases-term} (below). The
+term is evaluated when the function is called, and a call that is made
+while another call of the same function is in progress is $\oerror$
+unless the value has gone down from the one to the other. The
+component $\isDecreases$ is what the state remembers for this
+check. A \emph{decreases-entry} (\isa{DecreasesEntry}) is
+\begin{center}
+\begin{tabular}{@{}r@{\;}c@{\;}l@{\qquad}l@{\quad}l@{}}
+$e$ & $\bnfdef$ & $\deBottom$ & \isa{DE\_Bottom}
+    & the entry that no value is below \\
+ & $\bnfor$ & $\deValue{v}$ & \isa{DE\_Value}
+    & the value $v$ of a decreases-term
+\end{tabular}
+\end{center}
+A call of a function $f$ that has a decreases-term gives $f$ the entry
+$\deBottom$ while it evaluates the term, and the entry $\deValue{v}$,
+where $v$ is the value of the term, while it evaluates the
+preconditions, the body and the postconditions of $f$. A call that
+finds the entry $\deBottom$ for its function is $\oerror$, and a call
+that finds $\deValue{u}$ is $\oerror$ unless its own value is below
+$u$. Nothing else reads or changes the map: a call of a function
+without a decreases-term does neither, and a call of a function that
+has one leaves the entries of the other functions as they are. The
+state that a statement or a call ends in has the map of the state in
+which it began (\isa{interp\_statement\_static},
+\isa{interp\_function\_call\_static}). The rule for calls, and the
+order by which decreases-values are compared, are part of
+\cref{ch:exec-statements}. The check is what bounds recursion: in a
+state in which every function has a decreases-term, and which meets two
+further conditions that are not about calls, every evaluation has an
+outcome (\cref{thm:core-termination}).
+
+A function whose body is an extern function (\cref{sec:extern}) may
+have a decreases-term as well, and a call of it does with the map what
+any call does. The extern function itself makes no calls and does not
+see the map. What the term bounds is the calls made by the
+preconditions and the postconditions of the function, which every call
+of the function evaluates.
+
+\paragraph{The tables of datatypes.}
+The three tables are copies of the tables of the signature. Evaluation
+uses them in two places: for the default value of a datatype
+(\cref{sec:default-value}) and for the set of values of a type, over
+which a quantifier ranges (\cref{sec:eval-quantifiers}).
+
+\paragraph{Function definitions.}
+A function definition (\isa{InterpFun}) is a record $F$ with eight
+components.
+\begin{center}
+\begin{tabular}{@{}lp{0.72\textwidth}@{}}
+\toprule
+$\sel{F}{\ifTyArgs}$ & the type parameters, a list of type variables \\
+$\sel{F}{\ifArgs}$ & the parameters, a list of triples $(x, \vr, g)$:
+  the name of the parameter, whether it is passed by value or by
+  reference, and whether it is a ghost parameter \\
+$\sel{F}{\ifBody}$ & the body: either a list of statements $\seq{s}$,
+  or an extern function $E$ \\
+$\sel{F}{\ifDecreases}$ & the decreases-term: an optional term
+  $\opt{t}$ over the parameters, which it names as the body does \\
+$\sel{F}{\ifImpure}$ & a boolean: whether the function is impure \\
+$\sel{F}{\ifGhost}$ & a mode: whether the function is a ghost function \\
+$\sel{F}{\ifRequires}$, $\sel{F}{\ifEnsures}$ & the preconditions and
+  the postconditions, lists of terms \\
+\bottomrule
+\end{tabular}
+\end{center}
+A function definition differs from a function signature
+(\cref{sec:funinfo}) in that it has the names of the parameters and
+not their types, and has a body and, if the function has one, a
+decreases-term. It has no types at all: evaluation does not need
+them.
+
+\section{Extern functions, the world and the oracle}\label{sec:extern}
+
+A Core program can call functions that are not written in Core. All
+that the definition knows of what is outside the program is the
+\emph{world}, a value of a type that the definition leaves open: the
+theories are parametric in it, and nothing in this document depends on
+what it is. The state carries the current world in $\isWorld$.
+
+An \emph{extern function} (\isa{ExternFunc}) is a partial function
+\[
+E(\omega, \seq{\tau}, \seq{v}) = (\omega', \seq{u}, v)
+\]
+from a world $\omega$, the type arguments of the call and the values
+of its arguments to a new world $\omega'$, a list $\seq{u}$ of new
+values for the arguments that were passed by reference, and the result
+$v$ of the call. Where $E$ is undefined, the call is an error
+(\cref{ch:exec-statements}). An extern function is a mathematical
+function: whatever the function does outside the program is described
+by how it maps the world.
+
+The \emph{allocation oracle} $\isExternAlloc$ answers one question that
+the program cannot answer itself: whether the handle $h$ of an extern
+type $\tyExtern{X}{a}$ currently owns storage. It is a fixed component
+of the state; no rule of the definition changes it. The definition of
+$\fn{is\_allocated}$ (\cref{sec:allocated}) consults it for extern
+values, and overrules it where the alloc level of the type already
+decides the answer.
+
+What an extern function must satisfy for the theorems of
+\cref{ch:properties} to hold is stated in \cref{sec:extern-contract}.
+
+\section{The store}\label{sec:store}
+
+The store grows at its end when a variable is bound, and is cut back
+when a scope is left (\cref{ch:exec-statements}). Five functions bind
+a variable; they are used by the evaluation of terms and of
+statements.
+\begin{align*}
+\fn{alloc\_store}(S, v) &=
+  (\upd{S}{\isStore := \sel{S}{\isStore} \cdot v},\; \len{\sel{S}{\isStore}})
+\end{align*}
+puts $v$ in a new cell at the end of the store and returns the new
+state and the address of the cell. With
+$(S', a) = \fn{alloc\_store}(S, v)$,
+\begin{align*}
+\fn{bind\_local}(x, v, S) &=
+  \upd{S'}{\isLocals := \sel{S'}{\isLocals}[x \mapsto a],\;
+           \isRefs := \sel{S'}{\isRefs} \setminus x} \\
+\fn{bind\_const\_local}(x, v, S) &=
+  \upd{\fn{bind\_local}(x, v, S)}
+      {\isConstLocals := \sel{S}{\isConstLocals} \cup \{x\}} \\
+\fn{bind\_mutable\_local}(x, v, S) &=
+  \upd{\fn{bind\_local}(x, v, S)}
+      {\isConstLocals := \sel{S}{\isConstLocals} \setminus \{x\}}
+\end{align*}
+and, for an address $a$ and a path $\seq{\pi}$,
+\begin{align*}
+\fn{bind\_ref}(x, (a, \seq{\pi}), S) = S[\,
+  & \isLocals := \sel{S}{\isLocals} \setminus x,\;
+    \isRefs := \sel{S}{\isRefs}[x \mapsto (a, \seq{\pi})], \\
+  & \isConstLocals := \sel{S}{\isConstLocals} \setminus \{x\} \,]
+\end{align*}
+where $m \setminus x$ is the map $m$ without the entry for $x$. Each
+function removes whatever the name $x$ stood for before, so that a new
+binding hides an older one of the same name, as it does in the typing
+context (\cref{sec:context}). The functions
+$\fn{bind\_const\_local}$ and $\fn{bind\_mutable\_local}$ are the ones
+used: the first for the variable of a $\kw{let}$ or of a quantifier,
+for a parameter passed by value, and for a reference to something that
+cannot be written; the second for a $\vrVar$ declaration and for
+$\kw{obtain}$. $\fn{bind\_ref}$ binds a reference that can be written,
+and allocates nothing.
+
+\section{The agreement of a state with an environment}\label{sec:state-matches-env}
+
+Type soundness needs to say that a state is one in which a term or a
+statement that was typed in an environment $(\Sigma, \Gamma)$ can be
+evaluated: the variables of the context exist and hold values of
+their types, the functions of the signature are defined and their
+bodies are well-typed. The relation that says this is
+\isa{state\_matches\_env}, written here
+\[
+\matches{S}{\Sigma;\Gamma}{\storety}
+\]
+and read ``$S$ agrees with $(\Sigma, \Gamma)$ under the store typing
+$\storety$''. A \emph{store typing} is a list of types, one for each
+cell of the store; $\storety(a)$ is the type of the cell at the
+address $a$. The relation is the conjunction of the eleven conditions
+of \cref{tab:state-matches-env}.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}r>{\raggedright\arraybackslash}p{0.6\textwidth}l@{}}
+\toprule
+ & condition & name in the theory \\
+\midrule
+1 & For every local variable $x$ with
+    $\sel{\Gamma}{\teLocalVars}(x) = \tau$, writing $\tau'$ for
+    $\applysubst{\sel{S}{\isTyArgs}}{\tau}$: either
+    $\sel{S}{\isLocals}(x) = a$ with $a < \len{\sel{S}{\isStore}}$ and
+    $\storety(a) = \tau'$; or $x \notin \dom(\sel{S}{\isLocals})$ and
+    $\sel{S}{\isRefs}(x) = (a, \seq{\pi})$ with
+    $a < \len{\sel{S}{\isStore}}$ and
+    $\fn{type\_at\_path}(\storety(a), \seq{\pi}) = \tau'$.
+  & \isa{local\_vars\_exist\_in\_state} \\
+2 & For every global variable $x$ with
+    $\sel{\Sigma}{\teGlobalVars}(x) = \tau$:
+    $\sel{S}{\isGlobals}(x) = v$ with $\vty{v}{\tau}$.
+  & \isa{global\_vars\_exist\_in\_state} \\
+3 & A name that is not in $\dom(\sel{\Gamma}{\teLocalVars})$ is
+    neither in $\dom(\sel{S}{\isLocals})$ nor in
+    $\dom(\sel{S}{\isRefs})$.
+  & \isa{no\_extra\_local\_vars} \\
+4 & A name that is not in $\dom(\sel{\Sigma}{\teGlobalVars})$ is not in
+    $\dom(\sel{S}{\isGlobals})$.
+  & \isa{no\_extra\_global\_vars} \\
+5 & For every function $f$ with
+    $\sel{\Sigma}{\teFunctions}(f) = \phi$:
+    $\sel{S}{\isFunctions}(f) = F$, and $F$ implements $\phi$
+    (\cref{sec:fun-matches}).
+  & \isa{funs\_exist\_in\_state} \\
+6 & A name that is not in $\dom(\sel{\Sigma}{\teFunctions})$ is not in
+    $\dom(\sel{S}{\isFunctions})$.
+  & \isa{no\_extra\_funs} \\
+7 & $\sel{S}{\isConstLocals} = \sel{\Gamma}{\teConstLocals}$.
+  & \isa{const\_locals\_match} \\
+8 & $\len{\storety} = \len{\sel{S}{\isStore}}$, and
+    $\vty{\sel{S}{\isStore}(a)}{\storety(a)}$ for every address
+    $a < \len{\sel{S}{\isStore}}$.
+  & \isa{store\_well\_typed} \\
+9 & $\dom(\sel{S}{\isTyArgs}) = \sel{\Gamma}{\teTypeVars}$; every type
+    in the range of $\sel{S}{\isTyArgs}$ is ground; and every such type
+    $\tau$ satisfies $\wk{\Gamma}{\tau}$.
+  & \isa{ty\_args\_well\_formed} \\
+10 & $\sel{S}{\isDatatypes} = \sel{\Sigma}{\teDatatypes}$,
+     $\sel{S}{\isDataCtors} = \sel{\Sigma}{\teDataCtors}$ and
+     $\sel{S}{\isDataCtorsByType} = \sel{\Sigma}{\teDataCtorsByType}$.
+  & \isa{tables\_match} \\
+11 & $\sel{\Sigma}{\teAbstractTypes} = \emptyset$.
+  & (written out) \\
+\bottomrule
+\end{tabular}
+\caption{The conditions of $\matches{S}{\Sigma;\Gamma}{\storety}$, in
+the order of the definition \isa{state\_matches\_env}.}
+\label{tab:state-matches-env}
+\end{table}
+
+Some remarks on the conditions.
+\begin{itemize}
+\item The store typing is not part of the state. It is a witness: the
+  theorems say that there is one, and how it changes. Its types are
+  ground (they are types of values), whereas the types of the context
+  may mention the type parameters of the function being executed;
+  condition 1 therefore compares the type of a cell with the type of
+  the variable after the substitution $\sel{S}{\isTyArgs}$.
+
+\item For a variable in $\isRefs$, condition 1 says that the path of
+  the reference leads, in the \emph{type} of the cell, to the type of
+  the variable. It does not say that the path can be followed in the
+  \emph{value} of the cell. Suppose that $x$ has a datatype with the
+  constructors $\mathit{Left}$ and $\mathit{Right}$, that its value is
+  built with $\mathit{Left}$, and that $r$ is a reference to the
+  payload of $x$, with the path $\pVariantProj{\mathit{Left}}$. After
+  an assignment to $x$ of a value built with $\mathit{Right}$ the state
+  still agrees with the environment, and the reference $r$ has become
+  dangling: reading it is $\oerror$, by the third case of
+  $\fn{get\_value\_at\_path}$. It is not $\owrong$.
+
+\item Conditions 3, 4 and 6 are the converses of 1, 2 and 5: the state
+  has no variable or function that the environment does not know.
+  Since a name of the context is in $\isLocals$ or in $\isRefs$ by
+  condition 1, these conditions make the lookups of the state agree
+  with those of the environment in both directions.
+
+\item Condition 11 restricts evaluation to programs without abstract
+  types, that is, to programs that have been linked completely
+  (\cref{ch:modules}). Abstract types matter to typing and to linking
+  and not to evaluation.
+
+\item The relation does not mention the mode $\sel{S}{\isGhost}$, the
+  decreases-entries $\sel{S}{\isDecreases}$, the world
+  $\sel{S}{\isWorld}$ or the oracle $\sel{S}{\isExternAlloc}$,
+  and holds or fails regardless of them
+  (\isa{state\_matches\_env\_IS\_Ghost\_irrelevant},
+  \isa{state\_matches\_env\_IS\_Decreases\_irrelevant},
+  \isa{state\_matches\_env\_IS\_World\_irrelevant}). In particular the
+  oracle is unconstrained, and the value in a decreases-entry need not
+  have the type of the decreases-term of its function, or any type.
+\end{itemize}
+
+\section{Function definitions that implement a signature}\label{sec:fun-matches}
+
+Condition 5 of \cref{tab:state-matches-env} asks that the definition
+$F$ of a function \emph{implements} its signature $\phi$ in the
+environment (\isa{fun\_info\_matches\_interp\_fun}). This holds if:
+\begin{enumerate}[nosep]
+\item $\sel{\phi}{\fiTyArgs} = \sel{F}{\ifTyArgs}$;
+\item the lists $\sel{\phi}{\fiTmArgs}$ and $\sel{F}{\ifArgs}$ have the
+  same length, and for every $i$, if the $i$th parameter is
+  $(\tau_i, \vr_i, g_i)$ in the first and $(x_i, \vr'_i, g'_i)$ in the
+  second, then $\vr_i = \vr'_i$ and $g_i = g'_i$;
+\item the parameter names $x_1, \dots, x_n$ of $F$ are distinct;
+\item $\sel{\phi}{\fiImpure} = \sel{F}{\ifImpure}$;
+\item $\sel{\phi}{\fiGhost} = \sel{F}{\ifGhost}$;
+\item $\sel{\phi}{\fiRequires} = \sel{F}{\ifRequires}$;
+\item $\sel{\phi}{\fiEnsures} = \sel{F}{\ifEnsures}$;
+\item the contract of $\phi$ is well-typed: every precondition and
+  every postcondition has the type $\tyBool$ in ghost mode, in the
+  body environment of the function for the positional names of the
+  parameters (\isa{contracts\_typed\_in}; the names and the
+  environments are defined in \cref{sec:contract-typing});
+\item if the body of $F$ is a list of statements $\seq{s}$, then
+  $\seq{s}$ is well-typed, in the mode $\sel{\phi}{\fiGhost}$, in the
+  body environment $\fn{body\_env\_for}((\Sigma,\Gamma), \seq{x}, \phi)$
+  defined below (the typing of statement lists is the subject of
+  \cref{ch:typing-statements}); if the body is an extern function $E$,
+  then $E$ satisfies the contract of extern functions for $\phi$
+  (\cref{sec:extern-contract});
+\item if $F$ has a decreases-term $t$, then $t$ is well-typed in ghost
+  mode in the same body environment
+  $\fn{body\_env\_for}((\Sigma,\Gamma), \seq{x}, \phi)$, and its type is
+  a valid decreases type (\isa{has\_valid\_decreases\_type}, the
+  condition on the decreases-term of a loop, which is defined in
+  \cref{sec:ts-while}).
+\end{enumerate}
+The last condition does not ask what the body of $F$ is: the
+decreases-term of a function whose body is an extern function is typed
+as that of any other.
+
+\paragraph{The body environment.}
+For a list of names $\seq{x} = x_1, \dots, x_n$ and a signature $\phi$
+with the parameters $(\tau_1, \vr_1, g_1), \dots, (\tau_n, \vr_n, g_n)$,
+the environment $\fn{body\_env\_for}((\Sigma,\Gamma), \seq{x}, \phi)$
+has the signature $\Sigma$ and the context that is $\Gamma$ with these
+components replaced:
+\begin{center}
+\begin{tabular}{@{}lp{0.68\textwidth}@{}}
+\toprule
+$\teLocalVars$ & the map that takes each $x_i$ to $\tau_i$ \\
+$\teGhostLocals$ & all of $x_1, \dots, x_n$ if
+  $\sel{\phi}{\fiGhost} = \Ghost$; otherwise the $x_i$ with
+  $g_i = \Ghost$ \\
+$\teConstLocals$ & the $x_i$ with $\vr_i = \vrVar$ \\
+$\teTypeVars$ & the set of the type parameters $\sel{\phi}{\fiTyArgs}$ \\
+$\teRuntimeTypeVars$ & the same set if
+  $\sel{\phi}{\fiGhost} = \NotGhost$; otherwise the empty set \\
+$\teReturnType$ & $\sel{\phi}{\fiReturnType}$ \\
+$\teFunctionGhost$ & $\sel{\phi}{\fiGhost}$ \\
+$\teFunctionImpure$ & $\sel{\phi}{\fiImpure}$ \\
+$\teProofGoal$ & absent \\
+$\teProofTopLevel$ & $\false$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+So the body of a function sees its parameters and nothing else of the
+context in which the function happens to be looked up. A parameter
+passed by value is a constant in the body; a reference parameter can
+be written. In a ghost function every parameter is a ghost variable
+and no type parameter is known to be a runtime type. The
+decreases-term of the function is typed in this environment too, and
+so it is a term over the parameters under their own names, where the
+contract has the positional names. When the body is an extern
+function, the decreases-term is all that is typed in it. The environment
+is the one in which the typing of modules types the body of a function
+(\isa{module\_body\_env\_for\_eq\_body\_env\_for}, for environments
+without abstract types).
+
+\section{The contract of extern functions}\label{sec:extern-contract}
+
+The definition cannot look inside an extern function, and the theorems
+about evaluation hold only if the extern functions of the state behave.
+The \emph{contract of extern functions} (\isa{extern\_fun\_contract})
+says what is assumed of an extern function $E$ that implements the
+signature $\phi$. It is an obligation of whoever provides $E$, and it
+is the conjunction of three conditions. The first two ask something
+of $E$ only where it is defined. The third also says where it is
+defined.
+\begin{enumerate}
+\item \emph{Typing} (\isa{extern\_fun\_well\_typed}). Let $\omega$ be a
+  world, $\seq{\tau}$ a list of types and $\seq{v}$ a list of values
+  such that $\len{\seq{\tau}} = \len{\sel{\phi}{\fiTyArgs}}$, every
+  $\tau_j$ is ground and well-kinded, and the values $\seq{v}$ are as
+  many as the parameters of $\phi$ and have their types: if the $i$th
+  parameter is $(\sigma_i, \vr_i, g_i)$ then
+  $\vty{v_i}{\applysubst{\theta}{\sigma_i}}$, where
+  $\theta = \substof{\sel{\phi}{\fiTyArgs}}{\seq{\tau}}$. If
+  $E(\omega, \seq{\tau}, \seq{v}) = (\omega', \seq{u}, v)$, then
+  $\vty{v}{\applysubst{\theta}{(\sel{\phi}{\fiReturnType})}}$, and the
+  list $\seq{u}$ has one value for each parameter of $\phi$ with
+  $\vr_i = \vrRef$, in the order of the parameters, of the type
+  $\applysubst{\theta}{\sigma_i}$ of that parameter.
+
+\item \emph{Purity} (\isa{extern\_fun\_respects\_purity}). If
+  $\sel{\phi}{\fiImpure}$ is false and
+  $E(\omega, \seq{\tau}, \seq{v}) = (\omega', \seq{u}, v)$, then
+  $\omega' = \omega$. This is asked for all inputs, well-typed or not,
+  and with a list $\seq{v}$ of any length.
+
+\item \emph{Independence of ghost arguments}
+  (\isa{extern\_fun\_ghost\_independent}). If
+  $\len{\seq{v}} = \len{\sel{\phi}{\fiTmArgs}}$, then
+  \[
+  E(\omega, \seq{\tau}, \seq{v}^{-}) =
+  \begin{cases}
+  (\omega', \seq{u}^{-}, v) &
+    \text{if } E(\omega, \seq{\tau}, \seq{v}) = (\omega', \seq{u}, v) \\
+  \none & \text{if } E(\omega, \seq{\tau}, \seq{v}) = \none
+  \end{cases}
+  \]
+  where $\seq{v}^{-}$ is $\seq{v}$ without the values of the ghost
+  parameters, and $\seq{u}^{-}$ is $\seq{u}$ without the values that
+  belong to ghost reference parameters. (In the theories these are
+  \isa{drop\_ghost} applied to the flags
+  \isa{param\_ghost\_flags} of $\phi$ and $\seq{v}$, and to the flags
+  \isa{ref\_param\_ghost\_flags} of $\phi$ and $\seq{u}$.) This is
+  asked for all lists $\seq{v}$ of that length, well-typed or not. A
+  value of $\seq{u}$ beyond the number of the reference parameters
+  belongs to no parameter, and $\seq{u}^{-}$ is without it as well.
+\end{enumerate}
+The type arguments of the first condition need not be runtime types,
+since an extern function may be called from ghost code.
+
+The third condition is what makes an extern function survive the
+erasure of ghost code (\cref{ch:erasure}): called without its ghost
+arguments, it is defined exactly where the full call is, and there it
+does the same to the world and returns the same. The reason for
+asking it is that an implementation of the function outside Core, a C
+function for example, is never given the ghost arguments, so that
+nothing that it does can depend on them, and neither can whether its
+behaviour is defined. Two lists of arguments that differ in the
+values of ghost parameters only have the same list $\seq{v}^{-}$, and
+so the condition has this consequence: $E$ is defined at both or at
+neither, and where it is defined it gives the same world, the same
+result and the same new values for the reference parameters that are
+not ghost. In particular, an extern function cannot be undefined
+exactly where a precondition that mentions a ghost parameter is
+false: at given values of the other arguments it is defined for every
+value of the ghost parameter or for none. Nothing is lost by this
+while the program has its contracts: the preconditions are checked
+before the function is applied, and a call with a false precondition
+is an $\oerror$ whatever the function is
+(\cref{sec:exec-call-checked}).
+
+For a signature without ghost parameters the third condition is not
+empty. Nothing is taken from $\seq{v}$, and the condition says that
+$\seq{u}^{-} = \seq{u}$: where $E$ is defined at a list of arguments
+of the right length, it returns no more new values than there are
+reference parameters. The first condition says more, but only at
+arguments that are well-typed.
+
+The contract is relative to a signature and, in its first condition,
+to an environment. Ghost erasure changes both, and in an environment
+without abstract types an extern function that satisfies the contract
+before erasure satisfies it after (\cref{thm:extern-contract-erased}).

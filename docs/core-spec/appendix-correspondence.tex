@@ -1,0 +1,590 @@
+\chapter{Correspondence with the Isabelle Theories}\label{app:correspondence}
+
+This appendix says, for everything that the document defines, which
+definition of the Isabelle theories it transcribes. All theories are
+under \texttt{isabelle/} in the repository, at the snapshot named on
+the title page.
+
+\section{Syntax}
+
+The grammars of \cref{ch:syntax} give the constructor of the theory
+\isa{CoreSyntax} beside every form of types, dimensions, alloc levels,
+patterns, operators, terms and statements. The flags are defined in the
+theories \isa{Quantifier} and \isa{IntRange}, and the tag of an
+$\kw{obtain}$ in the theory \isa{Location}.
+
+\section{Functions and predicates}
+
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.27\textwidth}p{0.3\textwidth}>{\raggedright\arraybackslash}p{0.37\textwidth}@{}}
+\toprule
+notation & constant & theory \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:syntax}}} \\
+\corrfn{$\fn{lvalue\_base\_name}(t)$}{lvalue\_base\_name}{\isa{CoreSyntax}}
+\corrfn{$\fn{is\_lvalue}(t)$}{is\_lvalue}{\isa{CoreSyntax}}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:types}}} \\
+\corrfn{$\fn{int\_range}(\sg, w)$}{int\_range}{\isa{IntRange}}
+\corrfn{$\fn{int\_fits}(\sg, w, n)$}{int\_fits}{\isa{IntRange}}
+\corrfn{$\fn{type\_tyvars}(\tau)$}{type\_tyvars}{\isa{CoreFreeVars}}
+\corrfn{$\applysubst{\theta}{\tau}$}{apply\_subst}{\isa{TypeSubst}}
+\corrfn{$\substof{\seq{\alpha}}{\seq{\tau}}$}{TypeSubst}{written
+  \texttt{fmap\_of\_list (zip \dots)} in the theories}
+\corrfn{$\fn{compose\_subst}(\theta_2, \theta_1)$}{compose\_subst}{\isa{TypeSubst}}
+\corrfn{$\fn{subst\_range\_tyvars}(\theta)$}{subst\_range\_tyvars}{\isa{TypeSubst}}
+\corrfn{$\fn{idempotent\_subst}(\theta)$}{idempotent\_subst}{\isa{TypeSubst}}
+\corrfn{$\applysubst{\theta}{t}$}{apply\_subst\_to\_term}{\isa{TypeSubstTerm}}
+\corrfn{$\applysubst{\theta}{s}$}{apply\_subst\_to\_statement}{\isa{TypeSubstStmt}}
+\corrfn{$\wk{\Gamma}{\tau}$}{is\_well\_kinded}{\isa{CoreKindcheck}}
+\corrfn{well-kinded dimensions}{array\_dims\_well\_kinded}{\isa{CoreKindcheck}}
+\corrfn{$\fn{allocatable\_dims}(\seq{d})$}{allocatable\_dims}{\isa{CoreKindcheck}}
+\corrfn{$\complete{\tau}$}{is\_complete\_type}{\isa{CoreTypeProps}}
+\corrfn{$\completeif{g}{\tau}$}{complete\_if\_executable}{\isa{CoreTypecheck}}
+\corrfn{$\runtimeg{G}{R}{\tau}$}{is\_runtime\_type\_g}{\isa{RuntimeType}}
+\corrfn{constructor entries}{datatype\_ctor\_entries}{\isa{RuntimeType}}
+\corrfn{$\ghostdts{R}$}{ghost\_datatypes\_r}{\isa{RuntimeType}; the least
+  fixed point by \isa{ghost\_datatypes\_r\_lfp}}
+\corrfn{$\ghostdts{\Sigma;\Gamma}$}{ghost\_datatypes}{\isa{RuntimeType}}
+\corrfn{$\runtime{\Gamma}{\tau}$}{is\_runtime\_type}{\isa{RuntimeType}}
+\corrfn{$\runtimeif{\Gamma}{g}{\tau}$}{is\_runtime\_type}{under the
+  hypothesis $g = \NotGhost$, written out in the theories}
+\corrfn{numeric classes}{is\_numeric\_type}{\isa{CoreTypeProps}, and the
+  four after it}
+\corrfn{$\fn{tuple\_field\_names}(n)$}{tuple\_field\_names}{\isa{NatToString}}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:environments}}} \\
+\corrfn{$\phi$}{FunInfo}{\isa{CoreTyEnv}}
+\corrfn{$(\Sigma, \Gamma)$}{CoreTyEnv}{\isa{CoreTyEnv}; one record in the
+  theories}
+\corrfn{$\fn{param\_mode}(g, g')$}{param\_mode}{\isa{CoreTyEnv}}
+\corrfn{$\fn{tyenv\_lookup\_var}(\Gamma, x)$}{tyenv\_lookup\_var}{\isa{CoreTyEnv}}
+\corrfn{$\fn{tyenv\_var\_ghost}(\Gamma, x)$}{tyenv\_var\_ghost}{\isa{CoreTyEnv}}
+\corrfn{$\fn{tyenv\_var\_writable}(\Gamma, x)$}{tyenv\_var\_writable}{\isa{CoreTyEnv}}
+\corrfn{$\bind{\Gamma}{x}{\tau}{g}{c}$}{CoreTyEnv}{three record updates,
+  written out in the theories}
+\corrfn{$\scopeof{\Gamma}{\seq{\alpha}}$}{CoreTyEnv}{two record updates,
+  written out in the theories}
+\corrfn{well-formed environment}{tyenv\_well\_formed}{\isa{CoreTyEnvWellFormed};
+  \cref{tab:wf-env} names the conjuncts}
+\corrfn{depends through its first constructor}{first\_ctor\_deps}{\isa{FirstCtorAcyclic};
+  the names that occur in a type are \isa{type\_datatype\_list}
+  (\isa{CoreFreeVars})}
+\corrfn{acyclic through first constructors}{first\_ctor\_acyclic}{\isa{FirstCtorAcyclic};
+  of an environment, \isa{tyenv\_first\_ctor\_acyclic}}
+\corrfn{$\applysubst{\theta}{\phi}$}{apply\_subst\_to\_funinfo}{\isa{TypeSubstEnv}}
+\corrfn{$\applysubst{\theta}{(\Sigma,\Gamma)}$}{apply\_subst\_to\_tyenv}{\isa{TypeSubstEnv}}
+\corrfn{agreement on the fixed part}{tyenv\_fixed\_eq}{\isa{CoreTyEnv}}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:typing-terms}}} \\
+\corrfn{$\tyterm{\Gamma}{g}{t}{\tau}$}{core\_term\_type}{\isa{CoreTypecheck}}
+\corrfn{$\fn{get\_type\_for\_int}(n)$}{get\_type\_for\_int}{\isa{IntRange}}
+\corrfn{$\castok{\Gamma}{\sigma}{\tau}$}{cast\_ok}{\isa{CoreTypecheck}}
+\corrfn{$\fn{array\_cast\_ok}(\sigma, \tau)$}{array\_cast\_ok}{\isa{CoreTypecheck}}
+\corrfn{$\dimcastok{d}{d'}$}{dim\_cast\_ok}{\isa{CoreTypecheck}}
+\corrfn{$\fn{sizeof\_type}(\seq{d})$}{sizeof\_type}{\isa{CoreTypecheck}}
+\corrfn{$\patcompat{p}{\sigma}$}{pattern\_compatible}{\isa{CoreTypecheck}}
+\corrfn{$\fn{is\_writable\_lvalue}(\Gamma, t)$}{is\_writable\_lvalue}{\isa{CoreTypeProps}}
+\corrfn{$\fn{ghost\_lvalue\_ok}(\Gamma, g, t)$}{ghost\_lvalue\_ok}{\isa{CoreTypeProps}}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:typing-statements}}} \\
+\corrfn{$\tystmt{\Gamma}{g}{s}{\Gamma'}$}{core\_statement\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\tystmts{\Gamma}{g}{\seq{s}}{\Gamma'}$}{core\_statement\_list\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\modele{g}{g'}$}{core\_statement\_type}{an implication, written
+  out in the clauses}
+\corrfn{$\tycall{\Gamma}{g}{f}{\seq{\tau}}{\seq{t}}{\tau}$}{core\_impure\_call\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\tyarg{\Gamma}{g}{\vr}{t}{\tau}$}{core\_impure\_call\_type}{the
+  condition on one argument, written out in the definition}
+\corrfn{$\fn{cast\_result\_type}$}{cast\_result\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\fn{has\_valid\_decreases\_type}$}{has\_valid\_decreases\_type}{\isa{CoreStmtTypecheck}}
+\corrfn{$\fn{is\_valid\_decreases\_type}$}{is\_valid\_decreases\_type}{\isa{CoreTypecheck}}
+\corrfn{$\fn{module\_body\_env\_for}$}{module\_body\_env\_for}{\isa{ModuleBodyEnv}}
+\corrfn{$\fn{contract\_arg\_names}(n)$}{contract\_arg\_names}{\isa{ContractNames}}
+\corrfn{$\fn{contract\_old\_names}(n)$}{contract\_old\_names}{\isa{ContractNames}}
+\corrfn{$\fn{contract\_post\_names}(n)$}{contract\_post\_names}{\isa{ContractNames}}
+\corrfn{$\fn{post\_funinfo}(\phi)$}{post\_funinfo}{\isa{ModuleBodyEnv}}
+\corrfn{well-typed contract}{fun\_contracts\_well\_typed}{\isa{CoreContractTypecheck};
+  an instance of \isa{contracts\_typed\_in}}
+\corrfn{$f$ (a function definition)}{CoreFunction}{\isa{CoreModule}}
+\corrfn{well-typed function definition}{module\_functions\_well\_typed}{\isa{CoreModuleTypecheck};
+  the condition on one function}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:modules}}} \\
+\corrfn{$m$}{CoreModule}{\isa{CoreModule}}
+\corrfn{$\fn{normalize\_module}(m)$}{normalize\_module}{\isa{CoreModule}}
+\corrfn{closed module}{core\_module\_closed}{\isa{CoreModule}}
+\corrfn{$\fn{subst\_names}(\theta)$}{subst\_names}{\isa{TypeSubst}}
+\corrfn{capture-avoiding}{capture\_avoiding}{\isa{CoreModule}}
+\corrfn{fresh type parameters}{module\_tyvars\_fresh}{\isa{CoreModule}}
+\corrfn{at module scope}{tyenv\_module\_scope}{\isa{CoreModule}}
+\corrfn{module invariant}{core\_module\_invariant}{\isa{CoreModule}}
+\corrfn{well-typed normalised module}{normalized\_module\_well\_typed}{\isa{CoreModuleTypecheck},
+  with \isa{module\_globals\_well\_typed} and
+  \isa{module\_functions\_well\_typed}}
+\corrfn{well-typed module}{core\_module\_well\_typed}{\isa{CoreModuleTypecheck},
+  with \isa{typesubst\_well\_kinded} and \isa{typesubst\_complete}
+  of \isa{CoreKindcheck}}
+\corrfn{$\allocle{a}{a'}$, $\max(a, a')$}{alloc\_level\_le}{\isa{CoreAllocLevel},
+  with \isa{alloc\_level\_max}}
+\corrfn{$\fn{downgrade\_nonfirst}(a)$}{downgrade\_nonfirst}{\isa{CoreAllocLevel}}
+\corrfn{$\mu$}{AllocMode}{\isa{CoreAllocLevel}; the order is
+  \isa{mode\_le}, with \isa{mode\_max} and \isa{mode\_min}}
+\corrfn{$\applymode{\mu}{a}$}{apply\_mode}{\isa{CoreAllocLevel}}
+\corrfn{$\summ{a}{\seq{\mu}}$}{AllocSummary}{\isa{CoreAllocLevel};
+  the order is \isa{summary\_le}}
+\corrfn{$\fn{summary\_const}(a, n)$}{summary\_const}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{summary\_top}(n)$}{summary\_top}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{summary\_max}(s, s')$}{summary\_max}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{summary\_max\_list}(n, \seq{s})$}{summary\_max\_list}{\isa{CoreAllocLevel}}
+\corrfn{$\modecomp{\mu}{s}$}{summary\_compose}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{apply\_summary}(n, s, \seq{s})$}{apply\_summary}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{summarize}(I, \seq{\alpha}, \tau)$}{summarize}{\isa{CoreAllocLevel}}
+\corrfn{$s_C$}{ctor\_summary}{\isa{CoreAllocLevel}}
+\corrfn{$\fn{datatype\_summary}(I, D)$}{datatype\_summary}{\isa{CoreAllocLevel}}
+\corrfn{$\allocinfo{\Sigma}$}{datatype\_alloc\_info}{\isa{CoreAllocLevel}.
+  The theory defines it by an iteration on sets of atoms
+  (\isa{alloc\_step}, \isa{datatype\_alloc\_atoms}) and proves
+  \isa{datatype\_alloc\_atoms\_lfp} and
+  \isa{datatype\_alloc\_info\_unfold}; that it is the least function
+  with the equation of \cref{sec:alloc-levels} is the document's
+  reading of the encoding, and no lemma says it in these words}
+\corrfn{$\alloclevel{\Sigma}{\tau}$}{alloc\_level\_of\_type}{\isa{CoreAllocLevel}}
+\corrfn{compatible with a level}{alloc\_level\_compatible}{\isa{CoreAllocLevel}}
+\corrfn{disjoint list of maps}{fmdisjoint\_list}{\isa{FmapDisjointUnion}}
+\corrfn{$\mapunion{i} M_i$}{fmlist\_union}{\isa{FmapDisjointUnion}}
+\corrfn{$\setunion{i} A_i$}{funion\_list}{\isa{LinkModules}}
+\corrfn{no name twice}{link\_fields\_disjoint}{\isa{LinkModules}}
+\corrfn{$\fn{module\_bound\_tyvars}(m)$}{module\_bound\_tyvars}{\isa{LinkModules}}
+\corrfn{no capture}{link\_capture\_ok}{\isa{LinkModules}}
+\corrfn{depends on}{subst\_dep\_rel}{\isa{MergeSubstsPrelims}}
+\corrfn{acyclic substitution}{acyclic\_subst\_deps}{\isa{MergeSubstsPrelims}}
+\corrfn{closure of a substitution}{is\_subst\_closure}{\isa{MergeSubstsPrelims}}
+\corrfn{merged substitution}{merge\_all\_substs}{\isa{MergeAllSubsts};
+  the document gives its characterisation
+  \isa{merge\_all\_substs\_Inr\_iff}}
+\corrfn{$\linkresult{\seq{m}}{\sigma}$}{link\_result}{\isa{LinkModules}}
+\corrfn{runtime definitions}{link\_runtime\_ok}{\isa{LinkModules}}
+\corrfn{compatible definitions}{link\_alloc\_ok}{\isa{LinkModules}}
+\corrfn{acyclic datatypes of the result}{link\_first\_ctor\_ok}{\isa{LinkModules};
+  the function tests it by the search for a cycle
+  \isa{first\_ctor\_cycle} (\isa{FirstCtorCycle}), which finds none
+  exactly when the tables are acyclic
+  (\isa{first\_ctor\_cycle\_None\_iff})}
+\corrfn{$\links{\seq{m}}{m}$}{link\_modules}{\isa{LinkModules};
+  \cref{def:linking} is its characterisation
+  \isa{link\_modules\_Inr\_iff\_closure}; the function returns the
+  module or a link error}
+\corrfn{link errors}{LinkError}{\isa{LinkError}}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:values}}} \\
+\corrfn{$v$}{CoreValue}{\isa{CoreValue}; the grammar of
+  \cref{sec:values} gives the constructors}
+\corrfn{$\fn{all\_indices}(\seq{n})$}{all\_indices}{\isa{CoreValue}}
+\corrfn{$\fn{sizes\_valid}(\seq{n})$}{sizes\_valid}{\isa{CoreValue}}
+\corrfn{$\fn{fmap\_matches\_sizes}$}{fmap\_matches\_sizes}{\isa{CoreValue}}
+\corrfn{$\fn{sizes\_match\_dims}(\seq{n}, \seq{d})$}{sizes\_match\_dims}{\isa{CoreValue}}
+\corrfn{$\vty{v}{\tau}$}{value\_has\_type}{\isa{CoreValue}}
+\corrfn{$\pi$}{LValuePath}{\isa{InterpState}}
+\corrfn{$\fn{get\_value\_at\_path}$}{get\_value\_at\_path}{\isa{CoreInterp}}
+\corrfn{$\fn{update\_value\_at\_path}$}{update\_value\_at\_path}{\isa{CoreInterp}}
+\corrfn{$\fn{type\_at\_path}(\tau, \seq{\pi})$}{type\_at\_path}{\isa{CoreInterp}}
+\corrfn{$S$}{InterpState}{\isa{InterpState}}
+\corrfn{$F$}{InterpFun}{\isa{InterpState}}
+\corrfn{$e$}{DecreasesEntry}{\isa{InterpState}; the grammar of
+  \cref{sec:state} gives the constructors}
+\corrfn{$E$}{ExternFunc}{\isa{InterpState}}
+\corrfn{$\fn{alloc\_store}(S, v)$}{alloc\_store}{\isa{CoreInterp}}
+\corrfn{$\fn{bind\_local}(x, v, S)$}{bind\_local}{\isa{CoreInterp}}
+\corrfn{$\fn{bind\_const\_local}$}{bind\_const\_local}{\isa{CoreInterp}}
+\corrfn{$\fn{bind\_mutable\_local}$}{bind\_mutable\_local}{\isa{CoreInterp}}
+\corrfn{$\fn{bind\_ref}(x, (a, \seq{\pi}), S)$}{bind\_ref}{\isa{CoreInterp}}
+\corrfn{$\matches{S}{\Sigma;\Gamma}{\storety}$}{state\_matches\_env}{\isa{StateMatchesEnv};
+  \cref{tab:state-matches-env} names the conjuncts}
+\corrfn{$F$ implements $\phi$}{fun\_info\_matches\_interp\_fun}{\isa{StateMatchesEnv}}
+\corrfn{$\fn{body\_env\_for}$}{body\_env\_for}{\isa{StateMatchesEnv}}
+\corrfn{contract of extern functions}{extern\_fun\_contract}{\isa{ExternContract},
+  with its three conjuncts}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:eval-terms}}} \\
+\corrfn{$\evterm{S}{t}{r}$}{interp\_term}{\isa{CoreInterp}; the relation
+  is \cref{def:evaluation}, in the theories \isa{term\_outcome}
+  (\isa{CoreInterpQuantifier})}
+\corrfn{a depth $d$}{QDepth}{\isa{QDepth}, with its order and the
+  upper bound \isa{qsup}}
+\corrfn{$\evterms{S}{\seq{t}}{r}$}{interp\_term\_list}{\isa{CoreInterp}}
+\corrfn{$\evlvalr{S}{b}{t}{r}$}{interp\_lvalue}{\isa{CoreInterp}}
+\corrfn{$\oerror$}{RuntimeError}{\isa{CoreInterp}, a constructor of
+  \isa{InterpError}}
+\corrfn{$\owrong$}{TypeError}{\isa{CoreInterp}, a constructor of
+  \isa{InterpError}}
+\corrfn{(no outcome)}{InsufficientFuel}{\isa{CoreInterp}, at every depth
+  and fuel}
+\corrfn{termination conditions}{termination\_conditions}{\isa{TerminationBasics};
+  \cref{def:termination-conditions}. Its conditions 2 and 3 are
+  \isa{stmts\_loops\_decrease} (\isa{LoopsDecrease}) and
+  \isa{first\_ctor\_acyclic} (\isa{FirstCtorAcyclic})}
+\corrfn{$\fn{is\_allocated}(A, v)$}{is\_allocated}{\isa{CoreInterp}}
+\corrfn{$\fn{value\_position}(S, r)$}{value\_position}{\isa{CoreInterp}}
+\corrfn{$\fn{value\_position\_list}$}{value\_position\_list}{\isa{CoreInterp}}
+\corrfn{$\evtermvp{S}{t}{r}$}{value\_position}{applied to the result of
+  \isa{interp\_term}; for lists, \isa{value\_position\_list}}
+\corrfn{$\fn{make\_1d\_array}(\seq{v})$}{make\_1d\_array}{\isa{CoreInterp}}
+\corrfn{$\fn{cast\_value}(\tau, v)$}{cast\_value}{\isa{CoreInterp}}
+\corrfn{$\fn{eval\_unop}(\unop, v)$}{eval\_unop}{\isa{CoreInterp}}
+\corrfn{$\fn{short\_circuit}(\binop, v)$}{short\_circuit}{\isa{CoreInterp}}
+\corrfn{$\fn{eval\_binop}(\binop, v_1, v_2)$}{eval\_binop}{\isa{CoreInterp};
+  \cref{tab:eval-binop}}
+\corrfn{the five liftings}{generic\_finite\_int\_binop}{\isa{CoreInterp},
+  and the functions after it}
+\corrfn{$\fn{is\_zero}$, $\fn{is\_valid\_shift}$}{is\_zero}{\isa{CoreInterp}}
+\corrfn{$\fn{tdiv}$, $\fn{tmod}$}{tdiv}{\isa{CoreInterp}}
+\corrfn{$\fn{is\_pure\_fun}(S, f)$}{is\_pure\_fun}{\isa{CoreInterp}}
+\corrfn{$\fn{interpret\_index\_vals}$}{interpret\_index\_vals}{\isa{CoreInterp}}
+\corrfn{$\fn{array\_size\_to\_value}$}{array\_size\_to\_value}{\isa{CoreInterp}}
+\corrfn{$v$ matches $p$}{pattern\_matches}{\isa{CoreInterp}}
+\corrfn{$\fn{find\_matching\_arm}$}{find\_matching\_arm}{\isa{CoreInterp}}
+\corrfn{$\fn{default\_value}(S, \tau)$}{default\_value}{\isa{CoreInterp};
+  with the fuel quantified away, see \cref{sec:default-value}}
+\corrfn{$\fn{values\_of\_type}(S, \tau)$}{values\_of\_type}{\isa{CoreInterp}}
+\corrfn{the outcome of a quantifier}{eval\_quantifier}{\isa{CoreInterp},
+  with \isa{instances\_error} and \isa{converged}}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:exec-statements}}} \\
+\corrfn{$\exstmt{S}{s}{r}$}{interp\_statement}{\isa{CoreInterp}; the
+  relation is \cref{def:execution}, in the theories
+  \isa{statement\_outcome} (\isa{CoreInterpQuantifier})}
+\corrfn{$\exstmts{S}{\seq{s}}{r}$}{interp\_statement\_list}{\isa{CoreInterp}}
+\corrfn{$\evcallr{S}{f}{\seq{\tau}}{\seq{t}}{r}$}{interp\_function\_call}{\isa{CoreInterp}}
+\corrfn{$\exCont{S}$, $\exRet{S}{v}$}{ExecResult}{\isa{CoreInterp}; the
+  constructors \isa{Continue} and \isa{Return}}
+\corrfn{$\raisemode{S}{g}$}{raise\_mode}{\isa{CoreInterp}, an abbreviation}
+\corrfn{$\inmode{S}{\Ghost}$}{IS\_Ghost}{a record update, written out in
+  the theories}
+\corrfn{$\fn{restore\_scope}(S, S')$}{restore\_scope}{\isa{CoreInterp}}
+\corrfn{$\fn{apply\_cast\_opt}(\opt{\sigma}, v)$}{apply\_cast\_opt}{\isa{CoreInterp}}
+\corrfn{$y$ is read-only in $S$}{interp\_statement}{a condition written
+  out in the clause for \isa{CoreStmt\_VarDecl} with \isa{Ref}}
+\corrfn{$\updstore{S}{a}{v}$}{IS\_Store}{a record update with a list
+  update, written out in the theories}
+\corrfn{$\fn{perform\_swap}(S, \rho_1, \rho_2)$}{perform\_swap}{\isa{CoreInterp}}
+\corrfn{$\fn{decreases\_value\_error}(v)$}{decreases\_value\_error}{\isa{CoreInterp},
+  with \isa{decreases\_fields\_error}}
+\corrfn{$\fn{same\_shape}(v, u)$}{same\_shape}{\isa{CoreInterp}, with
+  \isa{same\_shapes}}
+\corrfn{$\fn{decreases\_lex}(v, u)$}{decreases\_lex}{\isa{CoreInterp},
+  with \isa{decreases\_fields\_lex}}
+\corrfn{$\fn{decreases\_lt}(v, u)$}{decreases\_lt}{\isa{CoreInterp}}
+\corrfn{$\fn{decreases\_error}(\opt{e}, \opt{u})$}{decreases\_error}{\isa{CoreInterp}}
+\corrfn{$\evdec{S}{\opt{t}}{r}$}{eval\_decreases}{\isa{CoreInterp},
+  applied to \isa{interp\_term} in the state $S$}
+\corrfn{$\fn{conditions\_error}(\seq{v})$}{conditions\_error}{\isa{CoreInterp}}
+\corrfn{$\witness{\lambda}{W}$}{choose\_witness}{\isa{CoreInterp}; the
+  choice in its last case}
+\corrfn{the outcome of an $\kw{obtain}$}{obtain\_result}{\isa{CoreInterpQuantifier},
+  with \isa{choose\_witness} and \isa{instances\_error}}
+\corrfn{$\evarg{S}{\vr}{g}{t}{r}$}{map\_args}{\isa{CoreInterp}: the two
+  lists of results that the clause of \isa{interp\_function\_call}
+  computes with it, in the states \isa{arg\_state}}
+\corrfn{$\bindargs{B}{S}$}{process\_one\_arg}{\isa{CoreInterp}, folded
+  over the list; its failures are left to propagation}
+\corrfn{$\fn{strip\_casts}(\seq{\pi})$}{strip\_casts}{\isa{CoreInterp}}
+\corrfn{two places alias}{lvalues\_alias}{\isa{CoreInterp}, with
+  \isa{path\_prefix}}
+\corrfn{$\fn{call\_args\_alias}$}{call\_args\_alias}{\isa{CoreInterp},
+  with \isa{args\_alias}, \isa{pair\_alias} and \isa{res\_alias}}
+\corrfn{$\calldec{S}{f}{\opt{t}}{r}$}{call\_decreases}{\isa{CoreInterp},
+  applied to \isa{interp\_term}}
+\corrfn{$\updentry{S}{f}{\opt{u}}$}{update\_decreases\_entry}{\isa{CoreInterp}}
+\corrfn{the positional names}{contract\_arg\_names}{\isa{ContractNames},
+  with \isa{contract\_old\_names} and \isa{contract\_post\_names}}
+\corrfn{$\fn{contract\_pre\_args}(\seq{\alpha})$}{contract\_pre\_args}{\isa{CoreInterp}}
+\corrfn{$\fn{contract\_post\_args}(\seq{\alpha}, v)$}{contract\_post\_args}{\isa{CoreInterp}}
+\corrfn{$\evconds{S}{B}{\seq{t}}{r}$}{check\_conditions}{\isa{CoreInterp},
+  applied to \isa{interp\_term\_list}}
+\corrfn{$\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{r}$}{call\_body}{\isa{CoreInterp},
+  applied to \isa{interp\_statement\_list}}
+\corrfn{$\fn{apply\_ref\_updates}$}{apply\_ref\_updates}{\isa{CoreInterp}}
+\corrfn{$\evchecked{S}{\dots}{r}$}{checked\_call}{\isa{CoreInterp},
+  applied to \isa{interp\_term\_list} and to the result of
+  \isa{call\_body}}
+\corrfn{loops with decreases-terms}{stmt\_loops\_decrease}{\isa{LoopsDecrease},
+  with \isa{stmts\_loops\_decrease}}
+\corrfn{$\fn{make\_interp\_fun}(\phi, f, b)$}{make\_interp\_fun}{\isa{MakeInterpState}}
+\corrfn{the initial state $S_0$}{make\_interp\_state}{\isa{MakeInterpState},
+  with \isa{base\_interp\_state} and \isa{build\_interp\_funs}; the
+  function returns the state or an \isa{InterpStateError}}
+\corrfn{termination conditions for modules}{module\_termination\_conditions}{\isa{ModuleTermination}}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:properties}}} \\
+\corrfn{the state of a normal outcome}{result\_state}{\isa{CoreInterpPreservation}}
+\corrfn{$\stext{\storety}{\storety'}$}{storeTyping\_extends}{\isa{TypeSoundnessHelpers1}}
+\corrfn{sound outcomes (\cref{def:sound-outcomes})}{sound\_term\_result}{\isa{TypeSoundnessHelpers1},
+  with \isa{sound\_term\_results}, \isa{sound\_lvalue\_result},
+  \isa{sound\_statement\_result},
+  \isa{sound\_function\_call\_result}; ``not $\owrong$'' is
+  \isa{sound\_error\_result}}
+\corrfn{agreement on the eight static components}{static\_parts\_eq}{\isa{CoreInterpPreservation}}
+\corrfn{$\fn{frame\_addrs}(S)$}{frame\_addrs}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{frame\_step}(S, S')$}{frame\_step}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{var\_addr}(S, x)$}{var\_addr}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{call\_ref\_addrs}(S, f, \seq{t})$}{call\_ref\_addrs}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{addrs\_in\_bounds}(S)$}{addrs\_in\_bounds}{\isa{CoreInterpFrame}}
+\corrfn{$\fn{funs\_respect\_purity}(\Phi, \mathcal{F})$}{funs\_respect\_purity}{\isa{CoreInterpWorld}}
+\corrfn{$\fn{deep\_unallocated}(A, v)$}{deep\_unallocated}{\isa{DeepUnallocated}}
+\addlinespace
+\multicolumn{3}{@{}l}{\emph{\Cref*{ch:erasure}}} \\
+\corrfn{$\fn{erase\_ghost\_args}(\Phi, f, \seq{x})$}{erase\_ghost\_args}{\isa{EraseGhost}}
+\corrfn{$\fn{drop\_ghost}(\seq{g}, \seq{x})$}{drop\_ghost}{\isa{CoreTyEnv}}
+\corrfn{$\erase{\Phi}{t}$}{erase\_ghost\_term}{\isa{EraseGhost}}
+\corrfn{$\erase{\Phi}{s}$}{erase\_ghost\_statement}{\isa{EraseGhost}}
+\corrfn{$\erase{\Phi}{\seq{s}}$}{erase\_ghost\_statement\_list}{\isa{EraseGhost}}
+\corrfn{$\fn{erase\_ghost\_funinfo}(\phi)$}{erase\_ghost\_funinfo}{\isa{EraseGhost}}
+\corrfn{erasure of a function definition}{erase\_ghost\_function}{\isa{EraseGhost}}
+\corrfn{$\fn{erase\_ghost\_tyenv}(\Sigma, \Gamma)$}{erase\_ghost\_tyenv}{\isa{EraseGhost},
+  with \isa{tyenv\_nonghost\_fun} and \isa{tyenv\_nonghost\_ctor}}
+\corrfn{$\fn{erase\_ghost\_module}(m)$}{erase\_ghost\_module}{\isa{EraseGhost}}
+\corrfn{ghost-free statements}{core\_statement\_ghost\_free}{\isa{GhostFree},
+  with \isa{core\_statement\_list\_ghost\_free}}
+\corrfn{ghost-free module (\cref{def:ghost-free})}{core\_module\_ghost\_free}{\isa{GhostFree}}
+\corrfn{erasure of an environment (\cref{def:tyenv-erased})}{tyenv\_erased}{\isa{EraseGhostTyping}}
+\corrfn{erasure of a function of a state}{erase\_ghost\_interp\_fun}{\isa{ErasedState}}
+\corrfn{erasure of a state (\cref{def:state-erased})}{state\_erased}{\isa{ErasedState}}
+\corrfn{erasure of an outcome}{result\_erased}{\isa{ErasedState}}
+\corrfn{state with smaller tables (\cref{def:tables-sub})}{tables\_sub}{\isa{CoreInterpTables}}
+\corrfn{quantifier-free terms}{core\_term\_quantifier\_free}{\isa{CoreInterpTables}}
+\corrfn{quantifier-free statements}{core\_statement\_quantifier\_free}{\isa{CoreInterpTables},
+  with \isa{core\_statement\_list\_quantifier\_free}}
+\corrfn{quantifier-free table of functions}{funs\_quantifier\_free}{\isa{CoreInterpTables}}
+\end{longtable}
+
+\section{Rules}
+
+For each rule, the constant whose clause it transcribes, and the
+clause, which is named by the constructor that it is about. Where a
+clause gives several rules, the last column says which path through
+the clause the rule is.
+
+\begin{longtable}{@{}l@{\;\;}r@{\;\;}l@{\;\;}>{\raggedright\arraybackslash}p{0.325\textwidth}@{}}
+\toprule
+rule & p. & constant & clause \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{4}{@{}l}{\emph{Typing of terms (\cref{ch:typing-terms})}} \\
+\corr{T-LitBool}{core\_term\_type}{\isa{CoreTm\_LitBool}}
+\corr{T-LitInt}{core\_term\_type}{\isa{CoreTm\_LitInt}}
+\corr{T-Var}{core\_term\_type}{\isa{CoreTm\_Var}}
+\corr{T-LitArray}{core\_term\_type}{\isa{CoreTm\_LitArray}}
+\corr{T-Cast}{core\_term\_type}{\isa{CoreTm\_Cast}}
+\corr{T-Unop-Negate}{core\_term\_type}{\isa{CoreTm\_Unop}, case \isa{CoreUnop\_Negate}}
+\corr{T-Unop-Complement}{core\_term\_type}{\isa{CoreTm\_Unop}, case \isa{CoreUnop\_Complement}}
+\corr{T-Unop-Not}{core\_term\_type}{\isa{CoreTm\_Unop}, case \isa{CoreUnop\_Not}}
+\corr{T-Binop-Arith}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_arithmetic\_binop}}
+\corr{T-Binop-Modulo}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_modulo\_binop}}
+\corr{T-Binop-Bitwise}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_bitwise\_binop} or \isa{is\_shift\_binop}}
+\corr{T-Binop-Ordering}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_ordering\_binop}}
+\corr{T-Binop-Equality}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_eq\_neq\_binop}}
+\corr{T-Binop-Logical}{core\_term\_type}{\isa{CoreTm\_Binop}, branch \isa{is\_logical\_binop}}
+\corr{T-Let}{core\_term\_type}{\isa{CoreTm\_Let}}
+\corr{T-Quantifier}{core\_term\_type}{\isa{CoreTm\_Quantifier}, the clause for \isa{Ghost}}
+\corr{T-FunctionCall}{core\_term\_type}{\isa{CoreTm\_FunctionCall}}
+\corr{T-VariantCtor}{core\_term\_type}{\isa{CoreTm\_VariantCtor}}
+\corr{T-VariantProj}{core\_term\_type}{\isa{CoreTm\_VariantProj}}
+\corr{T-Record}{core\_term\_type}{\isa{CoreTm\_Record}}
+\corr{T-RecordProj}{core\_term\_type}{\isa{CoreTm\_RecordProj}}
+\corr{T-ArrayProj}{core\_term\_type}{\isa{CoreTm\_ArrayProj}}
+\corr{T-Sizeof}{core\_term\_type}{\isa{CoreTm\_Sizeof}}
+\corr{T-Match}{core\_term\_type}{\isa{CoreTm\_Match}}
+\corr{T-Allocated}{core\_term\_type}{\isa{CoreTm\_Allocated}, the clause for \isa{Ghost}}
+\corr{T-Default}{core\_term\_type}{\isa{CoreTm\_Default}}
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Typing of statements (\cref{ch:typing-statements})}} \\
+\corr{TS-List-Nil}{core\_statement\_list\_type}{the empty list}
+\corr{TS-List-Cons}{core\_statement\_list\_type}{a non-empty list}
+\corr{TS-Block}{core\_statement\_type}{\isa{CoreStmt\_Block}}
+\corr{TS-VarDecl-Var}{core\_statement\_type}{\isa{CoreStmt\_VarDecl} with \isa{Var}}
+\corr{TS-VarDeclCall}{core\_statement\_type}{\isa{CoreStmt\_VarDeclCall}}
+\corr{TS-VarDecl-Ref}{core\_statement\_type}{\isa{CoreStmt\_VarDecl} with \isa{Ref}}
+\corr{TS-Call}{core\_impure\_call\_type}{the whole definition}
+\corr{TS-Arg-Var}{core\_impure\_call\_type}{the condition on an argument, a \isa{Var} parameter}
+\corr{TS-Arg-Ref}{core\_impure\_call\_type}{the condition on an argument, a \isa{Ref} parameter}
+\corr{TS-Assign}{core\_statement\_type}{\isa{CoreStmt\_Assign}}
+\corr{TS-AssignCall}{core\_statement\_type}{\isa{CoreStmt\_AssignCall}}
+\corr{TS-Swap}{core\_statement\_type}{\isa{CoreStmt\_Swap}}
+\corr{TS-Return}{core\_statement\_type}{\isa{CoreStmt\_Return}}
+\corr{TS-Match}{core\_statement\_type}{\isa{CoreStmt\_Match}}
+\corr{TS-While}{core\_statement\_type}{\isa{CoreStmt\_While}}
+\corr{TS-Obtain}{core\_statement\_type}{\isa{CoreStmt\_Obtain}}
+\corr{TS-Assert}{core\_statement\_type}{\isa{CoreStmt\_Assert} with a condition}
+\corr{TS-Assert-Star}{core\_statement\_type}{\isa{CoreStmt\_Assert} without a condition}
+\corr{TS-Assume}{core\_statement\_type}{\isa{CoreStmt\_Assume}}
+\corr{TS-ShowHide}{core\_statement\_type}{\isa{CoreStmt\_ShowHide}}
+\corr{TS-Fix}{core\_statement\_type}{\isa{CoreStmt\_Fix}}
+\corr{TS-Use}{core\_statement\_type}{\isa{CoreStmt\_Use}}
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Evaluation of terms (\cref{ch:eval-terms})}} \\
+\corr{E-List-Nil}{interp\_term\_list}{the empty list}
+\corr{E-List-Cons}{interp\_term\_list}{a non-empty list}
+\corr{E-LitBool}{interp\_term}{\isa{CoreTm\_LitBool}}
+\corr{E-LitInt}{interp\_term}{\isa{CoreTm\_LitInt}}
+\corr{E-LitArray}{interp\_term}{\isa{CoreTm\_LitArray}}
+\corr{E-Var-Local}{interp\_term}{\isa{CoreTm\_Var}, found in \isa{IS\_Locals}}
+\corr{E-Var-Ref}{interp\_term}{\isa{CoreTm\_Var}, found in \isa{IS\_Refs}}
+\corr{E-Var-Global}{interp\_term}{\isa{CoreTm\_Var}, found in \isa{IS\_Globals}}
+\corr{E-Cast-Array}{interp\_term}{\isa{CoreTm\_Cast}, \isa{is\_array\_type} true}
+\corr{E-Cast-Numeric}{interp\_term}{\isa{CoreTm\_Cast}, \isa{is\_array\_type} false}
+\corr{E-Unop}{interp\_term}{\isa{CoreTm\_Unop}}
+\corr{E-Binop-Short}{interp\_term}{\isa{CoreTm\_Binop}, \isa{short\_circuit} gives a result}
+\corr{E-Binop}{interp\_term}{\isa{CoreTm\_Binop}, \isa{short\_circuit} gives none}
+\corr{E-Let}{interp\_term}{\isa{CoreTm\_Let}}
+\corr{E-FunctionCall}{interp\_term}{\isa{CoreTm\_FunctionCall}}
+\corr{E-VariantCtor}{interp\_term}{\isa{CoreTm\_VariantCtor}}
+\corr{E-Record}{interp\_term}{\isa{CoreTm\_Record}}
+\corr{E-RecordProj}{interp\_term}{\isa{CoreTm\_RecordProj}}
+\corr{E-VariantProj}{interp\_term}{\isa{CoreTm\_VariantProj}, the names agree}
+\corr{E-VariantProj-Mismatch}{interp\_term}{\isa{CoreTm\_VariantProj}, the names differ}
+\corr{E-ArrayProj}{interp\_term}{\isa{CoreTm\_ArrayProj}, the index is in the map}
+\corr{E-ArrayProj-Bounds}{interp\_term}{\isa{CoreTm\_ArrayProj}, the index is not in the map}
+\corr{E-Sizeof}{interp\_term}{\isa{CoreTm\_Sizeof}}
+\corr{E-Match}{interp\_term}{\isa{CoreTm\_Match}, an arm is found}
+\corr{E-Match-NoArm}{interp\_term}{\isa{CoreTm\_Match}, \isa{find\_matching\_arm} fails}
+\corr{E-Allocated}{interp\_term}{\isa{CoreTm\_Allocated}}
+\corr{E-Default}{interp\_term}{\isa{CoreTm\_Default}}
+\corr{E-Quantifier}{interp\_term}{\isa{CoreTm\_Quantifier}, \isa{instances\_error} gives none; without the depth by \cref{thm:quantifier-outcome}}
+\corr{E-Quantifier-Error}{interp\_term}{\isa{CoreTm\_Quantifier}, \isa{instances\_error} gives \isa{RuntimeError}; without the depth by \cref{thm:quantifier-outcome}}
+\corr{L-Var-Local}{interp\_lvalue}{\isa{CoreTm\_Var}, found in \isa{IS\_Locals}}
+\corr{L-Var-Ref}{interp\_lvalue}{\isa{CoreTm\_Var}, found in \isa{IS\_Refs}}
+\corr{L-RecordProj}{interp\_lvalue}{\isa{CoreTm\_RecordProj}}
+\corr{L-VariantProj}{interp\_lvalue}{\isa{CoreTm\_VariantProj}}
+\corr{L-ArrayProj}{interp\_lvalue}{\isa{CoreTm\_ArrayProj}}
+\corr{L-Cast}{interp\_lvalue}{\isa{CoreTm\_Cast} to an array type}
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Execution of statements (\cref{ch:exec-statements})}} \\
+\corr{X-List-Nil}{interp\_statement\_list}{the empty list}
+\corr{X-List-Cons}{interp\_statement\_list}{a non-empty list, the first statement gives \isa{Continue}}
+\corr{X-List-Return}{interp\_statement\_list}{a non-empty list, the first statement gives \isa{Return}}
+\corr{X-Block}{interp\_statement}{\isa{CoreStmt\_Block}, the body gives \isa{Continue}}
+\corr{X-Block-Return}{interp\_statement}{\isa{CoreStmt\_Block}, the body gives \isa{Return}}
+\corr{X-VarDecl-Var}{interp\_statement}{\isa{CoreStmt\_VarDecl} with \isa{Var}}
+\corr{X-VarDeclCall}{interp\_statement}{\isa{CoreStmt\_VarDeclCall}}
+\corr{X-VarDecl-Ref-Copy}{interp\_statement}{\isa{CoreStmt\_VarDecl} with \isa{Ref}, the base is read-only}
+\corr{X-VarDecl-Ref}{interp\_statement}{\isa{CoreStmt\_VarDecl} with \isa{Ref}, the base is writable}
+\corr{X-Assign}{interp\_statement}{\isa{CoreStmt\_Assign}}
+\corr{X-AssignCall}{interp\_statement}{\isa{CoreStmt\_AssignCall}}
+\corr{X-Swap}{interp\_statement}{\isa{CoreStmt\_Swap}}
+\corr{X-Return}{interp\_statement}{\isa{CoreStmt\_Return}}
+\corr{X-Match}{interp\_statement}{\isa{CoreStmt\_Match}, the arm gives \isa{Continue}}
+\corr{X-Match-Return}{interp\_statement}{\isa{CoreStmt\_Match}, the arm gives \isa{Return}}
+\corr{X-Match-NoArm}{interp\_statement}{\isa{CoreStmt\_Match}, \isa{find\_matching\_arm} fails}
+\corr{X-Decreases-None}{eval\_decreases}{no term}
+\corr{X-Decreases}{eval\_decreases}{a term}
+\corr{X-While-False}{interp\_statement}{\isa{CoreStmt\_While}, the condition is false}
+\corr{X-While-True}{interp\_statement}{\isa{CoreStmt\_While}, the condition is true and the body gives \isa{Continue}}
+\corr{X-While-Return}{interp\_statement}{\isa{CoreStmt\_While}, the condition is true and the body gives \isa{Return}}
+\corr{X-Assert}{interp\_statement}{\isa{CoreStmt\_Assert} with a condition, which is true}
+\corr{X-Assert-False}{interp\_statement}{\isa{CoreStmt\_Assert} with a condition, which is false}
+\corr{X-Assume}{interp\_statement}{\isa{CoreStmt\_Assume}}
+\corr{X-ShowHide}{interp\_statement}{\isa{CoreStmt\_ShowHide}}
+\corr{X-Obtain}{interp\_statement}{\isa{CoreStmt\_Obtain}, \isa{choose\_witness} gives a value; without the depth by \cref{thm:obtain-outcome}}
+\corr{X-Obtain-NoWitness}{interp\_statement}{\isa{CoreStmt\_Obtain}, \isa{choose\_witness} finds no value; without the depth by \cref{thm:obtain-outcome}}
+\corr{X-Obtain-Error}{interp\_statement}{\isa{CoreStmt\_Obtain}, \isa{instances\_error} gives \isa{RuntimeError}; without the depth by \cref{thm:obtain-outcome}}
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Calls (\cref{ch:exec-statements})}} \\
+\corr{C-Arg-Var}{process\_one\_arg}{a \isa{Var} parameter, with the result of \isa{interp\_term} from \isa{map\_args}}
+\corr{C-Arg-Ref}{process\_one\_arg}{a \isa{Ref} parameter, with the results of \isa{interp\_lvalue} and \isa{interp\_term} from \isa{map\_args}}
+\corr{C-Decreases-None}{call\_decreases}{no term}
+\corr{C-Decreases-Bottom}{call\_decreases}{a term, the entry is \isa{DE\_Bottom}}
+\corr{C-Decreases}{call\_decreases}{a term, the entry is not \isa{DE\_Bottom}}
+\corr{C-Conds-Nil}{check\_conditions}{the empty list}
+\corr{C-Conds}{check\_conditions}{a non-empty list}
+\corr{C-Body}{call\_body}{a body of statements that gives \isa{Return}}
+\corr{C-Body-NoReturn}{call\_body}{a body of statements that gives \isa{Continue}}
+\corr{C-Body-Extern}{call\_body}{an extern function, defined at the arguments}
+\corr{C-Body-Extern-Undefined}{call\_body}{an extern function, undefined at the arguments}
+\corr{C-Checked}{checked\_call}{the whole definition}
+\corr{C-Call}{interp\_function\_call}{the whole clause}
+\end{longtable}
+
+The clauses of the interpreter that return \isa{TypeError} have no
+rules; \cref{tab:wrong-terms,tab:wrong-statements} list them.
+
+\section{Theorems}\label{sec:corr-theorems}
+
+The theorems of the document, in the order in which they are stated,
+each with the theorem or lemma of the theories that it transcribes. A
+theorem of the document that has several parts can have several rows.
+Facts that the running text cites without a number are given there
+with the name of their lemma.
+
+\begin{longtable}{@{}l@{\quad}l@{\quad}l@{}}
+\toprule
+theorem & name in the theories & theory \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\corrthm{thm:subst-closure}{subst\_closure\_exists\_unique}{SubstClosureExistsUnique}
+\corrthm{def:linking}{link\_modules\_Inr\_iff\_closure}{LinkModules}
+\corrthm{thm:link-perm}{link\_modules\_perm}{LinkModules}
+\corrthm{thm:link-invariant}{link\_modules\_invariant}{LinkPreservesWellTyped}
+\corrthm{thm:link-well-typed}{link\_preserves\_well\_typed}{LinkPreservesWellTyped}
+\corrthm{thm:link-collapse}{link\_modules\_collapse}{LinkCollapse}
+\corrthm{thm:type-inhabited}{ground\_type\_inhabited}{TypeInhabited}
+\corrthm{thm:fuel-mono}{interp\_fuel\_mono}{CoreInterpFuelMono}
+\corrthm{thm:depth-mono}{interp\_depth\_mono}{CoreInterpFuelMono}
+\corrthm{thm:core-termination}{core\_termination}{CoreTermination}
+\corrthm{thm:core-termination}{term\_has\_outcome}{CoreTermination}
+\corrthm{thm:quantifier-outcome}{quantifier\_outcome\_iff}{CoreInterpQuantifier}
+\corrthm{thm:decreases-wf}{decreases\_lt\_wf}{DecreasesOrder}
+\corrthm{thm:obtain-outcome}{obtain\_outcome\_iff}{CoreInterpQuantifier}
+\corrthm{thm:core-termination-statements}{core\_termination}{CoreTermination}
+\corrthm{thm:core-termination-statements}{statement\_has\_outcome}{CoreTermination}
+\corrthm{thm:initial-state-defined}{make\_interp\_state\_succeeds}{MakeInterpStateCorrect}
+\corrthm{thm:initial-state-matches}{make\_interp\_state\_matches\_env}{MakeInterpStateCorrect}
+\corrthm{thm:initial-state-termination}{make\_interp\_state\_termination\_conditions}{ModuleTermination}
+\corrthm{thm:mode-weakening}{core\_term\_type\_NotGhost\_imp\_Ghost}{CoreTypecheckLemmas}
+\corrthm{thm:subst-typing}{apply\_subst\_to\_term\_preserves\_typing}{TypeSubstPreservation}
+\corrthm{thm:determinism}{term\_outcome\_unique}{CoreInterpQuantifier}
+\corrthm{thm:determinism}{statement\_outcome\_unique}{CoreInterpQuantifier}
+\corrthm{thm:type-soundness}{type\_soundness}{TypeSoundness}
+\corrthm{thm:static}{interp\_statement\_static}{CoreInterpPreservation}
+\corrthm{thm:static}{interp\_statement\_list\_static}{CoreInterpPreservation}
+\corrthm{thm:static}{interp\_function\_call\_static}{CoreInterpPreservation}
+\corrthm{thm:frame-statements}{interp\_statement\_frame}{CoreInterpFrame}
+\corrthm{thm:frame-statements}{interp\_statement\_list\_frame}{CoreInterpFrame}
+\corrthm{thm:frame-calls}{interp\_function\_call\_frame}{CoreInterpFrame}
+\corrthm{thm:pure-call-world}{pure\_function\_call\_keeps\_world}{CoreInterpWorld}
+\corrthm{thm:pure-statement-world}{pure\_statement\_keeps\_world}{CoreInterpWorld}
+\corrthm{thm:pure-statement-world}{pure\_statement\_list\_keeps\_world}{CoreInterpWorld}
+\corrthm{thm:non-lvalue-unallocated}{non\_lvalue\_deep\_unallocated}{NonLvalueUnallocated}
+\corrthm{thm:non-lvalue-unallocated}{non\_lvalue\_not\_allocated}{NonLvalueUnallocated}
+\corrthm{thm:erased-ghost-free}{erase\_ghost\_module\_ghost\_free}{ErasedIsGhostFree}
+\corrthm{thm:erased-ghost-free}{erase\_ghost\_statement\_list\_ghost\_free}{ErasedIsGhostFree}
+\corrthm{thm:erase-term-typing}{core\_term\_type\_erased}{EraseGhostTyping}
+\corrthm{thm:erase-stmt-typing}{erase\_ghost\_statement\_list\_typed}{EraseGhostStmtTyping}
+\corrthm{thm:erase-module-typing}{erase\_ghost\_module\_well\_typed}{EraseGhostModuleTyping}
+\corrthm{thm:ghost-invisible}{ghost\_statement\_invisible}{GhostInvisible}
+\corrthm{thm:ghost-invisible}{ghost\_statement\_list\_invisible}{GhostInvisible}
+\corrthm{thm:erase-simulation}{erase\_ghost\_simulation}{EraseGhostSimulation}
+\corrthm{thm:erase-simulation}{erase\_ghost\_simulation\_call}{EraseGhostSimulation}
+\corrthm{thm:tables-sub}{interp\_term\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_term\_list\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_lvalue\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_statement\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_statement\_list\_tables\_sub}{CoreInterpTables}
+\corrthm{thm:tables-sub}{interp\_function\_call\_tables\_sub\_strong}{CoreInterpTables}
+\corrthm{thm:ghost-free-quantifier-free}{make\_interp\_state\_funs\_quantifier\_free}{GhostFreeQuantifierFree}
+\corrthm{thm:extern-contract-erased}{extern\_fun\_contract\_erase\_ghost}{ExternContractErasure}
+\corrthm{thm:erase-module-simulation}{erase\_ghost\_module\_simulation\_noargs}{EraseGhostModuleSimulation}
+\end{longtable}
+
+The characterisation of linking is a definition in the document
+(\cref{def:linking}) and a theorem about the function
+\isa{link\_modules} in the theories. The theorems of the theories
+about evaluation speak of the interpreter at a depth and a fuel, and
+the document states them of the relations
+(\cref{ch:properties}, introduction).
+

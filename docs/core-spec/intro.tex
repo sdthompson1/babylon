@@ -1,0 +1,261 @@
+\chapter{Introduction}\label{ch:intro}
+
+Core is the typed intermediate language of the Babylon compiler.
+A Babylon program is translated to Core by an elaborator; Core is then
+checked, linked, and translated further towards machine code. Core is
+where the meaning of a program is fixed: it has an abstract syntax, a
+type system, a module system with a linker, and an interpreter that
+says what a program does when it runs. All of these are definitions in
+the proof assistant Isabelle/HOL, in the theories under
+\texttt{isabelle/core}, \texttt{isabelle/interpreter} and
+\texttt{isabelle/ghost\_erasure} of the Babylon repository, and a
+number of properties of them are proved there, type soundness among
+them.
+
+This document is a definition of Core on paper, in the manner of a
+textbook on programming languages: a grammar, typing rules, evaluation
+rules, and the statements of the main theorems. It was transcribed by
+hand from the theories, and nothing checks the transcription
+mechanically. It is therefore written so that it can be checked by
+reading. A reader who holds the document beside the theories should be
+able to find, for every rule, the clause of the Isabelle definition
+that it transcribes, and to convince themselves that the two say the
+same. Where an elegant formulation and a plain one that follows the
+theories were both possible, the plain one was chosen.
+
+\Cref{ch:syntax,ch:types,ch:environments} give the syntax, the
+properties of types and the environments of typing;
+\cref{ch:typing-terms,ch:typing-statements} the typing rules;
+\cref{ch:modules} modules and linking; \cref{ch:values} values and
+states; \cref{ch:eval-terms,ch:exec-statements} the dynamic semantics.
+\Cref{ch:properties} states the theorems about typing and evaluation,
+and \cref{ch:erasure} defines the erasure of ghost code and states its
+theorems. \Cref{app:correspondence} relates the document to the
+theories, \cref{app:limitations} lists the known limitations of the
+language, and \cref{app:index} is an index of the notation and of the
+rules.
+
+\section{The snapshot}\label{sec:snapshot}
+
+The document describes the theories as they are at commit
+\texttt{\snapshot} of the repository (\snapshotdate). It describes the
+language as it is at that commit, including its oddities and its
+unfinished corners, which are collected in \cref{app:limitations}. It
+has no history, and does not say how the design was arrived at.
+
+\section{What is not covered}\label{sec:not-covered}
+
+\begin{itemize}
+\item The Babylon language, and its translation to Core: the front
+  end, the elaborator, and the theorems about the elaborator.
+\item What happens to Core afterwards: the compilation of matches, the
+  translation to the C-like language MiniC, the code generator and its
+  correctness theorem.
+\item The proofs. The theorems are stated, each with the name it has in
+  the theories, and none is proved here.
+\end{itemize}
+
+\section{How to read the document against the theories}\label{sec:how-to-read}
+
+\paragraph{Names.}
+Whatever has a name in the theories keeps it. A helper function is
+written in sans serif under the name of the Isabelle constant, as in
+$\fn{tyenv\_lookup\_var}(\Gamma, x)$; a name in typewriter type, as in
+\isa{core\_term\_type}, is a constant, a constructor, a theorem or a
+theory. A component of a record has the name of the field without its
+prefix: $\teLocalVars$ is the field \isa{TE\_LocalVars}. A few
+predicates that occur in nearly every rule have a notation of their
+own, and \cref{app:correspondence} gives the constant behind each;
+\cref{app:index} lists the notation with the place where each piece
+is introduced.
+
+\paragraph{Rules.}
+A rule is named after the constructor of the syntax that it is about:
+\rref{T-Let} is the typing rule for the constructor \isa{CoreTm\_Let},
+\rref{E-Let} its evaluation rule, and the rules for the evaluation of
+lvalues begin with \textsc{L}. The typing rules for statements begin
+with \textsc{TS} and the rules for their execution with \textsc{X},
+as in \rref{TS-Assign} and \rref{X-Assign} for
+\isa{CoreStmt\_Assign}; the rules for the execution of calls begin
+with \textsc{C}.
+When the clause of the theory for one constructor can succeed in
+several ways, there is a rule for each, and the name says which.
+The premises of a rule are in the order in which the clause makes its
+checks, one premise for each check. \Cref{app:correspondence} lists
+every rule with the constant and the clause that it transcribes.
+
+\paragraph{The checks.}
+The sources of the document come with a script that checks what can be
+checked mechanically: that every Isabelle name quoted in the document
+is defined in the theories of the snapshot, that every constructor of
+the syntax, of values and of the state is named in the document, and
+that every rule has its row in \cref{app:correspondence} and its entry
+in \cref{app:index}. The script does not read the rules.
+
+\section{Deliberate differences from the theories}\label{sec:differences}
+
+The document departs from the theories in the following ways, and in no
+other way that is known.
+
+\begin{enumerate}
+\item \emph{Notation for the syntax.} Core has no concrete syntax. The
+  notation of \cref{ch:syntax} is invented here; the theories have
+  constructors only.
+
+\item \emph{Rules for functions.} The typechecker of the theories is a
+  function that returns a type, or an environment, or fails. The
+  document gives the rules under which it succeeds. A term or
+  statement to which no rule applies is ill-typed.
+
+\item \emph{The environment is split.} The theories have one record
+  for the environment of typing, \isa{CoreTyEnv}. The document divides
+  its fields into a signature $\Sigma$ and a local context $\Gamma$
+  (\cref{ch:environments}), and leaves $\Sigma$ out of a judgement
+  when it does not change.
+
+\item \emph{Abbreviations that the theories write out.} Four pieces
+  of notation stand for record updates or formulas that the theories
+  repeat in full wherever they occur: the binding of a variable,
+  $\bind{\Gamma}{x}{\tau}{g}{c}$ (\cref{sec:context}); the scope of a
+  declaration, $\scopeof{\Gamma}{\seq{\alpha}}$ (\cref{sec:scopes});
+  the condition $\runtimeif{\Gamma}{g}{\tau}$, ``a runtime type,
+  if the mode is executable'' (\cref{sec:runtime-types}); and the
+  condition $\modele{g}{g'}$ on the flag of a statement
+  (\cref{sec:ts-flags}). The
+  companion condition $\completeif{g}{\tau}$ is the abbreviation
+  \isa{complete\_if\_executable} of the theories. In the same way
+  the condition that the typing of a call puts on one argument, which
+  the theories write as a case distinction inside the definition, is a
+  small judgement with two rules (\cref{sec:ts-calls}).
+
+\item \emph{Equalities folded into the rules.} Where a clause computes
+  two types and compares them, a rule uses the same meta-variable
+  twice; where a clause compares the lengths of two lists, a rule
+  gives both lists the same index. The text after the rule says so
+  when the check is one that a reader might look for.
+
+\item \emph{Least fixed points.} The set of ghost datatypes is
+  computed in the theories by iterating a function until it is stable.
+  The document defines it as the least set closed under a rule, and
+  names the lemma that says the two agree (\cref{sec:runtime-types}).
+  The summaries from which the alloc levels of datatypes are obtained
+  are computed by an iteration too, and the document defines them as
+  the least solution of an equation (\cref{sec:alloc-levels}); there
+  the theories prove that the iteration ends in a least fixed point
+  and that its result satisfies the equation, and that the two
+  formulations agree is the document's reading of the construction.
+
+\item \emph{Lists, maps and options.} The theories use lists, finite
+  maps and finite sets. The document uses the notation of the next
+  section.
+
+\item \emph{Notation for values and paths.} Like the syntax, the
+  values and the paths of \cref{ch:values} have constructors only in
+  the theories, and the notation is invented here.
+
+\item \emph{A relation for the interpreter, without the depth and the
+  fuel.} The dynamic semantics of the theories is an interpreter, a
+  function that takes two further arguments, a depth and a fuel, which
+  bound how long it runs. The document has an evaluation relation
+  instead, defined from the interpreter by quantifying both away
+  (\cref{def:evaluation}); two theorems of the theories justify this,
+  and two more do so for the rules of the quantifier
+  (\cref{sec:eval-quantifiers}) and of $\kw{obtain}$
+  (\cref{sec:exec-obtain}). An evaluation that does not terminate
+  has no outcome, and the definition says nothing more about it. The
+  theorems of the theories about evaluation speak of the interpreter
+  at a depth and a fuel, and the document states them of the relation
+  (\cref{ch:properties}).
+
+\item \emph{The names of the outcomes.} The failures
+  \isa{RuntimeError} and \isa{TypeError} of the interpreter are the
+  outcomes $\oerror$ and $\owrong$. The failure
+  \isa{InsufficientFuel} is not an outcome: a term for which the
+  interpreter returns it at every depth and fuel has none.
+
+\item \emph{No rules for $\owrong$, and no rules for propagation.} The
+  interpreter writes out, in every clause, what happens when a
+  subterm fails and when a value is of the wrong kind. The document
+  has rules for the outcomes that are values and for the places where
+  $\oerror$ originates, and two conventions for the rest
+  (\cref{sec:outcomes}; \cref{sec:exec-relation} extends them to the
+  helper functions that a clause for a statement applies). A table lists the places where $\owrong$
+  originates (\cref{tab:wrong-terms}, and
+  \cref{tab:wrong-statements} for statements and calls).
+
+\item \emph{The notation for value positions.} The interpreter wraps
+  the evaluation of a subterm that is in a value position in a call
+  of the function \isa{value\_position}. The document writes such a
+  premise with the arrow $\evvpsym$ (\cref{sec:value-position-eval}).
+
+\item \emph{Helper functions as tables.} The helper functions of the
+  interpreter that are defined by cases on a value or a type are given
+  as tables or as definitions by cases, under their own names. Those
+  that can fail return an outcome. The function
+  \isa{default\_value}, which has a fuel argument of its own in the
+  theories, is presented as a partial function
+  (\cref{sec:default-value}). The functions of
+  \cref{ch:modules,ch:erasure} that are defined by cases are given in
+  the same way.
+
+\item \emph{Judgements for the parts of a call.} Several helper
+  functions of the interpreter take a part of the interpreter as an
+  argument: they evaluate a decreases-term, check a list of conditions
+  or run the body of a function with the evaluator that they are
+  given. The document presents each of them as a judgement with rules
+  of its own (\cref{sec:decreases-order,sec:exec-calls}). The
+  interpreter also evaluates every argument of a call both as a place
+  and as a value, and passes the two lists of results on, failures
+  included, to the functions that bind the parameters and check the
+  contract. The document has one \emph{evaluated argument} for each
+  argument instead, which exists only if the evaluations that matter
+  for its parameter have succeeded (\cref{sec:exec-call-args}), and
+  leaves the failures to the convention for propagation.
+
+\item \emph{Functions that report errors.} The linker of the theories
+  is an algorithm that returns a module or an error, and the function
+  that builds the initial state of a program returns a state or an
+  error. The document treats both as partial functions. For the linker
+  it gives, as a definition, the conditions under which a module is
+  returned and what the module is, which a theorem of the theories
+  proves to be equivalent (\cref{def:linking}); the errors are listed
+  after it.
+\end{enumerate}
+
+\section{Notation}\label{sec:notation}
+
+\paragraph{Lists.}
+A list is written $x_1, \dots, x_n$ or, when its elements need no
+names, $\seq{x}$; its length is $\len{\seq{x}}$. A list may be empty
+unless the text says otherwise. Order matters, and where a list of the
+theories is treated as a set the text says so. A list of pairs is
+written with the pairs in the notation of the syntax, as in
+$l_1 : \tau_1, \dots, l_n : \tau_n$ for the fields of a record type.
+``For every $i$'' ranges over the indices of the list in question.
+
+\paragraph{Maps and sets.}
+A finite map $m$ has a domain $\dom(m)$; $m(x)$ is the value at $x$,
+and writing $m(x) = v$ asserts that $x \in \dom(m)$. Sets are finite
+unless the text says otherwise. Components of records are selected
+with a dot, as in $\sel{\Gamma}{\teLocalVars}$, and
+$\upd{\Gamma}{\teProofGoal := t}$ is the record $\Gamma$ with the
+component $\teProofGoal$ replaced by $t$.
+
+\paragraph{Options.}
+A component that may be absent is written with a question mark,
+$\opt{t}$. The result $\none$ of a partial function means that it is
+undefined; the theories have \texttt{None} there.
+
+\paragraph{Meta-variables.}
+\Cref{sec:index-letters} has the complete list of the letters.
+\Cref{sec:names} introduces those used for names and flags;
+$\tau$ and $\sigma$ are types, $d$ a dimension, $a$ an alloc level,
+$p$ a pattern, $t$ and $u$ terms, $s$ a statement, $\lambda$ the tag
+of an $\kw{obtain}$, $\theta$ a type
+substitution, $\phi$ the signature of a function, $n$, $m$, $i$ and
+$j$ integers, and $b$ a boolean. From \cref{ch:values} on, $v$ and
+$u$ are values, $\pi$ is a step of a path, $S$ a state, $F$ the
+definition of a function, $e$ a decreases-entry, $r$ an outcome, and
+$a$ is also used for an address of the store, $d$ for a depth of the
+interpreter and $m$ for the map of the elements of an array; the
+context tells them apart.

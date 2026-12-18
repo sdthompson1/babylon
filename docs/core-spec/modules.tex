@@ -1,0 +1,1032 @@
+\chapter{Modules and Linking}\label{ch:modules}
+
+A Core program is made of \emph{modules}. A module is a fragment of a
+program: it declares functions, datatypes, global variables and
+abstract types, defines functions and global variables, and gives
+definitions to abstract types that other modules have declared.
+Modules are combined by \emph{linking}, and a program that is ready to
+run is a single module in which everything that is declared is
+defined.
+
+This chapter defines modules and what it is for a module to be
+well-typed (\cref{sec:modules,sec:normalize,sec:closed,sec:module-invariant,sec:module-typing}),
+the alloc level of a type, which linking compares with the level that
+an abstract type was declared with (\cref{sec:alloc-levels}), and
+linking with its properties (\cref{sec:linking,sec:link-props}).
+
+\section{Modules}\label{sec:modules}
+
+A module (\isa{CoreModule}) is a record $m$ with four components.
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.72\textwidth}@{}}
+\toprule
+$\sel{m}{\cmTyEnv}$ & an environment $(\Sigma, \Gamma)$
+  (\cref{ch:environments}): what the module declares \\
+$\sel{m}{\cmTypeSubst}$ & a type substitution: the definitions that the
+  module gives to abstract types \\
+$\sel{m}{\cmGlobalVars}$ & a finite map from variable names to values:
+  the global variables that the module defines \\
+$\sel{m}{\cmFunctions}$ & a finite map from function names to function
+  definitions (\cref{sec:fun-def-typing}): the functions that the
+  module defines \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The environment of a module is an environment like any other, and its
+signature $\Sigma$ holds the declarations: the signatures of
+functions, the datatypes with their constructors, the types of global
+variables, and the abstract types with their alloc levels
+(\cref{sec:signature}). Its local context is that of no function at
+all, which \cref{sec:module-invariant} makes precise; the one thing
+that it says is which abstract types are runtime types.
+
+A module can declare more than it defines. A function that is in
+$\sel{\Sigma}{\teFunctions}$ and not in $\sel{m}{\cmFunctions}$, or a
+variable that is in $\sel{\Sigma}{\teGlobalVars}$ and not in
+$\sel{m}{\cmGlobalVars}$, is one that another module is expected to
+define; a module that declares and does not define is an interface.
+The record does not keep a module from defining what it does not
+declare either, but such a module is not well-typed
+(\cref{sec:module-typing}) until it is linked with a module that has
+the declaration (\cref{sec:link-props}).
+Datatypes have no definition apart from their declaration.
+
+A global variable is defined by a value (\cref{sec:values}), not by a
+term: nothing is evaluated to initialise a program. Global variables
+are executable constants (\cref{sec:context}), and there are no ghost
+ones.
+
+An abstract type is declared by its entry in
+$\sel{\Sigma}{\teAbstractAllocLevels}$, and is a type variable of the
+environment for as long as it has no definition. A module defines an
+abstract type $\alpha$ by an entry $\alpha \mapsto \tau$ of its
+substitution $\sel{m}{\cmTypeSubst}$. The abstract types that a module
+defines are not among the type variables of its own environment
+(\cref{sec:module-invariant}): they were declared by other modules,
+and the declaration and the definition meet when the modules are
+linked.
+
+\section{Normalisation}\label{sec:normalize}
+
+The types and terms of a module may mention the abstract types that
+the module defines. \emph{Normalising} the module replaces them by
+their definitions. With $\theta = \sel{m}{\cmTypeSubst}$, the module
+$\fn{normalize\_module}(m)$ is $m$ with three components replaced:
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.72\textwidth}@{}}
+\toprule
+$\cmTyEnv$ & $\applysubst{\theta}{(\sel{m}{\cmTyEnv})}$ \\
+$\cmFunctions$ & the map with the domain of $\sel{m}{\cmFunctions}$
+  that takes each name $f$ to
+  $\applysubst{\theta}{(\sel{m}{\cmFunctions}(f))}$ \\
+$\cmTypeSubst$ & the empty substitution \\
+\bottomrule
+\end{tabular}
+\end{center}
+The substitution is applied to the environment as
+\cref{sec:env-ops} describes: to the types of the global variables, to
+the signatures of the functions, contracts included, and to the payload
+types of the constructors. It is applied to a function definition by
+applying it to the statements of the body, if there is one, and to
+the decreases-term, if there is one (\cref{sec:subst}); the names of
+the parameters stay. The values of the global variables contain no
+types and are left as they are. The substitution of the result is
+empty.
+
+The function is \isa{normalize\_module}. A module whose substitution
+is empty is called \emph{normalised}.
+Normalising such a module changes nothing
+(\isa{normalize\_module\_id\_when\_empty}), the result of normalising
+is normalised (\isa{normalized\_module\_has\_empty\_subst}), and so
+normalising twice is normalising once
+(\isa{normalize\_module\_idempotent}).
+
+\section{Closed modules}\label{sec:closed}
+
+A module $m$ with the environment $(\Sigma, \Gamma)$ is \emph{closed}
+(\isa{core\_module\_closed}) if
+\begin{enumerate}[nosep]
+\item $\dom(\sel{\Sigma}{\teGlobalVars}) = \dom(\sel{m}{\cmGlobalVars})$:
+  every global variable that is declared is defined, and conversely;
+\item $\dom(\sel{\Sigma}{\teFunctions}) = \dom(\sel{m}{\cmFunctions})$:
+  the same for functions; and
+\item $\sel{\Gamma}{\teTypeVars} = \emptyset$: no type variable is in
+  scope. At module scope (\cref{sec:module-invariant}) this says that
+  no abstract type is without a definition.
+\end{enumerate}
+A closed module is a whole program. An extern function does not keep a
+module from being closed: it is defined, by a definition without a
+body, and what it does is supplied when the program is run
+(\cref{sec:extern}). The substitution of a closed module need not be
+empty; it then holds the definitions of abstract types that have been
+resolved. Normalising a module does not change whether it is closed
+(\isa{core\_module\_closed\_normalize\_module}).
+
+\section{The module invariant}\label{sec:module-invariant}
+
+The \emph{module invariant} (\isa{core\_module\_invariant}) is a
+structural condition on a module that is weaker than being well-typed
+and is meant to hold of every module. It has six parts, and three of
+them are definitions of their own.
+
+\paragraph{Capture avoidance.}
+The type parameters of a function signature and of a constructor are
+binders, and applying a substitution to an environment does not rename
+them (\cref{sec:env-ops}). The names that a substitution $\theta$
+\emph{touches} are
+\[
+\fn{subst\_names}(\theta) = \dom(\theta) \cup \fn{subst\_range\_tyvars}(\theta) ,
+\]
+its domain and the type variables of the types in its range. A module
+$m$ with the environment $(\Sigma, \Gamma)$ and the substitution
+$\theta$ is \emph{capture-avoiding} (\isa{capture\_avoiding}) if no
+type parameter is touched by $\theta$:
+\begin{itemize}[nosep]
+\item for every function signature $\phi$ in the range of
+  $\sel{\Sigma}{\teFunctions}$, none of the type parameters
+  $\sel{\phi}{\fiTyArgs}$ is in $\fn{subst\_names}(\theta)$; and
+\item for every entry $(D, \seq{\alpha}, \tau)$ in the range of
+  $\sel{\Sigma}{\teDataCtors}$, none of the type parameters
+  $\seq{\alpha}$ is in $\fn{subst\_names}(\theta)$.
+\end{itemize}
+Both halves are needed. A parameter in the domain of the substitution
+would have its bound occurrences replaced, and a parameter that occurs
+in a type of the range would capture that occurrence when the type is
+put under its binder.
+
+\paragraph{Fresh type parameters.}
+The module has \emph{fresh type parameters}
+(\isa{module\_tyvars\_fresh}) if no type parameter of a function
+signature or of a constructor is an abstract type of the module: its
+environment satisfies conditions 11 and 15 of \cref{tab:wf-env}
+(\isa{tyenv\_ctor\_tyvars\_fresh}, \isa{tyenv\_fun\_tyvars\_fresh}).
+
+\paragraph{Module scope.}
+An environment $(\Sigma, \Gamma)$ is \emph{at module scope}
+(\isa{tyenv\_module\_scope}) if its local context is that of no
+function and of no proof:
+\begin{center}
+\begin{tabular}{@{}ll@{\qquad\qquad}ll@{}}
+$\sel{\Gamma}{\teLocalVars}$ & is empty &
+$\sel{\Gamma}{\teFunctionGhost}$ & $= \NotGhost$ \\
+$\sel{\Gamma}{\teGhostLocals}$ & $= \emptyset$ &
+$\sel{\Gamma}{\teFunctionImpure}$ & $= \false$ \\
+$\sel{\Gamma}{\teConstLocals}$ & $= \emptyset$ &
+$\sel{\Gamma}{\teProofGoal}$ & is absent \\
+$\sel{\Gamma}{\teReturnType}$ & $= \tyRecord{}$ &
+$\sel{\Gamma}{\teProofTopLevel}$ & $= \false$ \\
+$\sel{\Gamma}{\teTypeVars}$ & $= \sel{\Sigma}{\teAbstractTypes}$ & & \\
+\end{tabular}
+\end{center}
+The values of the three components that describe a function are
+conventions, the result type being the empty record type. The last
+condition says that the type variables in scope are exactly the
+abstract types: at module scope there are no type parameters. The one
+component of the context that is left free is
+$\sel{\Gamma}{\teRuntimeTypeVars}$. Applying a substitution to an
+environment at module scope gives one at module scope
+(\isa{subst\_preserves\_tyenv\_module\_scope}).
+
+\begin{definition}[Module invariant]\label{def:module-invariant}
+A module $m$ with the environment $(\Sigma, \Gamma)$ satisfies the
+\emph{module invariant} if
+\begin{enumerate}[nosep]
+\item $\fn{idempotent\_subst}(\sel{m}{\cmTypeSubst})$
+  (\cref{sec:subst});
+\item $m$ is capture-avoiding;
+\item $m$ has fresh type parameters;
+\item $\dom(\sel{m}{\cmTypeSubst}) \cap \sel{\Gamma}{\teTypeVars} = \emptyset$;
+\item $\sel{\Gamma}{\teRuntimeTypeVars} \subseteq \sel{\Gamma}{\teTypeVars}$;
+  and
+\item $(\Sigma, \Gamma)$ is at module scope.
+\end{enumerate}
+\end{definition}
+
+By the first condition the definition of an abstract type does not
+mention an abstract type that the same module defines, so that
+applying the substitution once resolves everything that it can. By the
+fourth, an abstract type is either declared and without a definition,
+a type variable of the environment, or defined, an entry of the
+substitution, and never both. With the sixth, the fourth and the fifth
+speak of the abstract types: the fifth says that the runtime type
+variables of a module are abstract types of it.
+
+The invariant is about names and scopes and asks nothing of the
+types, the terms or the definitions of the module. It is the first
+condition of a well-typed module (\cref{def:module-typed}), and it is
+stated apart because it can be had without the rest: a module that
+is linked from modules that satisfy the invariant satisfies it
+(\isa{link\_modules\_invariant}), whether or not the modules are
+well-typed.
+
+\section{Well-typed modules}\label{sec:module-typing}
+
+Well-typedness is defined for normalised modules first, and for other
+modules through normalisation.
+
+\begin{definition}[Well-typed normalised module]\label{def:normalized-module-typed}
+A module $m$ with the environment $(\Sigma, \Gamma)$ satisfies
+\isa{normalized\_module\_well\_typed} if
+\begin{enumerate}[nosep]
+\item $(\Sigma, \Gamma)$ is well-formed (\cref{sec:wf-env});
+\item $(\Sigma, \Gamma)$ is at module scope;
+\item for every global variable $x$ with
+  $\sel{m}{\cmGlobalVars}(x) = v$: $x$ is declared, with
+  $\sel{\Sigma}{\teGlobalVars}(x) = \tau$, and $\vty{v}{\tau}$
+  (\isa{module\_globals\_well\_typed}; the typing of values is the
+  subject of \cref{sec:value-typing}); and
+\item for every function $f$ with $\sel{m}{\cmFunctions}(f) = F$: $f$
+  is declared, with $\sel{\Sigma}{\teFunctions}(f) = \phi$, and the
+  definition $F$ is well-typed for $\phi$ in $(\Sigma, \Gamma)$
+  (\cref{def:fun-def-typed}; \isa{module\_functions\_well\_typed}).
+\end{enumerate}
+\end{definition}
+
+The predicate does not ask that the substitution of the module be
+empty; it does not look at the substitution at all.
+
+\begin{definition}[Well-typed module]\label{def:module-typed}
+A module $m$ with the environment $(\Sigma, \Gamma)$ is
+\emph{well-typed} (\isa{core\_module\_well\_typed}) if
+\begin{enumerate}[nosep]
+\item $m$ satisfies the module invariant
+  (\cref{def:module-invariant});
+\item $\wk{\Gamma}{\tau}$ for every type $\tau$ in the range of
+  $\sel{m}{\cmTypeSubst}$ (\isa{typesubst\_well\_kinded});
+\item $\complete{\tau}$ for every type $\tau$ in the range of
+  $\sel{m}{\cmTypeSubst}$ (\isa{typesubst\_complete}); and
+\item $\fn{normalize\_module}(m)$ satisfies
+  \isa{normalized\_module\_well\_typed}
+  (\cref{def:normalized-module-typed}).
+\end{enumerate}
+\end{definition}
+
+Some remarks on the two definitions.
+\begin{itemize}
+\item \emph{Typing comes after substitution.} The global variables and
+  the functions of a module are typed in its normalised form, where
+  the abstract types that the module defines have been replaced by
+  their definitions. A module that defines the abstract type $\alpha$
+  as $\tyI{32}$ may so define a global variable that is declared with
+  the type $\alpha$ by a value of the type $\tyI{32}$, and the bodies of
+  its functions may use values of the type $\alpha$ as the integers
+  that they are. A module that only declares $\alpha$ sees a type
+  variable, and its code is typed without knowledge of the definition.
+
+\item \emph{The definition of an abstract type is well-kinded in the
+  module's own environment, and complete.} The second condition is
+  asked in the environment before normalisation. The third is what
+  \cref{sec:complete-types} relies on for abstract types: a type
+  variable counts as complete, and an abstract type never stands for
+  an incomplete type.
+
+\item \emph{What is declared and not defined is not typed.} The
+  conditions on global variables and functions range over the
+  definitions. Of a function that is only declared, the signature is
+  subject to the well-formedness of the environment and nothing more;
+  in particular its contract is not typed, since the typing of
+  contracts is a part of \cref{def:fun-def-typed}. In a closed module
+  every declared function is defined, extern functions included, and
+  nothing is left out.
+
+\item \emph{A well-typed module need not terminate.} Nothing in the
+  definitions asks for decreases-terms, or forbids a function to call
+  itself (\cref{sec:fun-def-typing}).
+\end{itemize}
+
+The two predicates and normalisation are related as follows.
+\begin{itemize}
+\item A well-typed module satisfies the module invariant, by
+  definition (\isa{core\_module\_well\_typed\_invariant}). The
+  converse does not hold.
+
+\item For a normalised module the two predicates agree: if
+  $\sel{m}{\cmTypeSubst}$ is empty, then $m$ is well-typed if and only
+  if it satisfies \isa{normalized\_module\_well\_typed}
+  (\isa{core\_module\_well\_typed\_on\_normalized}).
+
+\item If $m$ is well-typed, then $\fn{normalize\_module}(m)$ is
+  well-typed (\isa{normalize\_module\_preserves\_well\_typed}).
+
+\item Half of the invariant follows from the typing of the normalised
+  module: if $m$ satisfies conditions 1, 2 and 4 of
+  \cref{def:module-invariant} and $\fn{normalize\_module}(m)$ satisfies
+  \isa{normalized\_module\_well\_typed}, then $m$ satisfies the module
+  invariant (\isa{core\_module\_invariant\_intro}).
+\end{itemize}
+
+\section{Alloc levels}\label{sec:alloc-levels}
+
+An extern type carries an alloc level (\cref{sec:syntax-types}), and
+an abstract type is declared with one (\cref{sec:signature}). An alloc
+level is a promise about the values of a type, namely about which of
+them can be allocated (\cref{sec:allocated}):
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+$\allocNever$ & no value of the type is allocated \\
+$\allocIfNotDefault$ & the default value of the type is not allocated \\
+$\allocUnknown$ & nothing is promised \\
+\end{tabular}
+\end{center}
+The levels are ordered, $\allocNever < \allocIfNotDefault <
+\allocUnknown$, a lower level promising more; we write
+$\allocle{a}{a'}$ for the order (\isa{alloc\_level\_le}) and
+$\max(a, a')$ for the larger of two levels (\isa{alloc\_level\_max}).
+
+This section assigns a level to every type
+(\isa{alloc\_level\_of\_type}). Linking is what uses it: the type that
+defines an abstract type must have a level that is at most the level
+with which the abstract type was declared (\cref{sec:linking}).
+The idea is the following.
+\begin{itemize}[nosep]
+\item $\tyBool$, the integer types, $\tyMathInt$ and $\tyMathReal$
+  have the level $\allocNever$.
+\item A record type has the largest of the levels of its fields.
+\item An array type with an allocatable dimension has the level
+  $\allocIfNotDefault$, whatever its element type. Any other array
+  type has the level of its element type.
+\item An extern type $\tyExtern{X}{a}$ has the level $a$.
+\item An abstract type has the level it was declared with, and any
+  other type variable has the level $\allocUnknown$.
+\item A datatype has the largest of the levels of the payload types of
+  its constructors, with one adjustment: for a constructor that is not
+  the first, the level $\allocUnknown$ counts as $\allocIfNotDefault$.
+  The default value of a datatype is built with its first constructor
+  (\cref{sec:default-value}), so the other constructors have no part
+  in it.
+\end{itemize}
+For datatypes this is not yet a definition. The payload types of a
+datatype may mention the datatype itself, or datatypes that mention it
+in turn, and they mention the type parameters of the datatype, so that
+the level of $\tyDatatype{D}{\seq{\tau}}$ depends on the levels of
+$\seq{\tau}$. The definition therefore gives every datatype a
+\emph{summary}, which says how the level of an application of the
+datatype is obtained from the levels of the type arguments, and it
+takes the least summaries that agree with the list above.
+
+\paragraph{Modes.}
+A \emph{mode} (\isa{AllocMode}) says how much of the level of a type
+argument reaches the level of the whole. There are three,
+$\modeNever < \modeDowngrade < \modeIdentity$
+(\isa{Mode\_Never}, \isa{Mode\_Downgrade}, \isa{Mode\_Identity};
+the order is \isa{mode\_le}), and a mode $\mu$ is applied to a level
+by $\fn{apply\_mode}$, written $\applymode{\mu}{a}$:
+\[
+\applymode{\modeNever}{a} = \allocNever
+\qquad
+\applymode{\modeDowngrade}{a} = \fn{downgrade\_nonfirst}(a)
+\qquad
+\applymode{\modeIdentity}{a} = a
+\]
+where $\fn{downgrade\_nonfirst}(\allocUnknown) = \allocIfNotDefault$
+and $\fn{downgrade\_nonfirst}(a) = a$ for the other two levels. We
+write $\max(\mu, \mu')$ and $\min(\mu, \mu')$ for the larger and the
+smaller of two modes (\isa{mode\_max}, \isa{mode\_min}). Applying the
+smaller of two modes is applying one after the other
+(\isa{apply\_mode\_mode\_min}).
+
+\paragraph{Summaries.}
+A \emph{summary} over $n$ parameters (\isa{AllocSummary}) is a pair
+$\summ{a}{\mu_1,\dots,\mu_n}$ of a level and a list of $n$ modes. It
+stands for the function that takes the levels $a_1,\dots,a_n$ of $n$
+type arguments to the level
+$\max(a, \applymode{\mu_1}{a_1}, \dots, \applymode{\mu_n}{a_n})$.
+Summaries over the same number of parameters are ordered component by
+component (\isa{summary\_le}). The operations on summaries are these.
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.66\textwidth}@{}}
+\toprule
+$\fn{summary\_const}(a, n)$ &
+  $\summ{a}{\modeNever,\dots,\modeNever}$, with $n$ modes: the level
+  $a$, whatever the arguments \\
+$\fn{summary\_top}(n)$ &
+  $\summ{\allocUnknown}{\modeIdentity,\dots,\modeIdentity}$, with $n$
+  modes: the largest summary \\
+$\fn{summary\_max}(s, s')$ &
+  the larger of the two levels, and the larger of the two modes at
+  each position \\
+$\fn{summary\_max\_list}(n, \seq{s})$ &
+  the summaries of the list $\seq{s}$ combined by
+  $\fn{summary\_max}$, starting from
+  $\fn{summary\_const}(\allocNever, n)$, which is the result for the
+  empty list \\
+$\modecomp{\mu}{\summ{a}{\mu_1,\dots,\mu_n}}$ &
+  $\summ{\applymode{\mu}{a}}{\min(\mu,\mu_1),\dots,\min(\mu,\mu_n)}$:
+  the mode $\mu$ applied to the result of the summary
+  (\isa{summary\_compose}) \\
+$\fn{apply\_summary}(n, s, s_1 \dots s_k)$ &
+  for $s = \summ{a}{\mu_1,\dots,\mu_k}$, the summary
+  $\fn{summary\_max\_list}(n,\;
+    \fn{summary\_const}(a, n),\,
+    \modecomp{\mu_1}{s_1},\, \dots,\, \modecomp{\mu_k}{s_k})$:
+  that of a datatype with the summary $s$, applied to types that have
+  the summaries $s_1,\dots,s_k$ over $n$ parameters \\
+\bottomrule
+\end{tabular}
+\end{center}
+In $\fn{summary\_max}$ and in $\fn{apply\_summary}$ two lists are
+taken position by position. Should they differ in length, the surplus
+of the longer is dropped; in $\fn{apply\_summary}$ this happens only
+for a datatype that is applied to the wrong number of arguments, which
+a well-kinded type does not contain.
+
+\paragraph{The summary of a type.}
+Let $I$ be a function from datatype names to summaries, and
+$\seq{\alpha} = \alpha_1,\dots,\alpha_n$ a list of type variables, the
+\emph{parameters}. The summary of a type $\tau$ over these parameters,
+$\fn{summarize}(I, \seq{\alpha}, \tau)$, is defined by recursion on
+the type. It also depends on the signature, through the declared
+levels of the abstract types.
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.66\textwidth}@{}}
+\toprule
+$\tau$ & $\fn{summarize}(I, \seq{\alpha}, \tau)$ \\
+\midrule
+$\tyDatatype{D}{\tau_1,\dots,\tau_k}$ &
+  $\fn{apply\_summary}(n, I(D), s_1 \dots s_k)$ with
+  $s_i = \fn{summarize}(I, \seq{\alpha}, \tau_i)$ \\
+$\tyBool$, $\tyFiniteInt{\sg}{w}$, $\tyMathInt$, $\tyMathReal$ &
+  $\fn{summary\_const}(\allocNever, n)$ \\
+$\tyRecord{l_1:\tau_1,\dots,l_k:\tau_k}$ &
+  $\fn{summary\_max\_list}(n, s_1 \dots s_k)$ with
+  $s_i = \fn{summarize}(I, \seq{\alpha}, \tau_i)$ \\
+$\tyArray{\tau}{d_1,\dots,d_k}$ &
+  $\fn{summary\_const}(\allocIfNotDefault, n)$ if some $d_i$ is
+  $\dimAllocatable$, and $\fn{summarize}(I, \seq{\alpha}, \tau)$
+  otherwise \\
+$\tyVar{\beta}$, with $\beta$ among $\seq{\alpha}$ &
+  $\summ{\allocNever}{\mu_1,\dots,\mu_n}$ with $\mu_j = \modeIdentity$
+  if $\alpha_j = \beta$ and $\mu_j = \modeNever$ otherwise \\
+$\tyVar{\beta}$, with $\beta$ not among $\seq{\alpha}$ &
+  $\fn{summary\_const}(a, n)$, where
+  $a = \sel{\Sigma}{\teAbstractAllocLevels}(\beta)$ if $\beta$ is an
+  abstract type and $a = \allocUnknown$ otherwise \\
+$\tyExtern{X}{a}$ & $\fn{summary\_const}(a, n)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The result is a summary over $n$ parameters
+(\isa{summarize\_length}).
+
+\paragraph{The summary of a datatype.}
+Let $D$ be a datatype of the signature with
+$\sel{\Sigma}{\teDatatypes}(D) = n$ and with the list of constructors
+$\sel{\Sigma}{\teDataCtorsByType}(D) = C_1,\dots,C_k$, where
+$k \ge 1$. The summary of a constructor $C$ of it under $I$
+(\isa{ctor\_summary}) is the summary of its payload type over the type
+parameters of the datatype,
+\[
+s_C = \fn{summarize}(I, \seq{\alpha}, \tau)
+\qquad\text{where } \sel{\Sigma}{\teDataCtors}(C) = (D', \seq{\alpha}, \tau)
+\text{ and } \len{\seq{\alpha}} = n ,
+\]
+and the summary of the datatype under $I$ is
+\begin{multline*}
+\fn{datatype\_summary}(I, D) = {} \\
+\fn{summary\_max\_list}(n,\;
+   s_{C_1},\, \modecomp{\modeDowngrade}{s_{C_2}},\, \dots,\,
+   \modecomp{\modeDowngrade}{s_{C_k}}) .
+\end{multline*}
+The first constructor counts as it is, and the others through the mode
+$\modeDowngrade$. The definition has a result in the cases that a
+well-formed environment excludes (conditions 7, 12 and 20 of
+\cref{tab:wf-env}) as well, and there the result is the largest
+summary: $s_C$ is
+$\fn{summary\_top}(n)$ if $C$ has no entry in
+$\sel{\Sigma}{\teDataCtors}$ or an entry whose list of type parameters
+does not have the length $n$; $\fn{datatype\_summary}(I, D)$ is
+$\fn{summary\_top}(n)$ if $D$ has no list of constructors or an empty
+one, and $\fn{summary\_top}(0)$ if $D$ is not a datatype of the
+signature.
+
+\paragraph{The summaries of a signature.}
+The summaries of the datatypes of $\Sigma$, written
+$\allocinfo{\Sigma}$ (\isa{datatype\_alloc\_info}), are the least
+function $I$ such that
+\[
+I(D) = \fn{datatype\_summary}(I, D)
+\quad\text{for every } D \in \dom(\sel{\Sigma}{\teDatatypes}) ,
+\]
+among the functions that give every datatype of the signature a
+summary over as many parameters as the datatype has, and every other
+name the summary $\fn{summary\_top}(0)$. Least is meant in the order
+of summaries, at every datatype. Such a function exists because every
+operation above is monotone in the summaries (\isa{summarize\_mono},
+\isa{datatype\_summary\_mono}) and there are finitely many datatypes,
+levels and modes.
+
+The theory does not define $\allocinfo{\Sigma}$ in these words. It
+iterates the step that takes a function $I$ to the function
+$\fn{datatype\_summary}(I, \cdot)$, starting from the function that
+gives every datatype the least summary, until nothing changes; and it
+does so on a representation of
+the functions $I$ as finite sets, in which a summary is the set of the
+levels and modes below its own (the step is \isa{alloc\_step}, and
+the result of the iteration \isa{datatype\_alloc\_atoms}). It proves
+that the iteration ends in the least fixed point of the step on these
+sets (\isa{datatype\_alloc\_atoms\_lfp}), and that the summaries
+computed in this way satisfy the equation above
+(\isa{datatype\_alloc\_info\_unfold}).
+
+\paragraph{The level of a type.}
+The level of a type is the level of its summary over no parameters:
+\[
+\alloclevel{\Sigma}{\tau} \defeq a
+\quad\text{where }
+\fn{summarize}(\allocinfo{\Sigma}, \epsilon, \tau) = \summ{a}{\epsilon} .
+\]
+Over no parameters a summary is a level and nothing else, and the
+table of $\fn{summarize}$ reads as the list at the head of this
+section. For a datatype it says: if
+$\allocinfo{\Sigma}(D) = \summ{a}{\mu_1,\dots,\mu_k}$ and $a_i$ is the
+level of $\tau_i$, then the level of
+$\tyDatatype{D}{\tau_1,\dots,\tau_k}$ is
+$\max(a, \applymode{\mu_1}{a_1}, \dots, \applymode{\mu_k}{a_k})$
+(\isa{fst\_apply\_summary}). A type $\tau$ is \emph{compatible} with a
+level $a$ if $\allocle{\alloclevel{\Sigma}{\tau}}{a}$
+(\isa{alloc\_level\_compatible}).
+
+The level is written here as a function of the signature. In the
+theory it is a function of the environment, and it reads four
+components of it, all of the signature: $\teDatatypes$,
+$\teDataCtors$, $\teDataCtorsByType$ and $\teAbstractAllocLevels$
+(\isa{alloc\_level\_of\_type\_cong\_env}).
+
+\begin{example}
+Let $\kw{List}$ be a datatype with one type parameter $\alpha$ and two
+constructors, in this order: $\kw{Nil}$ with the payload type
+$\tyRecord{}$, and $\kw{Cons}$ with the payload type
+$\tyRecord{\mathit{head} : \alpha,\ \mathit{tail} : \tyDatatype{\kw{List}}{\alpha}}$.
+The iteration starts with the summary
+$\summ{\allocNever}{\modeNever}$ for $\kw{List}$. Under it, the
+payload type of $\kw{Cons}$ has the summary
+$\summ{\allocNever}{\modeIdentity}$, on account of the field
+$\mathit{head}$, and that of $\kw{Nil}$ has
+$\summ{\allocNever}{\modeNever}$. $\kw{Cons}$ is not the first
+constructor, so the summary of the datatype is
+$\summ{\allocNever}{\modeDowngrade}$, and a second round gives the
+same. Hence
+\[
+\alloclevel{\Sigma}{\tyDatatype{\kw{List}}{\tau}}
+  = \fn{downgrade\_nonfirst}(\alloclevel{\Sigma}{\tau}) :
+\]
+a list of integers has the level $\allocNever$, and a list of
+allocatable arrays the level $\allocIfNotDefault$, as has a list of
+values of an extern type of level $\allocUnknown$. The default value
+of a list type is the empty list, whatever its elements are.
+\end{example}
+
+Some remarks.
+\begin{itemize}
+\item \emph{The least summaries are the ones that promise the most.}
+  As with the ghost datatypes of \cref{sec:runtime-types}, a datatype
+  gets a level above $\allocNever$ only when a payload type forces it.
+
+\item \emph{Arrays of unknown size.} For the level, a dimension
+  $\dimUnknown$ is like a fixed one: the type has the level of its
+  element type. The term $\tmAllocated{t}$ is typed only at complete
+  types (\rref{T-Allocated}), which contain no such dimension.
+
+\item \emph{A type parameter has the level $\allocUnknown$} when a
+  type is considered in which it is not one of the parameters
+  $\seq{\alpha}$: nothing is known of the types that will instantiate
+  it.
+
+\item \emph{What the level is not used for.} No typing rule consults
+  the level of a type, and evaluation consults a level in one place
+  only, where $\fn{is\_allocated}$ reads the level that an extern
+  value carries (\cref{sec:allocated}). The reading of a level as a
+  promise is the intention of the definition. The theories of the
+  snapshot do not state it as a theorem: nothing there relates
+  $\alloclevel{\Sigma}{\tau}$ to the values of the type $\tau$ and to
+  $\fn{is\_allocated}$ (\cref{app:limitations}).
+\end{itemize}
+
+The theory \isa{AllocLevelSubst} proves how the level of a type
+behaves when the signature changes. Two of its results are these.
+Giving an abstract type $\alpha$ a definition $\sigma$ that is
+compatible with its declared level, in the payload types of the
+signature and in a type $\tau$, does not raise the level of $\tau$
+(\isa{alloc\_level\_of\_type\_singleton\_subst\_le}; the hypotheses
+are that $\alpha$ does not occur in $\sigma$, and that neither
+$\alpha$ nor a type variable of $\sigma$ is a type parameter of a
+constructor). And the level of a type is the same in two signatures
+that agree on the datatypes that the type reaches and on the declared
+levels of the type variables that occur in the type and in the payload
+types of these datatypes (\isa{alloc\_level\_of\_type\_local}, with
+the agreement of the signatures as \isa{env\_local\_agree}).
+
+\section{Linking}\label{sec:linking}
+
+Linking combines a list of modules $\seq{m} = m_1,\dots,m_k$ into one
+module. Throughout this section $(\Sigma_i, \Gamma_i)$ is the
+environment of $m_i$ and $\theta_i = \sel{m_i}{\cmTypeSubst}$ its
+substitution.
+
+In the theories, linking is a function \isa{link\_modules} from lists
+of modules to results, and a result is a module or an error. The
+function is an algorithm, written to be executed and to report what is
+wrong. Its theory also proves exactly when it returns a module, and
+which. This section gives that characterisation, as
+\cref{def:linking}, and then says how linking fails.
+
+In short: the declarations and the definitions of the modules are put
+together, and no name may be declared twice or defined twice; the
+substitutions of the modules are put together and are resolved against
+each other; an abstract type that now has a definition stops being a
+type variable of the environment; and the definition of an abstract
+type must keep what its declaration promised, about being a runtime
+type and about its alloc level; and with the definitions in place the
+datatypes must still be acyclic through their first constructors. Linking substitutes nothing into the
+types and the terms of the modules. That is left to normalisation
+(\cref{sec:normalize}), applied to the result.
+
+\paragraph{Unions of maps.}
+A list of finite maps is \emph{disjoint} (\isa{fmdisjoint\_list}) if
+the domains of any two of its members are disjoint. The members are
+told apart by their positions: a list in which the same map occurs
+twice is disjoint only if that map is empty. The \emph{union} of a
+list of maps $M_1,\dots,M_k$, written $\mapunion{i} M_i$
+(\isa{fmlist\_union}), has the entries of all of them, and if a key
+occurs in several, the entry of the last. For a disjoint list this
+proviso is idle, and the union does not depend on the order of the
+list (\isa{fmlist\_union\_mset\_cong}). The union of a list of sets is
+written $\setunion{i} A_i$ (\isa{funion\_list}).
+
+\paragraph{No name twice.}
+The first condition of linking is that each of eight lists of maps is
+disjoint (\isa{link\_fields\_disjoint}):
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+the list of the maps & a common key is \\
+\midrule
+$\sel{\Sigma_i}{\teGlobalVars}$ & a global variable declared twice \\
+$\sel{\Sigma_i}{\teFunctions}$ & a function declared twice \\
+$\sel{\Sigma_i}{\teDatatypes}$,
+  $\sel{\Sigma_i}{\teDataCtorsByType}$ & a datatype declared twice \\
+$\sel{\Sigma_i}{\teDataCtors}$ & a constructor declared twice \\
+$\sel{\Sigma_i}{\teAbstractAllocLevels}$ & an abstract type declared twice \\
+$\sel{m_i}{\cmGlobalVars}$ & a global variable defined twice \\
+$\sel{m_i}{\cmFunctions}$ & a function defined twice \\
+\bottomrule
+\end{tabular}
+\end{center}
+The condition is about names alone: two modules that declare the same
+function with the same signature do not link. Each kind of entry is
+considered by itself, so a name may be declared by one module and
+defined by another. The substitutions are not in the table; their
+turn comes below.
+
+\paragraph{No capture.}
+The \emph{bound type variables} of a module
+(\isa{module\_bound\_tyvars}) are the type parameters
+$\sel{\phi}{\fiTyArgs}$ of every function signature $\phi$ in the
+range of $\sel{\Sigma}{\teFunctions}$, and the type parameters
+$\seq{\alpha}$ of every entry $(D, \seq{\alpha}, \tau)$ in the range
+of $\sel{\Sigma}{\teDataCtors}$. The second condition
+(\isa{link\_capture\_ok}) is
+\[
+\Bigl(\,\setunion{i} \fn{subst\_names}(\theta_i)
+   \;\cup\; \setunion{i} \sel{\Sigma_i}{\teAbstractTypes}\Bigr)
+\;\cap\; \setunion{i} \fn{module\_bound\_tyvars}(m_i)
+\;=\; \emptyset .
+\]
+No bound type variable of any of the modules is touched by the
+substitution of any of them (\cref{sec:module-invariant}), or is an
+abstract type of any of them. The condition is that of a
+capture-avoiding module with fresh type parameters
+(\cref{def:module-invariant}), asked across the modules: the
+substitution of one module will be applied to the declarations of
+another.
+
+\paragraph{Merging the substitutions.}
+The substitutions of the modules are definitions of abstract types,
+and the definition that one module gives may mention an abstract type
+that another module defines. Merging them resolves these references.
+
+For a substitution $u$, the abstract type $\alpha$ \emph{depends on}
+$\beta$ if both are in $\dom(u)$ and $\beta$ occurs in $u(\alpha)$
+(\isa{subst\_dep\_rel}, which is the set of the pairs
+$(\beta, \alpha)$). The substitution is \emph{acyclic}
+(\isa{acyclic\_subst\_deps}) if this relation has no cycle; a type
+that depends on itself is a cycle. A substitution $\sigma$ is a
+\emph{closure} of $u$ (\isa{is\_subst\_closure}) if
+\begin{enumerate}[nosep]
+\item $\fn{idempotent\_subst}(\sigma)$ (\cref{sec:subst});
+\item $\dom(\sigma) = \dom(u)$; and
+\item $\sigma(\alpha) = \applysubst{\sigma}{\tau}$ for every $\alpha$
+  with $u(\alpha) = \tau$.
+\end{enumerate}
+A closure defines the same abstract types as $u$, by types in which
+none of them is left.
+
+\begin{theorem}[\isain{subst\_closure\_exists\_unique}{SubstClosureExistsUnique}]
+\label{thm:subst-closure}
+An acyclic substitution has exactly one closure.
+\end{theorem}
+
+The third condition of linking is that the list
+$\theta_1,\dots,\theta_k$ is disjoint, so that no abstract type is
+defined twice, and that its union is acyclic. The \emph{merged
+substitution} is then the closure of the union. For example, the
+substitutions $[\alpha \mapsto \tyArray{\beta}{\dimFixed{4}}]$ and
+$[\beta \mapsto \tyI{32}]$ merge to
+$[\alpha \mapsto \tyArray{\tyI{32}}{\dimFixed{4}},\ \beta \mapsto \tyI{32}]$.
+In the theories the merge is a function \isa{merge\_all\_substs} that
+computes the closure in an order in which every abstract type comes
+after those it depends on; that it returns $\sigma$ exactly under the
+three conditions just given is the theorem
+\isain{merge\_all\_substs\_Inr\_iff}{MergeAllSubsts}.
+
+\paragraph{The linked module.}
+Given the modules and a substitution $\sigma$, the module
+$\linkresult{\seq{m}}{\sigma}$ has the components of
+\cref{tab:link-result}.
+\begin{table}[tp]
+\centering
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.6\textwidth}@{}}
+\toprule
+component & in $\linkresult{\seq{m}}{\sigma}$ \\
+\midrule
+\multicolumn{2}{@{}l}{\emph{the signature of the environment}} \\
+$\teGlobalVars$ & $\mapunion{i} \sel{\Sigma_i}{\teGlobalVars}$ \\
+$\teFunctions$ & $\mapunion{i} \sel{\Sigma_i}{\teFunctions}$ \\
+$\teDatatypes$ & $\mapunion{i} \sel{\Sigma_i}{\teDatatypes}$ \\
+$\teDataCtors$ & $\mapunion{i} \sel{\Sigma_i}{\teDataCtors}$ \\
+$\teDataCtorsByType$ & $\mapunion{i} \sel{\Sigma_i}{\teDataCtorsByType}$ \\
+$\teAbstractAllocLevels$ &
+  $\mapunion{i} \sel{\Sigma_i}{\teAbstractAllocLevels}$,
+  without the entries of the type variables in $\dom(\sigma)$ \\
+\midrule
+\multicolumn{2}{@{}l}{\emph{the local context of the environment}} \\
+$\teTypeVars$ &
+  $\bigl(\setunion{i} \sel{\Gamma_i}{\teTypeVars}\bigr) \setminus \dom(\sigma)$ \\
+$\teRuntimeTypeVars$ &
+  $\bigl(\setunion{i} \sel{\Gamma_i}{\teRuntimeTypeVars}\bigr) \setminus \dom(\sigma)$ \\
+the other eight & as at module scope (\cref{sec:module-invariant}) \\
+\midrule
+\multicolumn{2}{@{}l}{\emph{the module}} \\
+$\cmTypeSubst$ & $\sigma$ \\
+$\cmGlobalVars$ & $\mapunion{i} \sel{m_i}{\cmGlobalVars}$ \\
+$\cmFunctions$ & $\mapunion{i} \sel{m_i}{\cmFunctions}$ \\
+\bottomrule
+\end{tabular}
+\caption{The module $\linkresult{\seq{m}}{\sigma}$
+(\isa{link\_result}).}
+\label{tab:link-result}
+\end{table}
+Every map of declarations and of definitions is the union of the maps
+of the modules. The eight components of the local context that
+describe a function and a proof have the values that they have at
+module scope, whatever they are in the modules. The substitution of
+the result is $\sigma$, and the abstract types that $\sigma$ defines
+are taken out of the three components that list the abstract types
+without a definition: the type variables, the runtime type variables,
+and the declared levels. This is where the declaration of an abstract
+type by one module and its definition by another meet
+(\cref{sec:modules}). The types in the signature and the definitions
+of the functions are those of the modules, unchanged: they still
+mention the abstract types by name.
+
+\paragraph{Keeping the promises of the declarations.}
+A module that declares an abstract type says two things about it that
+its other declarations and its code may rely on: whether it is a
+runtime type, by listing it in $\teRuntimeTypeVars$ or not, and its
+alloc level. Two conditions ask the definition of the type
+to agree with both. Let $(\Sigma', \Gamma')$ be the environment of
+$\fn{normalize\_module}(\linkresult{\seq{m}}{\sigma})$.
+\begin{itemize}
+\item \emph{Runtime types} (\isa{link\_runtime\_ok}). For every
+  $\alpha \in \dom(\sigma)$ that is in
+  $\sel{\Gamma_i}{\teRuntimeTypeVars}$ for some $i$:
+  $\runtime{\Gamma'}{\sigma(\alpha)}$.
+\item \emph{Alloc levels} (\isa{link\_alloc\_ok}). For every
+  $\alpha \in \dom(\sigma)$ that has a declared level $a$, that is,
+  $\bigl(\mapunion{i} \sel{\Sigma_i}{\teAbstractAllocLevels}\bigr)(\alpha) = a$:
+  $\allocle{\alloclevel{\Sigma'}{\sigma(\alpha)}}{a}$
+  (\cref{sec:alloc-levels}).
+\end{itemize}
+Both are asked in the environment of the linked module after
+normalisation, because both depend on the payload types of the
+datatypes, and these mention the abstract types by name until the
+module is normalised. An abstract type that no module lists among its
+runtime type variables may be defined by any type, runtime or not. A definition of a type
+variable that no module declares is not subject to the second
+condition. A type variable without a declared level that occurs in a
+definition counts with the level $\allocUnknown$, as in every type
+(\cref{sec:alloc-levels}).
+
+\paragraph{Keeping the datatypes acyclic.}
+A third condition is asked of the same environment
+(\isa{link\_first\_ctor\_ok}): the tables
+$\sel{\Sigma'}{\teDataCtors}$ and $\sel{\Sigma'}{\teDataCtorsByType}$
+are acyclic through first constructors
+(\cref{def:first-ctor-acyclic}). This is condition 21 of a well-formed
+environment (\cref{tab:wf-env}), for the normalised result. It is
+asked at the link because the modules can each satisfy it while the
+result does not: the dependencies of a datatype are read off the
+payload type of its first constructor, and normalising puts the
+definition of an abstract type in the place of its name. Let one
+module declare an abstract type $\alpha$ and a datatype $D$ without
+type parameters whose first constructor has the payload type
+$\tyVar{\alpha}$, and let the substitution of another be
+$[\alpha \mapsto \tyDatatype{D}{}]$. In the first module $D$ depends
+on no datatype. In the normalised link the payload type is
+$\tyDatatype{D}{}$, and $D$ depends on itself.
+
+\begin{definition}[Linking]\label{def:linking}
+The modules $\seq{m} = m_1,\dots,m_k$ \emph{link} to the module $m$,
+written $\links{\seq{m}}{m}$, if there is a substitution $\sigma$ such
+that
+\begin{enumerate}[nosep]
+\item no name is declared twice or defined twice
+  (\isa{link\_fields\_disjoint});
+\item no bound type variable is captured (\isa{link\_capture\_ok});
+\item the list $\theta_1,\dots,\theta_k$ is disjoint, its union
+  $\mapunion{i}\theta_i$ is acyclic, and $\sigma$ is the closure of
+  the union;
+\item the definitions of runtime abstract types are runtime types
+  (\isa{link\_runtime\_ok}, for $\seq{m}$ and $\sigma$);
+\item the definitions of abstract types are compatible with the
+  declared levels (\isa{link\_alloc\_ok}, for $\seq{m}$ and $\sigma$);
+\item the datatypes of the normalised result are acyclic through their
+  first constructors (\isa{link\_first\_ctor\_ok}, for $\seq{m}$ and
+  $\sigma$); and
+\item $m = \linkresult{\seq{m}}{\sigma}$.
+\end{enumerate}
+\end{definition}
+
+That the function of the theories returns the module $m$ for the list
+$\seq{m}$ if and only if these conditions hold is the theorem
+\isain{link\_modules\_Inr\_iff\_closure}{LinkModules}; the theorem
+\isa{link\_modules\_Inr\_iff} is the same with the third condition
+stated as ``\isa{merge\_all\_substs} returns $\sigma$''. By
+\cref{thm:subst-closure} there is at most one $\sigma$, and so a list
+of modules links to at most one module.
+
+\paragraph{How linking fails.}
+If the conditions do not hold, \isa{link\_modules} returns an error
+(\isa{LinkError}). It examines the conditions in the order of
+\cref{def:linking} and reports the first that fails.
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.62\textwidth}@{}}
+\toprule
+error & returned if \\
+\midrule
+\isa{LinkConflict} &
+  condition 1 fails, or condition 1 and 2 hold and the list of the
+  substitutions is not disjoint: a name is declared twice or defined
+  twice \\
+\isa{LinkCapture} & condition 1 holds and condition 2 fails \\
+\isa{LinkCycle} &
+  conditions 1 and 2 hold, the list of the substitutions is disjoint,
+  and its union is not acyclic \\
+\isa{LinkGhostResolution} &
+  conditions 1 to 3 hold and condition 4 fails \\
+\isa{LinkAllocLevel} &
+  conditions 1 to 4 hold and condition 5 fails \\
+\isa{LinkFirstCtorCycle} &
+  conditions 1 to 5 hold and condition 6 fails \\
+\bottomrule
+\end{tabular}
+\end{center}
+For the two errors of the merge this is proved
+(\isa{merge\_all\_substs\_LinkConflict\_iff},
+\isa{merge\_all\_substs\_LinkCycle\_iff}); for the others it is the
+definition of the function. Every error carries a list of the names
+that are at fault. The lists are there for the reader of an error
+message, and no theorem speaks of them.
+
+Linking does not type anything. It reads the names that the modules
+declare and define, the type parameters of their declarations, their
+substitutions, and, for conditions 4 to 6, the payload types of
+their datatypes. It does not look at a signature beyond its type
+parameters, nor at the body of a function or the value of a global
+variable. Whether the result is well-typed is the subject of
+\cref{thm:link-well-typed}.
+
+\section{Properties of linking}\label{sec:link-props}
+
+\begin{theorem}[\isain{link\_modules\_perm}{LinkModules}]
+\label{thm:link-perm}
+If the list $\seq{m}'$ is a permutation of the list $\seq{m}$, then
+$\links{\seq{m}}{m}$ if and only if $\links{\seq{m}'}{m}$.
+\end{theorem}
+
+The order in which modules are given to the linker does not matter to
+whether they link, or to the result. The theorem does not say that two
+orders fail with the same error; a different order may bring a
+different error to light first. Nor is linking insensitive to
+repetition: a list in which a module occurs twice does not link,
+unless the module declares and defines nothing.
+
+A module is the result of linking itself, if it satisfies the module
+invariant and its datatypes are acyclic: if $m$ satisfies
+\cref{def:module-invariant} and the environment of
+$\fn{normalize\_module}(m)$ satisfies condition 21 of
+\cref{tab:wf-env}, then $\links{m}{m}$
+(\isa{link\_modules\_singleton}). Without the
+invariant the result can be another module, because a linked module
+has the local context of a module scope and has no abstract type that
+is both a type variable of its environment and defined by its
+substitution. The second hypothesis is condition 6 of
+\cref{def:linking} for the list of one module, and the invariant does
+not give it. It holds of every module of a list that links, if the
+substitution of the module is idempotent
+(\isa{link\_modules\_input\_first\_ctor\_acyclic}): a module of the
+list has fewer datatypes than the result, and its own substitution
+puts fewer names into the payload types than the merged one. So a
+module of a list that links, if it satisfies the module invariant,
+links to itself (\isa{link\_modules\_singleton\_of\_input}).
+
+\begin{theorem}[\isain{link\_modules\_invariant}{LinkPreservesWellTyped}]
+\label{thm:link-invariant}
+If $\links{\seq{m}}{m}$ and every module of the list $\seq{m}$
+satisfies the module invariant (\cref{def:module-invariant}), then $m$
+satisfies the module invariant.
+\end{theorem}
+
+Three parts of the invariant hold of every linked module, whatever the
+modules that were linked: its substitution is idempotent
+(\isa{link\_modules\_idempotent\_subst}), it is capture-avoiding
+(\isa{link\_modules\_capture\_avoiding}), and it has fresh type
+parameters (\isa{link\_modules\_tyvars\_fresh}). The second is why
+condition 2 of \cref{def:linking} is asked: the linked module can be
+normalised without capture.
+
+\begin{theorem}[\isain{link\_preserves\_well\_typed}{LinkPreservesWellTyped}]
+\label{thm:link-well-typed}
+Let $\seq{a}$, $\seq{b}$ and $\seq{m}$ be lists of modules such that
+the modules that occur in $\seq{m}$ are those that occur in $\seq{a}$
+or in $\seq{b}$. If $\links{\seq{a}}{a}$ and $\links{\seq{b}}{b}$, the
+modules $a$ and $b$ are well-typed (\cref{def:module-typed}), and
+$\links{\seq{m}}{m}$, then $m$ is well-typed.
+\end{theorem}
+
+Some remarks on the theorem.
+\begin{itemize}
+\item \emph{What is well-typed is a linked module.} The hypothesis is
+  about $a$ and $b$, not about the modules of the lists $\seq{a}$ and
+  $\seq{b}$, and these need not be well-typed. A module that defines a
+  function which another module declares is not well-typed by itself
+  (\cref{def:normalized-module-typed}, condition 4), and neither is a
+  module whose code uses a declaration of another module. Linked with
+  the modules that it depends on, such a module can be.
+
+\item \emph{The two lists may share modules.} Two parts of a program
+  that depend on the same declarations cannot each be linked with
+  them and then be linked with each other: the shared declarations
+  would be there twice (condition 1 of \cref{def:linking}). So the
+  theorem does not link $a$ with $b$. It links the modules from which
+  $a$ and $b$ were linked, each of them once.
+
+\item \emph{That the modules link is a hypothesis.} Well-typed parts
+  may fail to link, by each of the errors of \cref{sec:linking}. In
+  particular, that the datatypes of $m$ are acyclic through their
+  first constructors, which the well-formedness of its normalised
+  environment asks (\cref{tab:wf-env}, condition 21), is not derived
+  from the same fact about $a$ and $b$. It is condition 6 of
+  \cref{def:linking} for the list $\seq{m}$.
+
+\item \emph{The linked module is well-typed, not normalised.} Its
+  types and terms mention the abstract types that its substitution
+  defines, and these are no longer type variables of its environment.
+  \Cref{def:module-typed} asks for the typing of its normalised form,
+  which is well-typed too (\cref{sec:module-typing}).
+
+\item \emph{Nothing is said about closed modules.} A linked module is
+  a whole program when it is closed (\cref{sec:closed}), which linking
+  does not check. A closed module has an initial state when every
+  function without a body is given an extern function
+  (\cref{thm:initial-state-defined}), and if the module is well-typed
+  as well, that state agrees with its environment
+  (\cref{thm:initial-state-matches}).
+\end{itemize}
+
+With the one-module lists $\seq{a} = a$ and $\seq{b} = b$, which link
+to $a$ and to $b$ because a well-typed module satisfies the module
+invariant and has a normalised environment that is well-formed, the
+theorem says that the link of two well-typed modules,
+if they link, is well-typed.
+
+The last theorem relates linking in steps to linking at once.
+
+\begin{theorem}[\isain{link\_modules\_collapse}{LinkCollapse}]
+\label{thm:link-collapse}
+If
+\[
+\links{\seq{a}}{a}
+\qquad\text{and}\qquad
+\links{\seq{a}, m'}{L} ,
+\]
+then $\links{a, m'}{L}$.
+\end{theorem}
+
+Here $\seq{a}, m'$ is the list $\seq{a}$ with the module $m'$ added at
+its end, and $a, m'$ the list of two modules. If a list of modules
+with one more module links, then the same result is reached by linking
+the list first and the module to its result. The theorem assumes that
+the whole list links; it does not derive that from the two smaller
+links.

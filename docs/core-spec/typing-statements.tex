@@ -1,0 +1,794 @@
+\chapter{Typing of Statements}\label{ch:typing-statements}
+
+A statement can declare a variable, and so the typing judgement for
+statements has a context on both sides:
+\[
+\tystmt{\Sigma;\Gamma}{g}{s}{\Gamma'}
+\]
+``in the environment $(\Sigma, \Gamma)$ and in mode $g$, the statement
+$s$ is well-typed, and the statements that follow it are typed in the
+context $\Gamma'$''. The judgement for a list of statements,
+$\tystmts{\Sigma;\Gamma}{g}{\seq{s}}{\Gamma'}$, has the same form. As
+in \cref{ch:typing-terms}, the signature is the same throughout a rule
+and is left out.
+
+In the theories the two judgements are the functions
+\isa{core\_statement\_type} and \isa{core\_statement\_list\_type},
+which take the environment, the mode and the statement, or the list,
+and return the environment after it, or fail. The rules of this
+chapter are their clauses, read as those of \cref{ch:typing-terms}
+are: a rule for every way in which a clause succeeds, and the premises
+in the order of its checks. The context $\Gamma'$ is determined by
+$\Gamma$, $g$ and the statement.
+
+The chapter then turns to what surrounds a list of statements: the
+environment in which the body of a function is typed
+(\cref{sec:body-env}), the typing of the contract of a function
+(\cref{sec:contract-typing}), and what it is for the definition of a
+function to be well-typed (\cref{sec:fun-def-typing}).
+
+\section{Lists of statements and blocks}\label{sec:ts-lists}
+
+\begin{mathpar}
+\Rule{TS-List-Nil}
+  { }
+  {\tystmts{\Gamma}{g}{\cdot}{\Gamma}}
+\and
+\Rule{TS-List-Cons}
+  {\tystmt{\Gamma}{g}{s}{\Gamma'} \\
+   \tystmts{\Gamma'}{g}{\seq{s}}{\Gamma''}}
+  {\tystmts{\Gamma}{g}{s, \seq{s}}{\Gamma''}}
+\and
+\Rule{TS-Block}
+  {\tystmts{\upd{\Gamma}{\teProofTopLevel := \false}}{g}{\seq{s}}{\Gamma'}}
+  {\tystmt{\Gamma}{g}{\sBlock{\seq{s}}}{\Gamma}}
+\end{mathpar}
+
+The statements of a list are typed in order, each in the context that
+the one before it left. A block is a scope: its body is typed in the
+context of the block, and the context after the block is the one
+before it, so that what the body declared is forgotten. The same holds
+of the other statements that have a body, in the rules below: the
+context $\Gamma'$ that a body leaves is not used.
+
+The component $\teProofTopLevel$ of the context is explained in
+\cref{sec:ts-proof}. It is set to $\false$ for the body of a block, of
+a loop and of the arm of a match, and has no part in the typing of
+anything but the two statements $\kw{fix}$ and $\kw{use}$.
+
+\section{The flag of a statement}\label{sec:ts-flags}
+
+Seven forms of statement carry a flag: the two forms of declaration, the
+two forms of assignment, the swap, the loop and the match. The flag
+says whether the statement is ghost code, and it is the mode in which
+the parts of the statement are typed. A statement in executable code
+may have either flag. A statement in ghost code must have the flag
+$\Ghost$: nothing inside ghost code is executable. We write
+\[
+\modele{g}{g'}
+\]
+for the condition that $g = \Ghost$ implies $g' = \Ghost$. It is the
+first premise of the rule of every statement with a flag, where $g$ is
+the mode and $g'$ the flag. When it holds, $g'$ is
+$\fn{param\_mode}(g, g')$ (\cref{sec:funinfo}), the mode to which the
+flag raises the state when the statement is executed
+(\cref{sec:exec-modes}).
+
+The other forms of statement carry no flag. A block and a
+$\kw{return}$ are typed in the mode in which they occur. The
+statements $\kw{obtain}$, $\kw{assert}$, $\kw{assume}$, $\shShow$ and
+$\shHide$ are ghost code wherever they occur: their terms are typed in
+ghost mode, and they may stand in executable code and in ghost code
+alike. The statements $\kw{fix}$ and $\kw{use}$ are typed in ghost
+mode only.
+
+\section{Declarations}\label{sec:ts-decl}
+
+\begin{mathpar}
+\Rule{TS-VarDecl-Var}
+  {\modele{g}{g'} \\
+   \wk{\Gamma}{\tau} \\
+   \runtimeif{\Gamma}{g'}{\tau} \\
+   \completeif{g'}{\tau} \\
+   \tyterm{\Gamma}{g'}{t}{\tau}}
+  {\tystmt{\Gamma}{g}{\sVarDecl{g'}{x}{\vrVar}{\tau}{t}}
+          {\bind{\Gamma}{x}{\tau}{g'}{\cMut}}}
+\and
+\Rule{TS-VarDeclCall}
+  {\modele{g}{g'} \\
+   \wk{\Gamma}{\tau} \\
+   \runtimeif{\Gamma}{g'}{\tau} \\
+   \completeif{g'}{\tau} \\\\
+   \tycall{\Gamma}{g'}{f}{\seq{\tau}}{\seq{t}}{\sigma'} \\
+   \fn{cast\_result\_type}(\Gamma, g', \sigma', \opt{\sigma}) = \tau}
+  {\tystmt{\Gamma}{g}{\sVarDeclCall{g'}{x}{\tau}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}}
+          {\bind{\Gamma}{x}{\tau}{g'}{\cMut}}}
+\end{mathpar}
+
+A declaration with $\vrVar$ gives the type of its variable, which must
+be well-kinded. The initialising term is typed in the mode of the
+flag, and its type must be the declared one. The variable is a ghost
+variable exactly if the flag is $\Ghost$, and it can be assigned
+(\cref{sec:context}). An executable variable has a runtime type, and a
+complete one: the initialising term is in a value position
+(\cref{sec:ts-value-positions}). A ghost variable may have any
+well-kinded type.
+
+The second rule is the same with a call in the place of the term. The
+judgement for the call and the function $\fn{cast\_result\_type}$ are
+those of \cref{sec:ts-calls}; $\sigma'$ is the result type of the
+call, and the type that the cast makes of it must be the declared one.
+
+\begin{mathpar}
+\Rule{TS-VarDecl-Ref}
+  {\modele{g}{g'} \\
+   \wk{\Gamma}{\tau} \\
+   \runtimeif{\Gamma}{g'}{\tau} \\\\
+   \fn{is\_lvalue}(t) \\
+   \fn{ghost\_lvalue\_ok}(\Gamma, g', t) \\
+   \tyterm{\Gamma}{g'}{t}{\tau} \\\\
+   c = \cMut \text{ if } \fn{is\_writable\_lvalue}(\Gamma, t),
+     \text{ and } c = \cConst \text{ otherwise}}
+  {\tystmt{\Gamma}{g}{\sVarDecl{g'}{x}{\vrRef}{\tau}{t}}
+          {\bind{\Gamma}{x}{\tau}{g'}{c}}}
+\end{mathpar}
+
+A declaration with $\vrRef$ names a place, and its term must be an
+lvalue (\cref{sec:syntax-terms}). The new variable can be assigned
+exactly if the lvalue can be written (\cref{sec:typing-lvalues}): a
+reference to a constant, to a part of one or to a global variable is a
+constant. This is the one rule in which the context after the
+statement depends on more than the statement and its flag. The clause
+of the theory succeeds in one way, and the two cases of the last
+premise are the two values of a conditional in its result.
+
+A ghost reference must be to a ghost variable, by the premise
+$\fn{ghost\_lvalue\_ok}$: ghost code cannot take a reference to an
+executable variable, not even one that it could only read, and
+declares a variable with $\vrVar$ instead. An executable reference is
+to an executable variable because its term is typed in executable
+mode (\rref{T-Var}). The type of a reference need not be complete: the
+term of the declaration is in a place position.
+
+\section{Calls in statements}\label{sec:ts-calls}
+
+The call of a declaration or of an assignment is typed by a judgement
+of its own,
+\[
+\tycall{\Sigma;\Gamma}{g}{f}{\seq{\tau}}{\seq{t}}{\tau}
+\]
+``in mode $g$, the call of $f$ with the type arguments $\seq{\tau}$
+and the arguments $\seq{t}$ is well-typed and its result has the type
+$\tau$'' (\isa{core\_impure\_call\_type}). It differs from the rule
+for a call inside a term (\rref{T-FunctionCall}) in two ways: the
+function may be impure, and it may have reference parameters.
+
+\begin{mathpar}
+\Rule{TS-Call}
+  {\sel{\Sigma}{\teFunctions}(f) = \phi \\
+   \sel{\phi}{\fiTmArgs} = (\sigma_1, \vr_1, g_1), \dots, (\sigma_n, \vr_n, g_n) \\\\
+   \len{\seq{\tau}} = \len{\sel{\phi}{\fiTyArgs}} \\
+   \wk{\Gamma}{\tau_j} \text{ and } \complete{\tau_j}
+      \text{ for every } j \\\\
+   \runtimeif{\Gamma}{g}{\tau_j} \text{ for every } j \\
+   g = \NotGhost \text{ implies } \sel{\phi}{\fiGhost} = \NotGhost \\\\
+   \sel{\phi}{\fiImpure} \text{ implies } g = \NotGhost
+      \text{ and } \sel{\Gamma}{\teFunctionImpure} \\
+   \theta = \substof{\sel{\phi}{\fiTyArgs}}{\seq{\tau}} \\\\
+   \tyarg{\Gamma}{\fn{param\_mode}(g, g_i)}{\vr_i}{t_i}{\applysubst{\theta}{\sigma_i}}
+      \text{ for } i = 1,\dots,n}
+  {\tycall{\Gamma}{g}{f}{\seq{\tau}}{t_1,\dots,t_n}
+          {\applysubst{\theta}{(\sel{\phi}{\fiReturnType})}}}
+\end{mathpar}
+
+The premises on the type arguments and on the flag
+$\sel{\phi}{\fiGhost}$ are those of \rref{T-FunctionCall}, in the same
+order, and as there the number of arguments is the number of
+parameters, which the theory checks after the premise on
+$\sel{\phi}{\fiImpure}$. An impure function can be called in
+executable mode only, and only in the body of a function that is
+itself impure; the component $\teFunctionImpure$ of the context says
+whether it is (\cref{sec:body-env}). The rule does not ask that the
+function be impure or have a reference parameter: a call that could
+stand inside a term can be the call of a statement too.
+
+Each argument is typed in the mode of its parameter, as in a term, by
+a judgement that depends on how the parameter is passed:
+
+\begin{mathpar}
+\Rule{TS-Arg-Var}
+  {\tyterm{\Gamma}{g}{t}{\tau}}
+  {\tyarg{\Gamma}{g}{\vrVar}{t}{\tau}}
+\and
+\Rule{TS-Arg-Ref}
+  {\fn{is\_writable\_lvalue}(\Gamma, t) \\
+   \fn{ghost\_lvalue\_ok}(\Gamma, g, t) \\
+   \tyterm{\Gamma}{g}{t}{\tau}}
+  {\tyarg{\Gamma}{g}{\vrRef}{t}{\tau}}
+\end{mathpar}
+
+An argument for a reference parameter is an lvalue that can be
+written. If the parameter is a ghost parameter, the argument is typed
+in ghost mode and must be a ghost lvalue; otherwise it is typed in the
+mode of the call. An argument that is passed by value is a term, so a
+call inside it is the call of a pure function: only the outermost call
+of a statement can be impure. As in \rref{T-FunctionCall}, the
+arguments are not value positions. The rules do not ask that the
+arguments for two reference parameters be different places; a call
+whose reference arguments overlap is an error of evaluation
+(\cref{sec:exec-call-alias}).
+
+\paragraph{The cast of the result.}
+The result of the call can be cast before it is stored. The type after
+the optional cast is
+\[
+\fn{cast\_result\_type}(\Gamma, g, \sigma', \opt{\sigma}) =
+\begin{cases}
+\sigma' & \text{if the cast is absent} \\
+\sigma & \text{if the cast is } \sigma,\ \castok{\Gamma}{\sigma'}{\sigma}
+          \text{ and } \runtimeif{\Gamma}{g}{\sigma} \\
+\none & \text{otherwise}
+\end{cases}
+\]
+The conditions on a cast are those of \rref{T-Cast}. The call of a
+statement is not a term and cannot stand inside a cast term; the
+optional cast of the statement takes that place.
+
+\section{Assignment and swap}\label{sec:ts-assign}
+
+\begin{mathpar}
+\Rule{TS-Assign}
+  {\modele{g}{g'} \\
+   \fn{is\_writable\_lvalue}(\Gamma, t_1) \\
+   \fn{ghost\_lvalue\_ok}(\Gamma, g', t_1) \\\\
+   \tyterm{\Gamma}{g'}{t_1}{\tau} \\
+   \completeif{g'}{\tau} \\
+   \tyterm{\Gamma}{g'}{t_2}{\tau}}
+  {\tystmt{\Gamma}{g}{\sAssign{g'}{t_1}{t_2}}{\Gamma}}
+\and
+\Rule{TS-AssignCall}
+  {\modele{g}{g'} \\
+   \fn{is\_writable\_lvalue}(\Gamma, t) \\
+   \fn{ghost\_lvalue\_ok}(\Gamma, g', t) \\\\
+   \tyterm{\Gamma}{g'}{t}{\tau} \\
+   \tycall{\Gamma}{g'}{f}{\seq{\tau}}{\seq{t}}{\sigma'} \\\\
+   \completeif{g'}{\tau} \\
+   \fn{cast\_result\_type}(\Gamma, g', \sigma', \opt{\sigma}) = \tau}
+  {\tystmt{\Gamma}{g}{\sAssignCall{g'}{t}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}}{\Gamma}}
+\and
+\Rule{TS-Swap}
+  {\modele{g}{g'} \\
+   \fn{is\_writable\_lvalue}(\Gamma, t_1) \\
+   \fn{is\_writable\_lvalue}(\Gamma, t_2) \\\\
+   \fn{ghost\_lvalue\_ok}(\Gamma, g', t_1) \\
+   \fn{ghost\_lvalue\_ok}(\Gamma, g', t_2) \\\\
+   \tyterm{\Gamma}{g'}{t_1}{\tau} \\
+   \completeif{g'}{\tau} \\
+   \tyterm{\Gamma}{g'}{t_2}{\tau}}
+  {\tystmt{\Gamma}{g}{\sSwap{g'}{t_1}{t_2}}{\Gamma}}
+\end{mathpar}
+
+The left-hand side of an assignment is an lvalue that can be written,
+and the two sides have the same type; there are no implicit
+conversions. In an executable assignment the type is complete, since
+the right-hand side is in a value position. A swap asks of both
+operands what an assignment asks of its left-hand side. The type of an
+executable swap must be complete as well, although the operands of a
+swap are place positions and the values that it exchanges may own
+storage (\cref{sec:exec-assign}).
+
+These rules, with \rref{TS-VarDecl-Ref} and \rref{TS-Arg-Ref}, keep
+the ghost variables and the executable variables apart. A ghost
+statement writes to ghost variables only, by the premise
+$\fn{ghost\_lvalue\_ok}$. An executable statement writes to executable
+variables only, because the lvalue is typed in executable mode, where
+a ghost variable has no type. What a ghost statement \emph{reads} is
+not restricted.
+
+\section{Return}\label{sec:ts-return}
+
+\begin{mathpar}
+\Rule{TS-Return}
+  {g = \sel{\Gamma}{\teFunctionGhost} \\
+   \tyterm{\Gamma}{g}{t}{\sel{\Gamma}{\teReturnType}}}
+  {\tystmt{\Gamma}{g}{\sReturn{t}}{\Gamma}}
+\end{mathpar}
+
+The term of a $\kw{return}$ has the result type of the function whose
+body is being typed. The first premise says where a $\kw{return}$ may
+stand. In an executable function it must be in executable mode: it
+cannot be inside a ghost loop or a ghost match, nor in the proof of an
+assertion, all of which are typed in ghost mode. In a ghost function
+every statement is typed in ghost mode (\cref{sec:fun-def-typing}),
+and the premise always holds.
+
+The rule has no condition on the completeness of the type. The
+returned value is in a value position of the call
+(\cref{sec:value-positions-statements}), and the condition is one of
+the well-formed environment: the result type of an executable function
+is complete (\cref{tab:wf-env}, conditions 6 and 17).
+
+\section{Match}\label{sec:ts-match}
+
+\begin{mathpar}
+\Rule{TS-Match}
+  {\modele{g}{g'} \\
+   \tyterm{\Gamma}{g'}{t}{\sigma} \\
+   \patcompat{p_i}{\sigma} \text{ for } i = 1,\dots,n \\\\
+   \tystmts{\upd{\Gamma}{\teProofTopLevel := \false}}{g'}{\seq{s}_i}{\Gamma_i}
+      \text{ for } i = 1,\dots,n}
+  {\tystmt{\Gamma}{g}{\sMatch{g'}{t}{\sarm{p_1}{\seq{s}_1} \armsep \dots
+                                      \armsep \sarm{p_n}{\seq{s}_n}}}{\Gamma}}
+\end{mathpar}
+
+The scrutinee is typed in the mode of the flag, every pattern must be
+compatible with its type (\cref{sec:typing-match}), and every arm is a
+scope, typed in the mode of the flag. The scrutinee is in a place
+position and its type need not be complete. Unlike the match of terms
+(\rref{T-Match}), a match statement may have no arms at all, $n = 0$.
+As there, the patterns need not be exhaustive, and a match in which no
+pattern matches is an error of evaluation (\rref{X-Match-NoArm}); a
+match without arms never has a normal outcome.
+
+\section{Loops}\label{sec:ts-while}
+
+\begin{mathpar}
+\Rule{TS-While}
+  {\modele{g}{g'} \\
+   \tyterm{\Gamma}{g'}{t}{\tyBool} \\
+   \tyterm{\Gamma}{\Ghost}{u_j}{\tyBool} \text{ for } j = 1,\dots,m \\\\
+   \fn{has\_valid\_decreases\_type}(\Gamma, \opt{t}_1) \\
+   \tystmts{\upd{\Gamma}{\teProofTopLevel := \false}}{g'}{\seq{s}}{\Gamma'}}
+  {\tystmt{\Gamma}{g}{\sWhile{g'}{t}{u_1,\dots,u_m}{\opt{t}_1}{\seq{s}}}{\Gamma}}
+\end{mathpar}
+
+The condition of a loop is a boolean in the mode of the flag, and the
+body is a scope, typed in that mode. The invariants and the
+decreases-term are ghost code whatever the flag: the invariants are
+booleans in ghost mode, and the optional decreases-term $\opt{t}_1$
+satisfies
+$\fn{has\_valid\_decreases\_type}(\Gamma, \opt{t}_1)$, which holds if
+the term is absent, or if it is a term $t_1$ with
+\[
+\tyterm{\Gamma}{\Ghost}{t_1}{\tau} \text{ for a type } \tau \text{ with }
+\fn{is\_valid\_decreases\_type}(\tau) .
+\]
+The invariants and the decreases-term are typed in the context of the
+loop, so they cannot mention a variable that the body declares.
+
+\paragraph{Valid decreases types.}
+The types that a decreases-term may have are given by the predicate
+\isa{is\_valid\_decreases\_type}:
+\begin{center}
+\begin{tabular}{@{}l@{\qquad}>{\raggedright\arraybackslash}p{0.6\textwidth}@{}}
+\toprule
+$\tau$ & $\fn{is\_valid\_decreases\_type}(\tau)$ holds \\
+\midrule
+$\tyBool$, $\tyFiniteInt{\sg}{w}$, $\tyMathInt$ & always \\
+$\tyRecord{l_1 : \tau_1, \dots, l_n : \tau_n}$ &
+  if $l_1, \dots, l_n = \fn{tuple\_field\_names}(n)$, and
+  $\fn{is\_valid\_decreases\_type}(\tau_i)$ for every $i$ \\
+any other type & never \\
+\bottomrule
+\end{tabular}
+\end{center}
+So a decreases-term is a boolean, an integer, or a tuple
+(\cref{sec:tuples}) of terms of valid decreases types; the tuple may
+be empty and tuples may be nested. The same predicate is asked of the
+decreases-term of a function (\cref{sec:fun-def-typing}).
+
+A value of a valid decreases type is one that the order of
+\cref{sec:decreases-order} can compare: if $\vty{v}{\tau}$ and
+$\fn{is\_valid\_decreases\_type}(\tau)$, then
+$\fn{decreases\_value\_error}(v)$ is not $\owrong$
+(\isa{decreases\_value\_error\_sound}). It can be $\oerror$, for a
+mathematical integer that is negative.
+
+The decreases-term is optional, and the rule asks nothing of a loop
+without one. Such a loop is well-typed and need not terminate
+(\cref{sec:exec-termination}).
+
+\section{Obtain}\label{sec:ts-obtain}
+
+\begin{mathpar}
+\Rule{TS-Obtain}
+  {\wk{\Gamma}{\tau} \\
+   \tyterm{\bind{\Gamma}{x}{\tau}{\Ghost}{\cMut}}{\Ghost}{t}{\tyBool}}
+  {\tystmt{\Gamma}{g}{\sObtain{\lambda}{x}{\tau}{t}}
+          {\bind{\Gamma}{x}{\tau}{\Ghost}{\cMut}}}
+\end{mathpar}
+
+The statement declares the ghost variable $x$, of any well-kinded
+type, and its condition is a boolean in ghost mode in the context that
+has $x$. The variable stays in scope after the statement and can be
+assigned. The rule has no premise on the mode, and it ignores the tag
+$\lambda$.
+
+\section{Proof statements}\label{sec:ts-proof}
+
+The remaining statements exist for a verifier of programs
+(\cref{sec:syntax-statements}). Two components of the context serve
+their typing and nothing else. The \emph{proof goal}
+$\sel{\Gamma}{\teProofGoal}$ is an optional term: inside the proof of
+an assertion it is what remains to be shown, and outside any proof it
+is absent. The boolean $\sel{\Gamma}{\teProofTopLevel}$ says whether
+the statement being typed stands directly in the list of statements
+that is the proof, and not in a block, a loop or a match inside it.
+
+\begin{mathpar}
+\Rule{TS-Assert}
+  {\tyterm{\Gamma}{\Ghost}{t}{\tyBool} \\
+   \tystmts{\upd{\Gamma}{\teProofGoal := t,\; \teProofTopLevel := \true}}
+           {\Ghost}{\seq{s}}{\Gamma'}}
+  {\tystmt{\Gamma}{g}{\sAssert{t}{\seq{s}}}{\Gamma}}
+\and
+\Rule{TS-Assert-Star}
+  {\sel{\Gamma}{\teProofGoal} \neq \none \\
+   \tystmts{\upd{\Gamma}{\teProofTopLevel := \true}}{\Ghost}{\seq{s}}{\Gamma'}}
+  {\tystmt{\Gamma}{g}{\sAssert{\assertStar}{\seq{s}}}{\Gamma}}
+\and
+\Rule{TS-Assume}
+  {\tyterm{\Gamma}{\Ghost}{t}{\tyBool}}
+  {\tystmt{\Gamma}{g}{\sAssume{t}}{\Gamma}}
+\and
+\Rule{TS-ShowHide}
+  {f \in \dom(\sel{\Sigma}{\teFunctions})}
+  {\tystmt{\Gamma}{g}{\sShowHide{\sh}{f}}{\Gamma}}
+\end{mathpar}
+
+The condition of an assertion is a boolean in ghost mode. Its body,
+the proof, is a scope that is typed in ghost mode with the condition
+as the proof goal. An assertion without a condition asserts the goal
+of the proof in which it stands: there must be one, and its body is
+typed with the same goal. Either way the statements of the body are at
+the top level of a proof. The condition of an $\kw{assume}$ is a
+boolean in ghost mode. The name of a $\shShow$ or $\shHide$ must be
+that of a function of the signature; a local variable of the same name
+makes no difference.
+
+\begin{mathpar}
+\Rule{TS-Fix}
+  {\sel{\Gamma}{\teProofGoal} = \tmQuantifier{\qForall}{y}{\tau}{t} \\
+   \wk{\Gamma}{\tau} \\
+   \sel{\Gamma}{\teProofTopLevel}}
+  {\tystmt{\Gamma}{\Ghost}{\sFix{x}{\tau}}
+          {\upd{(\bind{\Gamma}{x}{\tau}{\Ghost}{\cConst})}{\teProofGoal := t}}}
+\and
+\Rule{TS-Use}
+  {\sel{\Gamma}{\teProofGoal} = \tmQuantifier{\qExists}{y}{\tau}{t'} \\
+   \tyterm{\Gamma}{\Ghost}{t}{\tau} \\
+   \sel{\Gamma}{\teProofTopLevel}}
+  {\tystmt{\Gamma}{\Ghost}{\sUse{t}}{\upd{\Gamma}{\teProofGoal := t'}}}
+\end{mathpar}
+
+These two statements work on the proof goal, and are typed only in
+ghost mode, where there is a goal of the right form, and at the top
+level of the proof. The statement $\sFix{x}{\tau}$ needs a goal that
+is a universal quantifier over the type $\tau$; in the theory the type
+of the statement and the type of the quantifier are compared, which
+the rule expresses by the one letter. It declares $x$ as a ghost
+constant and makes the body of the quantifier the goal. The statement
+$\sUse{t}$ needs a goal that is an existential quantifier, and a term
+of the type of its variable; the body of the quantifier becomes the
+goal.
+
+In both rules the new goal is the body $t$ of the quantifier as it
+stands. The variable $y$ of the quantifier need not be the $x$ of the
+$\kw{fix}$, and it is not renamed to $x$; the witness of a $\kw{use}$
+is not substituted for it. The goal that the context carries after the
+statement may therefore mention a variable that is not in scope, and
+nothing asks that it be well-typed. The typing rules look at the goal
+for one thing only, the quantifier at its head
+(\cref{app:limitations}).
+
+Since a block, a loop and the arm of a match set $\teProofTopLevel$ to
+$\false$ and leave the goal alone, a $\kw{fix}$ or a $\kw{use}$ cannot
+stand inside one of them, and an assertion without a condition can:
+its body is at the top level again, with the goal of the enclosing
+proof. Nothing in the rules asks that a proof end with a goal of a
+particular form, and no rule looks at the goal that the body of an
+assertion leaves behind. What a proof has to establish is the business
+of a verifier, which this document does not define
+(\cref{sec:exec-proof}).
+
+\begin{example}
+In a context $\Gamma$ without a goal and in either mode, consider the
+statement
+\[
+\sAssert{\tmQuantifier{\qForall}{x}{\tyMathInt}
+          {\tmQuantifier{\qExists}{y}{\tyMathInt}{\tmBinop{\opLess}{x}{y}}}}
+        {\;\sFix{a}{\tyMathInt},\;\;
+          \sUse{\tmBinop{\opAdd}{a}{\tmCast{\tyMathInt}{1}}}\;}
+\]
+The condition has the type $\tyBool$ in ghost mode, by
+\rref{T-Quantifier} twice and \rref{T-Binop-Ordering}. By
+\rref{TS-Assert} the body is typed in the context $\Gamma_1$, which is
+$\Gamma$ with the condition as its goal and with $\teProofTopLevel$
+true.
+\begin{enumerate}[nosep]
+\item The goal of $\Gamma_1$ is a universal quantifier over
+  $\tyMathInt$, so \rref{TS-Fix} applies to $\sFix{a}{\tyMathInt}$.
+  The context after it is
+  $\Gamma_2 = \bind{\Gamma_1}{a}{\tyMathInt}{\Ghost}{\cConst}$ with the
+  goal $\tmQuantifier{\qExists}{y}{\tyMathInt}{\tmBinop{\opLess}{x}{y}}$.
+\item The goal of $\Gamma_2$ is an existential quantifier over
+  $\tyMathInt$, and
+  $\tyterm{\Gamma_2}{\Ghost}{\tmBinop{\opAdd}{a}{\tmCast{\tyMathInt}{1}}}{\tyMathInt}$
+  by \rref{T-Var}, \rref{T-LitInt}, \rref{T-Cast} and
+  \rref{T-Binop-Arith}. So \rref{TS-Use} applies, and the context after
+  it is $\Gamma_2$ with the goal $\tmBinop{\opLess}{x}{y}$.
+\end{enumerate}
+The statement is well-typed, and the context after it is $\Gamma$. The
+goal of step 1 speaks of $x$ where a reader would expect $a$, and the
+last goal speaks of $x$ and $y$, neither of which is a variable of the
+context.
+\end{example}
+
+\section{Value positions}\label{sec:ts-value-positions}
+
+The static part of the rule on value positions
+(\cref{sec:value-positions}) continues in the rules of this chapter. A
+statement that stores the value of a term, or the result of a call,
+asks that the type be complete if the statement is executable:
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+rule & the type that must be complete, if the flag is $\NotGhost$ \\
+\midrule
+\rref{TS-VarDecl-Var} & the type of the variable, which is that of the term \\
+\rref{TS-VarDeclCall} & the type of the variable, which is that of the
+  result after the cast \\
+\rref{TS-Assign} & the type of the two sides \\
+\rref{TS-AssignCall} & the type of the left-hand side, which is that of
+  the result after the cast \\
+\rref{TS-Swap} & the type of the two operands \\
+\bottomrule
+\end{tabular}
+\end{center}
+The first four are the value positions of
+\cref{tab:value-positions-statements} whose type is not a boolean. For
+the value that a function returns, the condition is on the result type
+in the signature (\cref{sec:ts-return}). The condition of
+\rref{TS-Swap} has no check of evaluation beside it. In all five rules
+the condition goes by the flag of the statement, as the check of
+evaluation goes by the mode that the flag gives
+(\cref{sec:value-positions-statements}).
+
+\section{The body environment of a function}\label{sec:body-env}
+
+The body of a function is typed in an environment that is made from
+the signature of the function and the names of its parameters. For an
+environment $(\Sigma, \Gamma)$, a list of names
+$\seq{x} = x_1, \dots, x_n$ and a function signature $\phi$ with the
+parameters $(\tau_1, \vr_1, g_1), \dots, (\tau_n, \vr_n, g_n)$, the
+\emph{body environment}
+\[
+\fn{module\_body\_env\_for}((\Sigma, \Gamma), \seq{x}, \phi)
+\]
+has the signature $\Sigma$ and the context that is $\Gamma$ with every
+component replaced:
+\begin{center}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.68\textwidth}@{}}
+\toprule
+$\teLocalVars$ & the map that takes each $x_i$ to $\tau_i$ \\
+$\teGhostLocals$ & all of $x_1, \dots, x_n$ if
+  $\sel{\phi}{\fiGhost} = \Ghost$; otherwise the $x_i$ with
+  $g_i = \Ghost$ \\
+$\teConstLocals$ & the $x_i$ with $\vr_i = \vrVar$ \\
+$\teTypeVars$ & $\sel{\Sigma}{\teAbstractTypes} \cup \sel{\phi}{\fiTyArgs}$ \\
+$\teRuntimeTypeVars$ &
+  $(\sel{\Sigma}{\teAbstractTypes} \cap \sel{\Gamma}{\teRuntimeTypeVars})
+   \cup \sel{\phi}{\fiTyArgs}$ if $\sel{\phi}{\fiGhost} = \NotGhost$;
+  otherwise
+  $\sel{\Sigma}{\teAbstractTypes} \cap \sel{\Gamma}{\teRuntimeTypeVars}$ \\
+$\teReturnType$ & $\sel{\phi}{\fiReturnType}$ \\
+$\teFunctionGhost$ & $\sel{\phi}{\fiGhost}$ \\
+$\teFunctionImpure$ & $\sel{\phi}{\fiImpure}$ \\
+$\teProofGoal$ & absent \\
+$\teProofTopLevel$ & $\false$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+So the body sees its parameters, its type parameters and the abstract
+types, and nothing else of $\Gamma$ except which of the abstract types
+are runtime types. A parameter that is passed by value is a constant
+in the body, and a reference parameter can be assigned. In a ghost
+function every parameter is a ghost variable, and no type parameter is
+known to stand for a runtime type. In an executable function the type
+variables of the body environment are those of the scope
+$\scopeof{\Gamma}{\sel{\phi}{\fiTyArgs}}$ in which well-formedness
+reads the types of the signature (\cref{sec:scopes}), so that what
+\cref{tab:wf-env} says of the types of the parameters holds of them as
+the types of variables of the body.
+
+The definition is used with as many names as there are parameters,
+and with distinct ones (\cref{sec:fun-def-typing}).
+
+The interpreter's side of the definition has the function
+$\fn{body\_env\_for}$ of \cref{sec:fun-matches}, which differs in the
+two rows of the type variables only: it has no abstract types there.
+The two are the same environment when
+$\sel{\Sigma}{\teAbstractTypes}$ is empty
+(\isa{module\_body\_env\_for\_eq\_body\_env\_for}).
+
+\section{Contracts}\label{sec:contract-typing}
+
+The preconditions and postconditions of a function are terms in its
+signature, and a signature has no names for the parameters
+(\cref{sec:funinfo}). A contract speaks of them by position, through
+names that are reserved for the purpose. For a function with $n$
+parameters:
+\begin{align*}
+\fn{contract\_arg\_names}(n) &= \argname{0}, \dots, \argname{(n{-}1)} \\
+\fn{contract\_old\_names}(n) &= \oldname{0}, \dots, \oldname{(n{-}1)} \\
+\fn{contract\_post\_names}(n) &=
+  \fn{contract\_arg\_names}(n),\; \fn{contract\_old\_names}(n),\; \retname
+\end{align*}
+The number in a name is written in decimal digits, and the counting
+starts at $0$. In a contract, $\argname{i}$ is the parameter at
+position $i$; $\oldname{i}$ is the value that this parameter had when
+the function was called; and $\retname$ is the value that the function
+returns. The last two are for postconditions. \Cref{sec:exec-call-contract}
+says how a call binds the names.
+
+A precondition is typed in the body environment of the function, with
+the positional names in the place of the names of the parameters. For
+a postcondition the body environment is made from a signature that has
+the additional names as further parameters:
+\begin{align*}
+\fn{post\_funinfo}(\phi) = \phi[\, \fiTmArgs :={}
+  & (\tau_1, \vr_1, g_1), \dots, (\tau_n, \vr_n, g_n), \\
+  & (\tau_1, \vrVar, \Ghost), \dots, (\tau_n, \vrVar, \Ghost),\;
+    (\sel{\phi}{\fiReturnType}, \vrVar, \Ghost) \,]
+\end{align*}
+where $(\tau_1, \vr_1, g_1), \dots, (\tau_n, \vr_n, g_n)$ are the
+parameters of $\phi$. So in a postcondition $\oldname{i}$ has the type
+of the parameter at position $i$ and $\retname$ the result type, and
+both are ghost constants.
+
+\begin{definition}[Well-typed contract]\label{def:contract-typed}
+The contract of a function signature $\phi$ with $n$ parameters is
+\emph{well-typed} in the environment $(\Sigma, \Gamma)$
+(\isa{fun\_contracts\_well\_typed}) if
+\begin{enumerate}[nosep]
+\item $\tyterm{\Gamma_{\mathrm{pre}}}{\Ghost}{t}{\tyBool}$ for every
+  precondition $t$ of $\sel{\phi}{\fiRequires}$, where
+  $\Gamma_{\mathrm{pre}}$ is the context of
+  $\fn{module\_body\_env\_for}((\Sigma,\Gamma),\,
+     \fn{contract\_arg\_names}(n),\, \phi)$; and
+\item $\tyterm{\Gamma_{\mathrm{post}}}{\Ghost}{t}{\tyBool}$ for every
+  postcondition $t$ of $\sel{\phi}{\fiEnsures}$, where
+  $\Gamma_{\mathrm{post}}$ is the context of
+  $\fn{module\_body\_env\_for}((\Sigma,\Gamma),\,
+     \fn{contract\_post\_names}(n),\, \fn{post\_funinfo}(\phi))$.
+\end{enumerate}
+\end{definition}
+
+A contract is ghost code, of executable functions as of ghost ones: it
+may use quantifiers, ghost functions and $\kw{allocated}$, and it may
+read ghost and executable parameters alike. A precondition cannot
+mention $\oldname{i}$ or $\retname$, which are not in its context. The
+contract does not see the names that the definition of the function
+gives to the parameters.
+
+The theories define the condition for an arbitrary function that
+makes a body environment from a list of names and a signature
+(\isa{contracts\_typed\_in}). \Cref{def:contract-typed} is the
+instance for $\fn{module\_body\_env\_for}$; condition 8 of
+\cref{sec:fun-matches} is the instance for $\fn{body\_env\_for}$.
+
+\section{Function definitions}\label{sec:fun-def-typing}
+
+A signature declares a function. Its \emph{definition}
+(\isa{CoreFunction}) is a record $f$ with three components:
+\begin{center}
+\begin{tabular}{@{}lp{0.72\textwidth}@{}}
+\toprule
+$\sel{f}{\cfArgs}$ & the names of the parameters, a list of names \\
+$\sel{f}{\cfBody}$ & the body, an optional list of statements; a
+  function without a body is an \emph{extern} function
+  (\cref{sec:extern}) \\
+$\sel{f}{\cfDecreases}$ & an optional term, the decreases-term of the
+  function \\
+\bottomrule
+\end{tabular}
+\end{center}
+Definitions are held by modules (\cref{ch:modules}), apart from the
+signatures, and a module is well-typed only if each of its
+definitions is well-typed for the signature of the same name.
+
+\begin{definition}[Well-typed function definition]\label{def:fun-def-typed}
+A function definition $f$ is \emph{well-typed for} the signature
+$\phi$ in the environment $(\Sigma, \Gamma)$ if the following hold,
+where $\seq{x} = \sel{f}{\cfArgs}$ and $\Gamma_b$ is the context of
+$\fn{module\_body\_env\_for}((\Sigma,\Gamma), \seq{x}, \phi)$.
+\begin{enumerate}[nosep]
+\item $\len{\seq{x}} = \len{\sel{\phi}{\fiTmArgs}}$.
+\item The names $\seq{x}$ are distinct.
+\item If $\sel{f}{\cfBody}$ is a list of statements $\seq{s}$, then
+  $\tystmts{\Gamma_b}{\sel{\phi}{\fiGhost}}{\seq{s}}{\Gamma'}$ for some
+  $\Gamma'$.
+\item The contract of $\phi$ is well-typed in $(\Sigma, \Gamma)$
+  (\cref{def:contract-typed}).
+\item $\fn{has\_valid\_decreases\_type}(\Gamma_b, \sel{f}{\cfDecreases})$.
+\end{enumerate}
+\end{definition}
+
+These are the conditions that \isa{module\_functions\_well\_typed}
+asks of every function that a module defines
+(\cref{ch:modules}).
+
+The body of an executable function is typed in executable mode and
+that of a ghost function in ghost mode. In ghost mode every statement
+with a flag has the flag $\Ghost$ (\cref{sec:ts-flags}), so that a
+ghost function is ghost code throughout. The body is typed without a
+proof goal: the statements $\kw{fix}$ and $\kw{use}$ and the assertion
+without a condition can occur only inside the proof of an assertion
+with a condition.
+
+Nothing asks that the body return. A body whose execution reaches its
+end without a $\kw{return}$ is well-typed, and it is an error of
+evaluation when it happens (\rref{C-Body-NoReturn}).
+
+The decreases-term is a ghost term over the parameters under the
+names of the definition, where the contract has the positional names.
+Its type is a valid decreases type (\cref{sec:ts-while}). An extern
+function has a contract, which condition 4 types, and may have a
+decreases-term, which is typed as that of any other function. A
+function without a decreases-term is well-typed, and Core does not
+forbid recursion: a function may call itself, directly or through
+others, with a decreases-term or without one
+(\cref{sec:exec-call-decreases}).
+
+\section{Properties of the judgement}\label{sec:ts-props}
+
+The following facts about the judgement are proved in the theories.
+Where two names are given, the second is that of the same fact for
+lists of statements.
+\begin{itemize}
+\item A statement changes the local variables and the proof goal of
+  the context and nothing else: if $\tystmt{\Gamma}{g}{s}{\Gamma'}$,
+  then $\Gamma$ and $\Gamma'$ agree on their fixed part
+  (\cref{sec:env-ops}; \isa{core\_statement\_type\_fixed\_eq},
+  \isa{core\_statement\_list\_type\_fixed\_eq}).
+
+\item If $(\Sigma, \Gamma)$ is well-formed and
+  $\tystmt{\Gamma}{g}{s}{\Gamma'}$, then $(\Sigma, \Gamma')$ is
+  well-formed
+  (\isa{core\_statement\_type\_preserves\_well\_formed},
+  \isa{core\_statement\_list\_type\_preserves\_well\_formed}).
+
+\item A statement does not create a proof goal: if
+  $\tystmt{\Gamma}{g}{s}{\Gamma'}$ and $\sel{\Gamma}{\teProofGoal}$ is
+  absent, then $\sel{\Gamma'}{\teProofGoal}$ is absent
+  (\isa{core\_statement\_type\_preserves\_proof\_goal\_none}).
+
+\item For statements the ghost mode is the one that demands more,
+  outside proofs: if $\tystmt{\Gamma}{\Ghost}{s}{\Gamma'}$,
+  $\sel{\Gamma}{\teFunctionGhost} = \NotGhost$ and
+  $\sel{\Gamma}{\teProofGoal}$ is absent, then
+  $\tystmt{\Gamma}{\NotGhost}{s}{\Gamma'}$
+  (\isa{core\_statement\_type\_ghost\_to\_notghost},
+  \isa{core\_statement\_list\_type\_ghost\_to\_notghost}). The
+  converse fails: a statement with the flag $\NotGhost$ is not typed
+  in ghost mode. For terms it is the other way round
+  (\cref{sec:typing-props}).
+
+\item The result type of a call is well-kinded, and in executable
+  mode a runtime type: if $(\Sigma, \Gamma)$ is well-formed and
+  $\tycall{\Gamma}{g}{f}{\seq{\tau}}{\seq{t}}{\tau}$, then
+  $\wk{\Gamma}{\tau}$ and $\runtimeif{\Gamma}{g}{\tau}$
+  (\isa{core\_impure\_call\_type\_well\_kinded\_and\_runtime}).
+\end{itemize}
+
+The body environments are well-formed. If $(\Sigma, \Gamma)$ is
+well-formed, $\sel{\Sigma}{\teFunctions}(f) = \phi$ and $\seq{x}$ is a
+list of as many names as $\phi$ has parameters, then
+$\fn{module\_body\_env\_for}((\Sigma,\Gamma), \seq{x}, \phi)$ is
+well-formed (\isa{module\_body\_env\_for\_well\_formed}); and so is
+$\fn{module\_body\_env\_for}((\Sigma,\Gamma), \seq{x}, \fn{post\_funinfo}(\phi))$
+for a list $\seq{x}$ of as many names as $\fn{post\_funinfo}(\phi)$
+has parameters (\isa{module\_body\_env\_for\_well\_formed\_post}). The
+environments in which the body, the decreases-term and the contract of
+a function are typed are therefore well-formed, and with the second
+fact above so is the context of every statement of a body.

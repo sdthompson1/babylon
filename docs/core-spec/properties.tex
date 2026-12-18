@@ -1,0 +1,661 @@
+\chapter{Properties}\label{ch:properties}
+
+This chapter states the theorems about typing and evaluation that are
+proved in the theories. It proves nothing: each theorem is given in
+the notation of this document, with the name that it has in the
+theories, and with a few sentences on what it says and on what it does
+not say. The hypotheses are those of the theories, none left out.
+
+Some theorems are about one definition and are stated where that
+definition is. They are not repeated here:
+\begin{itemize}[nosep]
+\item on the types of values, \cref{thm:type-inhabited};
+\item on the fuel and the depth of the interpreter,
+  \cref{thm:fuel-mono,thm:depth-mono};
+\item on quantifiers and $\kw{obtain}$,
+  \cref{thm:quantifier-outcome,thm:obtain-outcome};
+\item on termination,
+  \cref{thm:decreases-wf,thm:core-termination,thm:core-termination-statements},
+  of which \cref{sec:props-termination} says a little more;
+\item on the initial state of a program,
+  \cref{thm:initial-state-defined,thm:initial-state-matches,thm:initial-state-termination};
+\item on linking,
+  \cref{thm:subst-closure,thm:link-perm,thm:link-invariant,thm:link-well-typed,thm:link-collapse};
+\item on the erasure of ghost code, the theorems of \cref{ch:erasure}.
+\end{itemize}
+\Cref{sec:corr-theorems} lists every theorem of the document with its
+theory.
+
+The theorems of the theories about evaluation are about the
+interpreter: they speak of a run at some depth and with some fuel.
+Here they are stated of the relations of
+\cref{def:evaluation,def:execution}. Nothing is lost by this. A
+statement of the form ``whenever the interpreter returns a result of
+such a kind, at any depth and fuel, then \dots'' is the same as
+``whenever the outcome is of such a kind, then \dots'', because an
+outcome is a result of the interpreter at some depth and fuel, other
+than \isa{InsufficientFuel}.
+
+An outcome of a statement or of a list of statements is \emph{normal}
+if it is $\exCont{S'}$ or $\exRet{S'}{v}$; the state $S'$ is then
+\emph{the state of the outcome} (\isa{result\_state}).
+
+\section{Typing}\label{sec:props-typing}
+
+Facts about the typing judgements that are used throughout the
+definition are listed with the judgements, in
+\cref{sec:typing-props,sec:ts-props}. Two of them are theorems about
+the judgement for terms as a whole.
+
+\begin{theorem}[\isain{core\_term\_type\_NotGhost\_imp\_Ghost}{CoreTypecheckLemmas}]
+\label{thm:mode-weakening}
+If $\tyterm{\Gamma}{g}{t}{\tau}$, then
+$\tyterm{\Gamma}{\Ghost}{t}{\tau}$.
+\end{theorem}
+
+The theorem has no hypothesis about the environment. It says something
+for $g = \NotGhost$ only: every condition that a rule imposes in
+executable mode is absent or weaker in ghost mode, so that ghost code
+may contain every term that executable code may contain. The converse
+fails, and for statements the relation between the two modes is the
+other way round (\cref{sec:ts-props}).
+
+\begin{theorem}[\isa{apply\_subst\_to\_term\_preserves\_typing}]
+\label{thm:subst-typing}
+Let $(\Sigma, \Gamma)$ be well-formed and
+$\tyterm{\Gamma}{g}{t}{\tau}$, and let $\theta$ be a type substitution
+such that
+\begin{enumerate}[nosep]
+\item $\wk{\Gamma}{\sigma}$ for every type $\sigma$ in the range of
+  $\theta$;
+\item if $g = \NotGhost$, then $\runtime{\Gamma}{\sigma}$ for every
+  type $\sigma$ in the range of $\theta$;
+\item $\complete{\sigma}$ for every type $\sigma$ in the range of
+  $\theta$;
+\item $\applysubst{\theta}{\sigma} = \sigma$ for the type
+  $\sigma = \sel{\Gamma}{\teLocalVars}(x)$ of every local variable $x$;
+\item $\applysubst{\theta}{(\sel{\Gamma}{\teReturnType})} =
+  \sel{\Gamma}{\teReturnType}$; and
+\item no element of $\sel{\Sigma}{\teAbstractTypes}$ is in
+  $\dom(\theta)$.
+\end{enumerate}
+Then $\tyterm{\Gamma}{g}{\applysubst{\theta}{t}}{\applysubst{\theta}{\tau}}$.
+\end{theorem}
+
+The theorem is a lemma of the theory \isa{TypeSubstPreservation}.
+The substitution is applied to the term and to its type
+(\cref{sec:subst}), and the environment is the same on both sides.
+Conditions 4 to 6 are what makes this possible: the substitution
+leaves alone the types to which the environment is committed. Without
+condition 4 the statement is false. If $x$ is a local variable of the
+type $\alpha$, the term $\tmVar{x}$ has the type $\alpha$, and after a
+substitution for $\alpha$ it is the same term with the same type, not
+the type $\applysubst{\theta}{\alpha}$. Conditions 1 to 3 are about the
+types that the substitution puts in. They take the place of types of
+the term on which the rules make these checks: the types that occur in
+a term are well-kinded, in executable mode they are runtime types, and
+the type arguments of calls and constructors and the types of the
+terms in value positions are complete (\cref{sec:value-positions}).
+
+The same holds of the judgement for the calls of statements
+(\cref{sec:ts-calls}), under the same six conditions: if
+$\tycall{\Gamma}{g}{f}{\seq{\tau}}{\seq{t}}{\tau}$, then the call of
+$f$ with the type arguments $\applysubst{\theta}{\tau_j}$ and the
+arguments $\applysubst{\theta}{t_i}$ has the type
+$\applysubst{\theta}{\tau}$
+(\isa{apply\_subst\_core\_impure\_call\_type}).
+
+\section{Determinism}\label{sec:props-determinism}
+
+\begin{theorem}[\isain{term\_outcome\_unique}{CoreInterpQuantifier}, \isa{statement\_outcome\_unique}]
+\label{thm:determinism}
+A term has at most one outcome in a state: if $\evterm{S}{t}{r_1}$ and
+$\evterm{S}{t}{r_2}$, then $r_1 = r_2$. A statement has at most one
+outcome in a state: if $\exstmt{S}{s}{r_1}$ and $\exstmt{S}{s}{r_2}$,
+then $r_1 = r_2$.
+\end{theorem}
+
+For lists of statements and for calls the theories state the same of
+the interpreter: two runs from the same state, at any depths and
+fuels, of which neither returns \isa{InsufficientFuel}, return the
+same (\isa{interp\_statement\_list\_unique},
+\isa{interp\_function\_call\_unique}, beside
+\isa{interp\_term\_unique} and \isa{interp\_statement\_unique}, of
+the theory \isa{CoreInterpFuelMono}). For lists of terms and for
+lvalues the theories have no lemma of this form. The argument is the
+same, and it uses nothing but \cref{thm:fuel-mono,thm:depth-mono},
+which are about all six functions: two runs are compared with the run
+at an upper bound of their depths and the larger of their fuels.
+
+The outcomes $\oerror$ and $\owrong$ are outcomes like the others, so
+that the theorem includes that an evaluation which fails cannot also
+succeed. Nothing in the rules is a choice. The witness of an
+$\kw{obtain}$ is a function of its tag and of the set of values that
+satisfy the condition (\cref{sec:exec-obtain}), and an extern function
+is a function of the world, the type arguments and the argument values
+(\cref{sec:extern}). What a program does not determine is in the state
+in which it starts: the world, the allocation oracle and the extern
+functions (\cref{sec:initial-state}).
+
+\section{Type soundness}\label{sec:type-soundness}
+
+Type soundness says that a well-typed term or statement does not have
+the outcome $\owrong$, and that what it computes has the type that the
+typing rules gave it. The second half needs a relation between
+outcomes and types for each of the five kinds of outcome.
+
+A store typing $\storety'$ \emph{extends} a store typing $\storety$,
+written $\stext{\storety}{\storety'}$, if $\storety$ is an initial
+segment of $\storety'$: the cells that $\storety$ knows keep their
+types, and $\storety'$ may have more cells after them
+(\isa{storeTyping\_extends}).
+
+\begin{definition}[Sound outcomes]\label{def:sound-outcomes}
+Let $(\Sigma, \Gamma)$ be an environment, $S$ a state and $\storety$ a
+store typing. In each of the following, an outcome $\oerror$ is sound
+and an outcome $\owrong$ is not.
+\begin{enumerate}
+\item A value $v$, as the outcome of a term in $S$, is \emph{sound for
+  the type} $\tau$ if
+  $\vty{v}{\applysubst{\sel{S}{\isTyArgs}}{\tau}}$
+  (\isa{sound\_term\_result}).
+\item A list of values $\seq{v}$, as the outcome of a list of terms in
+  $S$, is sound for the types $\seq{\tau}$ if the two lists have the
+  same length and
+  $\vty{v_i}{\applysubst{\sel{S}{\isTyArgs}}{\tau_i}}$ for every $i$
+  (\isa{sound\_term\_results}).
+\item A place $(a, \seq{\pi})$, as the outcome of an lvalue in $S$, is
+  sound for the type $\tau$ under $\storety$ if
+  $a < \len{\sel{S}{\isStore}}$ and
+  $\fn{type\_at\_path}(\storety(a), \seq{\pi}) =
+   \applysubst{\sel{S}{\isTyArgs}}{\tau}$
+  (\isa{sound\_lvalue\_result}).
+\item An outcome of a statement, or of a list of statements, is sound
+  for the contexts $\Gamma$ and $\Gamma'$ under $\storety$
+  (\isa{sound\_statement\_result}) if it is
+  \begin{itemize}[nosep]
+  \item $\exCont{S'}$, and there is a store typing $\storety'$ with
+    $\stext{\storety}{\storety'}$ and
+    $\matches{S'}{\Sigma;\Gamma'}{\storety'}$; or
+  \item $\exRet{S'}{v}$, with
+    $\vty{v}{\applysubst{\sel{S'}{\isTyArgs}}{(\sel{\Gamma}{\teReturnType})}}$,
+    and there are a context $\Gamma_1$ and a store typing $\storety'$
+    such that $(\Sigma, \Gamma)$ and $(\Sigma, \Gamma_1)$ agree on
+    their fixed part, $(\Sigma, \Gamma_1)$ and $(\Sigma, \Gamma')$
+    agree on their fixed part (\cref{sec:env-ops}),
+    $(\Sigma, \Gamma_1)$ is well-formed,
+    $\stext{\storety}{\storety'}$ and
+    $\matches{S'}{\Sigma;\Gamma_1}{\storety'}$.
+  \end{itemize}
+\item An outcome $(S', v)$ of a call that is made in $S$ is sound for
+  the type $\tau$ under $\storety$
+  (\isa{sound\_function\_call\_result}) if there is a store typing
+  $\storety'$ with $\stext{\storety}{\storety'}$ and
+  $\matches{S'}{\Sigma;\Gamma}{\storety'}$, if
+  $\sel{S'}{\isTyArgs} = \sel{S}{\isTyArgs}$, and if
+  $\vty{v}{\applysubst{\sel{S}{\isTyArgs}}{\tau}}$.
+\end{enumerate}
+The typing of values is relative to the environment
+$(\Sigma, \Gamma)$ (\cref{sec:value-typing}).
+\end{definition}
+
+The types of the context may mention the type parameters of the
+function that is being executed, and a value has a ground type. The
+substitution $\sel{S}{\isTyArgs}$ of the state stands between the two,
+as it does in the agreement of a state with an environment
+(\cref{sec:state-matches-env}).
+
+\begin{theorem}[\isain{type\_soundness}{TypeSoundness}]
+\label{thm:type-soundness}
+Let $(\Sigma, \Gamma)$ be a well-formed environment (\cref{sec:wf-env}),
+and let $S$ be a state that agrees with it under a store typing
+$\storety$: $\matches{S}{\Sigma;\Gamma}{\storety}$.
+\begin{enumerate}
+\item \emph{Terms.} If $\tyterm{\Gamma}{g}{t}{\tau}$ and
+  $\sel{S}{\isGhost} = g$, then every outcome of $t$ in $S$ is sound
+  for $\tau$.
+\item \emph{Lists of terms.} If $\tyterm{\Gamma}{g}{t_i}{\tau_i}$ for
+  every term $t_i$ of the list $\seq{t}$, and
+  $\sel{S}{\isGhost} = g$, then every outcome of $\seq{t}$ in $S$ is
+  sound for $\seq{\tau}$.
+\item \emph{Lvalues that are written.} If
+  $\fn{is\_writable\_lvalue}(\Gamma, t)$,
+  $\tyterm{\Gamma}{g}{t}{\tau}$ and $\sel{S}{\isGhost} = g$, then
+  every outcome $r$ of the lvalue $t$ evaluated as a place that is to
+  be written, $\evlvalr{S}{\true}{t}{r}$, is sound for $\tau$ under
+  $\storety$.
+\item \emph{Statements.} If $\tystmt{\Gamma}{g}{s}{\Gamma'}$, the
+  proof goal $\sel{\Gamma}{\teProofGoal}$ is absent, and
+  $\sel{S}{\isGhost} = \NotGhost$ implies
+  $\sel{\Gamma}{\teFunctionGhost} = \NotGhost$, then every outcome of
+  $s$ in $S$ is sound for $\Gamma$ and $\Gamma'$ under $\storety$.
+\item \emph{Lists of statements.} The same, for
+  $\tystmts{\Gamma}{g}{\seq{s}}{\Gamma'}$ and the outcomes of
+  $\seq{s}$ in $S$.
+\item \emph{Calls.} Let $\sel{\Sigma}{\teFunctions}(f) = \phi$ with the
+  parameters
+  $\sel{\phi}{\fiTmArgs} = (\sigma_1, \vr_1, g_1), \dots, (\sigma_n, \vr_n, g_n)$,
+  let $\seq{\tau}$ be a list of types and $t_1, \dots, t_n$ a list of
+  terms, as many as there are parameters, and let
+  $\theta = \substof{\sel{\phi}{\fiTyArgs}}{\seq{\tau}}$. Suppose that
+  \begin{enumerate}[nosep]
+  \item $\tyterm{\Gamma}{\fn{param\_mode}(g, g_i)}{t_i}{\applysubst{\theta}{\sigma_i}}$
+    for every $i$;
+  \item $\sel{S}{\isGhost} = g$;
+  \item $g = \NotGhost$ implies $\sel{\phi}{\fiGhost} = \NotGhost$;
+  \item $\len{\seq{\tau}} = \len{\sel{\phi}{\fiTyArgs}}$;
+  \item $\wk{\Gamma}{\tau_j}$ for every $j$; and
+  \item $\fn{is\_writable\_lvalue}(\Gamma, t_i)$ for every $i$ with
+    $\vr_i = \vrRef$.
+  \end{enumerate}
+  Then every outcome of the call of $f$ with the type arguments
+  $\seq{\tau}$ and the arguments $t_1, \dots, t_n$ in $S$ is sound for
+  the type $\applysubst{\theta}{(\sel{\phi}{\fiReturnType})}$ under
+  $\storety$.
+\end{enumerate}
+\end{theorem}
+
+In the theories each part says that the result of the interpreter, at
+every depth and with every fuel, satisfies the predicate named in
+\cref{def:sound-outcomes}; the predicates accept \isa{InsufficientFuel}
+and \isa{RuntimeError} and reject \isa{TypeError}. The parts are
+proved together, and their names in the theories are
+\isa{interp\_term\_sound}, \isa{interp\_term\_list\_sound},
+\isa{interp\_writable\_lvalue\_sound}, \isa{interp\_statement\_sound},
+\isa{interp\_statement\_list\_sound} and
+\isa{interp\_function\_call\_sound}.
+
+\paragraph{What the theorem says.}
+A well-typed program does not go $\owrong$: none of the situations of
+\cref{tab:wrong-terms,tab:wrong-statements} arises when it is
+evaluated in a state that agrees with its environment. A value that a
+term evaluates to has the type of the term. A statement that runs to
+its end leaves a state that agrees with the context after the
+statement, which is how the theorem applies again to the statement
+that follows. A call hands back a state that agrees with the
+environment of the caller, and a value of the result type.
+
+\paragraph{What it does not say.}
+It does not say that there is an outcome: a well-typed program may
+fail to terminate (\cref{sec:props-termination}). It does not exclude
+the outcome $\oerror$: a well-typed program may divide by zero, read
+outside an array, violate a contract or copy an allocated value, and
+to show that it does not is the task of a verifier, for which Core has
+no definition at the snapshot (\cref{sec:exec-proof}). And it does not
+say that the state which the theorem needs exists; for the initial
+state of a program that is
+\cref{thm:initial-state-defined,thm:initial-state-matches}. The
+theories state no corollary that puts the three together for a whole
+program. Read together, they give this: a well-typed, closed module
+has an initial state $S_0$ when it is given an extern function for
+each of its functions without a body; if the extern functions satisfy
+their contract, $S_0$ agrees with the environment $(\Sigma, \Gamma)$ of
+the normalised module under the empty store typing, that environment
+is well-formed, and $\sel{S_0}{\isGhost} = \NotGhost$; so part 6 applies,
+with $g = \NotGhost$, to every call in $S_0$ whose arguments are typed
+in $(\Sigma, \Gamma)$ as hypotheses (a) to (f) ask.
+
+\paragraph{Remarks on the hypotheses and the conclusions.}
+\begin{itemize}
+\item \emph{The mode.} Parts 1 to 3 and part 6 are about evaluation in
+  the mode in which the term was typed. A term that is typed in
+  executable mode is covered in a state in ghost mode as well, by
+  \cref{thm:mode-weakening}. A term that is typed in ghost mode only
+  and evaluated in executable mode is not covered.
+
+\item \emph{Statements.} Parts 4 and 5 do not relate the mode $g$ of
+  the typing to the mode of the state. They ask instead that a state
+  in executable mode goes with a context whose function is not a ghost
+  function ($\teFunctionGhost$, \cref{sec:context}).
+
+\item \emph{The proof goal.} Parts 4 and 5 are about statements that
+  are typed outside the proof of an assertion. The statements
+  $\kw{fix}$ and $\kw{use}$ and the assertion without a condition are
+  typed only where there is a proof goal (\cref{sec:ts-proof}), and
+  their outcome is $\owrong$ (\cref{sec:exec-proof}); they stand in
+  the bodies of assertions, which are typed and never executed.
+
+\item \emph{An outcome that returns.} A $\kw{return}$ can be executed
+  in the middle of a statement, inside a loop, a match or a block,
+  where the local variables are not those of the context $\Gamma'$
+  after the statement. The state $S'$ of an outcome $\exRet{S'}{v}$
+  therefore agrees with some context $\Gamma_1$, of which the
+  definition says only that it has the fixed part of $\Gamma$ and
+  $\Gamma'$ and is well-formed. The value $v$ has the result type of
+  the context, which is the result type of the function whose body is
+  being executed.
+
+\item \emph{Calls.} Part 6 does not mention a typing rule for calls.
+  Its hypotheses (a) and (c) to (f) are premises of
+  \rref{TS-Call} with \rref{TS-Arg-Var} and \rref{TS-Arg-Ref}, and
+  they follow from the premises of \rref{T-FunctionCall}, where no
+  parameter is passed by reference; the rules ask more (complete type
+  arguments, runtime types in executable mode, the conditions on
+  impure functions and on ghost lvalues). The state after the call has
+  the type arguments of the state before it, so that the type
+  $\applysubst{\theta}{(\sel{\phi}{\fiReturnType})}$, which is a type
+  of the caller's context, is resolved by the same substitution before
+  and after.
+
+\item \emph{The store typing only grows.} In every part with a new
+  state, the new store typing extends the old one. A cell that existed
+  before a statement exists after it and has the type that it had, and
+  its value may have changed. This is not in conflict with the cutting
+  back of the store at the end of a scope
+  (\cref{sec:exec-scopes}): a statement removes only cells that it
+  added itself.
+
+\item \emph{Places.} Part 3 is about the evaluation with $b = \true$.
+  It gives a type to the place and not a value: the path of a sound
+  place leads, in the type of its cell, to the type of the lvalue. If
+  the path can be followed in the value of the cell, the part that it
+  leads to has that type: if $\vty{v}{\tau}$,
+  $\fn{type\_at\_path}(\tau, \seq{\pi}) = \tau'$ and
+  $\fn{get\_value\_at\_path}(v, \seq{\pi}) = v'$, then $\vty{v'}{\tau'}$
+  (\isa{get\_value\_at\_path\_type}). Whether it can be followed is
+  not a matter of types (\cref{sec:state-matches-env}, the remark on
+  dangling references).
+\end{itemize}
+
+\section{What execution leaves unchanged}\label{sec:props-frame}
+
+Three groups of theorems bound the effect of a statement and of a
+call on the state. None of them has a hypothesis about typing: they
+are facts about the interpreter, and they hold of every state. They
+speak of normal outcomes only. After an outcome $\oerror$ or $\owrong$
+there is no state of which anything could be said.
+
+\subsection{The static parts}
+
+Eight components of the state are the same before and after
+(\isa{static\_parts\_eq}):
+\[
+\isGlobals,\quad \isFunctions,\quad \isTyArgs,\quad
+\isDataCtors,\quad \isDataCtorsByType,\quad \isExternAlloc,\quad
+\isGhost,\quad \isDecreases .
+\]
+
+\begin{theorem}[\isain{interp\_statement\_static}{CoreInterpPreservation}, \isa{interp\_statement\_list\_static}, \isa{interp\_function\_call\_static}]
+\label{thm:static}
+If a statement or a list of statements has a normal outcome in $S$,
+the state $S'$ of the outcome agrees with $S$ on the eight components
+above. If $\evcall{S}{f}{\seq{\tau}}{\seq{t}}{S'}{v}$, then $S'$
+agrees with $S$ on them.
+\end{theorem}
+
+Global variables are constants, and the functions, the datatypes and
+the allocation oracle belong to the program and not to its run. The
+other three components do change while a statement is executed, and
+are put back: the mode is raised for a ghost statement
+(\cref{sec:exec-modes}), a call installs its type arguments and a
+decreases-entry for the callee (\cref{sec:exec-call-rule}), and each
+has its old value when the statement or the call has ended. The
+decreases-entry that a call sets is gone when the call has returned
+(\cref{sec:state}).
+
+One more component is never changed and is not in the predicate:
+$\isDatatypes$. No clause of the interpreter updates it, and the
+theories state its preservation only through the agreement of a state
+with an environment, in type soundness.
+
+The components that are not in the list are the ones that a statement
+is there to change: $\isLocals$, $\isRefs$, $\isConstLocals$ and
+$\isStore$, of which the next theorems speak, and $\isWorld$, the
+subject of \cref{sec:props-world}.
+
+\subsection{The frame}
+
+The \emph{frame} of a state is the set of the addresses that its
+variables stand for: the cells of the local variables and the cells
+into which the references point,
+\[
+\fn{frame\_addrs}(S) =
+  \{\, a \mid \sel{S}{\isLocals}(x) = a \text{ for some } x \,\}
+  \;\cup\;
+  \{\, a \mid \sel{S}{\isRefs}(x) = (a, \seq{\pi})
+        \text{ for some } x \text{ and } \seq{\pi} \,\} .
+\]
+A state $S'$ is a \emph{frame step} from $S$,
+$\fn{frame\_step}(S, S')$, if
+\begin{enumerate}[nosep]
+\item the store has not become shorter:
+  $\len{\sel{S}{\isStore}} \le \len{\sel{S'}{\isStore}}$;
+\item the cells of $S$ outside its frame are as they were:
+  $\sel{S'}{\isStore}(a) = \sel{S}{\isStore}(a)$ for every
+  $a < \len{\sel{S}{\isStore}}$ with $a \notin \fn{frame\_addrs}(S)$;
+  and
+\item the frame of $S'$ has only addresses of the frame of $S$ and
+  addresses of new cells: every $a \in \fn{frame\_addrs}(S')$ is in
+  $\fn{frame\_addrs}(S)$ or satisfies
+  $\len{\sel{S}{\isStore}} \le a < \len{\sel{S'}{\isStore}}$.
+\end{enumerate}
+
+\begin{theorem}[\isain{interp\_statement\_frame}{CoreInterpFrame}, \isa{interp\_statement\_list\_frame}]
+\label{thm:frame-statements}
+If a statement or a list of statements has a normal outcome in $S$,
+and $S'$ is the state of the outcome, then $\fn{frame\_step}(S, S')$.
+\end{theorem}
+
+So a statement can change a cell only if a variable that is in scope
+stands for it or points into it, and it cannot come to hold the
+address of a cell that existed and was out of its reach. The cells of
+the callers of the function that is being executed are safe from it,
+except those that were passed to it by reference, which are in the
+frame through $\isRefs$.
+
+A call is bounded more closely. The address that a variable stands
+for is
+\[
+\fn{var\_addr}(S, x) =
+\begin{cases}
+a & \text{if } \sel{S}{\isLocals}(x) = a \\
+a & \text{if } x \notin \dom(\sel{S}{\isLocals})
+     \text{ and } \sel{S}{\isRefs}(x) = (a, \seq{\pi}) \\
+\none & \text{otherwise}
+\end{cases}
+\]
+and the addresses that a call of $f$ with the arguments
+$t_1, \dots, t_n$ passes by reference are those of the variables at
+the roots of the arguments for reference parameters:
+$\fn{call\_ref\_addrs}(S, f, \seq{t})$ is the set of the addresses $a$
+such that, for some $i \le n$ and some $x$,
+$\sel{S}{\isFunctions}(f) = F$, the list $\sel{F}{\ifArgs}$ has an
+$i$th parameter and its flag is $\vrRef$,
+$\fn{lvalue\_base\_name}(t_i) = x$ and $\fn{var\_addr}(S, x) = a$.
+It is a subset of $\fn{frame\_addrs}(S)$
+(\isa{call\_ref\_addrs\_subset}).
+
+\begin{theorem}[\isain{interp\_function\_call\_frame}{CoreInterpFrame}]
+\label{thm:frame-calls}
+If $\evcall{S}{f}{\seq{\tau}}{\seq{t}}{S'}{v}$, then
+\begin{enumerate}[nosep]
+\item $\sel{S'}{\isLocals} = \sel{S}{\isLocals}$,
+  $\sel{S'}{\isRefs} = \sel{S}{\isRefs}$,
+  $\sel{S'}{\isConstLocals} = \sel{S}{\isConstLocals}$ and
+  $\sel{S'}{\isTyArgs} = \sel{S}{\isTyArgs}$;
+\item $\len{\sel{S'}{\isStore}} = \len{\sel{S}{\isStore}}$; and
+\item $\sel{S'}{\isStore}(a) = \sel{S}{\isStore}(a)$ for every
+  $a < \len{\sel{S}{\isStore}}$ that is not in
+  $\fn{call\_ref\_addrs}(S, f, \seq{t})$.
+\end{enumerate}
+\end{theorem}
+
+The caller gets its variables back as they were, the store has the
+length that it had, and a cell can differ only if it is the cell of a
+variable at the root of an argument for a reference parameter. The
+theorem speaks of whole cells: a call that is passed one field of a
+record by reference may, as far as the theorem goes, change the rest
+of the cell. In particular $\fn{frame\_step}(S, S')$
+(\isa{interp\_function\_call\_frame\_step}).
+
+A state has its \emph{addresses in bounds},
+$\fn{addrs\_in\_bounds}(S)$, if every address of its frame is below
+$\len{\sel{S}{\isStore}}$. The property passes along a frame step, and
+therefore from a state to the state of a normal outcome of a
+statement, of a list of statements or of a call in it
+(\isa{interp\_statement\_addrs\_in\_bounds},
+\isa{interp\_statement\_list\_addrs\_in\_bounds},
+\isa{interp\_function\_call\_addrs\_in\_bounds}).
+
+\section{Pure code and the world}\label{sec:props-world}
+
+The world is changed in one place, a call of an extern function
+(\rref{C-Body-Extern}). The typing rules allow the call of an impure
+function only in executable mode and in the body of an impure function
+(\rref{TS-Call}), and the contract of extern functions asks that an
+extern function for a signature that is not impure returns the world
+that it was given (\cref{sec:extern-contract}, condition 2). The
+theorems of this section put the two together. Their hypothesis on
+the functions of the state is weaker than the agreement of a state
+with an environment.
+
+A map $\mathcal{F}$ of function definitions (as in the component
+$\isFunctions$ of a state) \emph{respects the purity} of a map $\Phi$
+of function signatures,
+$\fn{funs\_respect\_purity}(\Phi, \mathcal{F})$, if for every name $f$
+with $\Phi(f) = \phi$ and $\mathcal{F}(f) = F$:
+\begin{itemize}[nosep]
+\item if the body of $F$ is a list of statements $\seq{s}$, there are
+  an environment $(\Sigma_1, \Gamma_1)$ and a mode $g$ such that
+  $\sel{\Sigma_1}{\teFunctions} = \Phi$,
+  $\sel{\Gamma_1}{\teFunctionImpure} = \sel{\phi}{\fiImpure}$, and
+  $\tystmts{\Gamma_1}{g}{\seq{s}}{\Gamma_2}$ for some $\Gamma_2$;
+\item if the body of $F$ is an extern function $E$, then $E$ satisfies
+  the purity condition of the contract of extern functions for $\phi$
+  (\isa{extern\_fun\_respects\_purity}).
+\end{itemize}
+If a state agrees with an environment, its functions respect the
+purity of the signatures of that environment: condition 5 of
+\cref{tab:state-matches-env} alone gives
+$\fn{funs\_respect\_purity}(\sel{\Sigma}{\teFunctions},
+\sel{S}{\isFunctions})$
+(\isa{funs\_exist\_in\_state\_respect\_purity}).
+
+\begin{theorem}[\isain{pure\_function\_call\_keeps\_world}{CoreInterpWorld}]
+\label{thm:pure-call-world}
+Let $\Phi$ be a map of function signatures such that the functions of
+the state $S$ respect its purity,
+\[
+\fn{funs\_respect\_purity}(\Phi, \sel{S}{\isFunctions}) ,
+\]
+and let $\Phi(f) = \phi$ with $\sel{\phi}{\fiImpure}$ false. If
+$\evcall{S}{f}{\seq{\tau}}{\seq{t}}{S'}{v}$, then
+$\sel{S'}{\isWorld} = \sel{S}{\isWorld}$.
+\end{theorem}
+
+\begin{theorem}[\isain{pure\_statement\_keeps\_world}{CoreInterpWorld}, \isa{pure\_statement\_list\_keeps\_world}]
+\label{thm:pure-statement-world}
+Let $(\Sigma, \Gamma)$ be an environment and $S$ a state with
+\[
+\fn{funs\_respect\_purity}(\sel{\Sigma}{\teFunctions}, \sel{S}{\isFunctions}) ,
+\]
+let $\tystmt{\Gamma}{g}{s}{\Gamma'}$, and let $g = \Ghost$ or
+$\sel{\Gamma}{\teFunctionImpure}$ be false. If $s$ has a normal
+outcome in $S$, and $S'$ is the state of the outcome, then
+$\sel{S'}{\isWorld} = \sel{S}{\isWorld}$. The same holds of a list of
+statements with $\tystmts{\Gamma}{g}{\seq{s}}{\Gamma'}$.
+\end{theorem}
+
+Ghost code and the code of functions that are not impure leave the
+world alone. The theorems ask neither that the environment be
+well-formed nor that the state agree with it, and the first of them
+does not ask that the call be well-typed: the purity of a call is a
+matter of the function that is called. They have nothing to say of
+terms, which return no state; a call inside a term is the call of a
+function that is not impure (\rref{T-FunctionCall}), and the state
+after it is dropped (\rref{E-FunctionCall}). And they do not say that
+the outcome is independent of the world: a pure function may call a
+pure extern function, which may read the world.
+
+\section{Values that are not allocated}\label{sec:props-unallocated}
+
+In executable mode a value in a value position must not be allocated
+(\cref{sec:value-position-eval}). One consequence can be stated without
+reference to positions: only an lvalue can evaluate to an allocated
+value.
+
+A value is \emph{deeply unallocated}, $\fn{deep\_unallocated}(A, v)$
+for an allocation oracle $A$, if no part of it is allocated:
+\begin{center}
+\begin{tabular}{@{}l@{\quad}p{0.6\textwidth}@{}}
+\toprule
+$v$ & $\fn{deep\_unallocated}(A, v)$ holds if \\
+\midrule
+$\vBool{\true}$, $\vBool{\false}$, $\vFiniteInt{\sg}{w}{n}$,
+$\vInt{n}$, $\vReal{r}$ & always \\
+$\vRecord{l_1 = v_1, \dots, l_n = v_n}$ &
+  $\fn{deep\_unallocated}(A, v_i)$ for every $i$ \\
+$\vVariant{C}{v}$ & $\fn{deep\_unallocated}(A, v)$ \\
+$\vArray{b}{\seq{n}}{m}$ &
+  it is not the case that $b$ is $\true$ and every size $n_j$ is
+  different from $0$; and $\fn{deep\_unallocated}(A, v')$ for every
+  value $v'$ in the range of $m$ \\
+$\vExtern{X}{a}{h}$ & $\fn{is\_allocated}(A, \vExtern{X}{a}{h})$ does
+  not hold \\
+\bottomrule
+\end{tabular}
+\end{center}
+This differs from the negation of $\fn{is\_allocated}$
+(\cref{sec:allocated}) for arrays: $\fn{is\_allocated}$ looks at the
+elements at the indices within the sizes, and the property here looks
+at every element of the map. A deeply unallocated value is not
+allocated (\isa{deep\_unallocated\_not\_allocated}), and for a value
+that has a type the two are the same: if $\vty{v}{\tau}$ and
+$\fn{is\_allocated}(A, v)$ does not hold, then
+$\fn{deep\_unallocated}(A, v)$
+(\isa{value\_has\_type\_deep\_unallocated}).
+
+\begin{theorem}[\isain{non\_lvalue\_deep\_unallocated}{NonLvalueUnallocated}]
+\label{thm:non-lvalue-unallocated}
+Let $(\Sigma, \Gamma)$ be well-formed,
+$\matches{S}{\Sigma;\Gamma}{\storety}$ and
+$\sel{S}{\isGhost} = \NotGhost$. If
+$\tyterm{\Gamma}{\NotGhost}{t}{\tau}$, the term $t$ is not an lvalue
+($\fn{is\_lvalue}(t)$ does not hold, \cref{sec:syntax-terms}), and
+$\evterm{S}{t}{v}$, then
+$\fn{deep\_unallocated}(\sel{S}{\isExternAlloc}, v)$. In particular
+$\fn{is\_allocated}(\sel{S}{\isExternAlloc}, v)$ does not hold
+(\isa{non\_lvalue\_not\_allocated}).
+\end{theorem}
+
+In executable code, then, an allocated value is always the value of a
+place. A term that is not an lvalue either checks its result as a
+value position (a $\kw{let}$, a match, a default value, and a call,
+which checks what the body returns), or is built from components that
+were checked (a record, a constructor application, an array literal),
+or has a value in which nothing can be allocated (a literal, an
+operator, a size, a cast that is not an array cast), or is a
+projection or an array cast of a term that is not an lvalue, and its
+value is then a part of a value of which the theorem holds already.
+Quantifiers and $\kw{allocated}$ have no type in executable mode.
+
+A variable is an lvalue, a global constant included, and the theorem
+says nothing of it. The theorem is about executable mode: in ghost
+mode value positions are not checked, and the value of a term that is
+not an lvalue can be allocated.
+
+\section{Termination}\label{sec:props-termination}
+
+Whether an evaluation has an outcome is the subject of
+\cref{thm:core-termination} (terms, lists of terms and lvalues) and
+\cref{thm:core-termination-statements} (statements and calls): it has
+one in every state that meets the termination conditions
+(\cref{def:termination-conditions}), and the initial state of a
+program meets them if the normalised module does
+(\cref{thm:initial-state-termination}). The order in which
+decreases-values go down is well-founded (\cref{thm:decreases-wf}).
+
+Termination and type soundness are independent of each other. The
+termination theorem has no hypothesis about typing, and an outcome
+that it promises may be $\owrong$. Type soundness has no hypothesis
+about termination, and promises no outcome. For a state that meets
+the hypotheses of both, the two together say that there is an outcome
+and that it is sound, that is, a result of the right type or
+$\oerror$. The theories state no corollary that combines them.
+
+The first two termination conditions, the decreases-terms, are no part
+of typing (\cref{sec:eval-relation}); the third holds of every state
+that agrees with a well-formed environment. A well-typed program
+without decreases-terms has a meaning wherever its evaluation has an
+outcome, and all the theorems of this chapter apply to it; they say
+nothing of an evaluation that has no outcome.

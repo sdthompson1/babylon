@@ -1,0 +1,77 @@
+\documentclass[a4paper,11pt]{report}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=25mm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{stmaryrd}
+\usepackage{mathpartir}
+\usepackage{booktabs,longtable,array}
+\usepackage{multicol}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage[nameinlink]{cleveref}
+
+\input{macros}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[chapter]
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+% The commit of the Isabelle development that the document transcribes.
+\newcommand{\snapshot}{ee860e8}
+\newcommand{\snapshotfull}{ee860e83231da45f15140e1ee6489d95a924731c}
+\newcommand{\snapshotdate}{18 December 2026}
+
+\begin{document}
+
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \centering
+  \vspace*{40mm}
+  {\Huge\bfseries The Core Language\par}
+  \vspace{8mm}
+  {\LARGE A Formal Definition\par}
+  \vspace{25mm}
+  {\large The intermediate language of the Babylon compiler,\\
+   as defined by its Isabelle development\par}
+  \vfill
+  {\large \snapshotdate\par}
+  \vspace{6mm}
+  {\large Snapshot: commit \texttt{\snapshot} of the Babylon repository\par}
+  \vspace{2mm}
+  {\small\texttt{\snapshotfull}\par}
+  \vspace{20mm}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+\pagenumbering{roman}
+
+\tableofcontents
+
+\cleardoublepage
+\pagenumbering{arabic}
+\input{intro}
+\input{syntax}
+\input{types}
+\input{environments}
+\input{typing-terms}
+\input{typing-statements}
+\input{modules}
+\input{values}
+\input{eval-terms}
+\input{exec-statements}
+\input{properties}
+\input{erasure}
+
+\appendix
+\input{appendix-correspondence}
+\input{appendix-limitations}
+\input{appendix-index}
+
+\end{document}

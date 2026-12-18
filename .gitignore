@@ -3,3 +3,4 @@
 /gcov
 /test/output_tmp
 /packages/*/build/
+/docs/core-spec/build/
