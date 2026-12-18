@@ -131,6 +131,33 @@ next
   thus ?case by force
 qed simp_all
 
+(* A well-kinded type mentions only declared datatypes. *)
+lemma is_well_kinded_type_datatypes_subset:
+  assumes "is_well_kinded env ty"
+  shows "type_datatypes ty \<subseteq> fset (fmdom (TE_Datatypes env))"
+  using assms
+proof (induction ty)
+  case (CoreTy_Datatype name argTypes)
+  from CoreTy_Datatype.prems obtain n where
+      lk: "fmlookup (TE_Datatypes env) name = Some n"
+      and args_wk: "list_all (is_well_kinded env) argTypes"
+    by (auto split: option.splits)
+  have "name \<in> fset (fmdom (TE_Datatypes env))"
+    using fmdomI[OF lk] by simp
+  moreover have "\<And>arg. arg \<in> set argTypes
+                   \<Longrightarrow> type_datatypes arg \<subseteq> fset (fmdom (TE_Datatypes env))"
+    using CoreTy_Datatype.IH args_wk unfolding list_all_iff by blast
+  ultimately show ?case by auto
+next
+  case (CoreTy_Record flds)
+  have wk: "\<And>fld. fld \<in> set flds \<Longrightarrow> is_well_kinded env (snd fld)"
+    using CoreTy_Record.prems by (auto simp: list_all_iff)
+  have "\<And>fld. fld \<in> set flds
+          \<Longrightarrow> type_datatypes (snd fld) \<subseteq> fset (fmdom (TE_Datatypes env))"
+    using CoreTy_Record.IH wk by (simp add: snds.intros)
+  then show ?case by (auto simp: comp_def)
+qed auto
+
 (* Adding type variables to the environment preserves well-kindedness.
    The TE_RuntimeTypeVars field may also be extended at the same time; is_well_kinded
    doesn't depend on it, but the combined form is convenient for callers. *)
