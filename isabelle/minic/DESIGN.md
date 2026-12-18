@@ -3208,8 +3208,8 @@ the `codegen`, `parser`, `renamer`, `typechecker` and `verifier`
 directories and checks only whether it succeeds. In the first four it
 expects failure on exactly the tests that have a `.errors` file; in
 `verifier` it expects success on exactly the tests whose root module
-defines `main` (the generator requires one, as `bab compile` does, and
-nothing on the Isabelle side verifies).
+defines `main` (`compile_modules` requires one, as `bab compile` does,
+and nothing on the Isabelle side verifies).
 
 A second oracle, running the generated MiniC in the interpreter, does not
 exist; section 10 records what it needs.
