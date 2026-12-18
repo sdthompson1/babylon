@@ -117,6 +117,7 @@ session Babylon = "HOL-Library" +
 
     (* ghost_erasure *)
     "ghost_erasure/EraseGhost"
+    "ghost_erasure/EraseGhostModuleSimulation"
     "ghost_erasure/EraseGhostModuleTyping"
     "ghost_erasure/EraseGhostSimulation"
     "ghost_erasure/EraseGhostStmtTyping"
