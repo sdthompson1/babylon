@@ -76,7 +76,7 @@ proof -
   note u1 = lvalue_up[OF 1 join_le(1,3)] and u2 = term_up[OF 2 join_le(2,4)]
   have "interp_statement (qsup d1 d2) (Suc (max f1 f2)) s (CoreStmt_Assign g lhs rhs)
           \<noteq> Inl InsufficientFuel"
-    using 1 2 by (auto simp: u1 u2 Let_def split: sum.splits)
+    using 1 2 by (auto simp: u1 u2 Let_def split: sum.splits option.splits)
   then show ?thesis by (rule stmt_haltsI)
 qed
 
@@ -104,7 +104,7 @@ proof -
       by (rule lvalue_haltsE)
     note u1 = call_up[OF 1 join_le(1,3)] and u2 = lvalue_up[OF 2 join_le(2,4)]
     have "interp_statement (qsup d1 d2) (Suc (max f1 f2)) s ?stmt \<noteq> Inl InsufficientFuel"
-      using 2 by (auto simp: u1 u2 Inr res Let_def split: sum.splits)
+      using 2 by (auto simp: u1 u2 Inr res Let_def split: sum.splits option.splits)
     then show ?thesis by (rule stmt_haltsI)
   qed
 qed
@@ -323,9 +323,11 @@ proof -
   ultimately show ?thesis using a(2) b c(2) unfolding while_continues_def by simp
 qed
 
-(* When the iteration gets that far: the rest of the clause. *)
+(* When the iteration gets that far and the scope of the body is left without
+   a leak: the rest of the clause. *)
 lemma while_continues_step:
   assumes "while_continues d f t g condTm invars decrTm body u t'"
+    and "\<not> scope_leaks t t'"
   shows "interp_statement d (Suc f) t (CoreStmt_While g condTm invars (Some decrTm) body)
        = (case interp_term d f ((restore_scope t t') \<lparr> IS_Ghost := Ghost \<rparr>) decrTm of
             Inl err \<Rightarrow> Inl err
@@ -338,7 +340,16 @@ lemma while_continues_step:
                           (CoreStmt_While g condTm invars (Some decrTm) body)
                    else Inl RuntimeError))"
   using assms unfolding while_continues_def
-  by (auto split: sum.splits option.splits)
+  by (auto simp: leave_scope_def split: sum.splits option.splits)
+
+(* When the exit from the scope of the body finds a leak, that is the outcome. *)
+lemma while_continues_leak:
+  assumes "while_continues d f t g condTm invars decrTm body u t'"
+    and "scope_leaks t t'"
+  shows "interp_statement d (Suc f) t (CoreStmt_While g condTm invars (Some decrTm) body)
+       = Inl RuntimeError"
+  using assms unfolding while_continues_def
+  by (auto simp: leave_scope_def split: sum.splits option.splits)
 
 (* When it does not, and the four evaluations have outcomes, the loop has one. *)
 lemma while_not_continues:
@@ -460,6 +471,16 @@ proof -
     case True
     then obtain u t' where wc: "while_continues D F t g condTm invars decrTm body u t'"
       by blast
+    show ?thesis
+    proof (cases "scope_leaks t t'")
+      case leak: True
+      have "interp_statement D (Suc F) t loop = Inl RuntimeError"
+        by (rule while_continues_leak[OF wc leak])
+      then have "interp_statement D (Suc F) t loop \<noteq> Inl InsufficientFuel" by simp
+      then have "stmt_halts t loop" by (rule stmt_haltsI)
+      then show ?thesis ..
+    next
+    case no_leak: False
     let ?t = "restore_scope t t'"
     from wc have "interp_statement_list D F (raise_mode t g) body = Inr (Continue t')"
       unfolding while_continues_def by blast
@@ -489,7 +510,7 @@ proof -
                 = interp_term d5 f5 (?t \<lparr> IS_Ghost := Ghost \<rparr>) decrTm"
         by (rule term_up[OF 5 leD(2) leF(2)])
       show ?thesis
-        unfolding while_continues_step[OF while_continues_up[OF wc leD(1) leF(1)]] e5 ..
+        unfolding while_continues_step[OF while_continues_up[OF wc leD(1) leF(1)] no_leak] e5 ..
     qed
     show ?thesis
     proof (cases "interp_term d5 f5 (?t \<lparr> IS_Ghost := Ghost \<rparr>) decrTm")
@@ -530,6 +551,7 @@ proof -
         qed
         with It du du' True show ?thesis by blast
       qed
+    qed
     qed
   qed
 qed

@@ -125,6 +125,7 @@ lemma interp_Match_scope_result_same:
       and "interp_term d fuel state scrut = Inr scrutVal"
       and "find_matching_arm scrutVal arms = Inr armStmts"
       and "interp_statement_list d fuel state armStmts = Inr bodyRes"
+      and "\<not> scope_leaks state (result_state bodyRes)"
   shows "interp_statement d (Suc fuel) state (CoreStmt_Match g scrut arms)
            = Inr (scope_result state bodyRes)"
 proof -
@@ -133,7 +134,24 @@ proof -
   have "interp_term d fuel (raise_mode state g) scrut = Inr scrutVal"
     and "interp_statement_list d fuel (raise_mode state g) armStmts = Inr bodyRes"
     by simp_all
-  from interp_Match_scope_result[OF this(1) assms(3) this(2)] show ?thesis .
+  from interp_Match_scope_result[OF this(1) assms(3) this(2) assms(5)] show ?thesis .
+qed
+
+(* And a Match that ran to completion left the scope of its arm without a
+   leak. *)
+lemma interp_Match_same_InrD:
+  assumes "IS_Ghost state = g"
+      and "interp_term d fuel state scrut = Inr scrutVal"
+      and "find_matching_arm scrutVal arms = Inr armStmts"
+      and "interp_statement_list d fuel state armStmts = Inr bodyRes"
+      and "interp_statement d (Suc fuel) state (CoreStmt_Match g scrut arms) = Inr res"
+  shows "\<not> scope_leaks state (result_state bodyRes)"
+    and "res = scope_result state bodyRes"
+proof -
+  have rm: "raise_mode state g = state" by (rule raise_mode_same[OF assms(1)])
+  from assms(2-5) rm show "\<not> scope_leaks state (result_state bodyRes)"
+    and "res = scope_result state bodyRes"
+    by (cases bodyRes; auto)+
 qed
 
 
@@ -450,6 +468,7 @@ next
   from ev obtain addr path v newVal where
     ap: "interp_writable_lvalue d fuel full lhs = Inr (addr, path)" and
     vp: "value_position full (interp_term d fuel full rhs) = Inr v" and
+    ow: "overwrite_error full (get_value_at_path (IS_Store full ! addr) path) = None" and
     upd: "update_value_at_path (IS_Store full ! addr) path v = Inr newVal" and
     res_eq: "res = Continue (full \<lparr> IS_Store := (IS_Store full)[addr := newVal] \<rparr>)"
     by (auto simp: Let_def split: sum.splits)
@@ -466,7 +485,7 @@ next
     by (rule interp_term_Inr_more_fuel[OF f2]) simp
   have "interp_statement d (Suc ?F) (mc_state full)
           (CoreStmt_Assign g (match_compile_term lhs) (match_compile_term rhs)) = Inr (mc_result res)"
-    using f1' f2' cc upd res_eq by (simp add: Let_def)
+    using f1' f2' cc ow upd res_eq by (simp add: Let_def)
   thus "\<exists>fuel'. interp_statement d (Suc fuel') (mc_state full)
                   (CoreStmt_Assign g (match_compile_term lhs) (match_compile_term rhs))
                 = Inr (mc_result res)"
@@ -525,6 +544,7 @@ next
   note chk = vp[unfolded cast]
   from ev call cast chk obtain addr path newVal where
     ap: "interp_writable_lvalue d fuel newFull lhs = Inr (addr, path)" and
+    ow: "overwrite_error full (get_value_at_path (IS_Store newFull ! addr) path) = None" and
     upd: "update_value_at_path (IS_Store newFull ! addr) path v = Inr newVal" and
     res_eq: "res = Continue (newFull \<lparr> IS_Store := (IS_Store newFull)[addr := newVal] \<rparr>)"
     by (auto simp: Let_def split: sum.splits)
@@ -556,7 +576,7 @@ next
   have "interp_statement d (Suc ?F) (mc_state full)
           (CoreStmt_AssignCall g (match_compile_term lhs) castOpt fnName tyArgs
              (map match_compile_term argTms)) = Inr (mc_result res)"
-    using f1' f2' cast chk upd res_eq by (simp add: Let_def)
+    using f1' f2' cast chk ow upd res_eq by (simp add: Let_def)
   thus "\<exists>fuel'. interp_statement d (Suc fuel') (mc_state full)
                   (CoreStmt_AssignCall g (match_compile_term lhs) castOpt fnName tyArgs
                      (map match_compile_term argTms)) = Inr (mc_result res)"
@@ -711,14 +731,19 @@ next
   have ng1: "TE_ProofGoal ?env1 = None" using ng by simp
   have fgh1: "TE_FunctionGhost ?env1 = NotGhost" using fgh by simp
   from ev obtain r0 where r0: "interp_statement_list d fuel full body = Inr r0"
-    and res_eq: "res = scope_result full r0"
-    by (cases "interp_statement_list d fuel full body") (auto split: ExecResult.splits)
+    by (cases "interp_statement_list d fuel full body") auto
+  note bD = interp_Block_InrD[OF r0 ev]
+  note nl = bD(1) and res_eq = bD(2)
   from stmts_simD[OF IHs fe1 fs sme1 wf1 gm ng1 fgh1 t gf' ok' r0] obtain f1 where
     f1: "interp_statement_list d f1 (mc_state full) (match_compile_statement_list body) = Inr (mc_result r0)"
     by auto
+  \<comment> \<open>The compiled run leaves the scope from the same store, with the same
+      owners: the check of L1 is the one that the original run passed.\<close>
+  have nl': "\<not> scope_leaks (mc_state full) (result_state (mc_result r0))"
+    using nl by (cases r0) simp_all
   have "interp_statement d (Suc f1) (mc_state full) (CoreStmt_Block (match_compile_statement_list body))
           = Inr (mc_result res)"
-    using interp_Block_scope_result[OF f1] res_eq by simp
+    using interp_Block_scope_result[OF f1 nl'] res_eq by simp
   thus "\<exists>fuel'. interp_statement d (Suc fuel') (mc_state full)
                   (CoreStmt_Block (match_compile_statement_list body)) = Inr (mc_result res)"
     by blast
@@ -787,6 +812,10 @@ proof (rule stmt_simI)
     from ev inv decr fuel_eq cv chk cv_true obtain r0 where
       r0: "interp_statement_list d fuel full body = Inr r0"
       by (auto simp: conditions_error_def split: sum.splits)
+    \<comment> \<open>The original run left the scope of the body without a leak (L1); the
+        compiled run makes the same check on the same store.\<close>
+    from ev inv decr fuel_eq cv chk cv_true r0 have nl: "\<not> scope_leaks full (result_state r0)"
+      by (cases r0) (auto simp: conditions_error_def split: sum.splits)
     from stmts_simD[OF IHs fe1 fs sme1 wf1 gm ng1 fgh1 tb gf_body okb r0] obtain f2 where
       f2: "interp_statement_list d f2 (mc_state full) (match_compile_statement_list body)
              = Inr (mc_result r0)" by auto
@@ -802,7 +831,7 @@ proof (rule stmt_simI)
                    = Inr (mc_result r0)"
         by (rule interp_statement_list_Inr_more_fuel[OF f2]) simp
       have "interp_statement d (Suc ?F) (mc_state full) ?W' = Inr (mc_result res)"
-        using f1' f2' cv_true Return res_eq inv decr by (simp add: conditions_error_def)
+        using f1' f2' cv_true Return res_eq inv decr nl by (simp add: conditions_error_def)
       from interp_statement_list_single[OF this] show ?thesis unfolding W'_eq by blast
     next
       case (Continue s1)
@@ -830,7 +859,7 @@ proof (rule stmt_simI)
                     = Inr (mc_result res)"
         using interp_statement_Inr_more_fuel[OF f3, of ?F] by simp
       have "interp_statement d (Suc ?F) (mc_state full) ?W' = Inr (mc_result res)"
-        using f1' f2' f3'' cv_true Continue inv decr by (simp add: conditions_error_def)
+        using f1' f2' f3'' cv_true Continue inv decr nl by (simp add: conditions_error_def)
       from interp_statement_list_single[OF this] show ?thesis unfolding W'_eq by blast
     qed
   qed
@@ -876,8 +905,12 @@ proof (rule stmt_simI)
     by (cases "find_matching_arm sv arms") auto
   from ev sv arm obtain r0 where r0: "interp_statement_list d fuel full armStmts = Inr r0"
     by (cases "interp_statement_list d fuel full armStmts") auto
-  have res_eq: "res = scope_result full r0"
-    using interp_Match_scope_result_same[OF gmg sv arm r0] ev by simp
+  note mD = interp_Match_same_InrD[OF gmg sv arm r0 ev]
+  note nl = mD(1) and res_eq = mD(2)
+  \<comment> \<open>The original run left the scope of the arm without a leak (L1). The
+      compiled run leaves it from the same store, with the same owners.\<close>
+  have nl': "\<not> scope_leaks (mc_state full) (result_state (mc_result r0))"
+    using nl by (cases r0) simp_all
   from find_matching_arm_in_arms[OF arm] obtain p where arm_in: "(p, armStmts) \<in> set arms" by auto
   from bodies arm_in obtain envB where
     tb: "core_statement_list_type ?env1 NotGhost armStmts = Some envB"
@@ -905,7 +938,7 @@ proof (rule stmt_simI)
       by (rule interp_statement_list_Inr_more_fuel[OF f2]) simp
     have run: "interp_statement d (Suc ?F) (mc_state full)
                  (CoreStmt_Match g (match_compile_term scrut) ?arms') = Inr (mc_result res)"
-      using interp_Match_scope_result_same[OF gmc f1' arm' f2'] res_eq by simp
+      using interp_Match_scope_result_same[OF gmc f1' arm' f2' nl'] res_eq by simp
     have compiled_eq: "match_compile_statement (CoreStmt_Match g scrut arms)
                          = [CoreStmt_Match g (match_compile_term scrut) ?arms']"
       using True by (simp add: Let_def)
@@ -946,7 +979,7 @@ proof (rule stmt_simI)
         by (rule interp_statement_list_Inr_more_fuel[OF f2]) simp
       have run2: "interp_statement d (Suc (Suc f2)) (mc_state full)
                     (CoreStmt_Match g (CoreTm_Var x) [(CorePat_Wildcard, b)]) = Inr (mc_result res)"
-        using interp_Match_scope_result_same[OF gmc sv_mc _ f2s, of "[(CorePat_Wildcard, b)]"]
+        using interp_Match_scope_result_same[OF gmc sv_mc _ f2s nl', of "[(CorePat_Wildcard, b)]"]
               b_eq res_eq
         by simp
       have compiled_eq2: "match_compile_statement (CoreStmt_Match g scrut arms)
@@ -955,7 +988,7 @@ proof (rule stmt_simI)
       from interp_statement_list_single[OF run2] show ?thesis unfolding compiled_eq2 by blast
     next
       case (MT_Test s arms'')
-      from match_tree_to_statements_exec[OF tree' f2 gmc] obtain f3 where
+      from match_tree_to_statements_exec[OF tree' f2 gmc nl'] obtain f3 where
         f3: "interp_statement_list d f3 (mc_state full)
                (match_tree_to_statements g (compile_match_tree (CoreTm_Var x) ?arms'))
              = Inr (case compile_match_tree (CoreTm_Var x) ?arms' of

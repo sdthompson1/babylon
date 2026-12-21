@@ -488,6 +488,144 @@ qed
 
 
 (* ========================================================================== *)
+(* Lemmas about leave_scope and overwrite_error (the leak rules) *)
+(* ========================================================================== *)
+
+(* Leaving a scope either succeeds, with the state of restore_scope, or is a
+   RuntimeError. *)
+lemma leave_scope_Inr_iff:
+  "leave_scope old new = Inr s \<longleftrightarrow> \<not> scope_leaks old new \<and> s = restore_scope old new"
+  by (auto simp: leave_scope_def)
+
+lemma leave_scope_InrD:
+  "leave_scope old new = Inr s \<Longrightarrow> s = restore_scope old new"
+  by (simp add: leave_scope_Inr_iff)
+
+lemma leave_scope_Inl_iff:
+  "leave_scope old new = Inl err \<longleftrightarrow> scope_leaks old new \<and> err = RuntimeError"
+  by (auto simp: leave_scope_def)
+
+lemma leave_scope_cases:
+  obtains (no_leak) "\<not> scope_leaks old new" "leave_scope old new = Inr (restore_scope old new)"
+  | (leak) "scope_leaks old new" "leave_scope old new = Inl RuntimeError"
+  by (cases "scope_leaks old new") (simp_all add: leave_scope_def)
+
+lemma leave_scope_no_leak:
+  "\<not> scope_leaks old new \<Longrightarrow> leave_scope old new = Inr (restore_scope old new)"
+  by (simp add: leave_scope_def)
+
+lemma leave_scope_eq_InsufficientFuel [simp]:
+  "leave_scope old new \<noteq> Inl InsufficientFuel"
+  by (simp add: leave_scope_def)
+
+lemma leave_scope_eq_TypeError [simp]:
+  "leave_scope old new \<noteq> Inl TypeError"
+  by (simp add: leave_scope_def)
+
+(* The form in which the interpreter uses leave_scope: a run that goes on
+   after the exit succeeded has left the scope without a leak, and went on in
+   the state of restore_scope. *)
+lemma leave_scope_case_Inr [simp]:
+  "(case leave_scope old new of Inl err \<Rightarrow> Inl err | Inr s \<Rightarrow> k s) = Inr r
+     \<longleftrightarrow> \<not> scope_leaks old new \<and> k (restore_scope old new) = Inr r"
+  "Inr r = (case leave_scope old new of Inl err \<Rightarrow> Inl err | Inr s \<Rightarrow> k s)
+     \<longleftrightarrow> \<not> scope_leaks old new \<and> Inr r = k (restore_scope old new)"
+  by (auto simp: leave_scope_def)
+
+lemma leave_scope_case_Inl:
+  "(case leave_scope old new of Inl err \<Rightarrow> Inl err | Inr s \<Rightarrow> k s) = Inl e
+     \<longleftrightarrow> (scope_leaks old new \<and> e = RuntimeError)
+         \<or> (\<not> scope_leaks old new \<and> k (restore_scope old new) = Inl e)"
+  by (auto simp: leave_scope_def)
+
+(* The check looks at the length of the old store, and at the owners, the
+   store and the allocation oracle of the new state. *)
+lemma scope_leaks_cong:
+  assumes "length (IS_Store old') = length (IS_Store old)"
+    and "IS_Owned new' = IS_Owned new" and "IS_Store new' = IS_Store new"
+    and "IS_ExternAlloc new' = IS_ExternAlloc new"
+  shows "scope_leaks old' new' = scope_leaks old new"
+  using assms by (simp add: scope_leaks_def)
+
+(* A scope that made no cell has nothing to check. *)
+lemma scope_leaks_no_growth:
+  "length (IS_Store new) \<le> length (IS_Store old) \<Longrightarrow> \<not> scope_leaks old new"
+  by (auto simp: scope_leaks_def)
+
+lemma scope_leaks_same [simp]: "\<not> scope_leaks s s"
+  by (simp add: scope_leaks_no_growth)
+
+(* Without owners at or above the old length there is nothing to check. *)
+lemma scope_leaks_no_new_owner:
+  assumes "\<And>a. a |\<in>| IS_Owned new \<Longrightarrow> length (IS_Store old) \<le> a
+              \<Longrightarrow> a < length (IS_Store new) \<Longrightarrow> False"
+  shows "\<not> scope_leaks old new"
+  using assms unfolding scope_leaks_def by blast
+
+(* The check of an assignment is the check of a value position, applied to
+   the value that is replaced. *)
+lemma overwrite_error_value_position:
+  "overwrite_error state r = (case value_position state r of Inl err \<Rightarrow> Some err | Inr _ \<Rightarrow> None)"
+  by (cases r) (simp_all add: overwrite_error_def value_position_def)
+
+lemma overwrite_error_None_iff:
+  "overwrite_error state r = None
+     \<longleftrightarrow> (\<exists>v. r = Inr v \<and> \<not> (IS_Ghost state = NotGhost \<and> is_allocated (IS_ExternAlloc state) v))"
+  by (cases r) (simp_all add: overwrite_error_def)
+
+lemma overwrite_error_NoneD:
+  "overwrite_error state r = None \<Longrightarrow> \<exists>v. r = Inr v"
+  by (auto simp: overwrite_error_None_iff)
+
+lemma overwrite_error_Some_iff:
+  "overwrite_error state r = Some err
+     \<longleftrightarrow> r = Inl err
+         \<or> (\<exists>v. r = Inr v \<and> IS_Ghost state = NotGhost
+                  \<and> is_allocated (IS_ExternAlloc state) v \<and> err = RuntimeError)"
+  by (cases r) (auto simp: overwrite_error_def)
+
+(* The form in which the interpreter uses overwrite_error. *)
+lemma overwrite_error_case_Inr [simp]:
+  "(case overwrite_error state r of None \<Rightarrow> k | Some err \<Rightarrow> Inl err) = Inr res
+     \<longleftrightarrow> overwrite_error state r = None \<and> k = Inr res"
+  "Inr res = (case overwrite_error state r of None \<Rightarrow> k | Some err \<Rightarrow> Inl err)
+     \<longleftrightarrow> overwrite_error state r = None \<and> Inr res = k"
+  by (cases "overwrite_error state r"; auto)+
+
+lemma overwrite_error_Ghost [simp]:
+  "IS_Ghost state = Ghost \<Longrightarrow> overwrite_error state (Inr v) = None"
+  by (simp add: overwrite_error_def)
+
+lemma overwrite_error_Inl [simp]: "overwrite_error state (Inl err) = Some err"
+  by (simp add: overwrite_error_def)
+
+lemma overwrite_error_eq_InsufficientFuel [simp]:
+  "overwrite_error state r = Some InsufficientFuel \<longleftrightarrow> r = Inl InsufficientFuel"
+  by (auto simp: overwrite_error_Some_iff)
+
+lemma overwrite_error_eq_TypeError [simp]:
+  "overwrite_error state r = Some TypeError \<longleftrightarrow> r = Inl TypeError"
+  by (auto simp: overwrite_error_Some_iff)
+
+lemma overwrite_error_cong_state:
+  assumes "IS_Ghost state' = IS_Ghost state" and "IS_ExternAlloc state' = IS_ExternAlloc state"
+  shows "overwrite_error state' r = overwrite_error state r"
+  using assms by (cases r) (simp_all add: overwrite_error_def)
+
+lemma overwrite_error_update_irrelevant [simp]:
+  "overwrite_error (state \<lparr> IS_Globals := gl \<rparr>) = overwrite_error state"
+  "overwrite_error (state \<lparr> IS_Locals := lo \<rparr>) = overwrite_error state"
+  "overwrite_error (state \<lparr> IS_Refs := rf \<rparr>) = overwrite_error state"
+  "overwrite_error (state \<lparr> IS_Store := sto \<rparr>) = overwrite_error state"
+  "overwrite_error (state \<lparr> IS_Owned := ow \<rparr>) = overwrite_error state"
+  "overwrite_error (state \<lparr> IS_ConstLocals := cl \<rparr>) = overwrite_error state"
+  "overwrite_error (state \<lparr> IS_TyArgs := ta \<rparr>) = overwrite_error state"
+  "overwrite_error (state \<lparr> IS_Functions := fs \<rparr>) = overwrite_error state"
+  "overwrite_error (state \<lparr> IS_World := w \<rparr>) = overwrite_error state"
+  by (rule ext, rule overwrite_error_cong_state; simp)+
+
+
+(* ========================================================================== *)
 (* Lemmas about raise_mode, arg_state, and map_args *)
 (* ========================================================================== *)
 

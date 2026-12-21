@@ -57,4 +57,384 @@ next
     by (rule interp_function_call_InrE) (rule call_body_owned)
 qed
 
+
+(* Binding the arguments of a call makes no owner. *)
+lemma process_one_arg_owned:
+  assumes "process_one_arg arg (Inr state) = Inr state'"
+  shows "IS_Owned state' = IS_Owned state"
+proof -
+  obtain name vr gh refRes valRes where arg_eq: "arg = ((name, vr, gh), refRes, valRes)"
+    by (cases arg) auto
+  from assms show ?thesis
+    unfolding arg_eq by (cases vr; cases refRes; cases valRes) (auto simp: Let_def)
+qed
+
+lemma fold_process_one_arg_owned:
+  assumes "fold process_one_arg args (Inr state) = Inr state'"
+  shows "IS_Owned state' = IS_Owned state"
+  using assms
+proof (induction args arbitrary: state)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons arg rest)
+  show ?case
+  proof (cases "process_one_arg arg (Inr state)")
+    case (Inl err)
+    with Cons.prems show ?thesis by (simp add: fold_process_one_arg_error)
+  next
+    case (Inr mid)
+    with Cons.prems have "fold process_one_arg rest (Inr mid) = Inr state'" by simp
+    from Cons.IH[OF this] process_one_arg_owned[OF Inr] show ?thesis by simp
+  qed
+qed
+
+lemma perform_swap_owned:
+  assumes "perform_swap state lv1 lv2 = Inr state'"
+  shows "IS_Owned state' = IS_Owned state"
+proof -
+  obtain a1 p1 a2 p2 where "lv1 = (a1, p1)" "lv2 = (a2, p2)" by (cases lv1; cases lv2) auto
+  with assms[symmetric] show ?thesis by (auto simp: Let_def split: sum.splits)
+qed
+
+
+(* ========================================================================== *)
+(* What a statement does to the owners *)
+(* ========================================================================== *)
+
+(* state' can be reached from state by running statements: the store has not
+   shrunk, the cells of state are owners in state' exactly when they were in
+   state, and an owner that is new is a cell of state'. *)
+definition owned_step :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
+  "owned_step state state' \<longleftrightarrow>
+     length (IS_Store state) \<le> length (IS_Store state') \<and>
+     (\<forall>a < length (IS_Store state). a |\<in>| IS_Owned state' \<longleftrightarrow> a |\<in>| IS_Owned state) \<and>
+     (\<forall>a. a |\<in>| IS_Owned state' \<longrightarrow> a |\<in>| IS_Owned state \<or> a < length (IS_Store state'))"
+
+lemma owned_stepD:
+  assumes "owned_step state state'"
+  shows "length (IS_Store state) \<le> length (IS_Store state')"
+    and "\<And>a. a < length (IS_Store state) \<Longrightarrow> a |\<in>| IS_Owned state' \<longleftrightarrow> a |\<in>| IS_Owned state"
+    and "\<And>a. a |\<in>| IS_Owned state' \<Longrightarrow> a |\<in>| IS_Owned state \<or> a < length (IS_Store state')"
+  using assms unfolding owned_step_def by blast+
+
+lemma owned_step_same:
+  assumes "IS_Owned state' = IS_Owned state"
+    and "length (IS_Store state) \<le> length (IS_Store state')"
+  shows "owned_step state state'"
+  using assms unfolding owned_step_def by simp
+
+lemma owned_step_trans:
+  assumes "owned_step s1 s2" and "owned_step s2 s3"
+  shows "owned_step s1 s3"
+  unfolding owned_step_def
+proof (intro conjI allI impI)
+  show "length (IS_Store s1) \<le> length (IS_Store s3)"
+    using owned_stepD(1)[OF assms(1)] owned_stepD(1)[OF assms(2)] by simp
+next
+  fix a assume lt: "a < length (IS_Store s1)"
+  then have lt2: "a < length (IS_Store s2)" using owned_stepD(1)[OF assms(1)] by simp
+  show "a |\<in>| IS_Owned s3 \<longleftrightarrow> a |\<in>| IS_Owned s1"
+    using owned_stepD(2)[OF assms(2) lt2] owned_stepD(2)[OF assms(1) lt] by simp
+next
+  fix a assume "a |\<in>| IS_Owned s3"
+  from owned_stepD(3)[OF assms(2) this]
+  show "a |\<in>| IS_Owned s1 \<or> a < length (IS_Store s3)"
+  proof
+    assume "a |\<in>| IS_Owned s2"
+    from owned_stepD(3)[OF assms(1) this] owned_stepD(1)[OF assms(2)] show ?thesis by auto
+  qed simp
+qed
+
+(* The declaration of a var: the new cell, and nothing else, may become an
+   owner. *)
+lemma owned_step_bind_var_local:
+  assumes "IS_Owned state1 = IS_Owned state"
+    and "length (IS_Store state1) = length (IS_Store state)"
+  shows "owned_step state (bind_var_local mode varName val state1)"
+  using assms unfolding owned_step_def by (auto simp: Let_def)
+
+(* Both statements are proved together by induction on the fuel, at a fixed
+   depth. Calls need no induction: interp_function_call_owned. *)
+lemma interp_owned:
+  shows "\<forall>(state :: 'w InterpState) res.
+           interp_statement d fuel state stmt = Inr res \<longrightarrow>
+             owned_step state (result_state res)"
+    and "\<forall>(state :: 'w InterpState) res.
+           interp_statement_list d fuel state stmts = Inr res \<longrightarrow>
+             owned_step state (result_state res)"
+proof (induction fuel arbitrary: stmt stmts rule: nat.induct)
+  case zero
+  {
+    case 1 show ?case by simp
+  next
+    case 2 show ?case by simp
+  }
+next
+  case (Suc fuel)
+  note IH_stmt = Suc.IH(1)[rule_format]
+  note IH_list = Suc.IH(2)[rule_format]
+  {
+    case (1 stmt) show ?case
+    proof (intro allI impI)
+      fix state :: "'w InterpState" and res :: "'w ExecResult"
+      assume H: "interp_statement d (Suc fuel) state stmt = Inr res"
+      note len = frame_stepD(1)[OF interp_statement_frame[OF H]]
+      \<comment> \<open>Most statements hand back the owners they started with.\<close>
+      note same = owned_step_same[OF _ len]
+      show "owned_step state (result_state res)"
+      proof (cases stmt)
+        case (CoreStmt_VarDecl g varName vr ty initTm)
+        show ?thesis
+        proof (cases vr)
+          case Var
+          from Var H CoreStmt_VarDecl obtain mode initVal where
+            "res = Continue (bind_var_local mode varName initVal state)"
+            by (auto split: sum.splits simp del: bind_var_local.simps)
+          then show ?thesis by (simp add: owned_step_bind_var_local del: bind_var_local.simps)
+        next
+          case Ref
+          from Ref H[symmetric] CoreStmt_VarDecl
+          have "IS_Owned (result_state res) = IS_Owned state"
+            by (auto simp: Let_def split: option.splits sum.splits if_splits)
+          then show ?thesis by (rule same)
+        qed
+      next
+        case (CoreStmt_VarDeclCall g varName varTy castOpt fnName argTys argTms)
+        from H CoreStmt_VarDeclCall obtain newState retVal mode initVal where
+          call: "interp_function_call d fuel (raise_mode state g) fnName argTys argTms
+                   = Inr (newState, retVal)" and
+          res_eq: "res = Continue (bind_var_local mode varName initVal
+                                     (newState \<lparr> IS_Ghost := IS_Ghost state \<rparr>))"
+          by (auto split: sum.splits prod.splits simp del: bind_var_local.simps)
+        have "IS_Owned (newState \<lparr> IS_Ghost := IS_Ghost state \<rparr>) = IS_Owned state"
+          using interp_function_call_owned[OF call] by simp
+        moreover have "length (IS_Store (newState \<lparr> IS_Ghost := IS_Ghost state \<rparr>))
+                         = length (IS_Store state)"
+          using interp_function_call_frame(5)[OF call] by simp
+        ultimately show ?thesis
+          unfolding res_eq result_state.simps by (rule owned_step_bind_var_local)
+      next
+        case (CoreStmt_Assign g lhsLv rhsTm)
+        from H[symmetric] CoreStmt_Assign
+        have "IS_Owned (result_state res) = IS_Owned state"
+          by (auto simp: Let_def split: sum.splits prod.splits)
+        then show ?thesis by (rule same)
+      next
+        case (CoreStmt_AssignCall g lhsLv castOpt fnName argTys argTms)
+        from H CoreStmt_AssignCall obtain newState retVal where
+          call: "interp_function_call d fuel (raise_mode state g) fnName argTys argTms
+                   = Inr (newState, retVal)"
+          by (auto split: sum.splits prod.splits)
+        from H[symmetric] CoreStmt_AssignCall call
+        have "IS_Owned (result_state res) = IS_Owned newState"
+          by (auto simp: Let_def split: sum.splits prod.splits)
+        with interp_function_call_owned[OF call]
+        have "IS_Owned (result_state res) = IS_Owned state" by simp
+        then show ?thesis by (rule same)
+      next
+        case (CoreStmt_Swap g lhsTm rhsTm)
+        from H CoreStmt_Swap obtain lhsLv rhsLv newState where
+          sw: "perform_swap state lhsLv rhsLv = Inr newState" and
+          res_eq: "res = Continue newState"
+          by (auto split: sum.splits)
+        from perform_swap_owned[OF sw] res_eq
+        have "IS_Owned (result_state res) = IS_Owned state" by simp
+        then show ?thesis by (rule same)
+      next
+        case (CoreStmt_Return tm)
+        with H have "IS_Owned (result_state res) = IS_Owned state"
+          by (auto split: sum.splits)
+        then show ?thesis by (rule same)
+      next
+        case (CoreStmt_Assert condOpt proofBody)
+        with H have "IS_Owned (result_state res) = IS_Owned state"
+          by (cases condOpt) (auto split: sum.splits CoreValue.splits bool.splits)
+        then show ?thesis by (rule same)
+      next
+        case (CoreStmt_Assume tm)
+        with H have "IS_Owned (result_state res) = IS_Owned state" by auto
+        then show ?thesis by (rule same)
+      next
+        case (CoreStmt_ShowHide sh name)
+        with H have "IS_Owned (result_state res) = IS_Owned state" by auto
+        then show ?thesis by (rule same)
+      next
+        case (CoreStmt_Fix x ty) with H show ?thesis by simp
+      next
+        case (CoreStmt_Use tm) with H show ?thesis by simp
+      next
+        case (CoreStmt_Obtain obLoc varName varTy condTm)
+        show ?thesis
+        proof (cases d)
+          case QZero
+          with H CoreStmt_Obtain show ?thesis by simp
+        next
+          case (QSup df)
+          from H[symmetric] CoreStmt_Obtain QSup obtain witness where
+            "res = Continue (bind_mutable_local varName witness state)"
+            by (auto simp del: bind_mutable_local.simps split: sum.splits)
+          then have "IS_Owned (result_state res) = IS_Owned state" by (simp add: Let_def)
+          then show ?thesis by (rule same)
+        qed
+      next
+        case (CoreStmt_Block body)
+        from H CoreStmt_Block have "IS_Owned (result_state res) = IS_Owned state"
+          by (auto split: sum.splits ExecResult.splits)
+        then show ?thesis by (rule same)
+      next
+        case (CoreStmt_Match g scrutTm arms)
+        from H CoreStmt_Match have "IS_Owned (result_state res) = IS_Owned state"
+          by (auto split: sum.splits ExecResult.splits)
+        then show ?thesis by (rule same)
+      next
+        case (CoreStmt_While g condTm invars decr bodyStmts)
+        \<comment> \<open>Either the loop ends here, in a state with the owners it started
+            with, or the scope of the body is left (which puts the owners
+            back) and the loop runs again from there.\<close>
+        from H CoreStmt_While
+        have "IS_Owned (result_state res) = IS_Owned state
+              \<or> (\<exists>state1. length (IS_Store state) \<le> length (IS_Store state1)
+                    \<and> interp_statement d fuel (restore_scope state state1) stmt = Inr res)"
+        proof -
+          from H CoreStmt_While obtain condVal where
+            vp: "value_position (raise_mode state g)
+                   (interp_term d fuel (raise_mode state g) condTm) = Inr condVal"
+            by (auto split: sum.splits option.splits)
+          show ?thesis
+          proof (cases "condVal = CV_Bool True")
+            case False
+            with H CoreStmt_While vp have "res = Continue state"
+              by (auto split: sum.splits option.splits CoreValue.splits bool.splits)
+            then show ?thesis by simp
+          next
+            case True
+            with H CoreStmt_While vp obtain bodyRes where
+              body: "interp_statement_list d fuel (raise_mode state g) bodyStmts = Inr bodyRes"
+              by (auto split: sum.splits option.splits)
+            have len1: "length (IS_Store state) \<le> length (IS_Store (result_state bodyRes))"
+              using frame_stepD(1)[OF interp_statement_list_frame[OF body]] by simp
+            show ?thesis
+            proof (cases bodyRes)
+              case (Return state1 v)
+              with H CoreStmt_While vp True body
+              have "res = Return (restore_scope state state1) v"
+                by (auto split: sum.splits option.splits)
+              then show ?thesis by simp
+            next
+              case (Continue state1)
+              with H CoreStmt_While vp True body
+              have "interp_statement d fuel (restore_scope state state1) stmt = Inr res"
+                by (auto split: sum.splits option.splits)
+              with len1 Continue show ?thesis by auto
+            qed
+          qed
+        qed
+        then show ?thesis
+        proof (elim disjE exE conjE)
+          assume "IS_Owned (result_state res) = IS_Owned state"
+          then show ?thesis by (rule same)
+        next
+          fix state1
+          assume len1: "length (IS_Store state) \<le> length (IS_Store state1)"
+            and rec: "interp_statement d fuel (restore_scope state state1) stmt = Inr res"
+          have "owned_step state (restore_scope state state1)"
+            by (rule owned_step_same) (use len1 in simp_all)
+          moreover have "owned_step (restore_scope state state1) (result_state res)"
+            by (rule IH_stmt[OF rec])
+          ultimately show ?thesis by (rule owned_step_trans)
+        qed
+      qed
+    qed
+  next
+    case (2 stmts) show ?case
+    proof (intro allI impI)
+      fix state :: "'w InterpState" and res :: "'w ExecResult"
+      assume H: "interp_statement_list d (Suc fuel) state stmts = Inr res"
+      show "owned_step state (result_state res)"
+      proof (cases stmts)
+        case Nil
+        with H show ?thesis by (auto simp: owned_step_same)
+      next
+        case (Cons stmt rest)
+        from H Cons obtain r1 where
+          s1: "interp_statement d fuel state stmt = Inr r1"
+          by (auto split: sum.splits)
+        note o1 = IH_stmt[OF s1]
+        show ?thesis
+        proof (cases r1)
+          case (Return state1 v)
+          with H Cons s1 have "res = r1" by simp
+          with o1 show ?thesis by simp
+        next
+          case (Continue state1)
+          with H Cons s1 have "interp_statement_list d fuel state1 rest = Inr res" by simp
+          from IH_list[OF this] o1 Continue show ?thesis
+            by (auto intro: owned_step_trans)
+        qed
+      qed
+    qed
+  }
+qed
+
+theorem interp_statement_owned:
+  assumes "interp_statement d fuel state stmt = Inr res"
+  shows "owned_step state (result_state res)"
+  by (rule interp_owned(1)[rule_format, OF assms])
+
+theorem interp_statement_list_owned:
+  assumes "interp_statement_list d fuel state stmts = Inr res"
+  shows "owned_step state (result_state res)"
+  by (rule interp_owned(2)[rule_format, OF assms])
+
+(* A successful statement or statement list hands back a set of owners that
+   agrees with the old one below the old store length. *)
+corollary interp_statement_owned_below:
+  assumes "interp_statement d fuel state stmt = Inr res"
+    and "a < length (IS_Store state)"
+  shows "a |\<in>| IS_Owned (result_state res) \<longleftrightarrow> a |\<in>| IS_Owned state"
+  by (rule owned_stepD(2)[OF interp_statement_owned[OF assms(1)] assms(2)])
+
+corollary interp_statement_list_owned_below:
+  assumes "interp_statement_list d fuel state stmts = Inr res"
+    and "a < length (IS_Store state)"
+  shows "a |\<in>| IS_Owned (result_state res) \<longleftrightarrow> a |\<in>| IS_Owned state"
+  by (rule owned_stepD(2)[OF interp_statement_list_owned[OF assms(1)] assms(2)])
+
+
+(* ========================================================================== *)
+(* Every owner is a cell of the store *)
+(* ========================================================================== *)
+
+definition owned_in_bounds :: "'w InterpState \<Rightarrow> bool" where
+  "owned_in_bounds state \<longleftrightarrow> (\<forall>a. a |\<in>| IS_Owned state \<longrightarrow> a < length (IS_Store state))"
+
+lemma owned_step_in_bounds:
+  assumes "owned_step state state'" and "owned_in_bounds state"
+  shows "owned_in_bounds state'"
+  unfolding owned_in_bounds_def
+proof (intro allI impI)
+  fix a assume "a |\<in>| IS_Owned state'"
+  from owned_stepD(3)[OF assms(1) this] assms(2) owned_stepD(1)[OF assms(1)]
+  show "a < length (IS_Store state')" by (auto simp: owned_in_bounds_def)
+qed
+
+(* The property is kept by statements and by calls. *)
+corollary interp_statement_owned_in_bounds:
+  assumes "interp_statement d fuel state stmt = Inr res" and "owned_in_bounds state"
+  shows "owned_in_bounds (result_state res)"
+  by (rule owned_step_in_bounds[OF interp_statement_owned[OF assms(1)] assms(2)])
+
+corollary interp_statement_list_owned_in_bounds:
+  assumes "interp_statement_list d fuel state stmts = Inr res" and "owned_in_bounds state"
+  shows "owned_in_bounds (result_state res)"
+  by (rule owned_step_in_bounds[OF interp_statement_list_owned[OF assms(1)] assms(2)])
+
+corollary interp_function_call_owned_in_bounds:
+  assumes "interp_function_call d fuel state fnName argTys argTms = Inr (state', v)"
+    and "owned_in_bounds state"
+  shows "owned_in_bounds state'"
+  using assms(2) interp_function_call_owned[OF assms(1)] interp_function_call_frame(5)[OF assms(1)]
+  by (simp add: owned_in_bounds_def)
+
 end

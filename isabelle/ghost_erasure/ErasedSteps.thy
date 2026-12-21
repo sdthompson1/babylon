@@ -32,6 +32,7 @@ lemma state_erasedI:
     and "IS_DataCtors erased = IS_DataCtors full"
     and "IS_ExternAlloc erased = IS_ExternAlloc full"
     and "IS_Ghost erased = IS_Ghost full"
+    and "owned_erased emb full erased"
   shows "state_erased env emb full erased"
   unfolding state_erased_def heap_erased_def by (intro conjI assms)
 
@@ -48,6 +49,7 @@ lemma state_erasedD:
     and "IS_DataCtors erased = IS_DataCtors full"
     and "IS_ExternAlloc erased = IS_ExternAlloc full"
     and "IS_Ghost erased = IS_Ghost full"
+    and "owned_erased emb full erased"
   using assms unfolding state_erased_def heap_erased_def by blast+
 
 lemma state_erased_heap:
@@ -312,7 +314,8 @@ definition ref_binding_step ::
     IS_Locals state' = fmdrop varName (IS_Locals state) \<and>
     IS_Refs state' = fmupd varName (addr, path) (IS_Refs state) \<and>
     (\<forall>name. name \<noteq> varName \<longrightarrow>
-        (name |\<in>| IS_ConstLocals state' \<longleftrightarrow> name |\<in>| IS_ConstLocals state))"
+        (name |\<in>| IS_ConstLocals state' \<longleftrightarrow> name |\<in>| IS_ConstLocals state)) \<and>
+    IS_Owned state' = IS_Owned state"
 
 lemma ref_binding_stepD:
   assumes "ref_binding_step varName addr path state state'"
@@ -323,6 +326,7 @@ lemma ref_binding_stepD:
     and "IS_Refs state' = fmupd varName (addr, path) (IS_Refs state)"
     and "\<And>name. name \<noteq> varName
             \<Longrightarrow> (name |\<in>| IS_ConstLocals state' \<longleftrightarrow> name |\<in>| IS_ConstLocals state)"
+    and "IS_Owned state' = IS_Owned state"
   using assms unfolding ref_binding_step_def by blast+
 
 (* state' is state with the cell at addr overwritten by v. *)
@@ -334,7 +338,8 @@ definition store_write_step ::
     IS_Store state' = (IS_Store state)[addr := v] \<and>
     IS_Locals state' = IS_Locals state \<and>
     IS_Refs state' = IS_Refs state \<and>
-    IS_ConstLocals state' = IS_ConstLocals state"
+    IS_ConstLocals state' = IS_ConstLocals state \<and>
+    IS_Owned state' = IS_Owned state"
 
 lemma store_write_stepD:
   assumes "store_write_step addr v state state'"
@@ -344,7 +349,69 @@ lemma store_write_stepD:
     and "IS_Locals state' = IS_Locals state"
     and "IS_Refs state' = IS_Refs state"
     and "IS_ConstLocals state' = IS_ConstLocals state"
+    and "IS_Owned state' = IS_Owned state"
   using assms unfolding store_write_step_def by blast+
+
+(* The owners when both states bind a new cell: either neither cell becomes an
+   owner, or both do. *)
+lemma owned_erased_extend:
+  assumes ow: "owned_erased emb full erased"
+    and se: "store_erased emb full erased"
+    and owned: "(IS_Owned full' = IS_Owned full \<and> IS_Owned erased' = IS_Owned erased)
+              \<or> (IS_Owned full' = finsert (length (IS_Store full)) (IS_Owned full)
+                 \<and> IS_Owned erased' = finsert (length (IS_Store erased)) (IS_Owned erased))"
+  shows "owned_erased (emb @ [length (IS_Store full)]) full' erased'"
+proof -
+  let ?n = "length (IS_Store full)"
+  note O = owned_erasedD[OF ow]
+  have len_emb: "length (IS_Store erased) = length emb"
+    using store_erasedD(1)[OF se] by simp
+  have bnd: "emb ! i \<noteq> ?n" if "i < length emb" for i
+    using store_erasedD(3)[OF se that] by simp
+  have n_notin: "?n |\<notin>| IS_Owned full"
+  proof
+    assume "?n |\<in>| IS_Owned full"
+    from store_erased_emb_bound[OF se O(2)[OF this]] show False by simp
+  qed
+  have e_notin: "length emb |\<notin>| IS_Owned erased"
+    using O(3)[of "length emb"] by auto
+  from owned show ?thesis
+  proof (elim disjE conjE)
+    assume f: "IS_Owned full' = IS_Owned full" and e: "IS_Owned erased' = IS_Owned erased"
+    show ?thesis
+      unfolding owned_erased_def f e
+    proof (intro conjI allI impI)
+      fix i assume "i < length (emb @ [?n])"
+      then show "i |\<in>| IS_Owned erased \<longleftrightarrow> (emb @ [?n]) ! i |\<in>| IS_Owned full"
+        using O(1)[of i] n_notin e_notin
+        by (cases "i < length emb") (auto simp: nth_append less_Suc_eq)
+    next
+      fix a assume "a |\<in>| IS_Owned full"
+      then show "a \<in> set (emb @ [?n])" using O(2) by simp
+    next
+      fix i assume "i |\<in>| IS_Owned erased"
+      then show "i < length (emb @ [?n])" using O(3)[of i] by simp
+    qed
+  next
+    assume f: "IS_Owned full' = finsert ?n (IS_Owned full)"
+      and e: "IS_Owned erased' = finsert (length (IS_Store erased)) (IS_Owned erased)"
+    show ?thesis
+      unfolding owned_erased_def f e len_emb
+    proof (intro conjI allI impI)
+      fix i assume "i < length (emb @ [?n])"
+      then show "i |\<in>| finsert (length emb) (IS_Owned erased)
+                 \<longleftrightarrow> (emb @ [?n]) ! i |\<in>| finsert ?n (IS_Owned full)"
+        using O(1)[of i] bnd[of i]
+        by (cases "i < length emb") (auto simp: nth_append less_Suc_eq)
+    next
+      fix a assume "a |\<in>| finsert ?n (IS_Owned full)"
+      then show "a \<in> set (emb @ [?n])" using O(2) by auto
+    next
+      fix i assume "i |\<in>| finsert (length emb) (IS_Owned erased)"
+      then show "i < length (emb @ [?n])" using O(3)[of i] by auto
+    qed
+  qed
+qed
 
 (* What declaring a variable that is not ghost does to the ghost-ness of
    names. *)
@@ -370,7 +437,8 @@ qed
 
 (* Both states allocate a cell holding the same value and bind varName to it,
    and varName is not ghost afterwards. The embedding gains one entry: the new
-   erased cell corresponds to the new full cell. *)
+   erased cell corresponds to the new full cell. Either neither of the two
+   new cells is an owner, or both are. *)
 lemma state_erased_bind_both_fresh:
   assumes rel: "state_erased env emb full erased"
     and ng: "\<not> tyenv_var_ghost env' varName"
@@ -380,6 +448,9 @@ lemma state_erased_bind_both_fresh:
     and stepF: "fresh_binding_step varName val full full'"
     and stepE: "fresh_binding_step varName val erased erased'"
     and constsV: "varName |\<in>| IS_ConstLocals erased' \<longleftrightarrow> varName |\<in>| IS_ConstLocals full'"
+    and owned: "(IS_Owned full' = IS_Owned full \<and> IS_Owned erased' = IS_Owned erased)
+              \<or> (IS_Owned full' = finsert (length (IS_Store full)) (IS_Owned full)
+                 \<and> IS_Owned erased' = finsert (length (IS_Store erased)) (IS_Owned erased))"
   shows "state_erased env' (emb @ [length (IS_Store full)]) full' erased'"
 proof -
   note D = state_erasedD[OF rel]
@@ -505,7 +576,9 @@ proof -
   qed
 
   have gm': "IS_Ghost erased' = IS_Ghost full'" using D(11) stF(7) stE(7) by simp
-  show ?thesis by (rule state_erasedI[OF g' c' w' f' se' t' l' s' dc' ea' gm'])
+  have ow': "owned_erased (emb @ [length (IS_Store full)]) full' erased'"
+    by (rule owned_erased_extend[OF D(12) D(5) owned])
+  show ?thesis by (rule state_erasedI[OF g' c' w' f' se' t' l' s' dc' ea' gm' ow'])
 qed
 
 (* Both states bind varName as a ref, to corresponding addresses with the same
@@ -611,7 +684,9 @@ proof -
   qed
 
   have gm': "IS_Ghost erased' = IS_Ghost full'" using D(11) stF(7) stE(7) by simp
-  show ?thesis by (rule state_erasedI[OF g' c' w' f' se' t' l' s' dc' ea' gm'])
+  have ow': "owned_erased emb full' erased'"
+    using D(12) by (simp add: owned_erased_cong[OF F(7) E(7)])
+  show ?thesis by (rule state_erasedI[OF g' c' w' f' se' t' l' s' dc' ea' gm' ow'])
 qed
 
 (* Both states write the same value to corresponding cells. *)
@@ -688,7 +763,9 @@ proof -
   qed
 
   have gm': "IS_Ghost erased' = IS_Ghost full'" using D(11) stF(7) stE(7) by simp
-  show ?thesis by (rule state_erasedI[OF g' c' w' f' se' t' l' s' dc' ea' gm'])
+  have ow': "owned_erased emb full' erased'"
+    using D(12) by (simp add: owned_erased_cong[OF F(7) E(7)])
+  show ?thesis by (rule state_erasedI[OF g' c' w' f' se' t' l' s' dc' ea' gm' ow'])
 qed
 
 (* The full state writes to a ghost cell: a cell of its store that no erased
@@ -748,7 +825,9 @@ proof -
   qed
 
   have gm': "IS_Ghost erased = IS_Ghost full'" using D(11) stF(7) by simp
-  show ?thesis by (rule state_erasedI[OF g' c' w' f' se' t' l' s' dc' ea' gm'])
+  have ow': "owned_erased emb full' erased"
+    using D(12) by (simp add: owned_erased_cong[OF F(7) refl])
+  show ?thesis by (rule state_erasedI[OF g' c' w' f' se' t' l' s' dc' ea' gm' ow'])
 qed
 
 (* Both states get the same new world. *)
@@ -793,6 +872,7 @@ proof -
         by (rule ghost_locals_separate_cong_state) simp_all
       then show ?thesis using D(8) by (rule iffD2)
     qed
+    show "owned_erased emb ?f ?e" using D(12) by (simp add: owned_erased_def)
   qed
 qed
 
@@ -881,6 +961,7 @@ proof -
         by (rule ghost_locals_separate_cong_state[OF _ _ lenF]) simp_all
       then show ?thesis using D(8) by (rule iffD2)
     qed
+    show "owned_erased emb ?rsF ?rsE" using D(12) by (simp add: owned_erased_def)
   qed
 qed
 
@@ -977,16 +1058,34 @@ fun scope_result :: "'w InterpState \<Rightarrow> 'w ExecResult \<Rightarrow> 'w
   "scope_result old (Continue state) = Continue (restore_scope old state)"
 | "scope_result old (Return state v) = Return (restore_scope old state) v"
 
+(* Leaving a scope a second time finds no leak: the first exit dropped the
+   cells of the scope. *)
+lemma scope_leaks_scope_result [simp]:
+  "\<not> scope_leaks old (result_state (scope_result old r))"
+  by (cases r) (simp_all add: scope_leaks_no_growth)
+
+(* The scope is left without a leak (rule L1); the check is the same for
+   both kinds of result. *)
 lemma interp_Block_scope_result:
   assumes "interp_statement_list d fuel state body = Inr bodyRes"
+    and "\<not> scope_leaks state (result_state bodyRes)"
   shows "interp_statement d (Suc fuel) state (CoreStmt_Block body)
            = Inr (scope_result state bodyRes)"
   using assms by (cases bodyRes) simp_all
+
+(* And a Block that ran to completion did leave its scope without a leak. *)
+lemma interp_Block_InrD:
+  assumes "interp_statement_list d fuel state body = Inr bodyRes"
+    and "interp_statement d (Suc fuel) state (CoreStmt_Block body) = Inr res"
+  shows "\<not> scope_leaks state (result_state bodyRes)"
+    and "res = scope_result state bodyRes"
+  using assms by (cases bodyRes; auto)+
 
 lemma interp_Match_scope_result:
   assumes "interp_term d fuel (raise_mode state g) scrut = Inr scrutVal"
     and "find_matching_arm scrutVal arms = Inr armStmts"
     and "interp_statement_list d fuel (raise_mode state g) armStmts = Inr bodyRes"
+    and "\<not> scope_leaks state (result_state bodyRes)"
   shows "interp_statement d (Suc fuel) state (CoreStmt_Match g scrut arms)
            = Inr (scope_result state bodyRes)"
   using assms by (cases bodyRes) simp_all
@@ -997,9 +1096,102 @@ lemma interp_Match_scope_result_NotGhost:
   assumes "interp_term d fuel state scrut = Inr scrutVal"
     and "find_matching_arm scrutVal arms = Inr armStmts"
     and "interp_statement_list d fuel state armStmts = Inr bodyRes"
+    and "\<not> scope_leaks state (result_state bodyRes)"
   shows "interp_statement d (Suc fuel) state (CoreStmt_Match NotGhost scrut arms)
            = Inr (scope_result state bodyRes)"
   using assms by (cases bodyRes) simp_all
+
+lemma interp_Match_NotGhost_InrD:
+  assumes "interp_term d fuel state scrut = Inr scrutVal"
+    and "find_matching_arm scrutVal arms = Inr armStmts"
+    and "interp_statement_list d fuel state armStmts = Inr bodyRes"
+    and "interp_statement d (Suc fuel) state (CoreStmt_Match NotGhost scrut arms) = Inr res"
+  shows "\<not> scope_leaks state (result_state bodyRes)"
+    and "res = scope_result state bodyRes"
+  using assms by (cases bodyRes; auto)+
+
+
+(* ========================================================================== *)
+(* Leaving a scope without a leak, in both states *)
+(* ========================================================================== *)
+
+(* The exit from a scope finds no leak in the erased run if it finds none in
+   the full run (rule L1). An erased owner that the exit drops corresponds to
+   a full owner that holds the same value. That full owner is dropped by the
+   full exit too: otherwise it would be a cell of the starting state, hence
+   (below) an owner there, hence in the starting embedding, which the
+   embedding of the new cells is disjoint from.
+
+   The hypothesis `below` is what a run of statements gives
+   (interp_statement_list_owned_below). *)
+lemma scope_no_leak_erased:
+  assumes rel: "state_erased env emb full erased"
+    and inner: "heap_erased env1 (emb @ extra) full1 erased1"
+    and below: "\<And>a. a < length (IS_Store full) \<Longrightarrow> a |\<in>| IS_Owned full1
+                    \<Longrightarrow> a |\<in>| IS_Owned full"
+    and nl: "\<not> scope_leaks full full1"
+  shows "\<not> scope_leaks erased erased1"
+proof
+  assume "scope_leaks erased erased1"
+  then obtain i where own: "i |\<in>| IS_Owned erased1"
+    and ge: "length (IS_Store erased) \<le> i" and lt: "i < length (IS_Store erased1)"
+    and al: "is_allocated (IS_ExternAlloc erased1) (IS_Store erased1 ! i)"
+    unfolding scope_leaks_def by blast
+  note D = state_erasedD[OF rel]
+  from inner have se1: "store_erased (emb @ extra) full1 erased1"
+    and ow1: "owned_erased (emb @ extra) full1 erased1"
+    and ea1: "IS_ExternAlloc erased1 = IS_ExternAlloc full1"
+    unfolding heap_erased_def by blast+
+  have len_emb: "length (IS_Store erased) = length emb"
+    using store_erasedD(1)[OF D(5)] by simp
+  have i_lt: "i < length (emb @ extra)" using lt store_erasedD(1)[OF se1] by simp
+  let ?a = "(emb @ extra) ! i"
+  have a_own: "?a |\<in>| IS_Owned full1" using owned_erasedD(1)[OF ow1 i_lt] own by simp
+  have a_lt: "?a < length (IS_Store full1)" by (rule store_erasedD(3)[OF se1 i_lt])
+  have a_val: "IS_Store erased1 ! i = IS_Store full1 ! ?a" by (rule store_erasedD(4)[OF se1 i_lt])
+  have a_ge: "length (IS_Store full) \<le> ?a"
+  proof (rule ccontr)
+    assume "\<not> length (IS_Store full) \<le> ?a"
+    then have "?a < length (IS_Store full)" by simp
+    from below[OF this a_own] have "?a |\<in>| IS_Owned full" .
+    from owned_erasedD(2)[OF D(12) this] obtain j where j: "j < length emb" and
+      ej: "emb ! j = ?a" by (auto simp: in_set_conv_nth)
+    from j have "(emb @ extra) ! j = ?a" using ej by (simp add: nth_append)
+    moreover have "distinct (emb @ extra)" by (rule store_erasedD(2)[OF se1])
+    moreover from j have "j < length (emb @ extra)" by simp
+    ultimately have "j = i" using i_lt by (simp add: nth_eq_iff_index_eq)
+    with j ge len_emb show False by simp
+  qed
+  from nl a_own a_ge a_lt al show False
+    unfolding scope_leaks_def by (auto simp: a_val ea1)
+qed
+
+(* The same for the results of the body of a scope. *)
+lemma scope_result_no_leak_erased:
+  assumes rel: "state_erased env emb full erased"
+    and inner: "result_erased env1 emb res1 res1E"
+    and below: "\<And>a. a < length (IS_Store full) \<Longrightarrow> a |\<in>| IS_Owned (result_state res1)
+                    \<Longrightarrow> a |\<in>| IS_Owned full"
+    and nl: "\<not> scope_leaks full (result_state res1)"
+  shows "\<not> scope_leaks erased (result_state res1E)"
+proof (cases res1)
+  case (Continue full1)
+  from result_erased_ContinueD[OF inner[unfolded Continue]] obtain erased1 extra where
+    e: "res1E = Continue erased1" and r: "state_erased env1 (emb @ extra) full1 erased1"
+    by blast
+  show ?thesis
+    unfolding e result_state.simps
+    by (rule scope_no_leak_erased[OF rel state_erased_heap[OF r]])
+       (use below nl Continue in simp_all)
+next
+  case (Return full1 v)
+  from result_erased_ReturnD[OF inner[unfolded Return]] obtain erased1 extra where
+    e: "res1E = Return erased1 v" and h: "heap_erased env1 (emb @ extra) full1 erased1"
+    by blast
+  show ?thesis
+    unfolding e result_state.simps
+    by (rule scope_no_leak_erased[OF rel h]) (use below nl Return in simp_all)
+qed
 
 (* Leaving a scope preserves the relation between results. The results of the
    body may be related in a different environment (the one the body ended in);
@@ -1319,6 +1511,7 @@ proof -
     show "locals_erased envB emb ?f ?e" by (simp add: locals_erased_def)
     show "ghost_locals_separate envB emb ?f"
       by (simp add: ghost_locals_separate_def)
+    show "owned_erased emb ?f ?e" using D(12) by (simp add: owned_erased_def)
   qed
 qed
 
@@ -1367,7 +1560,8 @@ proof -
         and cE: "name |\<in>| IS_ConstLocals midE"
         by (simp_all add: fresh_binding_step_def static_parts_eq_def Let_def)
       have "state_erased envB ((emb @ extra) @ [length (IS_Store fullK)]) mid midE"
-        by (rule state_erased_bind_both_fresh[OF rel ng refl refl sF sE]) (simp add: cF cE)
+        by (rule state_erased_bind_both_fresh[OF rel ng refl refl sF sE])
+           (simp_all add: cF cE process_one_arg_owned[OF stepF] process_one_arg_owned[OF stepE])
       then have rel': "state_erased envB (emb @ (extra @ [length (IS_Store fullK)]))
                          mid midE"
         by simp
@@ -1456,7 +1650,8 @@ proof -
         by (simp add: fresh_binding_step_def static_parts_eq_def Let_def)
       note F = fresh_binding_stepD[OF sF]
       have rel': "state_erased envB embK mid erasedK"
-      proof (rule state_erased_bind_ghost_fresh[OF rel gv refl refl F(1) F(2) F(3) F(4) F(5)])
+      proof (rule state_erased_bind_ghost_fresh[OF rel gv refl refl F(1) F(2) F(3) F(4) F(5) _
+                                                   process_one_arg_owned[OF stepF]])
         fix n assume "n \<noteq> name"
         then show "(n |\<in>| IS_ConstLocals mid) = (n |\<in>| IS_ConstLocals fullK)" by (rule F(6))
       qed
@@ -1487,7 +1682,7 @@ proof -
         note F = ref_binding_stepD[OF sF]
         have rel': "state_erased envB embK mid erasedK"
         proof (rule state_erased_bind_ghost_ref
-                      [OF rel gv refl refl F(1) F(2) F(3) F(4) F(5) addr_lt addr_notin])
+                      [OF rel gv refl refl F(1) F(2) F(3) F(4) F(5) addr_lt addr_notin _ F(7)])
           fix n assume "n \<noteq> name"
           then show "(n |\<in>| IS_ConstLocals mid) = (n |\<in>| IS_ConstLocals fullK)"
             by (rule F(6))

@@ -262,8 +262,8 @@ proof -
     by (simp add: funs_erased_def mid_def)
   have rel: "state_erased ?env [] state mid"
     using fe
-    unfolding state_erased_def heap_erased_def store_erased_def locals_erased_def
-              ghost_locals_separate_def
+    unfolding state_erased_def heap_erased_def store_erased_def owned_erased_def
+              locals_erased_def ghost_locals_separate_def
     by (simp add: mid_def state_eq erased_eq base_interp_state_def)
 
   \<comment> \<open>The call in mid.\<close>

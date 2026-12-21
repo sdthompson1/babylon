@@ -1490,6 +1490,21 @@ next
               have old_slot_typed: "value_has_type env (IS_Store state ! addr) (storeTyping ! addr)"
                 unfolding state_matches_env_def store_well_typed_def by simp
               note rhs_eval = Inr
+              \<comment> \<open>The value that is replaced is read and checked (L2). The location
+                  is typed, so neither the read nor the check gives a TypeError. \<close>
+              show ?thesis
+              proof (cases "overwrite_error (raise_mode state assignGhost)
+                              (get_value_at_path (IS_Store state ! addr) path)")
+                case (Some err)
+                from overwrite_error_typed_is_runtime[OF old_slot_typed path_ty Some]
+                have err_eq: "err = RuntimeError" .
+                have interp_err: "interp_statement d (Suc fuel) state
+                    (CoreStmt_Assign assignGhost lhsTm rhsTm) = Inl RuntimeError"
+                  using Some rhs_eval \<open>interp_writable_lvalue d fuel (raise_mode state assignGhost) lhsTm = Inr addrPath\<close>
+                        ap_eq err_eq by simp
+                with CoreStmt_Assign show ?thesis by simp
+              next
+              case ow: None
               show ?thesis
               proof (cases "update_value_at_path (IS_Store state ! addr) path rhsVal")
                 case (Inl err)
@@ -1497,7 +1512,7 @@ next
                 have err_eq: "err = RuntimeError" .
                 have interp_err: "interp_statement d (Suc fuel) state
                     (CoreStmt_Assign assignGhost lhsTm rhsTm) = Inl RuntimeError"
-                  using Inl rhs_eval \<open>interp_writable_lvalue d fuel (raise_mode state assignGhost) lhsTm = Inr addrPath\<close>
+                  using Inl rhs_eval ow \<open>interp_writable_lvalue d fuel (raise_mode state assignGhost) lhsTm = Inr addrPath\<close>
                         ap_eq err_eq by simp
                 with CoreStmt_Assign show ?thesis by simp
               next
@@ -1507,7 +1522,7 @@ next
                 let ?state' = "state \<lparr> IS_Store := (IS_Store state)[addr := newVal] \<rparr>"
                 have interp_eq: "interp_statement d (Suc fuel) state
                     (CoreStmt_Assign assignGhost lhsTm rhsTm) = Inr (Continue ?state')"
-                  using Inr rhs_eval
+                  using Inr rhs_eval ow
                     \<open>interp_writable_lvalue d fuel (raise_mode state assignGhost) lhsTm = Inr addrPath\<close> ap_eq by simp
                 from state_matches_env_update_store[OF "4.prems"(1) addr_valid
                     new_slot_typed refl]
@@ -1516,6 +1531,7 @@ next
                   using storeTyping_extends_refl .
                 from new_sme ext interp_eq env'_eq CoreStmt_Assign
                 show ?thesis by auto
+              qed
               qed
             qed
           qed
@@ -1645,6 +1661,20 @@ next
                 have old_slot_typed: "value_has_type env (IS_Store newState ! addr)
                                         (storeTyping1 ! addr)"
                   unfolding state_matches_env_def store_well_typed_def by simp
+                \<comment> \<open>The value that is replaced is read and checked (L2), as in the
+                    Assign case. \<close>
+                show ?thesis
+                proof (cases "overwrite_error (raise_mode state assignGhost)
+                                (get_value_at_path (IS_Store newState ! addr) path)")
+                  case (Some err)
+                  from overwrite_error_typed_is_runtime[OF old_slot_typed path_ty_new Some]
+                  have err_eq: "err = RuntimeError" .
+                  have interp_err: "interp_statement d (Suc fuel) state
+                      (CoreStmt_AssignCall assignGhost lhsTm castOpt fnName tyArgs argTms) = Inl RuntimeError"
+                    using Some call_eq cast_eq lv_eq err_eq by simp
+                  with CoreStmt_AssignCall show ?thesis by simp
+                next
+                case ow: None
                 show ?thesis
                 proof (cases "update_value_at_path (IS_Store newState ! addr) path rhsVal")
                   case (Inl err)
@@ -1652,7 +1682,7 @@ next
                   have err_eq: "err = RuntimeError" .
                   have interp_err: "interp_statement d (Suc fuel) state
                       (CoreStmt_AssignCall assignGhost lhsTm castOpt fnName tyArgs argTms) = Inl RuntimeError"
-                    using Inl call_eq cast_eq lv_eq err_eq by simp
+                    using Inl call_eq cast_eq lv_eq ow err_eq by simp
                   with CoreStmt_AssignCall show ?thesis by simp
                 next
                   case (Inr newVal)
@@ -1663,13 +1693,14 @@ next
                   have interp_eq: "interp_statement d (Suc fuel) state
                       (CoreStmt_AssignCall assignGhost lhsTm castOpt fnName tyArgs argTms)
                         = Inr (Continue ?finalState)"
-                    using Inr call_eq cast_eq lv_eq by simp
+                    using Inr call_eq cast_eq lv_eq ow by simp
                   have final_sme: "state_matches_env ?finalState env storeTyping1"
                     using state_matches_env_update_store[OF new_sme addr_valid_new
                             new_slot_typed refl]
                     by simp
                   from final_sme ext1 interp_eq env'_eq CoreStmt_AssignCall
                   show ?thesis by auto
+                qed
                 qed
               qed
             qed
@@ -2152,6 +2183,17 @@ next
                 show ?thesis
                 proof (cases bodyRes)
                   case (Continue state1)
+                  \<comment> \<open>Leaving the scope (L1): a leak is a RuntimeError. \<close>
+                  show ?thesis
+                  proof (cases "scope_leaks state state1")
+                    case leak: True
+                    have "interp_statement d (Suc fuel) state
+                        (CoreStmt_While whileGhost condTm invars decr bodyStmts) = Inl RuntimeError"
+                      using cond_eval condVal_eq True Decr0 body_eval Continue leak by (simp add: leave_scope_def)
+                    with CoreStmt_While show ?thesis by simp
+                  next
+                    case no_leak: False
+                    note ls = leave_scope_no_leak[OF no_leak]
                   from body_sound body_eval Continue obtain bodyStoreTyping where
                     sme_body: "state_matches_env state1 bodyEnv' bodyStoreTyping" and
                     ext_body: "storeTyping_extends storeTyping bodyStoreTyping"
@@ -2185,7 +2227,7 @@ next
                     from decr_sound[OF sme_rs Inl] have "sound_error_result err" .
                     moreover have "interp_statement d (Suc fuel) state
                         (CoreStmt_While whileGhost condTm invars decr bodyStmts) = Inl err"
-                      using cond_eval condVal_eq True Decr0 body_eval Continue Inl by simp
+                      using cond_eval condVal_eq True Decr0 body_eval Continue Inl no_leak ls by simp
                     ultimately show ?thesis using CoreStmt_While by simp
                   next
                     case Decr1: (Inr decrVal')
@@ -2196,7 +2238,7 @@ next
                       from decreases_error_SomeD[OF Some] have "sound_error_result err" by simp
                       moreover have "interp_statement d (Suc fuel) state
                           (CoreStmt_While whileGhost condTm invars decr bodyStmts) = Inl err"
-                        using cond_eval condVal_eq True Decr0 body_eval Continue Decr1 Some
+                        using cond_eval condVal_eq True Decr0 body_eval Continue Decr1 Some no_leak ls
                         by simp
                       ultimately show ?thesis using CoreStmt_While by simp
                     next
@@ -2212,13 +2254,25 @@ next
                           (CoreStmt_While whileGhost condTm invars decr bodyStmts)
                           = interp_statement d fuel (restore_scope state state1)
                              (CoreStmt_While whileGhost condTm invars decr bodyStmts)"
-                        using cond_eval condVal_eq True Decr0 body_eval Continue Decr1 None
+                        using cond_eval condVal_eq True Decr0 body_eval Continue Decr1 None no_leak ls
                         by simp
                       from rec_sound interp_eq env'_eq CoreStmt_While show ?thesis by simp
                     qed
                   qed
+                  qed
                 next
                   case (Return state1 retVal)
+                  \<comment> \<open>Leaving the scope (L1): a leak is a RuntimeError. \<close>
+                  show ?thesis
+                  proof (cases "scope_leaks state state1")
+                    case leak: True
+                    have "interp_statement d (Suc fuel) state
+                        (CoreStmt_While whileGhost condTm invars decr bodyStmts) = Inl RuntimeError"
+                      using cond_eval condVal_eq True Decr0 body_eval Return leak by (simp add: leave_scope_def)
+                    with CoreStmt_While show ?thesis by simp
+                  next
+                    case no_leak: False
+                    note ls = leave_scope_no_leak[OF no_leak]
                   from body_sound body_eval Return have
                     ret_typed: "value_has_type env retVal
                                    (apply_subst (IS_TyArgs state1) (TE_ReturnType env))" and
@@ -2258,7 +2312,7 @@ next
                   have interp_eq: "interp_statement d (Suc fuel) state
                       (CoreStmt_While whileGhost condTm invars decr bodyStmts)
                       = Inr (Return (restore_scope state state1) retVal)"
-                    using cond_eval condVal_eq True Decr0 body_eval Return by simp
+                    using cond_eval condVal_eq True Decr0 body_eval Return no_leak ls by simp
                   from ret_typed tyargs_eq
                   have ret_typed': "value_has_type env retVal
                                        (apply_subst (IS_TyArgs state) (TE_ReturnType env))"
@@ -2270,6 +2324,7 @@ next
                     by (auto intro!: exI[of _ env] exI[of _ storeTyping]
                                      tyenv_fixed_eq_refl storeTyping_extends_refl)
                   with interp_eq CoreStmt_While show ?thesis by simp
+                  qed
                 qed
               qed
               qed
@@ -2407,6 +2462,17 @@ next
                 show ?thesis
                 proof (cases bodyRes)
                   case (Continue state1)
+                  \<comment> \<open>Leaving the scope (L1): a leak is a RuntimeError. \<close>
+                  show ?thesis
+                  proof (cases "scope_leaks state state1")
+                    case leak: True
+                    have "interp_statement d (Suc fuel) state
+                        (CoreStmt_Match matchGhost scrut arms) = Inl RuntimeError"
+                      using scrut_eval match_eq body_eval Continue leak by (simp add: leave_scope_def)
+                    with CoreStmt_Match show ?thesis by simp
+                  next
+                    case no_leak: False
+                    note ls = leave_scope_no_leak[OF no_leak]
                   from body_sound body_eval Continue obtain bodyStoreTyping where
                     sme_body: "state_matches_env state1 bodyEnv' bodyStoreTyping" and
                     ext_body: "storeTyping_extends storeTyping bodyStoreTyping"
@@ -2434,11 +2500,23 @@ next
                   have interp_eq: "interp_statement d (Suc fuel) state
                       (CoreStmt_Match matchGhost scrut arms)
                       = Inr (Continue (restore_scope state state1))"
-                    using scrut_eval match_eq body_eval Continue by simp
+                    using scrut_eval match_eq body_eval Continue no_leak ls by simp
                   from sme_rs interp_eq env'_eq CoreStmt_Match
                   show ?thesis using storeTyping_extends_refl by auto
+                  qed
                 next
                   case (Return state1 retVal)
+                  \<comment> \<open>Leaving the scope (L1): a leak is a RuntimeError. \<close>
+                  show ?thesis
+                  proof (cases "scope_leaks state state1")
+                    case leak: True
+                    have "interp_statement d (Suc fuel) state
+                        (CoreStmt_Match matchGhost scrut arms) = Inl RuntimeError"
+                      using scrut_eval match_eq body_eval Return leak by (simp add: leave_scope_def)
+                    with CoreStmt_Match show ?thesis by simp
+                  next
+                    case no_leak: False
+                    note ls = leave_scope_no_leak[OF no_leak]
                   from body_sound body_eval Return have
                     ret_typed: "value_has_type env retVal
                                    (apply_subst (IS_TyArgs state1) (TE_ReturnType env))" and
@@ -2480,7 +2558,7 @@ next
                   have interp_eq: "interp_statement d (Suc fuel) state
                       (CoreStmt_Match matchGhost scrut arms)
                       = Inr (Return (restore_scope state state1) retVal)"
-                    using scrut_eval match_eq body_eval Return by simp
+                    using scrut_eval match_eq body_eval Return no_leak ls by simp
                   from ret_typed tyargs_eq
                   have ret_typed': "value_has_type env retVal
                                        (apply_subst (IS_TyArgs state) (TE_ReturnType env))"
@@ -2494,6 +2572,7 @@ next
                     by (auto intro!: exI[of _ env] exI[of _ storeTyping]
                                      tyenv_fixed_eq_refl storeTyping_extends_refl)
                   with interp_eq CoreStmt_Match show ?thesis by simp
+                  qed
                 qed
               qed
             qed
@@ -2564,6 +2643,17 @@ next
           show ?thesis
           proof (cases bodyRes)
             case (Continue state1)
+            \<comment> \<open>Leaving the scope (L1): a leak is a RuntimeError. \<close>
+            show ?thesis
+            proof (cases "scope_leaks state state1")
+              case leak: True
+              have "interp_statement d (Suc fuel) state
+                  (CoreStmt_Block body) = Inl RuntimeError"
+                using body_eval Continue leak by (simp add: leave_scope_def)
+              with CoreStmt_Block show ?thesis by simp
+            next
+              case no_leak: False
+              note ls = leave_scope_no_leak[OF no_leak]
             from body_sound body_eval Continue obtain bodyStoreTyping where
               sme_body: "state_matches_env state1 bodyEnv' bodyStoreTyping" and
               ext_body: "storeTyping_extends storeTyping bodyStoreTyping"
@@ -2591,11 +2681,23 @@ next
             have interp_eq: "interp_statement d (Suc fuel) state
                 (CoreStmt_Block body)
                 = Inr (Continue (restore_scope state state1))"
-              using body_eval Continue by simp
+              using body_eval Continue no_leak ls by simp
             from sme_rs interp_eq env'_eq CoreStmt_Block
             show ?thesis using storeTyping_extends_refl by auto
+            qed
           next
             case (Return state1 retVal)
+            \<comment> \<open>Leaving the scope (L1): a leak is a RuntimeError. \<close>
+            show ?thesis
+            proof (cases "scope_leaks state state1")
+              case leak: True
+              have "interp_statement d (Suc fuel) state
+                  (CoreStmt_Block body) = Inl RuntimeError"
+                using body_eval Return leak by (simp add: leave_scope_def)
+              with CoreStmt_Block show ?thesis by simp
+            next
+              case no_leak: False
+              note ls = leave_scope_no_leak[OF no_leak]
             from body_sound body_eval Return have
               ret_typed: "value_has_type env retVal
                              (apply_subst (IS_TyArgs state1) (TE_ReturnType env))" and
@@ -2637,7 +2739,7 @@ next
             have interp_eq: "interp_statement d (Suc fuel) state
                 (CoreStmt_Block body)
                 = Inr (Return (restore_scope state state1) retVal)"
-              using body_eval Return by simp
+              using body_eval Return no_leak ls by simp
             from ret_typed tyargs_eq
             have ret_typed': "value_has_type env retVal
                                  (apply_subst (IS_TyArgs state) (TE_ReturnType env))"
@@ -2651,6 +2753,7 @@ next
               by (auto intro!: exI[of _ env] exI[of _ storeTyping]
                                tyenv_fixed_eq_refl storeTyping_extends_refl)
             with interp_eq CoreStmt_Block show ?thesis by simp
+            qed
           qed
         qed
       qed

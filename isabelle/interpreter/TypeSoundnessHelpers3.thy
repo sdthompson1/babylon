@@ -2485,12 +2485,24 @@ proof -
           next
           case ok
 
+          \<comment> \<open>Leaving the scope of the body (L1) cannot give a TypeError either. \<close>
+          show ?thesis
+          proof (cases rule: leave_scope_cases[of state postCallState])
+            case leak
+            from body_babylon body_Inr Return ok leak(1)
+            have "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState
+                    = Inl RuntimeError"
+              by (simp add: call_body_def leave_scope_def)
+            thus ?thesis by simp
+          next
+          case no_leak
+
           \<comment> \<open>Concrete form of the body result. \<close>
-          from body_babylon body_Inr Return ok
+          from body_babylon body_Inr Return ok no_leak(1)
           have interp_result:
             "call_body (interp_statement_list d fuel) state f ?tys ?refResults ?valResults ?enterState
                = Inr (restore_scope state postCallState, retVal)"
-            by (simp add: call_body_def)
+            by (simp add: call_body_def leave_scope_def)
 
           \<comment> \<open>preCallState's IS_Globals / IS_Functions = state's (cleared state preserves
               them; the fold preserves them too). \<close>
@@ -2613,6 +2625,7 @@ proof -
             using sme_rs ext_id tyargs_rs ret_final by blast
           from witness interp_result
           show ?thesis by simp
+          qed
           qed
         qed
       qed

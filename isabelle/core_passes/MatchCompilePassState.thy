@@ -113,6 +113,15 @@ lemma restore_scope_mc [simp]:
   "restore_scope (mc_state old) (mc_state new) = mc_state (restore_scope old new)"
   by (simp add: mc_state_def)
 
+(* The two leak checks do not look at the function table. *)
+lemma scope_leaks_mc [simp]:
+  "scope_leaks (mc_state old) (mc_state new) = scope_leaks old new"
+  by (simp add: scope_leaks_def)
+
+lemma overwrite_error_mc [simp]:
+  "overwrite_error (mc_state s) = overwrite_error s"
+  by (rule ext, rule overwrite_error_cong_state) simp_all
+
 lemma perform_swap_mc:
   "perform_swap (mc_state s) l r = map_sum id mc_state (perform_swap s l r)"
   by (cases l; cases r) (simp add: Let_def split: sum.splits)
@@ -522,11 +531,16 @@ qed
    b does, at some fuel; a test (a CoreStmt_Match) runs its arm in a scope,
    so the result of a tree that is not a single leaf is scoped. A test also
    runs its arm in the mode raised by its flag g, so this is for a state that
-   is in mode g already (where the arm runs in the state as it is). *)
+   is in mode g already (where the arm runs in the state as it is).
+
+   Every test leaves the scope of its arm (rule L1). The innermost exit makes
+   the check on the state that the leaf left, which is the hypothesis; the
+   outer exits find the store already cut back. *)
 lemma match_tree_to_statements_exec:
   assumes "match_tree_eval (var_env s) t = Some b"
       and "interp_statement_list d fuel s b = Inr r"
       and "IS_Ghost s = g"
+      and "\<not> scope_leaks s (result_state r)"
   shows "\<exists>fuel'. interp_statement_list d fuel' s (match_tree_to_statements g t)
                    = Inr (case t of MT_Leaf _ \<Rightarrow> r | MT_Test _ _ \<Rightarrow> scope_result s r)"
   using assms
@@ -542,7 +556,7 @@ next
     by (auto split: option.splits)
   from arms_find_in[OF arm] obtain p where arm_in: "(p, t') \<in> set arms" by auto
   have t'_in: "t' \<in> Basic_BNFs.snds (p, t')" by simp
-  from MT_Test.IH[OF arm_in t'_in t'_eval MT_Test.prems(2,3)] obtain f1 where
+  from MT_Test.IH[OF arm_in t'_in t'_eval MT_Test.prems(2,3,4)] obtain f1 where
     f1: "interp_statement_list d f1 s (match_tree_to_statements g t')
            = Inr (case t' of MT_Leaf _ \<Rightarrow> r | MT_Test _ _ \<Rightarrow> scope_result s r)" by blast
   \<comment> \<open>The match evaluates its scrutinee in the mode raised by its flag, which
@@ -561,11 +575,13 @@ next
   with rm
   have t'': "interp_statement_list d ?F (raise_mode s g) (match_tree_to_statements g t') = Inr ?r'"
     by simp
+  have nl': "\<not> scope_leaks s (result_state ?r')"
+    using MT_Test.prems(4) by (cases t') simp_all
   have m: "interp_statement d (Suc ?F) s
              (CoreStmt_Match g sc (map (\<lambda>(p, t). (p, match_tree_to_statements g t)) arms))
            = Inr (scope_result s ?r')"
     by (rule interp_Match_scope_result[OF sc'
-          arms_find_find_matching_arm[OF arm, where f = "match_tree_to_statements g"] t''])
+          arms_find_find_matching_arm[OF arm, where f = "match_tree_to_statements g"] t'' nl'])
   have sr: "scope_result s ?r' = scope_result s r" by (cases t') simp_all
   have X: "interp_statement_list d (Suc (Suc ?F)) s
              [CoreStmt_Match g sc (map (\<lambda>(p, t). (p, match_tree_to_statements g t)) arms)]

@@ -1806,10 +1806,18 @@ next
                     have body_f'': "interp_statement_list d f'' (raise_mode state whileGhost) bodyStmts
                                       = Inr (Continue state')"
                       using IH_body body_fuel f''_ge by metis
+                    show ?thesis
+                    proof (cases rule: leave_scope_cases[of state state'])
+                      case leak
+                      thus ?thesis
+                        using f'_eq cond_f'' cond_fuel decr0_f'' Decr0 body_f'' body_fuel by simp
+                    next
+                      case no_leak
+                      note ls = no_leak(2)
                     \<comment> \<open>The decreases-term after the body, at both fuels. \<close>
                     have decr1_noFuel: "eval_decreases (interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr
                                           \<noteq> Inl InsufficientFuel"
-                      using noFuel cond_fuel Decr0 body_fuel
+                      using noFuel cond_fuel Decr0 body_fuel ls
                       by (auto split: sum.splits option.splits)
                     have IH_decr1: "\<And>tm. decr = Some tm \<Longrightarrow>
                         \<forall>f'\<ge>fuel. interp_term d f' (?rs \<lparr>IS_Ghost := Ghost\<rparr>) tm = interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>) tm"
@@ -1820,7 +1828,7 @@ next
                         by (auto split: sum.splits)
                       thus "\<forall>f'\<ge>fuel. interp_term d f' (?rs \<lparr>IS_Ghost := Ghost\<rparr>) tm = interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>) tm"
                         using "35.IH"(5)[OF Invs InvsOk] Inr CV_Bool True cond_fuel Decr0
-                              Body Continue body_fuel dd
+                              Body Continue body_fuel dd ls
                         by metis
                     qed
                     have decr1_eq: "eval_decreases (interp_term d f'' (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr
@@ -1830,7 +1838,7 @@ next
                     proof (cases "eval_decreases (interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr")
                       case (Inl err)
                       thus ?thesis
-                        using decr1_eq f'_eq cond_f'' cond_fuel decr0_f'' Decr0 body_f'' body_fuel
+                        using decr1_eq f'_eq cond_f'' cond_fuel decr0_f'' Decr0 body_f'' body_fuel ls
                         by simp
                     next
                       case Decr1: (Inr decrVal')
@@ -1841,20 +1849,20 @@ next
                         case (Some err)
                         thus ?thesis
                           using f'_eq cond_f'' cond_fuel decr0_f'' Decr0 body_f'' body_fuel
-                                decr1_f'' Decr1
+                                decr1_f'' Decr1 ls
                           by simp
                       next
                         case None
                         have loop_noFuel: "interp_statement d fuel ?rs
                                               (CoreStmt_While whileGhost condTm invars decr bodyStmts)
                                             \<noteq> Inl InsufficientFuel"
-                          using noFuel cond_fuel Decr0 body_fuel Decr1 None by auto
+                          using noFuel cond_fuel Decr0 body_fuel Decr1 None ls by auto
                         hence IH_loop: "\<forall>f'\<ge>fuel. interp_statement d f' ?rs
                                                     (CoreStmt_While whileGhost condTm invars decr bodyStmts) =
                                                   interp_statement d fuel ?rs
                                                     (CoreStmt_While whileGhost condTm invars decr bodyStmts)"
                           using "35.IH"(6)[OF Invs InvsOk] Inr CV_Bool True cond_fuel Decr0
-                                Body Continue body_fuel Decr1 None
+                                Body Continue body_fuel Decr1 None ls
                           by metis
                         have "interp_statement d f'' ?rs
                                 (CoreStmt_While whileGhost condTm invars decr bodyStmts) =
@@ -1863,9 +1871,10 @@ next
                           using IH_loop f''_ge by metis
                         thus ?thesis
                           using f'_eq cond_f'' cond_fuel decr0_f'' Decr0 body_f'' body_fuel
-                                decr1_f'' Decr1 None
+                                decr1_f'' Decr1 None ls
                           by simp
                       qed
+                    qed
                     qed
                   next
                     case (Return state' retVal)
@@ -1874,7 +1883,7 @@ next
                       using Body Return by simp
                     have "interp_statement_list d f'' (raise_mode state whileGhost) bodyStmts = Inr (Return state' retVal)"
                       using IH_body body_fuel f''_ge by metis
-                    thus ?thesis using f'_eq cond_f'' cond_fuel decr0_f'' Decr0 body_fuel by simp
+                    thus ?thesis using f'_eq cond_f'' cond_fuel decr0_f'' Decr0 body_fuel by (simp split: sum.splits)
                   qed
                 qed
               qed
@@ -3236,10 +3245,18 @@ next
                       using Body Continue by simp
                     have body_d': "interp_statement_list d' fuel (raise_mode state whileGhost) bodyStmts = Inr (Continue state')"
                       using body_eq body_d by simp
+                    show ?thesis
+                    proof (cases rule: leave_scope_cases[of state state'])
+                      case leak
+                      thus ?thesis
+                        using cond_d cond_d' decr0_d' Decr0 body_d body_d' by simp
+                    next
+                      case no_leak
+                      note ls = no_leak(2)
                     \<comment> \<open>The decreases-term after the body, at both depths. \<close>
                     have decr1_noFuel: "eval_decreases (interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr
                                           \<noteq> Inl InsufficientFuel"
-                      using "35.prems" cond_d Decr0 body_d
+                      using "35.prems" cond_d Decr0 body_d ls
                       by (auto split: sum.splits option.splits)
                     have IH_decr1: "\<And>tm. decr = Some tm \<Longrightarrow>
                         \<forall>d'\<ge>d. interp_term d' fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>) tm = interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>) tm"
@@ -3250,7 +3267,7 @@ next
                         by (auto split: sum.splits)
                       thus "\<forall>d'\<ge>d. interp_term d' fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>) tm = interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>) tm"
                         using "35.IH"(5)[OF Invs InvsOk] Inr CV_Bool True cond_d Decr0
-                              Body Continue body_d dd
+                              Body Continue body_d dd ls
                         by metis
                     qed
                     have decr1_eq: "eval_decreases (interp_term d' fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr
@@ -3260,7 +3277,7 @@ next
                     proof (cases "eval_decreases (interp_term d fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr")
                       case (Inl err)
                       thus ?thesis
-                        using decr1_eq cond_d cond_d' decr0_d' Decr0 body_d body_d' by simp
+                        using decr1_eq cond_d cond_d' decr0_d' Decr0 body_d body_d' ls by simp
                     next
                       case Decr1: (Inr decrVal')
                       have decr1_d': "eval_decreases (interp_term d' fuel (?rs \<lparr>IS_Ghost := Ghost\<rparr>)) decr = Inr decrVal'"
@@ -3269,20 +3286,20 @@ next
                       proof (cases "decreases_error (map_option DE_Value decrVal) decrVal'")
                         case (Some err)
                         thus ?thesis
-                          using cond_d cond_d' decr0_d' Decr0 body_d body_d' decr1_d' Decr1
+                          using cond_d cond_d' decr0_d' Decr0 body_d body_d' decr1_d' Decr1 ls
                           by simp
                       next
                         case None
                         have loop_noFuel: "interp_statement d fuel ?rs
                                               (CoreStmt_While whileGhost condTm invars decr bodyStmts)
                                             \<noteq> Inl InsufficientFuel"
-                          using "35.prems" cond_d Decr0 body_d Decr1 None by auto
+                          using "35.prems" cond_d Decr0 body_d Decr1 None ls by auto
                         hence IH_loop: "\<forall>d'\<ge>d. interp_statement d' fuel ?rs
                                                     (CoreStmt_While whileGhost condTm invars decr bodyStmts) =
                                                   interp_statement d fuel ?rs
                                                     (CoreStmt_While whileGhost condTm invars decr bodyStmts)"
                           using "35.IH"(6)[OF Invs InvsOk] Inr CV_Bool True cond_d Decr0
-                                Body Continue body_d Decr1 None
+                                Body Continue body_d Decr1 None ls
                           by metis
                         have "interp_statement d' fuel ?rs
                                 (CoreStmt_While whileGhost condTm invars decr bodyStmts) =
@@ -3290,9 +3307,10 @@ next
                                 (CoreStmt_While whileGhost condTm invars decr bodyStmts)"
                           using IH_loop d'_ge by metis
                         thus ?thesis
-                          using cond_d cond_d' decr0_d' Decr0 body_d body_d' decr1_d' Decr1 None
+                          using cond_d cond_d' decr0_d' Decr0 body_d body_d' decr1_d' Decr1 None ls
                           by simp
                       qed
+                    qed
                     qed
                   next
                     case (Return state' retVal)
@@ -3300,7 +3318,7 @@ next
                       using Body Return by simp
                     have "interp_statement_list d' fuel (raise_mode state whileGhost) bodyStmts = Inr (Return state' retVal)"
                       using body_eq body_d by simp
-                    thus ?thesis using cond_d cond_d' decr0_d' Decr0 body_d by simp
+                    thus ?thesis using cond_d cond_d' decr0_d' Decr0 body_d by (simp split: sum.splits)
                   qed
                 qed
               qed

@@ -1,5 +1,6 @@
 theory GhostInvisible
   imports ErasedState "../interpreter/CoreInterpFrame" "../interpreter/CoreInterpWorld"
+          "../interpreter/CoreInterpOwned"
 begin
 
 (* Ghost statements are invisible to the erased program.
@@ -8,7 +9,9 @@ begin
    not return, and leaves the full state related to the *unchanged* erased
    state. The reasons:
 
-    - it declares only ghost variables, in store cells outside the embedding;
+    - it declares only ghost variables, in store cells outside the embedding,
+      and makes no owner (a declaration that is typed in Ghost mode carries
+      the Ghost flag, so it is executed in Ghost mode);
     - it writes only through lvalues whose base variable is ghost
       (ghost_lvalue_ok), so only to cells outside the embedding;
     - a call that it makes changes only the cells passed as Ref arguments (the
@@ -113,6 +116,24 @@ proof -
     by (auto simp: in_set_conv_nth)
   from store_erasedD(3)[OF assms(1) i] e show ?thesis by simp
 qed
+
+lemma owned_erasedD:
+  assumes "owned_erased emb full erased"
+  shows "\<And>i. i < length emb \<Longrightarrow> i |\<in>| IS_Owned erased \<longleftrightarrow> emb ! i |\<in>| IS_Owned full"
+    and "\<And>a. a |\<in>| IS_Owned full \<Longrightarrow> a \<in> set emb"
+    and "\<And>i. i |\<in>| IS_Owned erased \<Longrightarrow> i < length emb"
+  using assms unfolding owned_erased_def by blast+
+
+(* The owners part depends on the two states only through their owners. *)
+lemma owned_erased_cong:
+  assumes "IS_Owned full' = IS_Owned full" and "IS_Owned erased' = IS_Owned erased"
+  shows "owned_erased emb full' erased' = owned_erased emb full erased"
+  using assms by (simp add: owned_erased_def)
+
+lemma state_erased_owned:
+  assumes "state_erased env emb full erased"
+  shows "owned_erased emb full erased"
+  using assms by (simp add: state_erased_def heap_erased_def)
 
 lemma locals_erasedD:
   assumes "locals_erased env emb full erased" and "\<not> tyenv_var_ghost env name"
@@ -250,7 +271,8 @@ qed
     - the store has not shrunk, and its cells in the embedding are unchanged;
     - a name that is not ghost afterwards was not ghost before, and is bound
       as before;
-    - the names that are ghost afterwards are bound to ghost cells. *)
+    - the names that are ghost afterwards are bound to ghost cells;
+    - the owners are unchanged. *)
 lemma state_erased_stepI:
   assumes rel: "state_erased env emb full erased"
     and fns: "TE_Functions env' = TE_Functions env"
@@ -264,6 +286,7 @@ lemma state_erased_stepI:
             fmlookup (IS_Refs full') name = fmlookup (IS_Refs full) name \<and>
             (name |\<in>| IS_ConstLocals full' \<longleftrightarrow> name |\<in>| IS_ConstLocals full)"
     and ghost': "ghost_locals_separate env' emb full'"
+    and owned: "IS_Owned full' = IS_Owned full"
   shows "state_erased env' emb full' erased"
 proof -
   from rel have heap: "heap_erased env emb full erased"
@@ -308,6 +331,8 @@ proof -
       ultimately show ?thesis by (rule iffD2)
     qed
     show "store_erased emb full' erased" by (rule se')
+    show "owned_erased emb full' erased"
+      using state_erased_owned[OF rel] by (simp add: owned_erased_cong[OF owned refl])
   qed
 
   have ty': "IS_TyArgs erased = IS_TyArgs full'" using ty stD(3) by simp
@@ -366,6 +391,7 @@ lemma state_erased_bind_ghost_fresh:
     and refs': "IS_Refs full' = fmdrop varName (IS_Refs full)"
     and consts': "\<And>name. name \<noteq> varName \<Longrightarrow>
                     (name |\<in>| IS_ConstLocals full' \<longleftrightarrow> name |\<in>| IS_ConstLocals full)"
+    and owned: "IS_Owned full' = IS_Owned full"
   shows "state_erased env' emb full' erased"
 proof -
   from rel have gh: "ghost_locals_separate env emb full" by (simp add: state_erased_def)
@@ -378,7 +404,7 @@ proof -
     from store_erased_emb_bound[OF se this] show False by simp
   qed
   show ?thesis
-  proof (rule state_erased_stepI[OF rel fns st world])
+  proof (rule state_erased_stepI[OF rel fns st world _ _ _ _ owned])
     show "length (IS_Store full) \<le> length (IS_Store full')" by (simp add: store')
   next
     fix a assume a_in: "a \<in> set emb"
@@ -449,11 +475,12 @@ lemma state_erased_bind_ghost_ref:
     and addr_notin: "addr \<notin> set emb"
     and consts': "\<And>name. name \<noteq> varName \<Longrightarrow>
                     (name |\<in>| IS_ConstLocals full' \<longleftrightarrow> name |\<in>| IS_ConstLocals full)"
+    and owned: "IS_Owned full' = IS_Owned full"
   shows "state_erased env' emb full' erased"
 proof -
   from rel have gh: "ghost_locals_separate env emb full" by (simp add: state_erased_def)
   show ?thesis
-  proof (rule state_erased_stepI[OF rel fns st world])
+  proof (rule state_erased_stepI[OF rel fns st world _ _ _ _ owned])
     show "length (IS_Store full) \<le> length (IS_Store full')" by (simp add: store')
   next
     fix a assume "a \<in> set emb"
@@ -518,8 +545,9 @@ lemma state_erased_store_step:
     and refs': "IS_Refs full' = IS_Refs full"
     and consts': "IS_ConstLocals full' = IS_ConstLocals full"
     and cells: "\<And>a. a \<in> set emb \<Longrightarrow> IS_Store full' ! a = IS_Store full ! a"
+    and owned: "IS_Owned full' = IS_Owned full"
   shows "state_erased env emb full' erased"
-proof (rule state_erased_stepI[OF rel refl st world])
+proof (rule state_erased_stepI[OF rel refl st world _ _ _ _ owned])
   show "length (IS_Store full) \<le> length (IS_Store full')" using len by simp
 next
   fix a assume "a \<in> set emb"
@@ -548,8 +576,9 @@ lemma state_erased_ghost_write:
     and refs': "IS_Refs full' = IS_Refs full"
     and consts': "IS_ConstLocals full' = IS_ConstLocals full"
     and notin: "addr \<notin> set emb"
+    and owned: "IS_Owned full' = IS_Owned full"
   shows "state_erased env emb full' erased"
-proof (rule state_erased_store_step[OF rel st world _ locals' refs' consts'])
+proof (rule state_erased_store_step[OF rel st world _ locals' refs' consts' _ owned])
   show "length (IS_Store full') = length (IS_Store full)" by (simp add: store')
 next
   fix a assume "a \<in> set emb"
@@ -615,6 +644,8 @@ proof -
       ultimately show ?thesis by (rule iffD2)
     qed
     show "store_erased emb ?rs erased" by (rule se_rs)
+    show "owned_erased emb ?rs erased"
+      using state_erased_owned[OF rel] by (simp add: owned_erased_def)
   qed
 
   have ty_rs: "IS_TyArgs erased = IS_TyArgs ?rs" using ty by simp
@@ -722,8 +753,10 @@ proof -
                \<longrightarrow> is_writable_lvalue env (argTms ! i)
                    \<and> ghost_lvalue_ok env Ghost (argTms ! i)"
     by blast
+  have ow: "IS_Owned newState = IS_Owned full"
+    using interp_function_call_owned[OF call] by (simp add: ns)
   show ?thesis
-  proof (rule state_erased_store_step[OF rel st world cf(5) cf(1) cf(2) cf(3)])
+  proof (rule state_erased_store_step[OF rel st world cf(5) cf(1) cf(2) cf(3) _ ow])
     fix a assume a_in: "a \<in> set emb"
     have a_lt: "a < length (IS_Store full)" by (rule store_erased_emb_bound[OF se a_in])
     have notin: "a \<notin> call_ref_addrs full fnName argTms"
@@ -789,7 +822,7 @@ lemma state_erased_set_ghost:
 proof -
   let ?f = "full \<lparr> IS_Ghost := g \<rparr>" and ?e = "erased \<lparr> IS_Ghost := g \<rparr>"
   have 1: "heap_erased env emb ?f ?e = heap_erased env emb full erased"
-    by (simp add: heap_erased_def funs_erased_def store_erased_def)
+    by (simp add: heap_erased_def funs_erased_def store_erased_def owned_erased_def)
   have 2: "locals_erased env emb ?f ?e = locals_erased env emb full erased"
     by (simp add: locals_erased_def)
   have 3: "ghost_locals_separate env emb ?f = ghost_locals_separate env emb full"
@@ -925,12 +958,13 @@ next
                         = fmupd varName (length (IS_Store full)) (IS_Locals full)" and
             refs': "IS_Refs (result_state res) = fmdrop varName (IS_Refs full)" and
             consts': "IS_ConstLocals (result_state res)
-                        = fminus (IS_ConstLocals full) {|varName|}"
+                        = fminus (IS_ConstLocals full) {|varName|}" and
+            owned': "IS_Owned (result_state res) = IS_Owned full"
             by (simp_all add: Let_def)
           have rel': "state_erased env' emb (result_state res) erased"
             by (rule state_erased_bind_ghost_fresh
                        [OF rel decl(1) decl(2) fns st world store' locals' refs'])
-               (simp_all add: consts')
+               (simp_all add: consts' owned')
           show ?thesis by (rule conjI[OF c rel'])
         next
           case Ref
@@ -962,12 +996,13 @@ next
                           = fmupd varName (length (IS_Store full)) (IS_Locals full)" and
               refs': "IS_Refs (result_state res) = fmdrop varName (IS_Refs full)" and
               consts': "IS_ConstLocals (result_state res)
-                          = finsert varName (IS_ConstLocals full)"
+                          = finsert varName (IS_ConstLocals full)" and
+              owned': "IS_Owned (result_state res) = IS_Owned full"
               by (simp_all add: Let_def)
             have rel': "state_erased env' emb (result_state res) erased"
               by (rule state_erased_bind_ghost_fresh
                          [OF rel decl(1) decl(2) fns st world store' locals' refs'])
-                 (simp_all add: consts')
+                 (simp_all add: consts' owned')
             show ?thesis by (rule conjI[OF c rel'])
           next
             case False
@@ -987,12 +1022,13 @@ next
               locals': "IS_Locals (result_state res) = fmdrop varName (IS_Locals full)" and
               refs': "IS_Refs (result_state res) = fmupd varName (addr, path) (IS_Refs full)" and
               consts': "IS_ConstLocals (result_state res)
-                          = fminus (IS_ConstLocals full) {|varName|}"
+                          = fminus (IS_ConstLocals full) {|varName|}" and
+              owned': "IS_Owned (result_state res) = IS_Owned full"
               by simp_all
             have rel': "state_erased env' emb (result_state res) erased"
               by (rule state_erased_bind_ghost_ref
                          [OF rel decl(1) decl(2) fns st world store' locals' refs' sep(1) sep(2)])
-                 (simp_all add: consts')
+                 (simp_all add: consts' owned')
             show ?thesis by (rule conjI[OF c rel'])
           qed
         qed
@@ -1020,7 +1056,7 @@ next
         from H CoreStmt_VarDeclCall call obtain initVal where
           cast: "apply_cast_opt castOpt retVal = Inr initVal"
           by (auto split: sum.splits)
-        from H[symmetric] CoreStmt_VarDeclCall call cast have
+        from H[symmetric] CoreStmt_VarDeclCall call cast g_eq have
           c: "is_continue res" and
           st2: "static_parts_eq ns (result_state res)" and
           world: "IS_World (result_state res) = IS_World ns" and
@@ -1029,12 +1065,13 @@ next
                       = fmupd varName (length (IS_Store ns)) (IS_Locals ns)" and
           refs': "IS_Refs (result_state res) = fmdrop varName (IS_Refs ns)" and
           consts': "IS_ConstLocals (result_state res)
-                      = fminus (IS_ConstLocals ns) {|varName|}"
+                      = fminus (IS_ConstLocals ns) {|varName|}" and
+          owned': "IS_Owned (result_state res) = IS_Owned ns"
           by (simp_all add: Let_def static_parts_eq_def ns_def)
         have rel': "state_erased env' emb (result_state res) erased"
           by (rule state_erased_bind_ghost_fresh
                      [OF rel1 decl(1) decl(2) fns st2 world store' locals' refs'])
-             (simp_all add: consts')
+             (simp_all add: consts' owned')
         show ?thesis by (rule conjI[OF c rel'])
       next
         case (CoreStmt_Fix _ _) with H show ?thesis by simp
@@ -1062,11 +1099,12 @@ next
             and refs': "IS_Refs (result_state res) = fmdrop varName (IS_Refs full)"
             and consts': "IS_ConstLocals (result_state res)
                             = fminus (IS_ConstLocals full) {|varName|}"
+            and owned': "IS_Owned (result_state res) = IS_Owned full"
             by (simp_all add: res_eq Let_def)
           have rel': "state_erased env' emb (result_state res) erased"
             by (rule state_erased_bind_ghost_fresh
                        [OF rel decl(1) decl(2) fns st world store' locals' refs'])
-               (simp_all add: consts')
+               (simp_all add: consts' owned')
           show ?thesis by (rule conjI[OF c rel'])
         qed
       next
@@ -1095,13 +1133,14 @@ next
           store': "IS_Store (result_state res) = (IS_Store full)[addr := newVal]" and
           locals': "IS_Locals (result_state res) = IS_Locals full" and
           refs': "IS_Refs (result_state res) = IS_Refs full" and
-          consts': "IS_ConstLocals (result_state res) = IS_ConstLocals full"
+          consts': "IS_ConstLocals (result_state res) = IS_ConstLocals full" and
+          owned': "IS_Owned (result_state res) = IS_Owned full"
           by (simp_all add: Let_def)
         \<comment> \<open>The cell written is the cell of a ghost variable. \<close>
         have rel': "state_erased env emb (result_state res) erased"
           by (rule state_erased_ghost_write
                      [OF rel st world store' locals' refs' consts'
-                         ghost_lvalue_addr_separate(2)[OF ghg glv wl]])
+                         ghost_lvalue_addr_separate(2)[OF ghg glv wl] owned'])
         show ?thesis unfolding env'_eq by (rule conjI[OF c rel'])
       next
         case (CoreStmt_AssignCall g lhsLv castOpt fnName argTys argTms)
@@ -1142,13 +1181,14 @@ next
           store': "IS_Store (result_state res) = (IS_Store ns)[addr := newVal]" and
           locals': "IS_Locals (result_state res) = IS_Locals ns" and
           refs': "IS_Refs (result_state res) = IS_Refs ns" and
-          consts': "IS_ConstLocals (result_state res) = IS_ConstLocals ns"
+          consts': "IS_ConstLocals (result_state res) = IS_ConstLocals ns" and
+          owned': "IS_Owned (result_state res) = IS_Owned ns"
           by (simp_all add: Let_def static_parts_eq_def ns_def)
         \<comment> \<open>The cell written is the cell of a ghost variable (in newState). \<close>
         have rel': "state_erased env emb (result_state res) erased"
           by (rule state_erased_ghost_write
                      [OF rel1 st2 world store' locals' refs' consts'
-                         ghost_lvalue_addr_separate(2)[OF gh1 glv wl]])
+                         ghost_lvalue_addr_separate(2)[OF gh1 glv wl] owned'])
         show ?thesis unfolding env'_eq by (rule conjI[OF c rel'])
       next
         case (CoreStmt_Swap g lhsTm rhsTm)
@@ -1177,7 +1217,8 @@ next
         note sw' = perform_swap_effect[OF sw[unfolded l_eq r_eq]]
         from st res_eq have st1: "static_parts_eq full newState" by simp
         have rel': "state_erased env emb newState erased"
-        proof (rule state_erased_store_step[OF rel st1 sw'(4) sw'(5) sw'(1) sw'(2) sw'(3)])
+        proof (rule state_erased_store_step[OF rel st1 sw'(4) sw'(5) sw'(1) sw'(2) sw'(3) _
+                                               perform_swap_owned[OF sw]])
           fix a assume a_in: "a \<in> set emb"
           from a_in n1 have "addr1 \<noteq> a" by auto
           moreover from a_in n2 have "addr2 \<noteq> a" by auto

@@ -204,18 +204,21 @@ lemma interp_f_pred:
 (* ========================================================================== *)
 
 (* A call of f whose argument has the value j is a run of the body in a state
-   where n is j. The argument is evaluated, and the body run, at the same fuel. *)
+   where n is j. The argument is evaluated, and the body run, at the same fuel.
+   The scope of the body is left when it returns; leaving it from the state p
+   in which the body started finds no leak (the only new cell holds an
+   integer). *)
 lemma f_call_body:
   fixes s :: "'w InterpState"
   assumes hf: "has_f s"
     and arg: "interp_term d fuel s arg = Inr (CV_Int j)"
     and lv: "interp_lvalue d fuel False s arg \<noteq> Inl InsufficientFuel"
-  obtains p :: "'w InterpState" where "n_is p j"
+  obtains p :: "'w InterpState" where "n_is p j" and "\<not> scope_leaks s p"
     and "interp_term d (Suc (Suc fuel)) s (f_call arg)
            = (case interp_statement_list d fuel p f_body of
                 Inl err \<Rightarrow> Inl err
               | Inr (Continue _) \<Rightarrow> Inl RuntimeError
-              | Inr (Return _ v) \<Rightarrow> Inr v)"
+              | Inr (Return p' v) \<Rightarrow> if scope_leaks s p' then Inl RuntimeError else Inr v)"
 proof -
   from hf have lk: "fmlookup (IS_Functions s) ''f'' = Some f_fun"
     and gh: "IS_Ghost s = Ghost"
@@ -244,7 +247,9 @@ proof -
             = (case ?run of
                  Inl err \<Rightarrow> Inl err
                | Inr (Continue _) \<Rightarrow> Inl RuntimeError
-               | Inr (Return p' v) \<Rightarrow> Inr (restore_scope s p', v))"
+               | Inr (Return p' v) \<Rightarrow>
+                   if scope_leaks s p' then Inl RuntimeError
+                   else Inr (restore_scope s p', v))"
   proof (cases ?run)
     case (Inl err)
     thus ?thesis by (simp only: call_body_def f_body_eq sum.case)
@@ -252,14 +257,16 @@ proof -
     case (Inr res)
     thus ?thesis
       by (cases res)
-         (simp_all only: call_body_def f_body_eq sum.case ExecResult.case
-                         value_position_Ghost[OF gh])
+         (simp_all add: call_body_def f_body_eq value_position_Ghost[OF gh] leave_scope_def
+                   del: restore_scope.simps bind_const_local.simps)
   qed
   have call: "interp_function_call d (Suc fuel) s ''f'' [] [arg]
                 = (case ?run of
                      Inl err \<Rightarrow> Inl err
                    | Inr (Continue _) \<Rightarrow> Inl RuntimeError
-                   | Inr (Return p' v) \<Rightarrow> Inr (restore_scope s p', v))"
+                   | Inr (Return p' v) \<Rightarrow>
+                       if scope_leaks s p' then Inl RuntimeError
+                       else Inr (restore_scope s p', v))"
     by (rule interp_function_call_I[OF lk _ _ _ _ fold_eq no_alias _ _ cb])
        (simp_all add: f_fun_def gh)
   have pure: "is_pure_fun s ''f''"
@@ -270,39 +277,40 @@ proof -
                  | Inr (_, v) \<Rightarrow> Inr v)"
     by (simp add: f_call_def pure del: interp_function_call.simps is_pure_fun.simps
              split: sum.splits)
-  have "interp_term d (Suc (Suc fuel)) s (f_call arg)
+  have eq: "interp_term d (Suc (Suc fuel)) s (f_call arg)
           = (case ?run of
                Inl err \<Rightarrow> Inl err
              | Inr (Continue _) \<Rightarrow> Inl RuntimeError
-             | Inr (Return _ v) \<Rightarrow> Inr v)"
+             | Inr (Return p' v) \<Rightarrow> if scope_leaks s p' then Inl RuntimeError else Inr v)"
     unfolding tm call
-    by (simp only: sum.case ExecResult.case prod.case split: sum.split ExecResult.split)
-       simp
-  moreover have "n_is ?pre j" by (rule n_is_bind_n_cleared[OF hf])
-  ultimately show thesis by (rule that[rotated])
+    by (simp del: bind_const_local.simps restore_scope.simps
+             split: sum.split ExecResult.split)
+  have npre: "n_is ?pre j" by (rule n_is_bind_n_cleared[OF hf])
+  have nl: "\<not> scope_leaks s ?pre"
+    by (simp add: scope_leaks_def Let_def nth_append)
+  show thesis by (rule that[OF npre nl eq])
 qed
 
-(* If the body returns true in every state where n is j, the call returns true. *)
+(* If the body returns true, in the state it started in, in every state where
+   n is j, the call returns true. *)
 lemma f_call_true:
   fixes s :: "'w InterpState"
   assumes hf: "has_f s"
     and arg: "interp_term d fuel s arg = Inr (CV_Int j)"
     and lv: "interp_lvalue d fuel False s arg \<noteq> Inl InsufficientFuel"
     and body: "\<And>p :: 'w InterpState. n_is p j \<Longrightarrow>
-                 \<exists>p'. interp_statement_list d fuel p f_body = Inr (Return p' (CV_Bool True))"
+                 interp_statement_list d fuel p f_body = Inr (Return p (CV_Bool True))"
   shows "interp_term d (Suc (Suc fuel)) s (f_call arg) = Inr (CV_Bool True)"
 proof -
   from f_call_body[OF hf arg lv] obtain p :: "'w InterpState" where np: "n_is p j"
+    and nl: "\<not> scope_leaks s p"
     and eq: "interp_term d (Suc (Suc fuel)) s (f_call arg)
                = (case interp_statement_list d fuel p f_body of
                     Inl err \<Rightarrow> Inl err
                   | Inr (Continue _) \<Rightarrow> Inl RuntimeError
-                  | Inr (Return _ v) \<Rightarrow> Inr v)"
+                  | Inr (Return p' v) \<Rightarrow> if scope_leaks s p' then Inl RuntimeError else Inr v)"
     by blast
-  from body[OF np] obtain p' where
-    "interp_statement_list d fuel p f_body = Inr (Return p' (CV_Bool True))"
-    by blast
-  thus ?thesis unfolding eq by simp
+  show ?thesis unfolding eq body[OF np] using nl by simp
 qed
 
 (* If the body is out of fuel, at every fuel, in every state where n is j, so
@@ -324,7 +332,7 @@ proof (rule ccontr)
                = (case interp_statement_list d ?m p f_body of
                     Inl err \<Rightarrow> Inl err
                   | Inr (Continue _) \<Rightarrow> Inl RuntimeError
-                  | Inr (Return _ v) \<Rightarrow> Inr v)"
+                  | Inr (Return p' v) \<Rightarrow> if scope_leaks s p' then Inl RuntimeError else Inr v)"
     by blast
   have "interp_term d (Suc (Suc ?m)) s (f_call arg) = Inl InsufficientFuel"
     unfolding eq body[OF np] by simp
@@ -341,11 +349,11 @@ qed
 lemma restore_scope_same: "restore_scope s s = s"
   by simp
 
-(* At n <= 0, the body returns true at once. *)
+(* At n <= 0, the body returns true at once (in the state it started in). *)
 lemma f_body_base:
   assumes n: "n_is s i" and le: "i \<le> 0"
-  shows "\<exists>s'. interp_statement_list d (Suc (Suc (Suc (Suc (Suc m))))) s f_body
-               = Inr (Return s' (CV_Bool True))"
+  shows "interp_statement_list d (Suc (Suc (Suc (Suc (Suc m))))) s f_body
+               = Inr (Return s (CV_Bool True))"
 proof -
   note same = has_f_ghost_same[OF n_is_has_f[OF n]]
   have c: "interp_term d (Suc (Suc (Suc m))) s f_cond = Inr (CV_Bool True)"
@@ -452,8 +460,8 @@ fun nat_depth :: "nat \<Rightarrow> QDepth" where
 lemma f_body_true:
   fixes s :: "'w InterpState"
   assumes "n_is s i" and "i \<le> int k"
-  shows "\<exists>s'. interp_statement_list (nat_depth k) (Suc (Suc (Suc (Suc (Suc 0))))) s f_body
-               = Inr (Return s' (CV_Bool True))"
+  shows "interp_statement_list (nat_depth k) (Suc (Suc (Suc (Suc (Suc 0))))) s f_body
+               = Inr (Return s (CV_Bool True))"
   using assms
 proof (induction k arbitrary: s i)
   case 0
@@ -479,16 +487,15 @@ next
         by (simp add: f_pred_def del: bind_const_local.simps)
       fix p :: "'w InterpState" assume "n_is p (i - 1)"
       moreover have "i - 1 \<le> int k" using Suc.prems(2) by simp
-      ultimately show "\<exists>p'. interp_statement_list (nat_depth k) ?fuel p f_body
-                             = Inr (Return p' (CV_Bool True))"
+      ultimately show "interp_statement_list (nat_depth k) ?fuel p f_body
+                             = Inr (Return p (CV_Bool True))"
         by (rule Suc.IH)
     qed
     have rec: "interp_term (nat_depth (Suc k)) (Suc (Suc 0)) s f_rec = Inr (CV_Bool True)"
       unfolding nat_depth.simps by (rule f_rec_true[OF call])
-    have "interp_statement_list (nat_depth (Suc k)) ?fuel s f_body
+    show "interp_statement_list (nat_depth (Suc k)) ?fuel s f_body
             = Inr (Return s (CV_Bool True))"
       unfolding f_body_pos[OF Suc.prems(1) False] rec by simp
-    thus ?thesis by blast
   qed
 qed
 
@@ -557,8 +564,8 @@ proof -
             \<noteq> Inl InsufficientFuel"
       using assms by (auto simp: n_is_def)
     fix p :: "'w InterpState" assume "n_is p i"
-    thus "\<exists>p'. interp_statement_list (nat_depth (nat i)) ?fuel p f_body
-                 = Inr (Return p' (CV_Bool True))"
+    thus "interp_statement_list (nat_depth (nat i)) ?fuel p f_body
+                 = Inr (Return p (CV_Bool True))"
       by (rule f_body_true) simp
   qed
   thus ?thesis by (rule term_outcomeI) simp

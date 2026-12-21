@@ -1668,6 +1668,21 @@ next
 qed
 
 
+(* The check of the value that an assignment replaces (L2) reads it at a
+   typed location, so it cannot give a TypeError. *)
+lemma overwrite_error_typed_is_runtime:
+  assumes typed: "value_has_type env val slotTy"
+    and path_ty: "type_at_path env slotTy path = Some ty"
+    and fails: "overwrite_error state (get_value_at_path val path) = Some err"
+  shows "err = RuntimeError"
+proof (cases "get_value_at_path val path")
+  case (Inl e)
+  from get_value_at_path_error_is_runtime[OF typed path_ty Inl] fails Inl show ?thesis by simp
+next
+  case (Inr v)
+  with fails show ?thesis by (auto simp: overwrite_error_Some_iff)
+qed
+
 (* If the path is structurally compatible with a typed value (type_at_path succeeds)
    and the new value has the path's type, then update_value_at_path can only fail
    with RuntimeError, never TypeError. Dual to get_value_at_path_error_is_runtime.
