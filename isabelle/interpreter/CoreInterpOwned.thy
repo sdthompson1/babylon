@@ -437,4 +437,157 @@ corollary interp_function_call_owned_in_bounds:
   using assms(2) interp_function_call_owned[OF assms(1)] interp_function_call_frame(5)[OF assms(1)]
   by (simp add: owned_in_bounds_def)
 
+
+
+(* ========================================================================== *)
+(* What the two leak rules say about a run that succeeds *)
+(* ========================================================================== *)
+
+(* Rule L1. A scope that was left held no allocated owner among the cells
+   that the exit dropped; the state after the exit is that of restore_scope. *)
+theorem leave_scope_Inr:
+  assumes "leave_scope old new = Inr s"
+  shows "s = restore_scope old new"
+    and "\<And>a. a |\<in>| IS_Owned new \<Longrightarrow> length (IS_Store old) \<le> a
+              \<Longrightarrow> a < length (IS_Store new)
+              \<Longrightarrow> \<not> is_allocated (IS_ExternAlloc new) (IS_Store new ! a)"
+  using assms by (auto simp: leave_scope_Inr_iff scope_leaks_def)
+
+(* Rule L2. An assignment that succeeded read the value at its left-hand
+   side before replacing it, and when the mode of the statement is NotGhost
+   that value was not allocated. *)
+theorem interp_Assign_InrE:
+  assumes "interp_statement d (Suc fuel) state (CoreStmt_Assign g lhs rhs) = Inr res"
+  obtains addr path rhsVal oldVal newVal where
+    "interp_writable_lvalue d fuel (raise_mode state g) lhs = Inr (addr, path)"
+    and "value_position (raise_mode state g) (interp_term d fuel (raise_mode state g) rhs)
+           = Inr rhsVal"
+    and "get_value_at_path (IS_Store state ! addr) path = Inr oldVal"
+    and "param_mode (IS_Ghost state) g = NotGhost
+           \<Longrightarrow> \<not> is_allocated (IS_ExternAlloc state) oldVal"
+    and "update_value_at_path (IS_Store state ! addr) path rhsVal = Inr newVal"
+    and "res = Continue (state \<lparr> IS_Store := (IS_Store state)[addr := newVal] \<rparr>)"
+proof -
+  from assms obtain addr path where
+    lv: "interp_writable_lvalue d fuel (raise_mode state g) lhs = Inr (addr, path)"
+    by (auto split: sum.splits)
+  from assms lv obtain rhsVal where
+    vp: "value_position (raise_mode state g) (interp_term d fuel (raise_mode state g) rhs)
+           = Inr rhsVal"
+    by (auto split: sum.splits)
+  from assms lv vp obtain newVal where
+    ow: "overwrite_error (raise_mode state g) (get_value_at_path (IS_Store state ! addr) path)
+           = None" and
+    upd: "update_value_at_path (IS_Store state ! addr) path rhsVal = Inr newVal" and
+    res_eq: "res = Continue (state \<lparr> IS_Store := (IS_Store state)[addr := newVal] \<rparr>)"
+    by (auto simp: Let_def split: sum.splits)
+  from ow obtain oldVal where
+    rd: "get_value_at_path (IS_Store state ! addr) path = Inr oldVal" and
+    na: "param_mode (IS_Ghost state) g = NotGhost
+           \<Longrightarrow> \<not> is_allocated (IS_ExternAlloc state) oldVal"
+    by (auto simp: overwrite_error_None_iff)
+  show thesis by (rule that[OF lv vp rd na upd res_eq])
+qed
+
+(* The same for an assignment from a call: the value that is replaced is the
+   one that the call left at the left-hand side. *)
+theorem interp_AssignCall_InrE:
+  assumes "interp_statement d (Suc fuel) state
+             (CoreStmt_AssignCall g lhs castOpt fnName argTys argTms) = Inr res"
+  obtains newState retVal rhsVal addr path oldVal newVal where
+    "interp_function_call d fuel (raise_mode state g) fnName argTys argTms
+       = Inr (newState, retVal)"
+    and "value_position (raise_mode state g) (apply_cast_opt castOpt retVal) = Inr rhsVal"
+    and "interp_writable_lvalue d fuel newState lhs = Inr (addr, path)"
+    and "get_value_at_path (IS_Store newState ! addr) path = Inr oldVal"
+    and "param_mode (IS_Ghost state) g = NotGhost
+           \<Longrightarrow> \<not> is_allocated (IS_ExternAlloc state) oldVal"
+    and "update_value_at_path (IS_Store newState ! addr) path rhsVal = Inr newVal"
+    and "res = Continue (newState \<lparr> IS_Store := (IS_Store newState)[addr := newVal],
+                                    IS_Ghost := IS_Ghost state \<rparr>)"
+proof -
+  from assms obtain newState retVal where
+    call: "interp_function_call d fuel (raise_mode state g) fnName argTys argTms
+             = Inr (newState, retVal)"
+    by (auto split: sum.splits prod.splits)
+  from assms call obtain rhsVal where
+    vp: "value_position (raise_mode state g) (apply_cast_opt castOpt retVal) = Inr rhsVal"
+    by (auto split: sum.splits)
+  from assms call vp obtain addr path where
+    lv: "interp_writable_lvalue d fuel newState lhs = Inr (addr, path)"
+    by (auto split: sum.splits)
+  from assms call vp lv obtain newVal where
+    ow: "overwrite_error (raise_mode state g)
+           (get_value_at_path (IS_Store newState ! addr) path) = None" and
+    upd: "update_value_at_path (IS_Store newState ! addr) path rhsVal = Inr newVal" and
+    res_eq: "res = Continue (newState \<lparr> IS_Store := (IS_Store newState)[addr := newVal],
+                                        IS_Ghost := IS_Ghost state \<rparr>)"
+    by (auto simp: Let_def split: sum.splits)
+  from ow obtain oldVal where
+    rd: "get_value_at_path (IS_Store newState ! addr) path = Inr oldVal" and
+    na: "param_mode (IS_Ghost state) g = NotGhost
+           \<Longrightarrow> \<not> is_allocated (IS_ExternAlloc state) oldVal"
+    by (auto simp: overwrite_error_None_iff)
+  show thesis by (rule that[OF call vp lv rd na upd res_eq])
+qed
+
+
+(* ========================================================================== *)
+(* An executable var declaration makes an owner *)
+(* ========================================================================== *)
+
+(* The cell that bind_var_local binds is the next cell of the store; in
+   NotGhost mode it is an owner, and in Ghost mode the owners are unchanged. *)
+lemma bind_var_local_cell:
+  "fmlookup (IS_Locals (bind_var_local mode x v state)) x = Some (length (IS_Store state))"
+  "IS_Store (bind_var_local mode x v state) = IS_Store state @ [v]"
+  by (simp_all add: Let_def)
+
+lemma bind_var_local_owned:
+  "IS_Owned (bind_var_local NotGhost x v state)
+     = finsert (length (IS_Store state)) (IS_Owned state)"
+  "IS_Owned (bind_var_local Ghost x v state) = IS_Owned state"
+  by (simp_all add: Let_def)
+
+(* A Var declaration with the flag NotGhost, run in a state in NotGhost mode,
+   makes the cell it binds an owner. (So in a ghost-free function body that
+   runs in NotGhost mode, the owners are the cells of the var declarations.) *)
+theorem interp_VarDecl_owner:
+  assumes "interp_statement d (Suc fuel) state (CoreStmt_VarDecl NotGhost x Var ty tm) = Inr res"
+    and "IS_Ghost state = NotGhost"
+  obtains state' where "res = Continue state'"
+    and "fmlookup (IS_Locals state') x = Some (length (IS_Store state))"
+    and "length (IS_Store state) |\<in>| IS_Owned state'"
+proof -
+  from assms obtain v where
+    "res = Continue (bind_var_local NotGhost x v state)"
+    by (auto simp: param_mode_def split: sum.splits simp del: bind_var_local.simps)
+  then show thesis
+    by (rule that) (simp_all add: bind_var_local_cell bind_var_local_owned
+                             del: bind_var_local.simps)
+qed
+
+(* The same for a declaration from a call. The call keeps the length of the
+   store, so the new cell is again the next cell of the state the statement
+   started in. *)
+theorem interp_VarDeclCall_owner:
+  assumes "interp_statement d (Suc fuel) state
+             (CoreStmt_VarDeclCall NotGhost x ty castOpt fnName argTys argTms) = Inr res"
+    and "IS_Ghost state = NotGhost"
+  obtains state' where "res = Continue state'"
+    and "fmlookup (IS_Locals state') x = Some (length (IS_Store state))"
+    and "length (IS_Store state) |\<in>| IS_Owned state'"
+proof -
+  from assms obtain newState retVal v where
+    call: "interp_function_call d fuel state fnName argTys argTms = Inr (newState, retVal)" and
+    res_eq: "res = Continue (bind_var_local NotGhost x v
+                               (newState \<lparr> IS_Ghost := NotGhost \<rparr>))"
+    by (auto simp: param_mode_def IS_Ghost_update_same[OF assms(2)]
+             split: sum.splits prod.splits simp del: bind_var_local.simps)
+  note len = interp_function_call_frame(5)[OF call]
+  show thesis
+    by (rule that[OF res_eq])
+       (simp_all add: bind_var_local_cell bind_var_local_owned len del: bind_var_local.simps)
+qed
+
 end

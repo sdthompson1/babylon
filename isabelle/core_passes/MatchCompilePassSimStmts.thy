@@ -148,10 +148,15 @@ lemma interp_Match_same_InrD:
   shows "\<not> scope_leaks state (result_state bodyRes)"
     and "res = scope_result state bodyRes"
 proof -
-  have rm: "raise_mode state g = state" by (rule raise_mode_same[OF assms(1)])
-  from assms(2-5) rm show "\<not> scope_leaks state (result_state bodyRes)"
-    and "res = scope_result state bodyRes"
-    by (cases bodyRes; auto)+
+  have "raise_mode state g = state" by (rule raise_mode_same[OF assms(1)])
+  with assms(2,4)
+  have a: "interp_term d fuel (raise_mode state g) scrut = Inr scrutVal"
+    and b: "interp_statement_list d fuel (raise_mode state g) armStmts = Inr bodyRes"
+    by simp_all
+  show "\<not> scope_leaks state (result_state bodyRes)"
+    by (rule interp_Match_InrD(1)[OF a assms(3) b assms(5)])
+  show "res = scope_result state bodyRes"
+    by (rule interp_Match_InrD(2)[OF a assms(3) b assms(5)])
 qed
 
 
@@ -815,7 +820,7 @@ proof (rule stmt_simI)
     \<comment> \<open>The original run left the scope of the body without a leak (L1); the
         compiled run makes the same check on the same store.\<close>
     from ev inv decr fuel_eq cv chk cv_true r0 have nl: "\<not> scope_leaks full (result_state r0)"
-      by (cases r0) (auto simp: conditions_error_def split: sum.splits)
+      by (cases r0) (simp_all add: conditions_error_def)
     from stmts_simD[OF IHs fe1 fs sme1 wf1 gm ng1 fgh1 tb gf_body okb r0] obtain f2 where
       f2: "interp_statement_list d f2 (mc_state full) (match_compile_statement_list body)
              = Inr (mc_result r0)" by auto
