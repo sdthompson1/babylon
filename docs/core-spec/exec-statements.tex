@@ -116,9 +116,10 @@ the mode without regard to a flag, for the code that is ghost code
 whatever statement it belongs to: invariants, decreases-terms,
 assertions and contracts.
 
-The mode matters to execution in the two ways that
-\cref{sec:state} describes: the check of value positions is made in
-executable mode only, and a call of a ghost function is refused there.
+The mode matters to execution in the ways that
+\cref{sec:state} describes: the checks that concern allocated values
+are made in executable mode only, a $\vrVar$ declaration makes an
+owner there, and a call of a ghost function is refused there.
 
 \section{Lists of statements and scopes}\label{sec:exec-scopes}
 
@@ -157,43 +158,81 @@ scope was entered and the state $S'$ in which it was left:
     \isGhost := \sel{S}{\isGhost},\;
     \isDecreases := \sel{S}{\isDecreases}, \\
   & \isStore := \text{the first $\len{\sel{S}{\isStore}}$ cells of }
-    \sel{S'}{\isStore} \,]
+    \sel{S'}{\isStore},\;
+    \isOwned := \sel{S}{\isOwned} \,]
 \end{align*}
-The variables, the type arguments, the mode and the decreases-entries
-are those of $S$ again. The store is that of $S'$, cut back to the
-length that it had in $S$: the cells of the variables that were
+The variables, the type arguments, the mode, the decreases-entries and
+the owners are those of $S$ again. The store is that of $S'$, cut back
+to the length that it had in $S$: the cells of the variables that were
 declared inside the scope are dropped, and what the scope wrote to
-the older cells stays. The world, too, is that of $S'$. The same
-function ends a call (\cref{sec:exec-call-body}).
+the older cells stays. The world, too, is that of $S'$.
+
+A cell that is dropped is gone, with whatever it holds. If it is an
+owner (\cref{sec:state}), it must not hold an allocated value at that
+moment: the value would be lost, and the memory or the resource that
+it stands for with it. The theories call this rule L1. The exit
+\emph{leaks}, $\fn{scope\_leaks}(S, S')$, if there is an address $a$
+with
+\[
+a \in \sel{S'}{\isOwned}, \qquad
+\len{\sel{S}{\isStore}} \le a < \len{\sel{S'}{\isStore}}
+\qquad\text{and}\qquad
+\fn{is\_allocated}(\sel{S'}{\isExternAlloc}, \sel{S'}{\isStore}(a)) ,
+\]
+and a scope is left by the function
+\[
+\fn{leave\_scope}(S, S') =
+\begin{cases}
+\oerror & \text{if } \fn{scope\_leaks}(S, S') \\
+\fn{restore\_scope}(S, S') & \text{otherwise.}
+\end{cases}
+\]
+The same function ends a call (\cref{sec:exec-call-body}).
 
 \begin{mathpar}
 \Rule{X-Block}
-  {\exstmts{S}{\seq{s}}{\exCont{S'}}}
-  {\exstmt{S}{\sBlock{\seq{s}}}{\exCont{\fn{restore\_scope}(S, S')}}}
+  {\exstmts{S}{\seq{s}}{\exCont{S'}} \\
+   \fn{leave\_scope}(S, S') = S''}
+  {\exstmt{S}{\sBlock{\seq{s}}}{\exCont{S''}}}
 \and
 \Rule{X-Block-Return}
-  {\exstmts{S}{\seq{s}}{\exRet{S'}{v}}}
-  {\exstmt{S}{\sBlock{\seq{s}}}{\exRet{\fn{restore\_scope}(S, S')}{v}}}
+  {\exstmts{S}{\seq{s}}{\exRet{S'}{v}} \\
+   \fn{leave\_scope}(S, S') = S''}
+  {\exstmt{S}{\sBlock{\seq{s}}}{\exRet{S''}{v}}}
 \end{mathpar}
 
 A scope is left in the same way whether its body runs to its end or
-returns.
+returns, and a $\kw{return}$ inside several scopes leaves each of them
+in turn, so that every owner on the way out is looked at.
+
+The exit does not consult the mode. Whether a cell is an owner was
+settled when it was made (\cref{sec:store}): a variable that ghost
+code declares has no owner for its cell and may go out of scope with
+an allocated value, and so may a parameter passed by value and the
+variable of a $\kw{let}$, whose cells hold copies. The check is about
+cells and not about names. A variable that a later declaration of the
+same name has hidden has its cell still, and the cell is an owner
+still. Nor does the check look below the old length of the store: the
+owners there belong to enclosing scopes and to the callers, and it is
+for their exits to look at them.
 
 \section{Declarations}\label{sec:exec-decl}
 
 \begin{mathpar}
 \Rule{X-VarDecl-Var}
-  {\evtermvp{\raisemode{S}{g}}{t}{v}}
+  {\evtermvp{\raisemode{S}{g}}{t}{v} \\
+   g' = \fn{param\_mode}(\sel{S}{\isGhost}, g)}
   {\exstmt{S}{\sVarDecl{g}{x}{\vrVar}{\tau}{t}}
-          {\exCont{\fn{bind\_mutable\_local}(x, v, S)}}}
+          {\exCont{\fn{bind\_var\_local}(g', x, v, S)}}}
 \and
 \Rule{X-VarDeclCall}
   {\evcall{\raisemode{S}{g}}{f}{\seq{\tau}}{\seq{t}}{S'}{v} \\
    \fn{apply\_cast\_opt}(\opt{\sigma}, v) = v' \\\\
    \fn{value\_position}(\raisemode{S}{g}, v') = v' \\
-   S'' = \upd{S'}{\isGhost := \sel{S}{\isGhost}}}
+   S'' = \upd{S'}{\isGhost := \sel{S}{\isGhost}} \\
+   g' = \fn{param\_mode}(\sel{S}{\isGhost}, g)}
   {\exstmt{S}{\sVarDeclCall{g}{x}{\tau}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}}
-          {\exCont{\fn{bind\_mutable\_local}(x, v', S'')}}}
+          {\exCont{\fn{bind\_var\_local}(g', x, v', S'')}}}
 \end{mathpar}
 
 A declaration with $\vrVar$ evaluates its term in the state with the
@@ -202,6 +241,16 @@ binds the variable to the value in a new cell of the store
 (\cref{sec:store}). The variable is bound in $S$, so that the mode of
 the state after the declaration is the mode before it. The type that
 the declaration carries plays no part.
+
+The mode $g'$ is the mode of $\raisemode{S}{g}$, the mode in which
+the declaration is executed. If it is $\NotGhost$, the new cell
+becomes an owner: it is the cell of a variable of executable code,
+and it must not hold an allocated value when its scope ends
+(\cref{sec:exec-scopes}). The mode $g'$ is $\Ghost$ for a declaration
+with the flag $\Ghost$, and for every declaration that is executed in
+a ghost state: in the body of a ghost loop, in an arm of a ghost match, and
+in the body of a function that ghost code has called. Such a
+declaration makes no owner.
 
 The second form makes a call (\cref{sec:exec-calls}), again in the
 state with the mode raised. The value that the call returns is cast
@@ -268,6 +317,8 @@ the address $a$ of its store holds $v$.
 \Rule{X-Assign}
   {\evlval{\raisemode{S}{g}}{\true}{t_1}{a}{\seq{\pi}} \\
    \evtermvp{\raisemode{S}{g}}{t_2}{v} \\\\
+   \fn{overwrite\_error}(\raisemode{S}{g},\,
+      \fn{get\_value\_at\_path}(\sel{S}{\isStore}(a), \seq{\pi})) = \none \\\\
    \fn{update\_value\_at\_path}(\sel{S}{\isStore}(a), \seq{\pi}, v) = v'}
   {\exstmt{S}{\sAssign{g}{t_1}{t_2}}{\exCont{\updstore{S}{a}{v'}}}}
 \and
@@ -276,6 +327,8 @@ the address $a$ of its store holds $v$.
    \fn{apply\_cast\_opt}(\opt{\sigma}, v) = v' \\\\
    \fn{value\_position}(\raisemode{S}{g}, v') = v' \\
    \evlval{S'}{\true}{t}{a}{\seq{\pi}} \\\\
+   \fn{overwrite\_error}(\raisemode{S}{g},\,
+      \fn{get\_value\_at\_path}(\sel{S'}{\isStore}(a), \seq{\pi})) = \none \\\\
    \fn{update\_value\_at\_path}(\sel{S'}{\isStore}(a), \seq{\pi}, v') = v'' \\
    S'' = \upd{\updstore{S'}{a}{v''}}{\isGhost := \sel{S}{\isGhost}}}
   {\exstmt{S}{\sAssignCall{g}{t}{\opt{\sigma}}{f}{\seq{\tau}}{\seq{t}}}
@@ -285,11 +338,36 @@ the address $a$ of its store holds $v$.
 An assignment evaluates its left-hand side to a place and then its
 right-hand side to a value, both in the state with the mode raised by
 the flag of the statement. The left-hand side is in a place position
-and the right-hand side in a value position. The value in the cell is
-then replaced at the path (\cref{sec:paths}). It is here that the
-path is followed, and an index outside an array or the payload of the
-wrong constructor on the left-hand side is an $\oerror$ of the
-update.
+and the right-hand side in a value position. The value that is at the
+place is then read (\cref{sec:paths}) and checked, and after that the
+value in the cell is replaced at the path. It is at the read that the
+path is followed for the first time, and an index outside an array or
+the payload of the wrong constructor on the left-hand side is an
+$\oerror$ of the read.
+
+The check is the second rule against the loss of an allocated value,
+which the theories call L2: the value that an assignment replaces must
+not be allocated, since the assignment destroys it. It is made by a
+function that takes a state and the outcome $r$ of the read
+(\isa{overwrite\_error}):
+\[
+\fn{overwrite\_error}(S, r) =
+\begin{cases}
+r & \text{if $r$ is $\oerror$ or $\owrong$} \\
+\oerror & \text{if $r$ is a value $v$, }
+          \sel{S}{\isGhost} = \NotGhost \text{ and} \\
+        & \fn{is\_allocated}(\sel{S}{\isExternAlloc}, v) \\
+\none & \text{otherwise.}
+\end{cases}
+\]
+Like the check of value positions it applies to executable code only,
+and the mode is that of the statement, $\raisemode{S}{g}$: a ghost
+assignment may replace what it likes. The left-hand side remains a
+place position. Nothing is copied; the old value is looked at because
+it is about to disappear. An update that succeeds can be read at the
+same path (\isain{update\_value\_at\_path\_get}{RepValPath}, a lemma
+of the theories of the code generator), so that the read makes no
+assignment fail that would otherwise succeed, except by the rule.
 
 When the right-hand side is a call, the order is the other one: the
 call is made first, and the left-hand side is evaluated in the state
@@ -299,7 +377,11 @@ an index for instance, the place that is written is the one that the
 new value of the variable gives. The state $S'$ has the mode of
 $\raisemode{S}{g}$, since a call ends in the mode in which it began
 (\isa{interp\_function\_call\_static}), so that the left-hand side is
-evaluated in the raised mode here too.
+evaluated in the raised mode here too. The value that is read and
+checked is the one that the call left at the place. If the call
+allocates the variable on the left-hand side through a reference
+parameter, the assignment of its result to that variable is an
+$\oerror$ in executable code.
 
 \begin{mathpar}
 \Rule{X-Swap}
@@ -350,16 +432,18 @@ $\sMatch{g}{t}{\sarm{p_1}{\seq{s}_1} \armsep \dots \armsep \sarm{p_n}{\seq{s}_n}
 \Rule{X-Match}
   {\evterm{\raisemode{S}{g}}{t}{v} \\
    \fn{find\_matching\_arm}(v, \seq{\sarm{p}{\seq{s}}}) = \seq{s}_j \\
-   \exstmts{\raisemode{S}{g}}{\seq{s}_j}{\exCont{S'}}}
+   \exstmts{\raisemode{S}{g}}{\seq{s}_j}{\exCont{S'}} \\
+   \fn{leave\_scope}(S, S') = S''}
   {\exstmt{S}{M}
-          {\exCont{\fn{restore\_scope}(S, S')}}}
+          {\exCont{S''}}}
 \and
 \Rule{X-Match-Return}
   {\evterm{\raisemode{S}{g}}{t}{v} \\
    \fn{find\_matching\_arm}(v, \seq{\sarm{p}{\seq{s}}}) = \seq{s}_j \\
-   \exstmts{\raisemode{S}{g}}{\seq{s}_j}{\exRet{S'}{v'}}}
+   \exstmts{\raisemode{S}{g}}{\seq{s}_j}{\exRet{S'}{v'}} \\
+   \fn{leave\_scope}(S, S') = S''}
   {\exstmt{S}{M}
-          {\exRet{\fn{restore\_scope}(S, S')}{v'}}}
+          {\exRet{S''}{v'}}}
 \and
 \Rule{X-Match-NoArm}
   {\evterm{\raisemode{S}{g}}{t}{v} \\
@@ -373,7 +457,8 @@ A match statement chooses an arm as a match term does
 pattern the value of the scrutinee matches. The scrutinee is in a
 place position. It is evaluated, and the arm is executed, in the state
 with the mode raised by the flag of the match, so that every arm of a
-ghost match is ghost code. The arm is a scope, and
+ghost match is ghost code. The arm is a scope, which is left by
+$\fn{leave\_scope}$ (\cref{sec:exec-scopes}), and
 $\fn{restore\_scope}$ puts the mode of $S$ back with the variables. A
 value that no pattern matches is an $\oerror$.
 
@@ -516,7 +601,7 @@ is $\opt{t}_D$, and the body is $\seq{s}$.
    \evtermvp{\raisemode{S}{g}}{t}{\vBool{\true}} \\\\
    \evdec{\inmode{S}{\Ghost}}{\opt{t}_D}{\opt{u}_1} \\
    \exstmts{\raisemode{S}{g}}{\seq{s}}{\exCont{S'}} \\
-   S'' = \fn{restore\_scope}(S, S') \\\\
+   \fn{leave\_scope}(S, S') = S'' \\\\
    \evdec{\inmode{S''}{\Ghost}}{\opt{t}_D}{\opt{u}_2} \\
    \fn{decreases\_error}(\opt{e}, \opt{u}_2) = \none \\
    \exstmt{S''}{W}{r}}
@@ -527,8 +612,9 @@ is $\opt{t}_D$, and the body is $\seq{s}$.
    \fn{conditions\_error}(\seq{v}) = \none \\
    \evtermvp{\raisemode{S}{g}}{t}{\vBool{\true}} \\\\
    \evdec{\inmode{S}{\Ghost}}{\opt{t}_D}{\opt{u}_1} \\
-   \exstmts{\raisemode{S}{g}}{\seq{s}}{\exRet{S'}{v}}}
-  {\exstmt{S}{W}{\exRet{\fn{restore\_scope}(S, S')}{v}}}
+   \exstmts{\raisemode{S}{g}}{\seq{s}}{\exRet{S'}{v}} \\
+   \fn{leave\_scope}(S, S') = S''}
+  {\exstmt{S}{W}{\exRet{S''}{v}}}
 \end{mathpar}
 In \rref{X-While-True}, $\opt{e}$ is the entry $\deValue{u}$ if
 $\opt{u}_1$ is a value $u$, and is absent if $\opt{u}_1$ is absent.
@@ -550,10 +636,12 @@ loop, in a value position. If it is false the loop is over, and the
 state is the one in which it was tested.
 
 If it is true, the decreases-term is evaluated, in ghost mode, and
-then the body is executed in the raised mode. The body is a scope:
-the next iteration starts in the state
-$S'' = \fn{restore\_scope}(S, S')$, in which the variables of the body
-are gone and the mode of $S$ is back. Before it starts, the
+then the body is executed in the raised mode. The body is a scope,
+which is left after every iteration (\cref{sec:exec-scopes}): a
+variable that the body declares in executable code must not be
+allocated at the end of the iteration. The next iteration starts in
+the state $S'' = \fn{restore\_scope}(S, S')$, in which the variables
+of the body are gone and the mode of $S$ is back. Before it starts, the
 decreases-term is evaluated a second time, in $S''$, and its new value
 must be below the value that it had before the body. Then the loop is
 executed again from $S''$, and its outcome is the outcome of the whole
@@ -568,8 +656,8 @@ bounds the number of iterations, and the loop need not have an
 outcome. A loop with a decreases-term always ends, though perhaps in
 an $\oerror$ (\cref{sec:exec-termination}).
 
-If the body returns, the loop returns, and the decreases-term is not
-evaluated a second time.
+If the body returns, the scope of the body is left, the loop returns,
+and the decreases-term is not evaluated a second time.
 
 \section{Proof statements}\label{sec:exec-proof}
 
@@ -947,9 +1035,10 @@ the call and the value that is returned.
 \begin{mathpar}
 \Rule{C-Body}
   {\sel{F}{\ifBody} = \seq{s} \\
-   \exstmts{S_b}{\seq{s}}{\exRet{S_p}{v}} \\
-   \fn{value\_position}(S, v) = v}
-  {\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{(\fn{restore\_scope}(S, S_p), v)}}
+   \exstmts{S_b}{\seq{s}}{\exRet{S_p}{v}} \\\\
+   \fn{value\_position}(S, v) = v \\
+   \fn{leave\_scope}(S, S_p) = S'}
+  {\evbody{S}{F}{\seq{\tau}}{\seq{\alpha}}{S_b}{(S', v)}}
 \and
 \Rule{C-Body-NoReturn}
   {\sel{F}{\ifBody} = \seq{s} \\
@@ -978,13 +1067,25 @@ return: a body that runs to its end without a $\kw{return}$ is an
 $\oerror$. The value that it returns is checked in the state $S$ of
 the caller: if the call was made by executable code, the value must
 not be allocated. This is rule R4 of \cref{sec:value-position-eval}.
-The state after the call is $\fn{restore\_scope}(S, S_p)$
-(\cref{sec:exec-scopes}), which has the variables, the type arguments,
-the mode and the decreases-entries of the caller, and the store and
+Then the scope of the body is left (\cref{sec:exec-scopes}), from the
+state of the caller: the cells that are dropped are those of the
+parameters and of the variables that the body declared at its top
+level, and an owner among them must not hold an allocated value. The
+cells of the parameters are no owners. The state after the call is
+$\fn{restore\_scope}(S, S_p)$, which has the variables, the type
+arguments, the mode, the decreases-entries and the owners of the
+caller, and the store and
 the world that the body left, the store cut back to the length that it
 had before the call. The cells of the parameters and of the local
 variables of the function are gone, and what the function wrote
 through its reference parameters stays.
+
+The new values that an extern function gives for its reference
+arguments are written without a check: $\fn{apply\_ref\_updates}$
+below replaces what is at their places whatever it is. This is how
+memory is given back. A function that frees an array replaces an
+allocated array by an empty one, and the definition cannot tell that
+from a loss.
 
 An extern function $E$ (\cref{sec:extern}) is applied to the world of
 the caller, the type arguments and the values of the arguments. Where
@@ -1101,7 +1202,7 @@ The premises, line by line:
   result are what the type parameters of $F$ stand for in the call.
 \item The state $S_0$ is the state of the caller without its local
   variables, and with the type arguments of the call. Everything else
-  is as in $S$: the store, the world, the mode and the
+  is as in $S$: the store, the owners, the world, the mode and the
   decreases-entries. In particular the body of the function will run
   in the mode of the call.
 \item The state $S_1$ has the parameters, bound to the evaluated
@@ -1124,7 +1225,8 @@ In a call with the outcome $(S', v)$, the state $S'$ has the
 variables, the type arguments, the mode and the decreases-entries of
 $S$: for a body of statements this is what $\fn{restore\_scope}$ does,
 and for an extern function $S'$ is $S$ with a new world and with
-updates of cells. The theories prove more. The store of $S'$ has the
+updates of cells. The owners are those of $S$ for the same reason
+(\cref{thm:owned-calls}). The theories prove more. The store of $S'$ has the
 length of the store of $S$, and a cell can differ between the two only
 if it is the cell of the variable at the root of an argument for a
 reference parameter (\cref{thm:frame-calls}). And if the
@@ -1218,6 +1320,13 @@ check is made. In the statements that carry a flag the check is made
 in the state with the mode raised by the flag: a ghost assignment in
 executable code may copy an allocated value.
 
+The two rules against loss are not about positions. The left-hand
+side of an assignment is a place position, and the value that rule L2
+reads there (\cref{sec:exec-assign}) is not copied; rule L1
+(\cref{sec:exec-scopes}) looks at cells, when a scope is left. The
+operands of a swap are not checked by either: a swap loses neither
+value.
+
 \section{Where $\owrong$ originates}\label{sec:wrong-statements}
 
 \Cref{tab:wrong-statements} lists the situations in which the outcome
@@ -1237,8 +1346,10 @@ form & the outcome is $\owrong$ if \\
 $\sVarDecl{g}{x}{\vrRef}{\tau}{t}$ &
   $\fn{lvalue\_base\_name}(t)$ is undefined: $t$ is not an lvalue \\
 a declaration from a call & $\fn{apply\_cast\_opt}$ is $\owrong$ \\
-$\sAssign{g}{t_1}{t_2}$ & $\fn{update\_value\_at\_path}$ is $\owrong$ \\
-an assignment from a call & $\fn{apply\_cast\_opt}$ or
+$\sAssign{g}{t_1}{t_2}$ & $\fn{get\_value\_at\_path}$ or
+  $\fn{update\_value\_at\_path}$ is $\owrong$ \\
+an assignment from a call & $\fn{apply\_cast\_opt}$,
+  $\fn{get\_value\_at\_path}$ or
   $\fn{update\_value\_at\_path}$ is $\owrong$ \\
 $\sSwap{g}{t_1}{t_2}$ & $\fn{perform\_swap}$ is $\owrong$ \\
 $\kw{while}$ & the value of an invariant or of the condition is not a
@@ -1282,9 +1393,10 @@ and let $W$ be the loop
   $\fn{decreases\_value\_error}$. So $\opt{u}_1$ is $\vI{32}{2}$.
 \item The body is executed by \rref{X-Assign}: the lvalue $i$ is the
   place $(0, \pempty)$, the right-hand side evaluates to $\vI{32}{1}$,
+  the value $\vI{32}{0}$ that is replaced is not allocated,
   and the state $S'$ after the body has $\vI{32}{1}$ in the cell $0$.
-  The body declares nothing, and $S'' = \fn{restore\_scope}(S, S')$ is
-  $S'$.
+  The body declares nothing, so that no cell is dropped and the exit
+  does not leak, and $S'' = \fn{restore\_scope}(S, S')$ is $S'$.
 \item In $S''$ the decreases-term evaluates to $\vI{32}{1}$, which is
   below $\vI{32}{2}$, and the loop is executed again from $S''$ by
   \rref{X-While-True}.
@@ -1346,11 +1458,15 @@ $\sVarDecl{\NotGhost}{z}{\vrVar}{\tyI{32}}
   \rref{C-Conds-Nil}).
 \item \emph{The body.} The assignment evaluates $c$ to its place
   $(0, \pRecordProj{x})$ by \rref{L-Var-Ref} and
-  $\tmBinop{\opAdd}{c}{k}$ to $\vI{32}{7}$, and updates the cell $0$
+  $\tmBinop{\opAdd}{c}{k}$ to $\vI{32}{7}$, reads the value
+  $\vI{32}{5}$ that is at the place, which is not allocated, and
+  updates the cell $0$
   at the path $\pRecordProj{x}$. Then $\sReturn{c}$ returns
   $\vI{32}{7}$, in a state $S_p$ with the store
   $\bigl(\vRecord{x = \vI{32}{7},\; y = \vI{32}{7}},\; \vI{32}{2}\bigr)$.
 \item \emph{Returning.} The value $\vI{32}{7}$ is not allocated. The
+  exit drops one cell, the cell $1$ of the parameter $k$, which is no
+  owner, so that it does not leak. The
   state $S' = \fn{restore\_scope}(S, S_p)$ has the variable $p$ again
   and the store
   $\bigl(\vRecord{x = \vI{32}{7},\; y = \vI{32}{7}}\bigr)$: the cell of
@@ -1368,6 +1484,8 @@ $\sVarDecl{\NotGhost}{z}{\vrVar}{\tyI{32}}
   $\sel{S''}{\isLocals}$ maps $p$ to $0$ and $z$ to $1$ and the store
   is
   $\bigl(\vRecord{x = \vI{32}{7},\; y = \vI{32}{7}},\; \vI{32}{7}\bigr)$.
+  The declaration was executed in executable mode, and the cell $1$
+  of $z$ is an owner: $\sel{S''}{\isOwned} = \sel{S}{\isOwned} \cup \{1\}$.
 \end{enumerate}
 Had the call been
 $\callpartnocast{\mathit{add}}{\cdot}{\tmRecordProj{p}{x},\, \tmRecordProj{p}{x}}$,
@@ -1450,12 +1568,12 @@ $\sel{S_0}{\isGhost}$ & $\NotGhost$ \\
 $\sel{S_0}{\isLocals}$, $\sel{S_0}{\isRefs}$ & empty maps \\
 $\sel{S_0}{\isTyArgs}$, $\sel{S_0}{\isDecreases}$ & empty maps \\
 $\sel{S_0}{\isStore}$ & the empty list \\
-$\sel{S_0}{\isConstLocals}$ & $\emptyset$ \\
+$\sel{S_0}{\isConstLocals}$, $\sel{S_0}{\isOwned}$ & $\emptyset$ \\
 \bottomrule
 \end{tabular}
 \end{center}
-The state has no local variables and an empty store, it is in
-executable mode (\isa{make\_interp\_state\_IS\_Ghost}), and no call is
+The state has no local variables, an empty store and no owners, it
+is in executable mode (\isa{make\_interp\_state\_IS\_Ghost}), and no call is
 in progress: no function has a decreases-entry. The global variables
 have the values that the module gives them. Nothing is evaluated to
 build the state. An entry of $X$ for a function that has a body, or

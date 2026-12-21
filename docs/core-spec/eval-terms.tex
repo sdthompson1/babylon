@@ -331,6 +331,19 @@ outcome that is a list of values: it is $\oerror$ if
 $\sel{S}{\isGhost} = \NotGhost$ and some value of the list is
 allocated.
 
+The four rules keep an allocated value from being copied. Two more,
+which the theories number L1 and L2, keep one from being lost. They
+are rules about statements, and \cref{ch:exec-statements} defines
+them. Like R1, R3 and R4 they are dynamic, a violation is $\oerror$,
+and they apply to executable code only.
+\begin{description}[nosep]
+\item[L1.] The cell of a variable that executable code has declared
+  with $\vrVar$ must not hold an allocated value when the scope of the
+  variable ends (\cref{sec:exec-scopes}).
+\item[L2.] The value that an assignment replaces must not be allocated
+  (\cref{sec:exec-assign}).
+\end{description}
+
 A premise that evaluates a term in a value position is written with a
 decorated arrow:
 \[

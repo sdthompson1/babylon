@@ -199,6 +199,7 @@ notation & constant & theory \\
 \corrfn{$\fn{bind\_local}(x, v, S)$}{bind\_local}{\isa{CoreInterp}}
 \corrfn{$\fn{bind\_const\_local}$}{bind\_const\_local}{\isa{CoreInterp}}
 \corrfn{$\fn{bind\_mutable\_local}$}{bind\_mutable\_local}{\isa{CoreInterp}}
+\corrfn{$\fn{bind\_var\_local}(g, x, v, S)$}{bind\_var\_local}{\isa{CoreInterp}}
 \corrfn{$\fn{bind\_ref}(x, (a, \seq{\pi}), S)$}{bind\_ref}{\isa{CoreInterp}}
 \corrfn{$\matches{S}{\Sigma;\Gamma}{\storety}$}{state\_matches\_env}{\isa{StateMatchesEnv};
   \cref{tab:state-matches-env} names the conjuncts}
@@ -263,6 +264,9 @@ notation & constant & theory \\
 \corrfn{$\inmode{S}{\Ghost}$}{IS\_Ghost}{a record update, written out in
   the theories}
 \corrfn{$\fn{restore\_scope}(S, S')$}{restore\_scope}{\isa{CoreInterp}}
+\corrfn{$\fn{scope\_leaks}(S, S')$}{scope\_leaks}{\isa{CoreInterp}}
+\corrfn{$\fn{leave\_scope}(S, S')$}{leave\_scope}{\isa{CoreInterp}}
+\corrfn{$\fn{overwrite\_error}(S, r)$}{overwrite\_error}{\isa{CoreInterp}}
 \corrfn{$\fn{apply\_cast\_opt}(\opt{\sigma}, v)$}{apply\_cast\_opt}{\isa{CoreInterp}}
 \corrfn{$y$ is read-only in $S$}{interp\_statement}{a condition written
   out in the clause for \isa{CoreStmt\_VarDecl} with \isa{Ref}}
@@ -333,6 +337,8 @@ notation & constant & theory \\
 \corrfn{$\fn{addrs\_in\_bounds}(S)$}{addrs\_in\_bounds}{\isa{CoreInterpFrame}}
 \corrfn{$\fn{funs\_respect\_purity}(\Phi, \mathcal{F})$}{funs\_respect\_purity}{\isa{CoreInterpWorld}}
 \corrfn{$\fn{deep\_unallocated}(A, v)$}{deep\_unallocated}{\isa{DeepUnallocated}}
+\corrfn{$\fn{owned\_step}(S, S')$}{owned\_step}{\isa{CoreInterpOwned}}
+\corrfn{$\fn{owned\_in\_bounds}(S)$}{owned\_in\_bounds}{\isa{CoreInterpOwned}}
 \addlinespace
 \multicolumn{3}{@{}l}{\emph{\Cref*{ch:erasure}}} \\
 \corrfn{$\fn{erase\_ghost\_args}(\Phi, f, \seq{x})$}{erase\_ghost\_args}{\isa{EraseGhost}}
@@ -561,6 +567,9 @@ theorem & name in the theories & theory \\
 \corrthm{thm:pure-statement-world}{pure\_statement\_list\_keeps\_world}{CoreInterpWorld}
 \corrthm{thm:non-lvalue-unallocated}{non\_lvalue\_deep\_unallocated}{NonLvalueUnallocated}
 \corrthm{thm:non-lvalue-unallocated}{non\_lvalue\_not\_allocated}{NonLvalueUnallocated}
+\corrthm{thm:owned-statements}{interp\_statement\_owned}{CoreInterpOwned}
+\corrthm{thm:owned-statements}{interp\_statement\_list\_owned}{CoreInterpOwned}
+\corrthm{thm:owned-calls}{interp\_function\_call\_owned}{CoreInterpOwned}
 \corrthm{thm:erased-ghost-free}{erase\_ghost\_module\_ghost\_free}{ErasedIsGhostFree}
 \corrthm{thm:erased-ghost-free}{erase\_ghost\_statement\_list\_ghost\_free}{ErasedIsGhostFree}
 \corrthm{thm:erase-term-typing}{core\_term\_type\_erased}{EraseGhostTyping}
