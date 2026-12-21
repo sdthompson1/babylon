@@ -14,7 +14,122 @@ begin
    the arguments (call_args_apart), and the MS_Call (call_run): entering
    (call_enter), the body by the statement-list claim at the fuel below,
    the callee's final state seen in the caller's shape (call_view), and the
-   exit of the callee's frame as the exit of a scope (call_leave). *)
+   exit of the callee's frame as the exit of a scope (call_leave).
+
+   And the call loses no block (leak_step): the body lost none, the cells
+   that the callee made are owners that Core checked at the end of the body
+   (cv_leak), and the exit of the frame is the exit of a scope
+   (leak_scope_exit). *)
+
+section \<open>The callee's final state, in the caller's shape, has lost nothing\<close>
+
+(* From the state msE of the call to the callee's final state seen as the
+   caller's (fmv, str, msv; SimCallView.thy), when the body lost nothing and
+   Core's check of the owners at the end of the body passed. A block that is
+   live when the body has returned and is not on the callee's stack list is
+   reached by a mutable cell then (the body's leak_step: a block of the
+   entry state is a parameter's, on the stack list, or older than the call,
+   and then a cell of the caller reached it). That cell is not one that the
+   callee made: such a cell is an owner, Core found no allocated value in
+   it, and it reaches nothing. And a parameter's cell is not mutable. So it
+   is a cell of the caller, which the view has as the callee left it. *)
+context call_exit
+begin
+
+lemma cv_leak:
+  assumes ls: "leak_step fmn stn ms0 fm' post msb" and nl: "\<not> scope_leaks st post"
+  shows "leak_step fm st msE fmv str msv"
+proof (rule leak_stepI)
+  fix a assume "a \<in> FM_Mut fmv" and "length (IS_Store st) \<le> a"
+  with ce_mut_lt[of a] show "a |\<in>| IS_Owned str" unfolding cv_mut by simp
+next
+  fix a assume "a |\<in>| IS_Owned st"
+  then show "a |\<in>| IS_Owned str" unfolding str by simp
+next
+  assume t: tight
+  let ?N1 = "MM_Next (MS_Mem ms1)"
+  show "acct (mut_reach fm st msE) msE (mut_reach fmv str msv) msv"
+  proof (rule acctI)
+    fix b assume l: "fmlookup (MM_Blocks (MS_Mem msv)) b \<noteq> None"
+      and o: "fmlookup (MM_Blocks (MS_Mem msE)) b \<noteq> None \<Longrightarrow> b \<in> mut_reach fm st msE"
+    have lb: "fmlookup (MM_Blocks (MS_Mem msb)) b \<noteq> None" using l by (simp add: cv_mem)
+    show "b \<in> set (MS_Stack msv) \<or> b \<in> mut_reach fmv str msv"
+    proof (cases "b \<in> set (MS_Stack msb)")
+      case True
+      then show ?thesis by (simp add: msv)
+    next
+      case ns: False
+      \<comment> \<open>a block of the entry state is a parameter's, or older than the call\<close>
+      have o0: "b \<in> mut_reach fmn stn ms0" if l0: "fmlookup (MM_Blocks (MS_Mem ms0)) b \<noteq> None"
+      proof -
+        have b1: "b < ?N1"
+        proof (rule ccontr)
+          assume nb: "\<not> b < ?N1"
+          have "b \<in> live_blocks (MS_Mem ms0)" using l0 by (simp add: live_blocks_def)
+          from mem_wf_live[OF fr_mem_wf[OF frn] this] have "b < ?N1 + length (fun_params cf info)"
+            unfolding ce_next .
+          with nb have "b \<in> set (MS_Stack ms0)" using bp_stack[OF bp] by simp
+          moreover from ef_stack[OF efb] obtain new where "MS_Stack msb = new @ MS_Stack ms0" by blast
+          ultimately show False using ns by simp
+        qed
+        have l1: "fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None" using bp_old[OF bp, of b] b1 l0 by simp
+        have lE': "fmlookup (MM_Blocks (MS_Mem msE)) b \<noteq> None"
+        proof (cases "\<forall>r. R = Some r \<longrightarrow> b \<noteq> fst r")
+          case True
+          with sameE l1 show ?thesis by simp
+        next
+          case False
+          then obtain r where "R = Some r" and "b = fst r" by blast
+          with bufE lb show ?thesis by simp
+        qed
+        have mr: "mut_reach fm st msE = mut_reach fm st ms1"
+          by (rule mut_reach_keeps[OF fr keeps_mono[OF cv_ci(5) F1]])
+        from o[OF lE'] have "b \<in> mut_reach fm st ms1" unfolding mr .
+        then obtain a where a: "a \<in> FM_Mut fm"
+          and ba: "b \<in> cell_reach genv enc (MS_Mem ms1) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+          by (rule mut_reachE)
+        note M = mut_ownedD[OF fr_owned[OF fr] a]
+        have "cell_reach genv enc (MS_Mem ms0) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)
+              = cell_reach genv enc (MS_Mem ms1) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+          by (rule cell_reach_frame[OF ce_agree foot_ok_cell[OF fr_foot[OF fr] M(1) M(2)]
+                foot_ok_cell_reach[OF fr_foot[OF fr] M(1) M(2)]])
+        with ba have "b \<in> cell_reach genv enc (MS_Mem ms0) (FM_Typing fmn ! a) (IS_Store stn ! a) (FM_Regions fmn ! a)"
+          unfolding cv_mut0(3,4,5)[OF a] by simp
+        then show ?thesis by (rule mut_reachI[OF cv_mut0(1)[OF a]])
+      qed
+      from acctD[OF ls_acct[OF ls t] lb o0] ns have "b \<in> mut_reach fm' post msb" by blast
+      then obtain a where a: "a \<in> FM_Mut fm'"
+        and ba: "b \<in> cell_reach genv enc (MS_Mem msb) (FM_Typing fm' ! a) (IS_Store post ! a) (FM_Regions fm' ! a)"
+        by (rule mut_reachE)
+      have an: "a < length (IS_Store st)"
+      proof (rule ccontr)
+        assume na: "\<not> a < length (IS_Store st)"
+        show False
+        proof (cases "length (IS_Store stn) \<le> a")
+          case True
+          have ow: "a |\<in>| IS_Owned post" by (rule ls_new[OF ls a True])
+          have alt: "a < length (IS_Store post)" by (rule mut_len[OF fr_owned[OF frb] a])
+          have "\<not> is_allocated (IS_ExternAlloc post) (IS_Store post ! a)"
+            using nl ow alt na unfolding scope_leaks_def by auto
+          from mut_unalloc_reach[OF frb a this] ba show False by simp
+        next
+          case False
+          then have "a < length (IS_Store stn)" by simp
+          from fmk_mut[OF fkb this] a have "a \<in> FM_Mut fm" by (simp add: ce_fields(1))
+          from ce_mut_lt[OF this] na show False by simp
+        qed
+      qed
+      have "a \<in> FM_Mut fmv" using a an by (simp add: cv_fmv(11))
+      moreover have "b \<in> cell_reach genv enc (MS_Mem msv) (FM_Typing fmv ! a) (IS_Store str ! a) (FM_Regions fmv ! a)"
+        using ba an by (simp add: cv_mem cv_fmv(12,13) cv_store)
+      ultimately have "b \<in> mut_reach fmv str msv" by (rule mut_reachI)
+      then show ?thesis ..
+    qed
+  qed
+qed
+
+end
+
 
 context codegen_sim
 begin
@@ -27,7 +142,8 @@ section \<open>The MS_Call\<close>
    that the callee left in the return buffer: the buffer is outside the
    caller's footprint and its write set, so the caller's relation and
    invariant hold in msE as in ms1 (inv_outside), and the frame clause of
-   the call is stated from msE. *)
+   the call is stated from msE. The call lost no block (leak_step, from
+   ms1). *)
 definition call_out :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> Region option \<Rightarrow> RetKind
                         \<Rightarrow> CoreType \<Rightarrow> CoreValue \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> FrameMap
                         \<Rightarrow> MVal option \<Rightarrow> bool" where
@@ -52,7 +168,8 @@ definition call_out :: "CGEnv \<Rightarrow> FrameMap \<Rightarrow> 'w InterpStat
           | RK_Buf \<Rightarrow> retv = None
               \<and> (\<exists>r bs mem0. R = Some r
                     \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc gty) = Some bs
-                    \<and> rep_val genv enc hmap mem0 gty v bs))"
+                    \<and> rep_val genv enc hmap mem0 gty v bs))
+       \<and> leak_step fm st ms1 fm2 st' ms2"
 
 lemma call_outD:
   assumes "call_out cg fm st st' R rk gty v ms1 msE ms2 fm2 retv"
@@ -80,6 +197,7 @@ lemma call_outD:
               \<and> (\<exists>r bs mem0. R = Some r
                     \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc gty) = Some bs
                     \<and> rep_val genv enc hmap mem0 gty v bs)"
+    and co_leak: "leak_step fm st ms1 fm2 st' ms2"
   using assms unfolding call_out_def by blast+
 
 lemma call_run:
@@ -139,6 +257,7 @@ lemma call_run:
     and lrr: "length rrs = length (FI_TmArgs info)"
     and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
     and xb: "interp_statement_list d k stn body = Inr (Return post v)"
+    and nl: "\<not> scope_leaks st post"
   shows "\<exists>ms2 retv fm2 msE. calls ctx ms1 f (rvals @ svals @ avals) ms2 retv
        \<and> call_out cg fm st (restore_scope st post) R (ret_kind (FI_ReturnType info))
              (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
@@ -236,6 +355,7 @@ proof -
     and frb: "frame_rel cg'' fm' post msb" and sib: "stmt_inv cg'' fm' post msb"
     and wlb: "wr_le ms0 (frame_R fm' post msb) (frame_X fm' post msb) (frame_R fmn stn ms0) (frame_X fmn stn ms0)"
     and ro: "ret_ok cg'' fm' post msb v mv"
+    and lsb: "leak_step fmn stn ms0 fm' post msb"
     by (elim exE conjE)
   from lower_stmts_env[OF lb typed] have e': "CG_TyEnv cg' = env'" and r': "CG_Ret cg' = CG_Ret ?cgf" by blast+
   have rr: "TE_ReturnType (CG_TyEnv ?cgf) = ?rty" unfolding par_cg_full[OF len, symmetric] by (simp add: par_env_ret)
@@ -393,11 +513,65 @@ proof -
   have wl2': "wr_le ms1 (frame_R ?fm2 str ms2) (frame_X ?fm2 str ms2) (frame_R fm st ms1) (frame_X fm st ms1)"
     using wl2 unfolding RE XE wr_le_def nxE .
   have foot2: "FM_Foot ?fm2 \<subseteq> FM_Foot fm \<union> {?N1..}" by (auto simp: fmv_def)
+  \<comment> \<open>nothing is lost: the body lost nothing, and the frame is left as a scope is\<close>
+  have lsv: "leak_step fm st msE fmv str msv" by (rule call_exit.cv_leak[OF cx lsb nl])
+  have nlv: "\<not> scope_leaks st str" unfolding scope_leaks_def str_def using lenst by simp
+  have seE: "scope_exit msE msv = Some ms2"
+    using se unfolding scope_exit_def msv_def by (auto simp: lE sE split: option.splits)
+  have efv: "ext_frame (frame_R fm st msE \<union> ret_range cg fm st) (frame_X fm st msE) (msE \<lparr> MS_Stack := [] \<rparr>) msv"
+    by (rule ext_frame_mono[OF cv(3)]) simp_all
+  have lenv: "?n \<le> length (IS_Store str)" unfolding str_def using lenst by simp
+  have rsv: "restore_scope st str = str" unfolding str_def using lenst by simp
+  have ls2E: "leak_step fm st msE ?fm2 str ms2"
+    using leak_scope_exit[OF frE siE efv cv(4) cv(5) lenv cv(1) cv(2) cv(6) refl refl sps lsv nlv seE]
+    unfolding rsv .
+  \<comment> \<open>and from the state of the call: the buffer was live there, and no cell reaches it\<close>
+  have bufl: "fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None" if bB: "b \<in> B" for b
+  proof -
+    from bB obtain r where Rr: "R = Some r" and b: "b = fst r" unfolding B_def by blast
+    from Rr rnone have rk: "ret_kind ?rty = RK_Buf" by auto
+    from rbuf[rule_format, OF rk] Rr obtain b' where r: "r = (b', 0)"
+      and pr: "ptr_range_ok (MS_Mem ms1) (MP_Addr b' 0) (gsz genv enc (ity st (apply_subst subst ?rty)))"
+      by auto
+    from pr show ?thesis unfolding b r by (auto simp: ptr_range_ok_def split: option.splits)
+  qed
+  have kE: "keeps (FM_Foot fm) ms1 msE" by (rule keeps_mono[OF call_exit.cv_ci(5)[OF cx] F1])
+  have ls2: "leak_step fm st ms1 ?fm2 str ms2"
+  proof (rule leak_stepI)
+    fix a assume "a \<in> FM_Mut ?fm2" and "length (IS_Store st) \<le> a"
+    then show "a |\<in>| IS_Owned str" by (rule ls_new[OF ls2E])
+  next
+    fix a assume "a < length (IS_Store st)" and "a |\<in>| IS_Owned st"
+    then show "a |\<in>| IS_Owned str" by (rule ls_old[OF ls2E])
+  next
+    assume t: tight
+    have mr: "mut_reach fm st msE = mut_reach fm st ms1" by (rule mut_reach_keeps[OF fr kE])
+    show "acct (mut_reach fm st ms1) ms1 (mut_reach ?fm2 str ms2) ms2"
+    proof (rule acctI)
+      fix b assume l: "fmlookup (MM_Blocks (MS_Mem ms2)) b \<noteq> None"
+        and o: "fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<Longrightarrow> b \<in> mut_reach fm st ms1"
+      have oE: "b \<in> mut_reach fm st msE" if lE': "fmlookup (MM_Blocks (MS_Mem msE)) b \<noteq> None"
+      proof -
+        have "fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None"
+        proof (cases "b \<in> B")
+          case True
+          then show ?thesis by (rule bufl)
+        next
+          case False
+          with sameB lE' show ?thesis by simp
+        qed
+        from o[OF this] show ?thesis unfolding mr .
+      qed
+      from acctD[OF ls_acct[OF ls2E t] l oE]
+      show "b \<in> set (MS_Stack ms2) \<or> b \<in> mut_reach ?fm2 str ms2" .
+    qed
+  qed
   have "call_out cg fm st (restore_scope st post) R (ret_kind ?rty) (ity st (apply_subst subst ?rty)) v ms1 msE ms2 ?fm2 mv"
     unfolding call_out_def
     apply (intro conjI)
     using gl2 lc2 stk2 nxle wf2 wd gE lE sE nxE wfE sameE liveE
           fr2[unfolded str_def] si2[unfolded str_def] ef2' fk2 hp2' wl2'[unfolded str_def] foot2 retv
+          ls2[unfolded str_def]
     by blast+
   with call show ?thesis by blast
 qed
@@ -1275,6 +1449,7 @@ lemma call_mid:
                   interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2"
     and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
     and xb: "interp_statement_list d k stn body = Inr (Return post v)"
+    and nl: "\<not> scope_leaks st post"
   shows "call_stmt_mid_ok cg fm st (restore_scope st post) f tys args info s' v"
   unfolding call_stmt_mid_ok_def
 proof (intro allI impI)
@@ -1307,7 +1482,7 @@ proof (intro allI impI)
     call_site.TF1[OF cs] call_site.walks[OF cs]
   have ifv': "\<forall>i < length (FI_TmArgs info). fst (snd (ifargs ! i)) = fst (snd (FI_TmArgs info ! i))"
     using ifv ifl by simp
-  from call_run[OF SS cf body c cok c2 ifn ifl ifv' lrr fold xb]
+  from call_run[OF SS cf body c cok c2 ifn ifl ifv' lrr fold xb nl]
   obtain ms2 retv fm2 msE where call: "calls ctx ms1 f (rvals @ svals @ avals) ms2 retv"
     and co: "call_out cg fm st (restore_scope st post) R (ret_kind (FI_ReturnType info))
                (ity st (apply_subst ?subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
@@ -1326,12 +1501,35 @@ qed
 
 section \<open>The claim\<close>
 
+(* A write into a block outside the footprint, after a step that lost
+   nothing: the cells reach what they reached, and a write allocates and
+   frees nothing. *)
+lemma leak_step_write_out:
+  fixes st st' :: "'w InterpState" and ms ms' :: "'w MState"
+  assumes ls: "leak_step fm st ms fm' st' ms'" and fr': "frame_rel cg fm' st' ms'"
+    and wr: "mem_write (MS_Mem ms') (MP_Addr b off) new = Some m'" and nb: "b \<notin> FM_Foot fm'"
+  shows "leak_step fm st ms fm' st' (ms' \<lparr> MS_Mem := m' \<rparr>)"
+proof (rule leak_stepI)
+  fix a assume "a \<in> FM_Mut fm'" and "length (IS_Store st) \<le> a"
+  then show "a |\<in>| IS_Owned st'" by (rule ls_new[OF ls])
+next
+  fix a assume "a < length (IS_Store st)" and "a |\<in>| IS_Owned st"
+  then show "a |\<in>| IS_Owned st'" by (rule ls_old[OF ls])
+next
+  assume t: tight
+  have mr: "mut_reach fm' st' (ms' \<lparr> MS_Mem := m' \<rparr>) = mut_reach fm' st' ms'"
+    by (rule mut_reach_keeps[OF fr' keeps_write[OF wr nb]])
+  show "acct (mut_reach fm st ms) ms (mut_reach fm' st' (ms' \<lparr> MS_Mem := m' \<rparr>)) (ms' \<lparr> MS_Mem := m' \<rparr>)"
+    unfolding mr using ls_acct[OF ls t] mem_write_block_live[OF wr] unfolding acct_def by simp
+qed
+
 (* The end of the claim, for both kinds of function: the declaration of the
    return buffer or of the result variable, the arguments and the MS_Call
    (call_stmt_mid_ok), the frame clause from the state before the call's
    statements (call_finish) and the result. Core's side gave the state st'
    after the call and the value v, which has the instantiated return type
-   and is not allocated (R4). *)
+   and is not allocated (R4). Nothing was lost: the statements of the
+   arguments are those of terms, and the MS_Call lost nothing (call_out). *)
 lemma call_stmt_sim_tail:
   fixes st st' :: "'w InterpState" and ms :: "'w MState"
   assumes low: "lower_call cg f tys args s = Inr ((S, res), s')"
@@ -1351,7 +1549,8 @@ lemma call_stmt_sim_tail:
               \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
               \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
               \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> leak_step fm st ms fm' st' ms'"
 proof -
   let ?env = "CG_TyEnv cg"
   let ?subst = "fmap_of_list (zip (FI_TyArgs info) tys)"
@@ -1402,7 +1601,8 @@ proof -
               \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
               \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
               \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') ?R ?X
-              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v"
+              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v
+              \<and> leak_step fm st ms fm' st' ms'"
   proof (cases "ret_kind ?rty")
     case RK_Unit
     \<comment> \<open>nothing is declared and nothing comes back\<close>
@@ -1436,9 +1636,11 @@ proof -
     have vu: "v = CV_Record []" using vt unfolding irty by (cases v) (auto split: CoreType.splits)
     have cr: "call_res_ok (FM_Foot fm2 \<union> new_blocks ms ms2) st ms ms2 ?rty ?irty res v"
       unfolding call_res_ok_def RK_Unit res eq(4) using vu by simp
+    have ls: "leak_step fm st ms fm2 st' ms2"
+      by (rule leak_step_trans[OF leak_step_mext[OF fr x1] c(22) c(17) order_refl]) (simp add: c(3))
     show ?thesis
       apply (rule exI[of _ ms2], rule exI[of _ fm2])
-      using run nm2 fin(1) c(17) fin(2) c(14) c(15) fin(3) cr
+      using run nm2 fin(1) c(17) fin(2) c(14) c(15) fin(3) cr ls
       by simp
   next
     case RK_Buf
@@ -1515,9 +1717,11 @@ proof -
     have e2: "eval_expr enc ms2 (ME_AddrOf r) = Some (MV_Ptr (MP_Addr ?b 0))" using lk2 by simp
     have cr: "call_res_ok (FM_Foot fm2 \<union> new_blocks ms ms2) st ms ms2 ?rty ?irty res v"
       unfolding call_res_ok_def RK_Buf res eq(4) using stable_AddrOf[OF lk2] e2 va by auto
+    have ls: "leak_step fm st ms fm2 st' ms2"
+      by (rule leak_step_trans[OF leak_step_mext[OF fr x] c(22) c(17) order_refl]) (simp add: c(3))
     show ?thesis
       apply (rule exI[of _ ms2], rule exI[of _ fm2])
-      using run nm2 fin(1) c(17) fin(2) c(14) c(15) fin(3) cr
+      using run nm2 fin(1) c(17) fin(2) c(14) c(15) fin(3) cr ls
       by simp
   next
     case (RK_Scalar cty)
@@ -1612,9 +1816,13 @@ proof -
       unfolding var_holds_def using lk2 bnew ld lv3 lv2 by auto
     have cr: "call_res_ok (FM_Foot fm2 \<union> new_blocks ms ?ms3) st ms ?ms3 ?rty ?irty res v"
       unfolding call_res_ok_def RK_Scalar res eq(4) using var_holds_eval[OF vh] sv ht by auto
+    have ls2: "leak_step fm st ms fm2 st' ms2"
+      by (rule leak_step_trans[OF leak_step_mext[OF fr x] c(22) c(17) order_refl]) (simp add: c(3))
+    have ls: "leak_step fm st ms fm2 st' ?ms3"
+      by (rule leak_step_write_out[OF ls2 c(14) wr]) (use Bf in simp)
     show ?thesis
       apply (rule exI[of _ ?ms3], rule exI[of _ fm2])
-      using run nm3 ef3 c(17) hp3 fr3 si3 wl3 cr
+      using run nm3 ef3 c(17) hp3 fr3 si3 wl3 cr ls
       by simp
   qed
 qed
@@ -1659,6 +1867,7 @@ proof (rule call_stmt_simI)
     and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
     and xb: "interp_statement_list d k stn body = Inr (Return post v)"
     and vp: "value_position st (Inr v) = Inr v" and st'eq: "st' = restore_scope st post"
+    and nl: "\<not> scope_leaks st post"
     by (elim exE conjE)
   have vt: "value_has_type genv v (ity st ?irty)"
     using call_value_typed[OF fr info cat wrl call] unfolding fr_value_has_type_genv[OF fr] .
@@ -1668,24 +1877,7 @@ proof (rule call_stmt_simI)
   have mid: "call_stmt_mid_ok cg fm st st' f tys args info s' v"
     unfolding st'eq
     by (rule call_mid[OF T PL LV TS SS cf body info cat tcp trt sza szt cok lvs evs ifn ifl ifv lrr rrsdef
-          refok nal fold xb])
-  have "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
-              \<and> fm_kept fm fm' (length (IS_Store st))
-              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
-              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
-              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v"
-    by (rule call_stmt_sim_tail[OF low fr si nm info cat tcp szr vt na mid])
-  then obtain ms' fm' where A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
-              \<and> fm_kept fm fm' (length (IS_Store st))
-              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
-              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
-              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v"
-    by (elim exE)
-  have ls: "leak_step fm st ms fm' st' ms'" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
+          refok nal fold xb nl])
   show "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
               \<and> fm_kept fm fm' (length (IS_Store st))
@@ -1694,7 +1886,7 @@ proof (rule call_stmt_simI)
               \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
               \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v
               \<and> leak_step fm st ms fm' st' ms'"
-    using A ls by (intro exI[of _ ms'] exI[of _ fm']) simp
+    by (rule call_stmt_sim_tail[OF low fr si nm info cat tcp szr vt na mid])
 qed
 
 

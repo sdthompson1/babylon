@@ -17,7 +17,13 @@ begin
      back, with the frame condition and the results;
    - the caller's relation and invariant hold in that memory, for the store
      that apply_ref_updates gives and a frame map with the heap blocks
-     after the call (xs_after, by frame_change_heap). *)
+     after the call (xs_after, by frame_change_heap).
+
+   And the call loses no block when the model loses none (xx_leak, from
+   extern_no_leak when the simulation is tight): a mutable cell reaches
+   after the call exactly what it reached apart from the old values of the
+   ref arguments in it, and what their updates reach (xx_cell_eq, by
+   counting). *)
 
 section \<open>The updates of the ref arguments, in Core\<close>
 
@@ -94,11 +100,167 @@ proof -
 qed
 
 
+section \<open>Counting what the updates change\<close>
+
+(* That a call loses no block is, on the caller's side, a bound from below
+   on what its mutable cells reach after the call; the lemmas of this theory
+   bound it from above. As for an assignment (SimLeak.thy) the other bound
+   is by counting (RepValCount.thy): Core's updates of the ref arguments
+   change the number of blocks of a cell's value by the difference between
+   the new values and the old ones (nblk_rupds), and the old and the new
+   value of a ref argument own what they reach, in the memory before and
+   after the call.
+
+   For a ref parameter of a view type T[] the piece is what the elements
+   reach, without the block of the data, which the descriptor points to
+   before and after (desc_count: the block that is not counted). *)
+definition desc_count :: "MEncoding \<Rightarrow> CoreType \<Rightarrow> MByte list \<Rightarrow> nat" where
+  "desc_count enc ty bs =
+     (if is_complete_type ty then 0
+      else (case desc_ptr enc bs of Some (MP_Addr blk off) \<Rightarrow> 1 | _ \<Rightarrow> 0))"
+
+lemma piece_reach_card:
+  assumes venc: "valid_encoding enc" and rep: "rep_val env enc hmap mem ty v bs"
+    and ow: "val_owned env enc mem ty v bs"
+    and view: "\<not> is_complete_type ty \<Longrightarrow> \<exists>e dims. ty = CoreTy_Array e dims \<and> \<not> dims_all_fixed dims"
+  shows "finite (piece_reach env enc mem ty v bs)"
+    and "card (piece_reach env enc mem ty v bs) + desc_count enc ty bs = nblk env ty v"
+proof -
+  note rc = reach_card[OF venc rep ow]
+  show "finite (piece_reach env enc mem ty v bs)" using rc unfolding piece_reach_def by simp
+  show "card (piece_reach env enc mem ty v bs) + desc_count enc ty bs = nblk env ty v"
+  proof (cases "is_complete_type ty")
+    case True
+    then show ?thesis using rc unfolding piece_reach_def desc_count_def by simp
+  next
+    case False
+    from view[OF False] obtain e dims where ty: "ty = CoreTy_Array e dims" and nf: "\<not> dims_all_fixed dims" by blast
+    from rep[unfolded ty] obtain al sizes elems where v: "v = CV_Array al sizes elems" by (cases v) simp_all
+    show ?thesis
+    proof (cases "desc_ptr enc bs")
+      case None
+      then show ?thesis using rc False unfolding piece_reach_def desc_count_def by simp
+    next
+      case (Some p)
+      show ?thesis
+      proof (cases p)
+        case MP_Null
+        then show ?thesis using rc False Some unfolding piece_reach_def desc_count_def by simp
+      next
+        case (MP_Addr blk off)
+        have bin: "blk \<in> reach_blocks env enc mem ty v bs"
+          using Some MP_Addr nf unfolding ty v desc_ptr_def by simp
+        have S: "Suc (card (reach_blocks env enc mem ty v bs - {blk})) = card (reach_blocks env enc mem ty v bs)"
+          by (rule card_Suc_Diff1[OF conjunct1[OF rc] bin])
+        have pr: "piece_reach env enc mem ty v bs = reach_blocks env enc mem ty v bs - {blk}"
+          unfolding piece_reach_def using False Some MP_Addr by simp
+        have dc: "desc_count enc ty bs = 1" unfolding desc_count_def using False Some MP_Addr by simp
+        show ?thesis unfolding pr dc using S conjunct2[OF rc] by linarith
+      qed
+    qed
+  qed
+qed
+
+(* Core's updates at paths that are apart, counted: each changes the number
+   of blocks by the difference between the new part and the old one
+   (nblk_update), and leaves the old parts of the others in place. *)
+lemma nblk_rupds:
+  fixes pu :: "nat \<Rightarrow> LValuePath list \<times> CoreValue"
+  assumes "rupds v (map pu ns) = Some w" and "paths_apart (map pu ns)" and "value_has_type env v ty"
+    and "\<forall>n \<in> set ns. \<exists>ty' vo. type_at_path env ty (fst (pu n)) = Some ty'
+            \<and> get_value_at_path v (fst (pu n)) = Inr vo \<and> value_has_type env (snd (pu n)) ty'
+            \<and> old n = nblk env ty' vo \<and> new n = nblk env ty' (snd (pu n))"
+  shows "nblk env ty w + sum_list (map old ns) = nblk env ty v + sum_list (map new ns)"
+  using assms
+proof (induction ns arbitrary: v)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons n ns)
+  from Cons.prems(1) obtain v1 where upd: "update_value_at_path v (fst (pu n)) (snd (pu n)) = Inr v1"
+    and r: "rupds v1 (map pu ns) = Some w" by (auto split: sum.splits)
+  from Cons.prems(2) have ap: "\<forall>qu \<in> set (map pu ns). \<not> path_prefix (strip_casts (fst (pu n))) (strip_casts (fst qu))
+                                         \<and> \<not> path_prefix (strip_casts (fst qu)) (strip_casts (fst (pu n)))"
+    and pa: "paths_apart (map pu ns)" by simp_all
+  from Cons.prems(4) obtain ty' vo where tp: "type_at_path env ty (fst (pu n)) = Some ty'"
+    and gv: "get_value_at_path v (fst (pu n)) = Inr vo" and nt: "value_has_type env (snd (pu n)) ty'"
+    and o: "old n = nblk env ty' vo" and nw: "new n = nblk env ty' (snd (pu n))" by auto
+  have vt1: "value_has_type env v1 ty" by (rule update_value_at_path_preserves_type[OF Cons.prems(3) upd tp nt])
+  have rest: "\<forall>l \<in> set ns. \<exists>ty' vo. type_at_path env ty (fst (pu l)) = Some ty'
+            \<and> get_value_at_path v1 (fst (pu l)) = Inr vo \<and> value_has_type env (snd (pu l)) ty'
+            \<and> old l = nblk env ty' vo \<and> new l = nblk env ty' (snd (pu l))"
+  proof
+    fix l assume l: "l \<in> set ns"
+    from Cons.prems(4) l obtain tyl vl where a: "type_at_path env ty (fst (pu l)) = Some tyl"
+      and g: "get_value_at_path v (fst (pu l)) = Inr vl" and b: "value_has_type env (snd (pu l)) tyl"
+      and c: "old l = nblk env tyl vl" and d: "new l = nblk env tyl (snd (pu l))" by auto
+    from ap l have n1: "\<not> path_prefix (strip_casts (fst (pu n))) (strip_casts (fst (pu l)))"
+      and n2: "\<not> path_prefix (strip_casts (fst (pu l))) (strip_casts (fst (pu n)))" by auto
+    have "get_value_at_path v1 (fst (pu l)) = Inr vl" by (rule update_get_other[OF upd n1 n2 g])
+    with a b c d show "\<exists>ty' vo. type_at_path env ty (fst (pu l)) = Some ty'
+            \<and> get_value_at_path v1 (fst (pu l)) = Inr vo \<and> value_has_type env (snd (pu l)) ty'
+            \<and> old l = nblk env ty' vo \<and> new l = nblk env ty' (snd (pu l))" by blast
+  qed
+  note IH = Cons.IH[OF r pa vt1 rest]
+  note U = nblk_update[OF Cons.prems(3) tp gv upd]
+  from IH U o nw show ?case by simp
+qed
+
+(* The elements of a list that satisfy a predicate, by their positions. *)
+lemma filter_nth_upt: "filter P xs = map ((!) xs) (filter (\<lambda>i. P (xs ! i)) [0..<length xs])"
+proof (induction xs rule: rev_induct)
+  case Nil
+  show ?case by simp
+next
+  case (snoc x xs)
+  have a: "filter (\<lambda>i. P ((xs @ [x]) ! i)) [0..<length xs] = filter (\<lambda>i. P (xs ! i)) [0..<length xs]"
+    by (rule filter_cong) (auto simp: nth_append)
+  have b: "map ((!) (xs @ [x])) (filter (\<lambda>i. P (xs ! i)) [0..<length xs])
+           = map ((!) xs) (filter (\<lambda>i. P (xs ! i)) [0..<length xs])"
+    by (rule map_cong) (auto simp: nth_append)
+  show ?case using snoc.IH a b by simp
+qed
+
+(* The updates that a well typed Core function hands back have the types of
+   the ref parameters. *)
+lemma ref_updates_typed:
+  assumes wt: "extern_fun_well_typed env info E" and len: "length tys = length (FI_TyArgs info)"
+    and tok: "\<forall>ty \<in> set tys. type_tyvars ty = {} \<and> is_well_kinded env ty"
+    and vty: "list_all2 (value_has_type env) vs (map fst (inst_param_types info tys))"
+    and Er: "E w tys vs = Some (w', us, v)"
+  shows "\<forall>n < length (ref_params info). value_has_type env (us ! n) (ref_ty info tys n)"
+proof (intro allI impI)
+  fix n assume n: "n < length (ref_params info)"
+  let ?S = "fmap_of_list (zip (FI_TyArgs info) tys)"
+  have e1: "map fst (inst_param_types info tys) = map (\<lambda>(ty, _). apply_subst ?S ty) (FI_TmArgs info)"
+    unfolding inst_param_types_def by (simp add: split_beta)
+  have ut: "list_all2 (value_has_type env) us
+              (map (\<lambda>(ty, _). apply_subst ?S ty) (filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs info)))"
+    by (rule wt[unfolded extern_fun_well_typed_def Let_def, rule_format,
+                 OF conjI[OF len conjI[OF tok vty[unfolded e1]]] Er, THEN conjunct2])
+  have fl: "filter (\<lambda>(_, vor, _). vor = Ref) (FI_TmArgs info) = map ((!) (FI_TmArgs info)) (ref_params info)"
+    unfolding ref_params_def filter_nth_upt[of "\<lambda>(_, vor, _). vor = Ref" "FI_TmArgs info"]
+    by (simp add: split_beta)
+  have i: "ref_params info ! n < length (FI_TmArgs info)"
+  proof -
+    have "ref_params info ! n \<in> set (ref_params info)" using n by simp
+    then show ?thesis unfolding ref_params_def by simp
+  qed
+  from list_all2_nthD2[OF ut[unfolded fl], of n] n
+  have "value_has_type env (us ! n) (apply_subst ?S (fst (FI_TmArgs info ! (ref_params info ! n))))"
+    by (simp add: split_beta)
+  then show "value_has_type env (us ! n) (ref_ty info tys n)"
+    unfolding ref_ty_def inst_param_types_def using i by (simp add: split_beta)
+qed
+
+
 section \<open>The caller's state after the model ran\<close>
 
 (* The setting: the entry (ext_entry), the results of the Core function, the
    state st' that the updates of the ref arguments give, and the memory mem'
-   that the model handed back, with what extern_rep says of it. *)
+   that the model handed back, with what extern_rep says of it; the updates
+   have the types of the ref parameters; and when the simulation is tight,
+   what extern_no_leak says of the memory. *)
 locale ext_exit = ext_entry +
   fixes E and w' and us and v and st' and mem' and r
   assumes Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
@@ -108,6 +270,11 @@ locale ext_exit = ext_entry +
     and fk: "frame_kept (pieces_R cs.xpcs) (pieces_X cs.xpcs) (MS_Mem ms1) mem'"
     and nx: "MM_Next (MS_Mem ms1) \<le> MM_Next mem'" and wf': "mem_wf mem'"
     and res: "results_rep genv enc hmap info (map (ity st) tys) vs (MS_Mem ms1) mem' rvals avals us v r"
+    and ust: "\<forall>n < length (ref_params info). value_has_type genv (us ! n) (ref_ty info (map (ity st) tys) n)"
+    and nl1: "tight \<longrightarrow> (\<forall>b. MM_Next (MS_Mem ms1) \<le> b \<longrightarrow> b \<in> live_blocks mem'
+                 \<longrightarrow> b \<in> results_X genv enc info (map (ity st) tys) mem' avals us)"
+    and nl2: "tight \<longrightarrow> (\<forall>b \<in> pieces_X cs.xpcs. b \<in> live_blocks mem'
+                 \<longrightarrow> b \<in> results_X genv enc info (map (ity st) tys) mem' avals us)"
 begin
 
 subsection \<open>The states\<close>
@@ -1877,6 +2044,223 @@ proof (rule ccontr)
   qed
 qed
 
+subsection \<open>No block is lost\<close>
+
+lemma xx_resX: "results_X genv enc info (map (ity st) tys) mem' avals us = (\<Union>n < length (ref_params info). xnew n)"
+  unfolding results_X_def xnew_def ..
+
+(* The old and the new value of a ref argument own what they reach, so the
+   pieces are finite and counted by the values, up to the block of the data
+   of a view, which is the same before and after. *)
+lemma xx_arg_card:
+  assumes n: "n < length (ref_params info)"
+  shows "finite (xold n)" and "finite (xnew n)"
+    and "nblk genv (xty n) (ref_val info vs n) + card (xnew n) = nblk genv (xty n) (us ! n) + card (xold n)"
+proof -
+  from xx_arg[OF n] obtain a p q bs where xl: "xloc n = (a, p)" and am: "a \<in> FM_Mut fm"
+    and qe: "q = ref_ptr info avals n"
+    and po: "place_of F1 genv enc xmemE (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) p q"
+    and tp: "type_at_path genv (FM_Typing fm ! a) p = Some (xty n)"
+    and gv: "get_value_at_path (IS_Store st ! a) p = Inr (ref_val info vs n)"
+    and rdE: "mem_read xmemE q (gsz genv enc (xty n)) = Some bs"
+    and rd1: "mem_read (MS_Mem ms1) q (gsz genv enc (xty n)) = Some bs"
+    and xp: "xpiece n = (wr_range (xty n) q bs, wr_reach xmemE (xty n) (ref_val info vs n) bs)"
+    by (elim exE conjE)
+  from gnode_cell[OF xx_frE am] obtain bsc where
+    nd: "gnode xmemE (FM_Typing fm ! a) (region_ptr (FM_Regions fm ! a)) (IS_Store st ! a) bsc" by auto
+  from gnode_walk[OF nd po gv] obtain ty2 bs2 where t2: "type_at_path genv (FM_Typing fm ! a) p = Some ty2"
+    and nd2: "gnode xmemE ty2 q (ref_val info vs n) bs2" by blast
+  have te: "ty2 = xty n" using tp t2 by simp
+  have be: "bs2 = bs" using gnodeD(1)[OF nd2] rdE unfolding te by simp
+  note nd3 = nd2[unfolded te be]
+  have view: "\<exists>e dims. xty n = CoreTy_Array e dims \<and> \<not> dims_all_fixed dims" if "\<not> is_complete_type (xty n)"
+    using gnode_view[OF nd3 that] by blast
+  have xo: "xold n = piece_reach genv enc xmemE (xty n) (ref_val info vs n) bs" unfolding xold_def xp by simp
+  note C = piece_reach_card[OF venc gnodeD(2)[OF nd3] gnodeD(3)[OF nd3] view]
+  from xx_res[OF n] obtain bs' where rd': "mem_read mem' (ref_ptr info avals n) (gsz genv enc (xty n)) = Some bs'"
+    and rep': "rep_val genv enc hmap mem' (xty n) (us ! n) bs'"
+    and ow': "val_owned genv enc mem' (xty n) (us ! n) bs'"
+    and xn: "xnew n = piece_reach genv enc mem' (xty n) (us ! n) bs'"
+    and inc: "\<not> is_complete_type (xty n) \<longrightarrow>
+                mem_read (MS_Mem ms1) (ref_ptr info avals n) (gsz genv enc (xty n)) = Some bs'"
+    by (elim exE conjE)
+  note C' = piece_reach_card[OF venc rep' ow' view]
+  have de: "desc_count enc (xty n) bs' = desc_count enc (xty n) bs"
+  proof (cases "is_complete_type (xty n)")
+    case True
+    then show ?thesis by (simp add: desc_count_def)
+  next
+    case False
+    with inc rd1 qe have "bs' = bs" by simp
+    then show ?thesis by simp
+  qed
+  show "finite (xold n)" unfolding xo by (rule C(1))
+  show "finite (xnew n)" unfolding xn by (rule C'(1))
+  show "nblk genv (xty n) (ref_val info vs n) + card (xnew n) = nblk genv (xty n) (us ! n) + card (xold n)"
+    unfolding xo xn using C(2) C'(2) de by simp
+qed
+
+lemma xx_in_set: "set (xns c) = xin c"
+  unfolding xns_def xin_def by auto
+
+(* The updates of the ref arguments in a cell, counted. *)
+lemma xx_cell_count:
+  assumes c: "c \<in> FM_Mut fm"
+  shows "nblk genv (FM_Typing fm ! c) (IS_Store st' ! c) + (\<Sum>n \<in> xin c. nblk genv (xty n) (ref_val info vs n))
+       = nblk genv (FM_Typing fm ! c) (IS_Store st ! c) + (\<Sum>n \<in> xin c. nblk genv (xty n) (us ! n))"
+proof -
+  have cl: "c < length (IS_Store st)" by (rule ce_mut_lt[OF c])
+  have vt: "value_has_type genv (IS_Store st ! c) (FM_Typing fm ! c)" by (rule cell_typed[OF fr cl])
+  let ?old = "\<lambda>n. nblk genv (xty n) (ref_val info vs n)" and ?new = "\<lambda>n. nblk genv (xty n) (us ! n)"
+  have each: "\<forall>n \<in> set (xns c). \<exists>ty' vo. type_at_path genv (FM_Typing fm ! c) (fst (xpu n)) = Some ty'
+                 \<and> get_value_at_path (IS_Store st ! c) (fst (xpu n)) = Inr vo
+                 \<and> value_has_type genv (snd (xpu n)) ty'
+                 \<and> ?old n = nblk genv ty' vo \<and> ?new n = nblk genv ty' (snd (xpu n))"
+  proof
+    fix n assume "n \<in> set (xns c)"
+    then have nN: "n < length (ref_params info)" and cn: "fst (xloc n) = c" unfolding xns_def by simp_all
+    from xx_arg[OF nN] obtain a p where xl: "xloc n = (a, p)"
+      and tp: "type_at_path genv (FM_Typing fm ! a) p = Some (xty n)"
+      and gv: "get_value_at_path (IS_Store st ! a) p = Inr (ref_val info vs n)" by blast
+    have ac: "a = c" using cn xl by simp
+    show "\<exists>ty' vo. type_at_path genv (FM_Typing fm ! c) (fst (xpu n)) = Some ty'
+                 \<and> get_value_at_path (IS_Store st ! c) (fst (xpu n)) = Inr vo
+                 \<and> value_has_type genv (snd (xpu n)) ty'
+                 \<and> ?old n = nblk genv ty' vo \<and> ?new n = nblk genv ty' (snd (xpu n))"
+      using tp gv ust[rule_format, OF nN] unfolding xpu_def xl ac
+      by (intro exI[of _ "xty n"] exI[of _ "ref_val info vs n"]) simp
+  qed
+  have d: "distinct (xns c)" unfolding xns_def by simp
+  from nblk_rupds[OF xx_rupds[OF cl] xx_paths_apart vt each]
+  show ?thesis unfolding sum_list_distinct_conv_sum_set[OF d] xx_in_set .
+qed
+
+(* So a mutable cell reaches after the call exactly what it reached apart
+   from the old values of the ref arguments in it, and what their updates
+   reach: it reaches no more (xx_cell), and as many blocks. *)
+lemma xx_cell_eq:
+  assumes c: "c \<in> FM_Mut fm"
+  shows "xcr' c = (xcr c - (\<Union>n \<in> xin c. xold n)) \<union> (\<Union>n \<in> xin c. xnew n)"
+proof -
+  let ?O = "\<Union>n \<in> xin c. xold n" and ?Nw = "\<Union>n \<in> xin c. xnew n"
+  have fin: "finite (xin c)" unfolding xin_def by simp
+  have inN: "n < length (ref_params info)" if "n \<in> xin c" for n using that unfolding xin_def by simp
+  have inc: "fst (xloc n) = c" if "n \<in> xin c" for n using that unfolding xin_def by simp
+  note cc = mut_cell_card[OF xx_frE c]
+  note cc' = cell_card[OF xx_cell(1)[OF c] xx_cell(2)[OF c]]
+  have fo: "\<forall>n \<in> xin c. finite (xold n)" using xx_arg_card(1)[OF inN] by blast
+  have fn: "\<forall>n \<in> xin c. finite (xnew n)" using xx_arg_card(2)[OF inN] by blast
+  have od: "\<forall>n \<in> xin c. \<forall>l \<in> xin c. n \<noteq> l \<longrightarrow> xold n \<inter> xold l = {}"
+  proof (intro ballI impI)
+    fix n l assume n: "n \<in> xin c" and l: "l \<in> xin c" and ne: "n \<noteq> l"
+    from xe_ref_pieces_apart[unfolded pieces_apart_def, THEN conjunct2, rule_format, of n l] inN[OF n] inN[OF l] ne
+    show "xold n \<inter> xold l = {}" unfolding xold_def by simp
+  qed
+  have nd: "\<forall>n \<in> xin c. \<forall>l \<in> xin c. n \<noteq> l \<longrightarrow> xnew n \<inter> xnew l = {}"
+    using xx_new_disj[OF inN inN] by blast
+  have fO: "finite ?O" using fin fo by blast
+  have fN: "finite ?Nw" using fin fn by blast
+  have cO: "card ?O = (\<Sum>n \<in> xin c. card (xold n))" by (rule card_UN_disjoint[OF fin fo od])
+  have cN: "card ?Nw = (\<Sum>n \<in> xin c. card (xnew n))" by (rule card_UN_disjoint[OF fin fn nd])
+  have osub: "?O \<subseteq> xcr c"
+  proof
+    fix x assume "x \<in> ?O"
+    then obtain n where n: "n \<in> xin c" and x: "x \<in> xold n" by blast
+    from xx_old_in(2)[OF inN[OF n]] x show "x \<in> xcr c" unfolding inc[OF n] by blast
+  qed
+  have cross: "(xcr c - ?O) \<inter> ?Nw = {}"
+  proof (rule ccontr)
+    assume "(xcr c - ?O) \<inter> ?Nw \<noteq> {}"
+    then obtain x l where xc: "x \<in> xcr c" and xo: "x \<notin> ?O" and l: "l \<in> xin c" and xl: "x \<in> xnew l" by blast
+    show False by (rule xx_cross[OF c xc xo inN[OF l] xl])
+  qed
+  have c1: "card (xcr c - ?O) + card ?O = card (xcr c)"
+    using card_Diff_subset[OF fO osub] card_mono[OF conjunct1[OF cc] osub] by simp
+  have cR: "card ((xcr c - ?O) \<union> ?Nw) = card (xcr c - ?O) + card ?Nw"
+    by (rule card_Un_disjoint[OF _ fN cross]) (use cc in simp)
+  have sums: "(\<Sum>n \<in> xin c. nblk genv (xty n) (ref_val info vs n)) + (\<Sum>n \<in> xin c. card (xnew n))
+              = (\<Sum>n \<in> xin c. nblk genv (xty n) (us ! n)) + (\<Sum>n \<in> xin c. card (xold n))"
+    unfolding sum.distrib[symmetric] by (rule sum.cong[OF refl]) (rule xx_arg_card(3)[OF inN])
+  define So where "So = (\<Sum>n \<in> xin c. nblk genv (xty n) (ref_val info vs n))"
+  define Sn where "Sn = (\<Sum>n \<in> xin c. nblk genv (xty n) (us ! n))"
+  have e1: "card (xcr' c) + So = card (xcr c) + Sn"
+    using xx_cell_count[OF c] cc cc' unfolding So_def Sn_def by simp
+  have e2: "So + card ?Nw = Sn + card ?O" using sums unfolding So_def Sn_def cO cN .
+  have ce: "card (xcr' c) = card ((xcr c - ?O) \<union> ?Nw)" unfolding cR using e1 e2 c1 by linarith
+  show ?thesis
+    by (rule card_subset_eq[OF _ xx_cell(3)[OF c] ce]) (use cc fN in simp)
+qed
+
+(* The accounting of the call: a block that is live after it and is new, or
+   was reached by a mutable cell, is reached by a mutable cell. A new block
+   is reached by the update of a ref argument (extern_no_leak), and so is a
+   block of a piece of the call; any other block that a cell reached it
+   reaches still. *)
+theorem xx_leak:
+  "leak_step fm st ms1 (fm \<lparr> FM_Foot := FM_Foot fm \<union> xH2, FM_Heap := xH2 \<rparr>) st' xms2"
+proof (rule leak_stepI)
+  fix a assume "a \<in> FM_Mut (fm \<lparr> FM_Foot := FM_Foot fm \<union> xH2, FM_Heap := xH2 \<rparr>)" and "length (IS_Store st) \<le> a"
+  with ce_mut_lt[of a] show "a |\<in>| IS_Owned st'" by simp
+next
+  fix a assume "a |\<in>| IS_Owned st"
+  then show "a |\<in>| IS_Owned st'" by (subst xx_st') simp
+next
+  assume t: tight
+  let ?fm2 = "fm \<lparr> FM_Foot := FM_Foot fm \<union> xH2, FM_Heap := xH2 \<rparr>"
+  have sameE: "\<forall>b. (\<forall>rr. R = Some rr \<longrightarrow> b \<noteq> fst rr) \<longrightarrow>
+                 fmlookup (MM_Blocks (MS_Mem xmsE)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b"
+    using xx_sameE by simp
+  have kE: "keeps F1 ms1 xmsE"
+    by (rule ce_caller_inv(5)[where msE = xmsE, OF _ _ _ _ _ _ sameE]) (simp_all add: xx_nxE xx_wfE)
+  have "mut_reach fm st xmsE = mut_reach fm st ms1" by (rule mut_reach_keeps[OF fr keeps_mono[OF kE F1]])
+  then have mr1: "mut_reach fm st ms1 = (\<Union>c \<in> FM_Mut fm. xcr c)" unfolding mut_reach_def by simp
+  have mr2: "mut_reach ?fm2 st' xms2 = (\<Union>c \<in> FM_Mut fm. xcr' c)" unfolding mut_reach_def by simp
+  show "acct (mut_reach fm st ms1) ms1 (mut_reach ?fm2 st' xms2) xms2"
+  proof (rule acctI)
+    fix b assume l: "fmlookup (MM_Blocks (MS_Mem xms2)) b \<noteq> None"
+      and o: "fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None \<Longrightarrow> b \<in> mut_reach fm st ms1"
+    have lv: "b \<in> live_blocks mem'" using l by (simp add: live_blocks_def)
+    \<comment> \<open>what the update of a ref argument reaches, its cell reaches\<close>
+    have new_in: "b \<in> mut_reach ?fm2 st' xms2" if n: "n < length (ref_params info)" and bn: "b \<in> xnew n" for n
+    proof -
+      note O = xx_old_in[OF n]
+      have "n \<in> xin (fst (xloc n))" unfolding xin_def using n by simp
+      with bn have "b \<in> xcr' (fst (xloc n))" unfolding xx_cell_eq[OF O(1)] by blast
+      with O(1) show ?thesis unfolding mr2 by blast
+    qed
+    have "b \<in> mut_reach ?fm2 st' xms2"
+    proof (cases "fmlookup (MM_Blocks (MS_Mem ms1)) b = None")
+      case True
+      have nb: "MM_Next (MS_Mem ms1) \<le> b"
+      proof (rule ccontr)
+        assume "\<not> MM_Next (MS_Mem ms1) \<le> b"
+        then have "b < MM_Next (MS_Mem ms1)" by simp
+        from fk[unfolded frame_kept_def, THEN conjunct2, rule_format, OF this True] l show False by simp
+      qed
+      from nl1[rule_format, OF t nb lv] obtain n where "n < length (ref_params info)" and "b \<in> xnew n"
+        unfolding xx_resX by blast
+      then show ?thesis by (rule new_in)
+    next
+      case False
+      from o[OF False] obtain c where c: "c \<in> FM_Mut fm" and bc: "b \<in> xcr c" unfolding mr1 by blast
+      show ?thesis
+      proof (cases "b \<in> pieces_X cs.xpcs")
+        case True
+        from nl2[rule_format, OF t True lv] obtain n where "n < length (ref_params info)" and "b \<in> xnew n"
+          unfolding xx_resX by blast
+        then show ?thesis by (rule new_in)
+      next
+        case False
+        then have "b \<notin> (\<Union>n \<in> xin c. xold n)" unfolding xx_X_old xin_def by blast
+        with bc have "b \<in> xcr' c" unfolding xx_cell_eq[OF c] by blast
+        with c show ?thesis unfolding mr2 by blast
+      qed
+    qed
+    then show "b \<in> set (MS_Stack xms2) \<or> b \<in> mut_reach ?fm2 st' xms2" ..
+  qed
+qed
+
+
 subsection \<open>The pieces of the caller\<close>
 
 (* The old value of a ref argument below a node of the caller reached
@@ -2469,11 +2853,12 @@ proof -
                           (gsz genv enc (ity st (apply_subst subst (FI_ReturnType info)))) = Some bs
                     \<and> rep_val genv enc hmap mem0 (ity st (apply_subst subst (FI_ReturnType info))) v bs)"
     using xx_ret by (cases "ret_kind (FI_ReturnType info)") simp_all
+  note ls2 = xx_leak
   have "call_out cg fm st st' R (ret_kind (FI_ReturnType info))
           (ity st (apply_subst subst (FI_ReturnType info))) v ms1 xmsE xms2 ?fm2 r"
     unfolding call_out_def
     apply (intro conjI)
-    using nx wf' wd xx_nxE xx_wfE sameE liveE fr2 si2 xx_ef fk2 hp2 wl2 foot2 ret2
+    using nx wf' wd xx_nxE xx_wfE sameE liveE fr2 si2 xx_ef fk2 hp2 wl2 foot2 ret2 ls2
     by simp_all
   then show ?thesis by blast
 qed
@@ -2492,11 +2877,16 @@ lemma xs_after:
     and fk: "frame_kept (pieces_R cs.xpcs) (pieces_X cs.xpcs) (MS_Mem ms1) mem'"
     and nx: "MM_Next (MS_Mem ms1) \<le> MM_Next mem'" and wf': "mem_wf mem'"
     and res: "results_rep genv enc hmap info (map (ity st) tys) vs (MS_Mem ms1) mem' rvals avals us v r"
+    and ust: "\<forall>n < length (ref_params info). value_has_type genv (us ! n) (ref_ty info (map (ity st) tys) n)"
+    and nl1: "tight \<longrightarrow> (\<forall>b. MM_Next (MS_Mem ms1) \<le> b \<longrightarrow> b \<in> live_blocks mem'
+                 \<longrightarrow> b \<in> results_X genv enc info (map (ity st) tys) mem' avals us)"
+    and nl2: "tight \<longrightarrow> (\<forall>b \<in> pieces_X cs.xpcs. b \<in> live_blocks mem'
+                 \<longrightarrow> b \<in> results_X genv enc info (map (ity st) tys) mem' avals us)"
   shows "\<exists>fm2 msE. call_out cg fm st st' R (ret_kind (FI_ReturnType info))
              (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE
              (ms1 \<lparr> MS_World := w', MS_Mem := mem' \<rparr>) fm2 r"
   by (rule ext_exit.xx_after[OF ext_exit.intro[OF ext_entry_axioms ext_exit_axioms.intro[where E = E, OF Er aru vt sm' fk nx
-        wf' res]]])
+        wf' res ust nl1 nl2]]])
 
 end
 
@@ -2509,7 +2899,7 @@ begin
 theorem xs_call:
   fixes st' stn :: "'w InterpState"
   assumes cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
-    and ok: "extern_ok f E"
+    and ok: "extern_ok f E" and wt: "extern_fun_well_typed genv info E"
     and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
@@ -2530,6 +2920,7 @@ proof -
   \<comment> \<open>the two sides of the function\<close>
   from ok obtain info' M where i': "fmlookup (TE_Functions genv) f = Some info'"
     and M: "fmlookup (MC_Externs ctx) f = Some M" and er0: "extern_rep genv enc hmap info' E M"
+    and nl0: "tight \<longrightarrow> extern_no_leak genv enc hmap info' E M"
     unfolding extern_ok_def by blast
   have ii: "info' = info" using i' info by simp
   note er = er0[unfolded ii]
@@ -2612,8 +3003,28 @@ proof -
     by (rule nth_equalityI) (use ls sv in simp_all)
   have call: "calls ctx ms1 f (rvals @ svals @ avals) (ms1 \<lparr> MS_World := w', MS_Mem := mem' \<rparr>) r"
     by (rule calls_extern[OF _ mfe M]) (use lf Mr sve in \<open>simp_all add: ctx_prog\<close>)
+  \<comment> \<open>the updates are typed, and the model loses no block\<close>
+  have tok: "\<forall>ty \<in> set ?tys'. type_tyvars ty = {} \<and> is_well_kinded genv ty" using xs_tys_ok by blast
+  have ust: "\<forall>n < length (ref_params info). value_has_type genv (us ! n) (ref_ty info ?tys' n)"
+    by (rule ref_updates_typed[OF wt p1 tok xs_vals_typed Er'])
+  have nl1: "tight \<longrightarrow> (\<forall>b. MM_Next ?mem \<le> b \<longrightarrow> b \<in> live_blocks mem'
+                 \<longrightarrow> b \<in> results_X genv enc info ?tys' mem' avals us)"
+  proof (intro impI allI)
+    fix b assume t: tight and b: "MM_Next ?mem \<le> b" and lv: "b \<in> live_blocks mem'"
+    note nlk = nl0[unfolded ii, rule_format, OF t]
+    show "b \<in> results_X genv enc info ?tys' mem' avals us"
+      by (rule extern_no_leakD(1)[OF nlk p1 xs_tys_ok xs_vals_typed fr_mem_wf[OF fr] ar Er' Mr b lv])
+  qed
+  have nl2: "tight \<longrightarrow> (\<forall>b \<in> pieces_X xpcs. b \<in> live_blocks mem'
+                 \<longrightarrow> b \<in> results_X genv enc info ?tys' mem' avals us)"
+  proof (intro impI ballI)
+    fix b assume t: tight and b: "b \<in> pieces_X xpcs" and lv: "b \<in> live_blocks mem'"
+    note nlk = nl0[unfolded ii, rule_format, OF t]
+    show "b \<in> results_X genv enc info ?tys' mem' avals us"
+      by (rule extern_no_leakD(2)[OF nlk p1 xs_tys_ok xs_vals_typed fr_mem_wf[OF fr] ar Er' Mr b[unfolded xpcs_def] lv])
+  qed
   \<comment> \<open>the caller's state after it\<close>
-  from ext_entry.xs_after[OF ee, where E = E, OF Er aru vt sm' fk nx wf' res] obtain fm2 msE where
+  from ext_entry.xs_after[OF ee, where E = E, OF Er aru vt sm' fk nx wf' res ust nl1 nl2] obtain fm2 msE where
     co: "call_out cg fm st st' R (ret_kind (FI_ReturnType info))
            (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE (ms1 \<lparr> MS_World := w', MS_Mem := mem' \<rparr>) fm2 r"
     by blast

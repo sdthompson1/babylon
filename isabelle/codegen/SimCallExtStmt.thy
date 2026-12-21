@@ -16,7 +16,7 @@ begin
    MS_Call (call_run_extern_any): the model runs, the hypothesis extern_rep
    says what it does, and the caller's relation and invariant are shown in
    the memory that it hands back, for the store that apply_ref_updates
-   gives. *)
+   gives; and extern_no_leak says that it lost no block. *)
 
 context codegen_sim
 begin
@@ -32,7 +32,7 @@ lemma call_run_extern_any:
   assumes cs: "call_site m cnames mainName prog enc P hmap d ctx tight cg fm st ms1 f info tys args vs rvals svals avals
                  rrs subst R F1 T k"
     and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
-    and ok: "extern_ok f E"
+    and ok: "extern_ok f E" and wt: "extern_fun_well_typed genv info E"
     and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v (ity st (apply_subst subst (FI_ReturnType info)))"
@@ -44,7 +44,7 @@ lemma call_run_extern_any:
   shows "\<exists>ms2 retv fm2 msE. calls ctx ms1 f (rvals @ svals @ avals) ms2 retv
        \<and> call_out cg fm st st' R (ret_kind (FI_ReturnType info))
              (ity st (apply_subst subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
-  by (rule call_site.xs_call[OF cs cf body ok Er aru vt sm' cok ifn ifl ifv fold])
+  by (rule call_site.xs_call[OF cs cf body ok wt Er aru vt sm' cok ifn ifl ifv fold])
 
 
 section \<open>The arguments and the MS_Call\<close>
@@ -67,7 +67,7 @@ lemma call_mid_extern_any:
                   (fst (snd (FI_TmArgs info ! i)) = Ref \<or> fst (snd (FI_TmArgs info ! j)) = Ref) \<longrightarrow>
                   interp_lvalue d k False st (args ! i) = Inr l1 \<longrightarrow>
                   interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2"
-    and ok: "extern_ok f E"
+    and ok: "extern_ok f E" and wt: "extern_fun_well_typed genv info E"
     and Er: "E (IS_World st) (map (ity st) tys) vs = Some (w', us, v)"
     and aru: "apply_ref_updates (st \<lparr> IS_World := w' \<rparr>) (map (\<lambda>i. projr (rrs ! i)) (ref_params info)) us = Inr st'"
     and vt: "value_has_type genv v
@@ -101,7 +101,7 @@ proof (intro allI impI)
     and cs: "call_site m cnames mainName prog enc P hmap d ctx tight cg fm st ms1 f info tys args vs rvals svals avals
                rrs ?subst R (FM_Foot fm \<union> new_blocks msd ms1) (new_blocks msd ms1) k"
     by (elim exE conjE)
-  from call_run_extern_any[OF cs cf body ok Er aru vt sm' cok ifn ifl ifv fold]
+  from call_run_extern_any[OF cs cf body ok wt Er aru vt sm' cok ifn ifl ifv fold]
   obtain ms2 retv fm2 msE where call: "calls ctx ms1 f (rvals @ svals @ avals) ms2 retv"
     and co: "call_out cg fm st st' R (ret_kind (FI_ReturnType info))
                (ity st (apply_subst ?subst (FI_ReturnType info))) v ms1 msE ms2 fm2 retv"
@@ -144,7 +144,7 @@ proof (rule call_stmt_simI)
   let ?irty = "apply_subst ?subst ?rty"
   \<comment> \<open>Core\<close>
   from call_core_extern[OF fr info cf body call] obtain E rrs vs w' us ifargs stn where
-    ok: "extern_ok f E"
+    ok: "extern_ok f E" and wt: "extern_fun_well_typed genv info E"
     and lrr: "length rrs = length (FI_TmArgs info)" and lvs: "length vs = length (FI_TmArgs info)"
     and alen: "length args = length (FI_TmArgs info)"
     and rrsdef: "\<forall>i < length args. rrs ! i = interp_lvalue d k True st (args ! i)"
@@ -171,24 +171,7 @@ proof (rule call_stmt_simI)
   \<comment> \<open>the arguments and the call\<close>
   have mid: "call_stmt_mid_ok cg fm st st' f tys args info s' v"
     by (rule call_mid_extern_any[OF T PL LV TS cf body info cat tcp trt sza szt lvs evs lrr rrsdef refok nal
-          ok Er aru vt sm' cok ifn ifl ifv fold])
-  have "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
-              \<and> fm_kept fm fm' (length (IS_Store st))
-              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
-              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
-              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v"
-    by (rule call_stmt_sim_tail[OF low fr si nm info cat tcp szr vt na mid])
-  then obtain ms' fm' where A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
-              \<and> fm_kept fm fm' (length (IS_Store st))
-              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
-              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
-              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
-              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v"
-    by (elim exE)
-  have ls: "leak_step fm st ms fm' st' ms'" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
+          ok wt Er aru vt sm' cok ifn ifl ifv fold])
   show "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
               \<and> fm_kept fm fm' (length (IS_Store st))
@@ -197,7 +180,7 @@ proof (rule call_stmt_simI)
               \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
               \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v
               \<and> leak_step fm st ms fm' st' ms'"
-    using A ls by (intro exI[of _ ms'] exI[of _ fm']) simp
+    by (rule call_stmt_sim_tail[OF low fr si nm info cat tcp szr vt na mid])
 qed
 
 

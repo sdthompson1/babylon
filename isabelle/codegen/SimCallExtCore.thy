@@ -92,7 +92,9 @@ section \<open>Core's side of the call\<close>
    value in the caller's state. Core binds the arguments also for a function
    without a body (the fold of process_one_arg); the state that this gives
    is not used by the call, and is what the entry of the call is stated for
-   (ext_entry, SimCallExtArgs.thy). *)
+   (ext_entry, SimCallExtArgs.thy). The Core function is well typed: its
+   updates have the types of the ref parameters (the state matches the
+   environment). *)
 lemma call_core_extern:
   fixes st st' :: "'w InterpState"
   assumes fr: "frame_rel cg fm st ms"
@@ -100,7 +102,7 @@ lemma call_core_extern:
     and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
     and call: "interp_function_call d (Suc k) st f tys args = Inr (st', v)"
   shows "\<exists>E rrs vs w' us ifargs stn.
-           extern_ok f E
+           extern_ok f E \<and> extern_fun_well_typed genv info E
            \<and> length rrs = length (FI_TmArgs info) \<and> length vs = length (FI_TmArgs info)
            \<and> length args = length (FI_TmArgs info)
            \<and> (\<forall>i < length args. rrs ! i = interp_lvalue d k True st (args ! i))
@@ -140,6 +142,16 @@ proof -
             | None \<Rightarrow> (\<exists>E. IF_Body ifn = Inr E \<and> extern_ok f E))"
     unfolding funs_rel_def by blast
   with body ifl obtain E where ifb: "IF_Body ifn = Inr E" and ok: "extern_ok f E" by auto
+  have wt: "extern_fun_well_typed genv info E"
+  proof -
+    from fr_matches[OF fr] have fe: "funs_exist_in_state st (CG_TyEnv cg)" unfolding state_matches_env_def by blast
+    from fe[unfolded funs_exist_in_state_def, rule_format, OF info] ifl
+    have "fun_info_matches_interp_fun (CG_TyEnv cg) info ifn" by simp
+    then have "extern_fun_contract (CG_TyEnv cg) info E" unfolding fun_info_matches_interp_fun_def ifb by simp
+    then have "extern_fun_contract genv info E"
+      unfolding extern_fun_contract_ground_cong_env[OF same_tablesD(2,1)[OF fr_tables[OF fr]]] .
+    then show ?thesis unfolding extern_fun_contract_def by blast
+  qed
   \<comment> \<open>the locations that are updated: those of the ref arguments, in parameter order\<close>
   have pick: "rights (map (\<lambda>(x, y). if fst (snd x) = Ref then y else Inl TypeError) (zip (IF_Args ifn) rrs))
               = map (\<lambda>i. projr (rrs ! i)) (filter (\<lambda>i. fst (snd (IF_Args ifn ! i)) = Ref) [0..<length (IF_Args ifn)])"
@@ -176,7 +188,7 @@ proof -
   show ?thesis
     by (rule exI[of _ E], rule exI[of _ rrs], rule exI[of _ vs], rule exI[of _ w'], rule exI[of _ us],
         rule exI[of _ "IF_Args ifn"], rule exI[of _ pre])
-       (intro conjI ok lrr lvs alen rrsdef evs refok nal Er[unfolded rv] aru vp ifn ial ifv' fold)
+       (intro conjI ok wt lrr lvs alen rrsdef evs refok nal Er[unfolded rv] aru vp ifn ial ifv' fold)
 qed
 
 end
