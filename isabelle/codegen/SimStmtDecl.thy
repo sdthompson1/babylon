@@ -1,5 +1,5 @@
 theory SimStmtDecl
-  imports SimStmtBind SimStmtLower SimTermLet
+  imports SimLeak SimStmtBind SimStmtLower SimTermLet
 begin
 
 (* ========================================================================== *)
@@ -225,7 +225,27 @@ proof (rule stmt_simI)
     by (rule ext_frame_mono[OF mext_ext_frame[OF ext fr_mem_wf[OF fr]]]) simp_all
   have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms2" using bm(5) by simp
   have len: "length (IS_Store st) \<le> length (IS_Store ?st')" by (simp add: bind_var_local_eq Let_def)
-  have ls: "leak_step fm st ms fm' ?st' ms2" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
+  \<comment> \<open>nothing is lost: the old cells are as they were, and the new cell is an owner\<close>
+  have ls: "leak_step fm st ms fm' ?st' ms2"
+  proof (rule leak_step_grow[OF fr mextw_keeps[OF ext fr_foot_below[OF fr]] mextw_new[OF ext] bm(4)])
+    fix a assume "a < length (IS_Store st)"
+    then show "IS_Store ?st' ! a = IS_Store st ! a"
+      by (simp add: bind_var_local_eq Let_def nth_append del: bind_var_local.simps)
+  next
+    fix a assume a: "a \<in> FM_Mut fm'" and ge: "length (IS_Store st) \<le> a"
+    have fmM: "FM_Mut fm' = insert (length (IS_Store st)) (FM_Mut fm)" unfolding fm'_def by simp
+    have "a \<notin> FM_Mut fm" using ge mut_len[OF fr_owned[OF fr], of a] by auto
+    with a have a_eq: "a = length (IS_Store st)" unfolding fmM by simp
+    obtain state' where r': "res = Continue state'"
+      and "fmlookup (IS_Locals state') x = Some (length (IS_Store st))"
+      and ow: "length (IS_Store st) |\<in>| IS_Owned state'"
+      by (rule interp_VarDecl_owner[OF ex fr_mode[OF fr]])
+    have "state' = ?st'" using r'[unfolded res] by (simp del: bind_var_local.simps)
+    with ow show "a |\<in>| IS_Owned ?st'" unfolding a_eq by (simp del: bind_var_local.simps)
+  next
+    fix a assume "a |\<in>| IS_Owned st"
+    then show "a |\<in>| IS_Owned ?st'" by (simp add: bind_var_local_eq Let_def del: bind_var_local.simps)
+  qed
   show "stmt_post cg' s' fm st ms S res"
     unfolding res by (rule stmt_post_ContinueI[OF run nm2 ef bm(4) hp len bm(1) bm(2) bm(3) ls])
 qed

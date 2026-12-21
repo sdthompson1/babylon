@@ -58,6 +58,73 @@ lemma reach_empty_nblk:
   using reach_card[OF venc rp reach_empty_owned[OF re]] unfolding re by simp
 
 
+section \<open>A step that changes no cell\<close>
+
+(* The statements allocate what the scope will free (every new block is on
+   the stack list) and keep the footprint, the old cells keep their type,
+   their region and their value, and the frame map keeps them: then the
+   old mutable cells reach what they reached. New cells may have been made;
+   a new mutable cell has to be an owner. *)
+lemma leak_step_grow:
+  fixes st st' :: "'w InterpState" and ms ms' :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and k: "keeps (FM_Foot fm) ms ms'"
+    and nos: "tight \<Longrightarrow> new_on_stack ms ms'"
+    and fk: "fm_kept fm fm' (length (IS_Store st))"
+    and store: "\<And>a. a < length (IS_Store st) \<Longrightarrow> IS_Store st' ! a = IS_Store st ! a"
+    and own_new: "\<And>a. a \<in> FM_Mut fm' \<Longrightarrow> length (IS_Store st) \<le> a \<Longrightarrow> a |\<in>| IS_Owned st'"
+    and own_old: "\<And>a. a |\<in>| IS_Owned st \<Longrightarrow> a |\<in>| IS_Owned st'"
+  shows "leak_step fm st ms fm' st' ms'"
+proof (rule leak_stepI)
+  fix a assume "a \<in> FM_Mut fm'" and "length (IS_Store st) \<le> a"
+  then show "a |\<in>| IS_Owned st'" by (rule own_new)
+next
+  fix a assume "a |\<in>| IS_Owned st"
+  then show "a |\<in>| IS_Owned st'" by (rule own_old)
+next
+  assume t: tight
+  show "acct (mut_reach fm st ms) ms (mut_reach fm' st' ms') ms'"
+  proof (rule acctI)
+    fix b assume l: "fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None"
+      and o: "fmlookup (MM_Blocks (MS_Mem ms)) b \<noteq> None \<Longrightarrow> b \<in> mut_reach fm st ms"
+    show "b \<in> set (MS_Stack ms') \<or> b \<in> mut_reach fm' st' ms'"
+    proof (cases "fmlookup (MM_Blocks (MS_Mem ms)) b = None")
+      case True
+      from nos[OF t, unfolded new_on_stack_def, rule_format, OF l True] show ?thesis ..
+    next
+      case False
+      from o[OF False] have "b \<in> mut_reach fm st ms'" unfolding mut_reach_keeps[OF fr k] .
+      then obtain a where a: "a \<in> FM_Mut fm"
+        and ba: "b \<in> cell_reach genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+        by (rule mut_reachE)
+      have lt: "a < length (IS_Store st)" by (rule mut_len[OF fr_owned[OF fr] a])
+      from fk lt have e: "FM_Typing fm' ! a = FM_Typing fm ! a" "FM_Regions fm' ! a = FM_Regions fm ! a"
+        and m: "a \<in> FM_Mut fm' \<longleftrightarrow> a \<in> FM_Mut fm"
+        unfolding fm_kept_def by blast+
+      have "b \<in> cell_reach genv enc (MS_Mem ms') (FM_Typing fm' ! a) (IS_Store st' ! a) (FM_Regions fm' ! a)"
+        unfolding e store[OF lt] by (rule ba)
+      with a m have "b \<in> mut_reach fm' st' ms'" by (blast intro: mut_reachI)
+      then show ?thesis ..
+    qed
+  qed
+qed
+
+(* The same when no mutable cell was made. *)
+lemma leak_step_grow_same:
+  fixes st st' :: "'w InterpState" and ms ms' :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and mx: "mext ms ms'"
+    and fk: "fm_kept fm fm' (length (IS_Store st))"
+    and store: "\<And>a. a < length (IS_Store st) \<Longrightarrow> IS_Store st' ! a = IS_Store st ! a"
+    and mut: "FM_Mut fm' \<subseteq> FM_Mut fm" and own: "IS_Owned st' = IS_Owned st"
+  shows "leak_step fm st ms fm' st' ms'"
+proof (rule leak_step_grow[OF fr mextw_keeps[OF mx fr_foot_below[OF fr]] mextw_new[OF mx] fk store])
+  fix a assume "a \<in> FM_Mut fm'" and "length (IS_Store st) \<le> a"
+  with mut mut_len[OF fr_owned[OF fr]] show "a |\<in>| IS_Owned st'" by fastforce
+next
+  fix a assume "a |\<in>| IS_Owned st"
+  then show "a |\<in>| IS_Owned st'" unfolding own .
+qed
+
+
 section \<open>A store\<close>
 
 (* The store of frame_store (SimStmtStore.thy), when the value that it
