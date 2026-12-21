@@ -15,9 +15,9 @@ What exists:
 - The typing theorem `codegen_well_typed`: the generator's output is a
   well-formed, well-typed MiniC program. Proved (section 8).
 - The representation relation between Core values and bytes, with its
-  lemmas (section 4), and the hypothesis about extern functions,
-  `extern_rep` (section 6.2), with five models that are proved to satisfy
-  it.
+  lemmas (section 4), and the two hypotheses about extern functions,
+  `extern_rep` and `extern_no_leak` (section 6.2), with six extern
+  functions whose models are proved to satisfy both.
 - The simulation theorem `codegen_correct`: when the Core interpreter runs
   `main` to a normal result, the generated program terminates without
   undefined behaviour, in the same world, returning 0. Proved (section 8).
@@ -29,14 +29,20 @@ What exists:
   `call_stmt_step_all`), the induction on the fuel (`sim_all`), global
   initialisation (`global_init`) and the relation of the first frame
   (`init_frame`).
+- The theorem `codegen_no_leak`: under the same hypotheses, and if no
+  extern function leaks (`extern_no_leak`), the blocks that are live when
+  the generated `main` has returned are the blocks of the globals. Proved
+  (section 8), by the same simulation with one more conclusion in its
+  claims (the accounting of blocks, section 12.4).
 - The theorem of the whole compiler, `compile_modules_correct`: the same
   conclusion for the program that `compile_modules` generates from the
   Babylon modules, with hypotheses about the target and the extern
   functions only. Proved, by composing `codegen_correct` with the theorems
-  of the stages before the generator (section 8.1).
+  of the stages before the generator (section 8.1); and
+  `compile_modules_no_leak`, the same composition with `codegen_no_leak`.
 
 In the project's plan the simulation proof is "stage 6". Section 8 has the
-two theorems of the generator and, in section 8.1, the theorem of the
+theorems of the generator and, in section 8.1, the theorems of the
 whole compiler, section 9 what the simulation proof had to establish and
 where each point stands, section 10 the rules of Core that exist because
 of it and what is deferred, and section 12 the proof.
@@ -54,7 +60,7 @@ The theories in this directory:
 | `MiniCMemoryLemmas.thy` | slices and splices of byte lists, `ptr_off`, `mem_read`/`mem_write`/`mem_load`/`mem_store` on sub-ranges |
 | `MiniCSemantics.thy` | states, extern models, pure expression evaluation, the fuelled statement interpreter, `run_program` |
 | `MiniCFuelMono.thy` | fuel monotonicity |
-| `MiniCExec.thy` | the fuel-free execution judgements `runs1`/`runs`/`runs_scope`/`calls` and their rules, `mem_wf`, the relations `keeps`, `mextw` and `mext` between states, and the frame lemmas (section 12.2) |
+| `MiniCExec.thy` | the fuel-free execution judgements `runs1`/`runs`/`runs_scope`/`calls` and their rules, `mem_wf`, `live_blocks`, the relations `keeps`, `mextw` and `mext` between states (`mextwt`, with the flag that switches the accounting of new blocks on), the accounting itself (`acct`, `new_on_stack`), and the frame lemmas (section 12.2) |
 | `MiniCTyping.thy` | the typing judgement `program_well_typed`, and `expr_type_sound` |
 | `MiniCPrint.thy` | the (unverified) printer to C, `print_program`; the extern C name clash check `extern_clashes` (section 3.9) |
 | `MiniCExample.thy` | the hand-written example programs, their extern models, their evaluation and typing by `eval`, and the list `minic_examples` the driver exports |
@@ -76,9 +82,9 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/RepValPath.thy` | `PathLoc`, `path_step`/`path_loc`, `val_owned`, the projection and update lemmas |
 | `codegen/RepValDefault.thy` | `default_value_rep_zero` |
 | `codegen/StateRep.thy` | the store-level relation and the ownership invariant |
-| `codegen/ExternRep.thy` | the hypothesis about extern functions, `extern_rep`, and the notions that it shares with the write set of a frame: `piece_range`, `piece_reach`, `region_apart`, `frame_kept` (section 6.2) |
+| `codegen/ExternRep.thy` | the hypothesis about extern functions, `extern_rep`, and the notions that it shares with the write set of a frame: `piece_range`, `piece_reach`, `region_apart`, `frame_kept`; the hypothesis of the theorems about leaks, `extern_no_leak`, with `results_X` (section 6.2) |
 | `codegen/DefaultValue.thy` | `default_value` succeeds at some fuel for every type when the datatypes are acyclic (`default_value_terminates`); the total default `dflt_of` (section 6.2) |
-| `codegen/ExternModels.thy` | six extern functions, each with a Core function, a MiniC model, the proof that the two are related by `extern_rep`, and a lemma that says where the Core function is defined (section 6.2). Not imported by the simulation |
+| `codegen/ExternModels.thy` | six extern functions, each with a Core function, a MiniC model, the proofs that the two are related by `extern_rep` and that the model satisfies `extern_no_leak`, and a lemma that says where the Core function is defined (section 6.2). Not imported by the simulation |
 | `codegen/ExternNames.thy` | the extern C-name map `extern_name_map` over the renamed Babylon modules, and the check `invalid_extern_names` (section 3.9) |
 | `codegen/CodeGenEnv.thy` | the generator's error type `CGError`, state monad `CG`, names (`fresh_name`, `local_name`), C types, sizes and offsets of Core types, `VarRep`/`LazyLv`, the environment `CGEnv` (sections 3.1, 3.5) |
 | `codegen/CodeGenTerm.thy` | `lower_term`, `lower_addr`, `lower_call`, lazy addresses, matches (sections 3.3 to 3.5) |
@@ -92,10 +98,12 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/SimOps.thy` | Core's operators, casts and short-circuit rules against MiniC's (section 12.2) |
 | `codegen/PlaceOf.thy` | `place_of`, the place of a path, with casts that change category; its frame, its soundness and its agreement with `path_loc`; `rep_val_FixedArray_I`, `rep_val_Desc_I` (section 12.3) |
 | `codegen/RepValUnalloc.thy` | `rep_val` and `reach_blocks` do not read the flag of an array; `unallocated_reach_empty` (section 12.7) |
+| `codegen/RepValCount.thy` | how many blocks a value owns: `nblk`, `reach_card`, `nblk_update` (section 4, "Counting") |
 | `codegen/SimCoreFacts.thy` | facts about the Core side: `term_all`, the environment and state of a `Let`, a pure call returns the state it was given, the result of a call is not allocated |
 | `codegen/SimLower.thy` | lowering only adds names to `CS_Used` |
 | `codegen/SimRel.thy`, `SimRelFrame.thy`, `SimRelVars.thy`, `SimRelBind.thy` | the locale `codegen_sim`, the frame map, the per-frame relation `frame_rel`, results (`val_at`, `stable`, `res_ok`), and the interface lemmas of the relation (section 12.3) |
-| `codegen/SimClaims.thy` | the claims of the simulation, the statement invariant, `anchored` and `frozen` (section 12.4) |
+| `codegen/SimClaims.thy` | the claims of the simulation, the statement invariant, `anchored` and `frozen`, and the accounting of blocks in the claims (`mut_reach`, `leak_step`) (section 12.4) |
+| `codegen/SimLeak.thy` | the accounting for a step that changes no cell and for a store, by counting (`leak_step_grow`, `leak_store`, `mut_reach_card`) (section 12.4) |
 | `codegen/SimTermBase.thy`, `SimTermStore.thy`, `SimPlace.thy`, `SimPlaceCast.thy` | steps common to the term cases: declarations, scopes, stores into temporaries, the address computations as steps of `place_of` |
 | `codegen/SimTerm1.thy`, `SimTermVar.thy`, `SimTermProj.thy`, `SimTermCast.thy`, `SimTermCtl.thy`, `SimTermMatch.thy`, `SimTermLet.thy`, `SimTermCall.thy`, `SimTermAgg.thy`, `SimTermArr.thy`, `SimTermAddr.thy` | the term cases, one lemma per equation of `lower_term` and `lower_addr` (section 12.5) |
 | `codegen/SimTermStep.thy` | `term_step`, the term part of the induction step (section 12.1) |
@@ -103,7 +111,8 @@ The theories of the code generator proper are in `isabelle/codegen/`:
 | `codegen/SizeFitsPayload.thy` | `size_fits_payload`: the instantiated payload type of a constructor of a datatype that fits also fits |
 | `codegen/GlobalInitBase.thy`, `GlobalInitValue.thy`, `GlobalInit.thy` | global initialisation: the allocation of the globals, the claim about the stores of one value (`init_value_claim`), and `global_init` (section 12.6) |
 | `codegen/InitFrame.thy` | the relation of the first frame, `init_frame` (section 12.6) |
-| `codegen/CodeGenCorrect.thy` | `codegen_correct` (section 8) |
+| `codegen/CodeGenCorrect.thy` | `run_main` (the run of the generated program, in the setting of the start, with or without the accounting) and `codegen_correct` (sections 8 and 12.6) |
+| `codegen/CodeGenNoLeak.thy` | `codegen_no_leak` (section 8) |
 
 The theories of the statement cases and of the call cases are listed where
 the cases are described, in sections 12.8 to 12.11.
@@ -115,7 +124,9 @@ iterate on one theory without rebuilding the session, use
 the front end (from the renamed Babylon modules to a MiniC program), with
 the error messages and the two checks on `main` (section 3.8).
 `front_end/CompileModulesCorrect.thy` has the two theorems about it,
-`compile_modules_elab` and `compile_modules_correct` (section 8.1).
+`compile_modules_elab` and `compile_modules_correct`, and
+`front_end/CompileModulesNoLeak.thy` the third, `compile_modules_no_leak`
+(section 8.1).
 `front_end/CodeExport.thy` has `run_compiler` (the front end, then
 `compile_modules`) and exports it, `print_program`, `extern_clashes` and
 `minic_examples` to Haskell; the driver `isabelle/Main.hs` runs them
@@ -350,6 +361,11 @@ All three live in the one `MMem`:
 - *Globals.* `run_program` allocates one block per global, zero-filled
   (static storage is zero-initialised in C), before calling `main`. Globals
   are never freed.
+
+A block is never reused and a freed block is gone, so "the program does
+not leak" has a simple form: when `main` has returned, the live blocks
+(`live_blocks`, `MiniCExec.thy`) are those of the globals. That is the
+theorem `codegen_no_leak` of section 8.
 
 `mem_alloc` never fails: the model assumes the C implementation can provide
 every automatic object the program declares (assumption A6). Heap exhaustion
@@ -1544,10 +1560,13 @@ never has two *mutable* cells holding the same allocated array. Nor does
 it drop one that is allocated: the cell of an executable `var` (an
 *owner*, `IS_Owned`) must not hold an allocated value when its scope
 ends, and an assignment must not replace one (the leak rules of section
-10). The relation does not use these two rules, and the theorem does not
-need them: a block that nothing refers to would simply stay live. They
-are what a theorem that the generated program does not leak will start
-from (a deferred item of section 10). Where Core copies, the
+10). The relation does not use these two rules, and `codegen_correct`
+does not need them: a block that nothing refers to would simply stay
+live. They are what the theorem that the generated program does not leak
+starts from (`codegen_no_leak`, section 8): its accounting of blocks is a
+conclusion of the statement and call claims (`leak_step`, section 12.4),
+and the two cases that use the rules are the exit of a scope and the
+assignment. Where Core copies, the
 generated code may share: a cell created by `bind_const_local` (a by-value
 parameter, a `Let` variable, a `ref` to a read-only base) holds a copy of a
 value in Core, and in MiniC it is a pointer to the place of the term it
@@ -1635,6 +1654,25 @@ allocated ("I1"), is proved: `non_lvalue_not_allocated`
 terms does not use it: the two facts above are what it needs, and they
 say more (where the place is) and less (a descriptor temporary made by a
 cast of such a term does reach a block, a new one).
+
+*Counting* (`RepValCount.thy`). The update lemmas above and those of the
+simulation bound what a value reaches after a change from above: no more
+than before, and what the new part reaches. The bound from below, which
+is what "no block was lost" needs, comes from counting and not from a
+second set of update lemmas. `nblk env ty v` is the number of arrays in
+the value `v` of type `ty` that have a data block: those at a dimension
+list that is not fixed, with at least one element. It is a function of
+the type and the Core value alone. `reach_card`: a represented value that
+owns what it reaches (`rep_val`, `val_owned`) reaches a finite set of
+exactly `nblk env ty v` blocks, in whatever memory and through whatever
+bytes. `nblk_update`: for a typed value `v`, Core's update at a path
+(`update_value_at_path v path v' = Inr w`, where the value `vo` was)
+satisfies `nblk ty w + nblk ty' vo = nblk ty v + nblk ty' v'`. So when
+the set of blocks that a cell reaches after a change is known to be
+inside a set of the same finite cardinality, the two are equal. A value
+that is not allocated, at a complete type, and a value that reaches no
+block have `nblk = 0` (`unalloc_nblk`, `reach_empty_nblk`,
+`SimLeak.thy`).
 
 *Rejected:* copying by-value aggregates and `Let` values into fresh
 regions, so that no two cells share a region. It would not remove
@@ -1805,7 +1843,9 @@ of `codegen_correct` (section 8) and, at the ghost-erased signature, of
 `compile_modules_correct` (section 8.1); the relation of the simulation carries
 it for every extern function of the module (`funs_rel`, section 12.3), and
 the two call claims are proved from it for a function without a body
-(section 12.11). It is stated for an extern `f` with Core implementation
+(section 12.11). The theorems about leaks have a second hypothesis beside
+it, `extern_no_leak` ("A function that does not leak", below).
+`extern_rep` is stated for an extern `f` with Core implementation
 `E :: 'w ExternFunc`, MiniC model `M :: 'w MExtern` and `FunInfo` `info`.
 The Core function is applied to the world, the instantiation and the
 argument values, as the interpreter applies it (`call_body`):
@@ -1960,8 +2000,69 @@ that exchanges two `T[*]` arrays is allowed what a Core function with two
 common: otherwise a function that allocates one block and stores its
 address in two `T[*]` parameters would satisfy the hypothesis and leave
 the caller with two cells that own one block. A block of a piece that no
-update reaches is one that the function freed or dropped; the hypothesis
-says nothing of it.
+update reaches is one that the function freed or dropped; `extern_rep`
+says nothing of it, and neither of a block that the function allocated
+and that no update reaches. That is the business of `extern_no_leak`.
+
+*A function that does not leak: `extern_no_leak`.* A predicate of its
+own (`ExternRep.thy`), with the arguments of `extern_rep`. It is a
+hypothesis of `codegen_no_leak` (section 8) and, at the ghost-erased
+signature, of `compile_modules_no_leak` (section 8.1), and of no other
+theorem: `codegen_correct` covers a model that leaks.
+
+> `extern_no_leak env enc hmap info E M`: under the premises of
+> `extern_rep` (the world, the type arguments, the values, `mem_wf mem`,
+> `args_rep`), if `E w tys vs = Some (w', refUpds, ret)` and the model,
+> applied to `w`, `mem` and the same argument list, returns `Some (w'',
+> mem', r)`, then, with `U = results_X env enc info tys mem' argVals
+> refUpds`:
+>   - *nothing is allocated and kept back*: every block `b` with `MM_Next
+>     mem ≤ b` that is live in `mem'` is in `U`;
+>   - *nothing is dropped*: every block of `pieces_X` of the pieces of the
+>     call that is live in `mem'` is in `U`.
+
+`results_X` is the set of blocks that the new values of the `ref`
+parameters reach in `mem'`: the union, over the `ref` parameters, of the
+block set of `ptr_piece` in `mem'` of the pointer that was passed, at the
+parameter's type and the value that `E` handed back (what the value
+reaches at a complete type, what the elements reach at `T[]`). So what
+the function allocated, it handed back through a `ref` parameter or
+freed; and what it was given through a `ref` parameter and did not hand
+back, it freed. In C terms: every `malloc` of the function is matched by
+a `free` in it or by a descriptor of a `ref` argument that points to the
+block when it returns, and a block that a descriptor of a `ref` argument
+pointed to on entry is pointed to by one on exit or has been freed.
+
+- The model's result is a premise (`M .. = Some (w'', mem', r)`), where
+  `extern_rep` concludes that there is one; the model is a function, so
+  it is the same result. The two hypotheses are used together:
+  `extern_no_leak` alone does not say that `mem'` represents the
+  updates, and the proof of the call (section 12.11) takes from
+  `extern_rep` that each update owns what it reaches and that two updates
+  reach no block in common.
+- With `frame_kept` and `mem_wf mem` (from `extern_rep`) the first
+  clause covers every block that is live in `mem'` and was not live in
+  `mem`: a block that was dead stays dead, and a live block of a
+  well-formed memory is below `MM_Next`.
+- The result `ret` is not mentioned: Core checks that it is not allocated
+  (R4 of section 10), so it reaches no block.
+- The data of a view. For a `ref` parameter of type `T[]` the piece has
+  the blocks that the *elements* reach and not the block of the data
+  (above, "The pieces of a call"), so neither clause speaks of the data
+  block: it is not new, it is in no piece, and by `frame_kept` it stays
+  live. A function must not free the data of a `ref T[]`, and
+  `extern_rep` already says so.
+- An extern handle is opaque: `reach_blocks` of a `CV_Extern` is empty.
+  A model that allocates a MiniC block for a handle (and hands the handle
+  back as the result or inside a `ref` value) does not satisfy the first
+  clause, and the theorems about leaks do not apply to a program that is
+  linked with it. They say nothing about resources other than MiniC
+  blocks.
+- Where `E` is undefined nothing is asked, as in `extern_rep`.
+
+`extern_no_leak_same_blocksI` is the easy case: a model that never
+changes which blocks are live, for a function whose `ref` arguments reach
+no block, satisfies the hypothesis.
 
 *What is a premise and what is not asked.* `mem_wf mem` is a premise
 because a model that allocates at `MM_Next` would overwrite a live block
@@ -2159,21 +2260,26 @@ it. So for six extern functions, each chosen for a clause, there is a
 does what the C function does, and the lemma that the two are related by
 `extern_rep`, for every environment and every valid encoding. Since the
 hypothesis asks nothing where the Core function is `None`, each Core
-function also has a lemma that says where it is defined. The theory is
-not imported by the simulation.
+function also has a lemma that says where it is defined. Each pair also
+satisfies `extern_no_leak` (the lemmas `.._extern_no_leak`, below the
+table). The theory is not imported by the simulation.
 
 | Function | Core function, model | Lemma | The clause it tests |
 | --- | --- | --- | --- |
 | `print_i32(i: i32)` | `print_i32_core`, `print_int_model` | `print_i32_extern_rep` | no piece; the world changes |
-| `free_array<T>(ref array: T[*])` | `free_array_core`, `free_array_model` | `free_array_extern_rep` | a block of the piece is freed and the descriptor is written. `rep_val` at `T[*]` gives a whole block at offset 0, which is what the model needs in order not to return `None` |
+| `free_array<T>(ref array: T[*])` with `requires forall (i: u64) i < sizeof(array) ==> !allocated(array[i])` (`Test.b`) | `free_array_core`, `free_array_model` | `free_array_extern_rep` | a block of the piece is freed and the descriptor is written. `rep_val` at `T[*]` gives a whole block at offset 0, which is what the model needs in order not to return `None`. The Core function is `None` where an element holds an allocated array |
 | `alloc_array<T>(ref arr: T[*], size: u64): bool` of `packages/coretypes` (`Array.b`, `Array.c`) | `alloc_array_oracle env enc ask dflt`, `alloc_array_oracle_model enc ask` | `alloc_array_extern_rep` (any `dflt` whose values are represented by zero bytes), `alloc_array_default_extern_rep` (at `dflt_of st`) | the type argument on the Core side; the world decides; a new block above `MM_Next`, which the update reaches; `default_value_rep_zero` |
 | `fill(ref bytes: u8[])` | `fill_core` (every element 0), `fill_model` (reads the descriptor, zeroes the elements) | `fill_extern_rep` | the piece is the range of the elements, with no block; the descriptor is read and unchanged; the premise that the descriptor is apart from the range is used |
 | `id<T>(x: T): T` | `id_core`, `id_model` (copies `size` bytes to the buffer) | `id_extern_rep` | risk 19: a pointer and a buffer at every `T`; `region_apart` is what shows that the copy does not overwrite what the argument's representation reads |
 | `foo(ref x: i32, y: i32): i32 = "bar"` with `requires x < I32_MAX; requires y < I32_MAX;` (example 3 of `docs/c-interface.md`) | `incr_both_core`, `incr_both_model` | `incr_both_extern_rep` | a C function that relies on its `requires`: the Core function is `None` outside them, and the model is `None` where the C function has undefined behaviour |
 
-Where the Core functions are defined: `print_i32_core`, `free_array_core`,
-`fill_core` and `id_core` at every input (`print_i32_core_defined`,
-`free_array_core_defined`, `fill_core_defined`, `id_core_defined`);
+Where the Core functions are defined: `print_i32_core`, `fill_core` and
+`id_core` at every input (`print_i32_core_defined`, `fill_core_defined`,
+`id_core_defined`); `free_array_core` exactly where its argument is not
+an array one of whose elements holds an allocated array
+(`free_array_core_defined`; "allocated" is `is_allocated` with the
+oracle that says no of every handle, since an `ExternFunc` is not given
+the oracle of the state and a handle has no block);
 `alloc_array_oracle` exactly at one type argument, an array with no
 elements and a size that is not 0 (`alloc_array_oracle_defined`);
 `incr_both_core` exactly at two integers below `I32_MAX` (`incr_both_core_defined`),
@@ -2212,6 +2318,25 @@ returns `y + 1`. So Core's `None` is the false `requires` and the
 model's `None` is C's undefined behaviour, and `extern_rep` relates the
 two functions without a premise about the `requires`.
 
+*The models do not leak.* `extern_no_leak` is proved for the same pairs,
+for every environment and every valid encoding unless said otherwise:
+
+| Lemma | Why |
+| --- | --- |
+| `print_i32_extern_no_leak`, `id_extern_no_leak`, `fill_extern_no_leak`, `incr_both_extern_no_leak` | by `extern_no_leak_same_blocksI`: the model only writes, and the function has no `ref` parameter or one whose values reach no block (an `i32`; a view of `u8`, whose data is not a block of the piece) |
+| `free_array_extern_no_leak` (in a well-formed environment) | where the Core function is defined no element holds an allocated array, so the elements reach no block (`unallocated_reach_empty`, which is what needs the well-formed environment) and the piece of the argument is the block of its data, or nothing for an empty array; the model frees that block and allocates none |
+| `alloc_array_extern_no_leak` (any `dflt` whose values are represented by zero bytes), `alloc_array_default_extern_no_leak` (at `dflt_of st`) | where the Core function is defined the array is empty, so the piece has no block; the model allocates one block when the oracle grants, and that block is the data of the array that it hands back; when the request is refused or too large it allocates nothing |
+
+`free_array` is the pair in which the hypothesis decides where the Core
+function is defined. The C function frees the data of the array and
+nothing that an element owns. On an array of non-empty allocatable
+arrays the elements' blocks are blocks of the piece, stay live and are
+reached by nothing afterwards, so the second clause fails there; the
+`requires` of the declaration excludes exactly these arrays, and the Core
+function is `None` on them, as a function that relies on its `requires`
+is ("The Core function is partial", above). `extern_fun_contract` and
+`extern_rep` hold of the pair as before.
+
 `Test.c`'s `alloc_array`, which the tests link, still has no model. An
 honest pair for it would have a Core function that is undefined where the
 C function aborts ("The Core function is partial", above); none is in the
@@ -2235,7 +2360,13 @@ entry and the C function must keep true on exit (so that two values
 handed back through `ref` parameters share no block, as "What an update
 may reach" above asks). It also says that the compiler verifies the
 `requires` of an extern function at every call site, so that the C
-function may rely on them; `incr_both` is a pair for such a function. Two things that `extern_rep` asks are left
+function may rely on them; `incr_both` is a pair for such a function. It
+does not say what `extern_no_leak` asks: that a block which the function
+allocates is freed by it or left in the descriptor of a `ref` argument,
+and that a block which a `ref` argument owned on entry is freed or still
+owned by a `ref` argument on exit ("Writing to arrays" there says what a
+function may do to a descriptor, not that the old block must not be
+lost). Two things that `extern_rep` asks are left
 implicit there: that nothing of the caller's memory is written other than
 the return buffer, the bytes of the `ref` arguments and the blocks that
 they own (the document says what may be written and that a by-value
@@ -2304,7 +2435,10 @@ printed, compiled and run.
 Both are proved: the typing theorem in `codegen/CodeGenTyping.thy`, the
 simulation theorem in `codegen/CodeGenCorrect.thy`. Section 12 describes
 the proof of the second (the relation between the two states, the claims,
-the step of the induction, and the start: section 12.6).
+the step of the induction, and the start: section 12.6). A third theorem,
+`codegen_no_leak` (`codegen/CodeGenNoLeak.thy`, at the end of this
+section), strengthens the second: the generated program leaves no block
+behind.
 `rep_val`, `extern_rep` and `hmap` are those of sections 4 and 6.2;
 `datatypes_acyclic` (every datatype is non-recursive) and
 `core_module_sizeable P m` are those of section 3.2 (the static size bound
@@ -2463,6 +2597,66 @@ And a simulation claim starts from a normal Core result, so in `NotGhost`
 mode every value that was in a value position is known not to be
 allocated, which is what makes the generated byte copies right.
 
+**The generated program does not leak.**
+
+    theorem codegen_no_leak:                      (* proved *)
+      assumes (the hypotheses of codegen_correct)
+          and "∀f info E M. fmlookup (TE_Functions (CM_TyEnv m)) f = Some info
+                 ∧ fmlookup coreExterns f = Some E ∧ fmlookup minicExterns f = Some M
+                 ⟶ extern_no_leak (CM_TyEnv m) enc hmap info E M"
+      shows "∃fuel' mem' mem0 G.
+               alloc_globals enc w empty_mem fmempty (MP_Globals prog) = Some (mem0, G)
+             ∧ run_program fuel' enc minicExterns prog w
+                 = Inr (IS_World st', mem', MV_Int Signed IntBits_32 0)
+             ∧ live_blocks mem' = live_blocks mem0"
+
+`mem0` is the memory in which `run_program` calls the generated `main`:
+the blocks of the globals, zero-filled, and nothing else (section 2.4).
+`mem'` is the memory when `main` has returned. So the blocks that are
+live at the end are exactly those of the globals: every block that the
+run allocated, on the stack or by an extern function, has been freed. A
+block is never reused and a freed block is gone, so a block that was
+lost at any point of the run would still be live at the end, and the
+statement about the end covers the whole run. The first two conjuncts
+are `codegen_correct` again, so that the theorem can be read alone.
+
+The new hypothesis is `extern_no_leak` of section 6.2 for every extern
+function and its model. It is a hypothesis of its own, and
+`codegen_correct` does not have it: a program that is linked with a
+model that leaks is still simulated.
+
+*How it is proved.* The locale of the simulation has a boolean parameter
+`tight` of which nothing is assumed (section 12.1). When it holds, the
+relation says of every extern function that its model does not leak
+(`extern_ok`, section 12.3), and the claims conclude that no block was
+lost (section 12.4, "The accounting of blocks"). The proof of the run of
+the program is made once, for either value (`run_main`,
+`CodeGenCorrect.thy`, section 12.6), with the conclusion `tight ⟶
+live_blocks mem' = live_blocks mem0`; `codegen_correct` is its instance
+at `False` and `codegen_no_leak` at `True`. The Core rules that it rests
+on are the two leak rules of section 10: L1 at the exit of a scope and
+of a function body, L2 at an assignment. The swap and the write-back of
+an extern function's `ref` results, which Core does not check, need no
+rule: a swap loses neither value, and the write-back is what
+`extern_no_leak` is about.
+
+*What the theorem does not say.*
+
+- Nothing about a run that does not end normally: a Core run that is a
+  `RuntimeError` (which includes every violation of the leak rules, and
+  a call of an extern function where its Core function is not defined),
+  a Core run that does not terminate, or a C function that aborts
+  (`Test.c`'s `alloc_array` on exhaustion, which has no model).
+- Nothing about extern handles, or about any resource other than MiniC
+  blocks: a value of an extern type reaches no block (section 6.2).
+- Nothing about the states in between, other than through the argument
+  above.
+- Nothing about C: the printer is not verified, and nothing relates a
+  model to the C function that is linked in. The tests run the generated
+  programs under `valgrind` (section 11.5).
+- That a verified Babylon program has no `RuntimeError` is the
+  verifier's business, and nothing about the verifier is formalised.
+
 ### 8.1 The whole compiler: `compile_modules_correct`
 
 `codegen_correct` is about the generator, and its hypotheses are about the
@@ -2470,7 +2664,9 @@ module that the generator is given. `front_end/CompileModulesCorrect.thy`
 composes it with the theorems of the stages before the generator into two
 theorems about `compile_modules` (`CompileModules.thy`; section 10 lists
 its steps), whose hypotheses are about the result of the compiler, the
-target and the extern functions. Write `M` for the linked module and
+target and the extern functions. `front_end/CompileModulesNoLeak.thy`
+does the same with `codegen_no_leak` (`compile_modules_no_leak`, at the
+end of this section). Write `M` for the linked module and
 `N = normalize_module M`.
 
     theorem compile_modules_elab:                 (* proved *)
@@ -2571,7 +2767,48 @@ obtains the state and applies it. With `E = erase_ghost_module N` and
 
 The environment of `C` is that of `E`, `erase_ghost_tyenv (CM_TyEnv N)`,
 so the two extern hypotheses of `codegen_correct` are the erased contract
-and the `extern_rep` hypothesis as stated.
+and the `extern_rep` hypothesis as stated. The rows from "`N` has no
+abstract types" to "from `E` to `C`" are one lemma,
+`compile_normalized_stages`: `C` is well typed, closed, ghost free and
+normalized, the extern functions have the contract at its signatures,
+and `main` runs in its state to the same world.
+
+**The compiled program does not leak.**
+
+    theorem compile_modules_no_leak:              (* proved *)
+      fixes w :: 'w
+      assumes (the hypotheses of compile_modules_correct)
+          and "⋀f info E X.
+                 ⟦ fmlookup (TE_Functions (erase_ghost_tyenv (CM_TyEnv (normalize_module M)))) f
+                     = Some info;
+                   fmlookup coreExterns f = Some E; fmlookup minicExterns f = Some X ⟧
+                 ⟹ extern_no_leak (erase_ghost_tyenv (CM_TyEnv (normalize_module M)))
+                                    enc hmap info E X"
+      shows "∃st. make_interp_state w coreExterns externAlloc M = Inr st
+                ∧ (∀d fuel st' v.
+                     interp_function_call d fuel st mainName [] [] = Inr (st', v)
+                     ⟶ (∃fuel' mem' mem0 G.
+                            alloc_globals enc w empty_mem fmempty (MP_Globals prog) = Some (mem0, G)
+                          ∧ run_program fuel' enc minicExterns prog w
+                              = Inr (IS_World st', mem', MV_Int Signed IntBits_32 0)
+                          ∧ live_blocks mem' = live_blocks mem0))"
+
+The new hypothesis: every model satisfies `extern_no_leak` against the
+supplied function of the same name, at the signature without the ghost
+parameters, which is the signature at which `extern_rep` is asked. The
+conclusion is that of `compile_modules_correct` with the conjunct of
+`codegen_no_leak`: whenever the Core `main` of the source program runs
+to a normal result, the blocks that are live when the MiniC `main` has
+returned are those of the globals. The run that the premise speaks of is
+the run of the source program, with its ghost code; ghost erasure keeps
+the two leak checks (section 10), so a run that is normal there is
+normal after erasure, where the generator's theorem starts.
+
+It is proved as `compile_modules_correct` is
+(`compile_normalized_no_leak`, from `compile_normalized_stages` and
+`codegen_no_leak`). The hypothesis is stated at the environment of `C`
+already, so no lemma about erasure is needed for it. What was said of
+`codegen_no_leak` ("What the theorem does not say") applies.
 
 *What the theorem does not cover.* It starts from the modules that the
 front end produced (`bms`) and from the Core module that the elaborator
@@ -2994,14 +3231,24 @@ statements and calls keep every owner inside the store
 apart). An executable `var` declaration makes the cell that it binds an
 owner (`interp_VarDecl_owner`, `interp_VarDeclCall_owner`).
 
-The generator does not rely on the two rules, and the simulation proof
-does not use them: in `codegen/` a successful `leave_scope old new` is
-read as `restore_scope old new`, the old value of an assignment is not
-looked at, and no clause of the relation mentions `IS_Owned`
-(`frame_bind_mut`, section 12.8, is stated for `bind_var_local` in any
-mode). They are in this list because they belong to the semantics that
-both compilers implement, and because the leak theorem (deferred, below)
-needs them. In the passes before the generator, ghost erasure relates the
+The generator does not rely on the two rules, and `codegen_correct` does
+not need them: no clause of the relation or of the statement invariant
+mentions `IS_Owned` (`frame_bind_mut`, section 12.8, is stated for
+`bind_var_local` in any mode). The theorem that the generated program
+does not leak (`codegen_no_leak`, section 8) rests on them, through the
+accounting of blocks in the conclusions of the claims (section 12.4):
+the exit of a scope and of a function body takes from a successful
+`leave_scope old new` that `scope_leaks old new` is false (L1), so that
+a cell which the exit drops reaches no block; and the two assignments
+take from the interpreter's equation that `overwrite_error` gave no
+error, so that the value which is replaced is not allocated (L2,
+`overwrite_error_None_iff`) and the cell reaches after the store what it
+reached before. The two declarations take from
+`interp_VarDecl_owner` and `interp_VarDeclCall_owner` that the new cell
+is an owner. What Core leaves unchecked is covered otherwise: a swap
+loses no block by counting (section 12.8), and the write-back of an
+extern function's `ref` results by the hypothesis `extern_no_leak`
+(section 6.2). In the passes before the generator, ghost erasure relates the
 owners of the two states (`owned_erased`, a conjunct of `heap_erased`,
 `ghost_erasure/ErasedState.thy`: an erased cell is an owner exactly when
 the full cell it stands for is one, every full owner is an embedded cell,
@@ -3172,17 +3419,22 @@ Deferred:
   MiniC to C, which is not verified (section 11).
 - A `main` without a body (an extern function) is accepted, by
   `check_main_declaration` and by `check_main`. The theorem covers it.
-- That the generated program does not leak. Core has the rules (the leak
-  rules above: a normal run drops no allocated owner and overwrites no
-  allocated value); the theorem about MiniC is not proved. On the MiniC
-  side nothing connects the mutable cells (`FM_Mut`) with the owners
-  (`IS_Owned`); the relation holds the heap blocks as a set (`FM_Heap`,
-  section 12.3) with an inclusion and not an equation; a block that an
-  extern function allocated and that no `ref` result reaches is in no set
-  (section 12.11); and `extern_rep` lets a model drop a block of a `ref`
-  argument without freeing it (section 6.2, "What an update may reach"),
-  which Core does not rule out either (the write-back of an extern
-  function's `ref` results is exempt from L2).
+- That no extern handle is lost. `codegen_no_leak` (section 8) is about
+  MiniC blocks, and a value of an extern type reaches none; a theorem
+  about the resources behind handles would need a notion of them on both
+  sides. A model that allocates a MiniC block for a handle does not
+  satisfy `extern_no_leak`.
+- A statement about leaks for a run that does not end normally, or about
+  the states in between. `codegen_no_leak` speaks of the end of a normal
+  run (which covers the whole of such a run, since a lost block stays
+  live). The claims carry the accounting from the state in which a
+  statement starts (`leak_step`), and no invariant says that the heap
+  blocks of the frame map (`FM_Heap`) are exactly the blocks that the
+  mutable cells reach: that set is still only an upper bound.
+- That a global is never allocated is not a rule of Core. The generator
+  refuses a global that would hold a block (`CGE_GlobalAllocated`,
+  section 3.7), which is what the theorem about leaks needs: the blocks
+  of the globals are those of `mem0`.
 - Running generated MiniC programs in the Haskell driver, as a second
   oracle next to the C output, needs code equations for the interpreter
   without `Suc` on the left-hand side: `CodeExport.thy` uses
@@ -3461,6 +3713,13 @@ to the test's `.output` file with the `//` comments stripped (as
 `$TMPDIR/isabelle-codegen-test`. All the tests pass, in both modes and at
 both optimisation levels.
 
+With the option `--leak-check` (off by default) every program is run
+under `valgrind --leak-check=full --show-leak-kinds=all
+--errors-for-leak-kinds=all --error-exitcode=99`, and a test fails if a
+block is still allocated at exit. All the tests pass with it. This is
+the check at the level of C of what `codegen_no_leak` (section 8) says
+of MiniC, with the C functions of `Test.c` in the place of the models.
+
 The tests compare standard output only, so they do not detect undefined
 behaviour that happens to give the right output. Compiling a generated
 file with `gcc -fsanitize=undefined` does; `EmptyArrayCast.b` is a test
@@ -3497,7 +3756,7 @@ work is in five parts:
 | 6a | the MiniC execution layer; the correspondence of the operators; the per-frame relation; the claims; the term, term-list, place and lvalue claims for every equation of `lower_term` and `lower_addr`, with the call claim as an assumption; I1 (section 12.7) | proved |
 | 6b | statements without calls | proved: the frame map, the relation and the statement invariant as sections 12.3 and 12.4 describe them, with their interface for statements; the cases of section 12.8 (the statement list, the declaration of a `var` and of a `ref`, an assignment and a swap through any paths, array casts included, a block, `return`, `while`, `match`); and the statement part of the induction step, `stmt_step` |
 | 6c | `anchored` at every type; Core-to-Core calls: `lower_call`, `lower_function` | `anchored` is defined at every type, with its lemmas (section 12.4); the call claim in its form without `ref` parameters, `call_sim`, is proved for every function that has a body: `call_step` (section 12.9); the form for the two call statements, `call_stmt_sim` (section 12.4), is proved for every function that has a body too: `call_stmt_step` (section 12.10); the two statements are proved from it (section 12.8), so that `stmt_step` is about every statement |
-| 6d | extern calls, with `extern_rep` restated (risks 19 and 21) | proved: the hypothesis `extern_rep` as section 6.2 has it, with five models that satisfy it; the relation carries it for every function without a body (`funs_rel`, section 12.3); both call claims are proved for an extern function (`call_step_extern`, `call_stmt_step_extern`, section 12.11), and so for every function of the module: `call_step_all`, `call_stmt_step_all` |
+| 6d | extern calls, with `extern_rep` restated (risks 19 and 21) | proved: the hypothesis `extern_rep` as section 6.2 has it, with models that satisfy it; the relation carries it for every function without a body (`funs_rel`, section 12.3); both call claims are proved for an extern function (`call_step_extern`, `call_stmt_step_extern`, section 12.11), and so for every function of the module: `call_step_all`, `call_stmt_step_all` |
 | 6e | the induction on the fuel, global initialisation, the first frame, the generated `main`, `codegen_correct` | proved: `sim_all`, `global_init`, `init_frame` (section 12.6) and `codegen_correct` (section 8); for it the generator refuses an array with elements at an allocatable type in a global (section 3.7) and the size check covers the data buffers of a global's value (section 3.2) |
 
 What 6a proves is the theorem `term_step` (`SimTermStep.thy`):
@@ -3520,6 +3779,22 @@ executable code), and the MiniC context `ctx` of the program and the
 encoding. The locale assumes nothing about the extern functions: the
 relation says of each that its Core function and the model that `ctx` has
 for it are related by `extern_rep` (`funs_rel`, section 12.3).
+
+The locale has one more parameter, a boolean `tight`, of which nothing is
+assumed. It says whether the simulation accounts for the blocks. When it
+holds, the relation says of every extern function that its model also
+satisfies `extern_no_leak` (section 6.2), and the claims conclude that no
+block was lost ("The accounting of blocks", section 12.4); when it does
+not, those conclusions are empty and the simulation is the one of
+`codegen_correct`, for models that may leak. Everything is proved once,
+for either value: `codegen_correct` interprets the locale at `False` and
+`codegen_no_leak` at `True` (section 12.6). The condition is a parameter
+because the new hypothesis is a predicate of its own beside `extern_rep`
+and the accounting is false for a module whose models leak; and it
+reaches the relation `mextw` of the term claims, which is defined outside
+the locale, as an argument (section 12.2). The statements of the step
+theorems below are the same for either value; the accounting is inside
+the claims.
 
 The statement claims are not used by `term_step`: a term reaches a function
 body only through a call.
@@ -3656,10 +3931,26 @@ reflexive and transitive:
   `MM_Next` keeps its liveness and its length; the stack list of the
   current scope grew by blocks that are new, live and distinct (so that
   the enclosing `scope_exit` can free them); a well-formed memory stays
-  well formed.
+  well formed; and, when the simulation is tight, `new_on_stack ms ms'`:
+  every block that is live in `ms'` and was not live in `ms` is on the
+  stack list of `ms'`, so the statements left no block that the enclosing
+  scope does not free.
 - `mext ms ms'` is `mextw (MM_Next (MS_Mem ms)) ms ms'`: no old block was
   written. It is the "extends" of the term claim: the statements of a term
   write only blocks that they allocate.
+
+The definition is `mextwt t n ms ms'`, with the boolean `t` in front of
+the last clause, and `mextt t`; inside the locale `codegen_sim`, `mextw`
+and `mext` are these at `t = tight` (abbreviations, `SimRel.thy`). The
+last clause is under a condition because the statements of a term may
+call an extern function, whose model may leave a block behind unless it
+is known not to leak. Every rule is proved for either value of `t`, under
+the name it had (`mextw_trans`, `mextw_scope_exit`, ...), so no term case
+mentions the flag. `mextw_new` reads the clause, `mextw_weaken` drops it
+(`mextwt False`), and `mextw_tightI` adds it. The clause is stated with
+"was not live" and not with "at or above the old `MM_Next`": it is then
+reflexive without `mem_wf`, and it is an instance of the accounting
+below.
 
 `mextw` with a smaller `n` is what happens *inside* a term: the arms of a
 `Match` and the right operand of a short-circuit operator run in a nested
@@ -3668,12 +3959,34 @@ the scope was entered. `mextw_scope_exit` is the rule for leaving a scope:
 if the body takes the state with an empty stack list to a state that
 `mextw n` it, the exit succeeds and the state after it `mextw n` the state
 before the scope (the blocks freed are exactly the ones the body
-allocated, and they are new). `mextw_keeps` turns `mextw n` into `keeps F`
+allocated, and they are new; with the accounting, every new block of the
+body was on its stack list, so none is live after the exit).
+`mextw_keeps` turns `mextw n` into `keeps F`
 for `F` below `n`.
 
 `mem_wf mem` says that every live block is below `MM_Next`, so that a
 fresh block is fresh (`mem_wf_fresh`); allocation, writes and frees
 preserve it.
+
+*The accounting of blocks.* `live_blocks mem` is the set of blocks that
+`mem` has. For two sets of blocks `R` and `R'`:
+
+    acct R ms R' ms' ⟷
+      (∀b. b live in ms' ⟶ (b live in ms ⟶ b ∈ R) ⟶ b ∈ set (MS_Stack ms') ∨ b ∈ R')
+
+A block that is live in `ms'`, and that either was not live in `ms` or
+was in `R`, is on the stack list of `ms'` or in `R'`. With `R` the blocks
+that some owner reaches before and `R'` those that some owner reaches
+after, it says that the step lost no block: one that it allocated and did
+not free, and one that was owned and is still live, is a block that the
+current scope frees when it is left or a block that is still owned. It is
+reflexive, monotone (`acct_mono`: smaller `R`, larger `R'`), and two
+steps compose when the second did not take a block off the stack list
+(`acct_trans`); it reads the first state through its memory only
+(`acct_stack_start`). `new_on_stack ms ms'` is `acct {} ms {} ms'`
+(`new_on_stack_acct`) and gives `acct R ms R ms'` for every `R`
+(`new_on_stack_acct_same`). Section 12.4 has the use: `R` and `R'` are
+what the mutable cells reach.
 
 *Frame lemmas.* An expression that evaluates in a state evaluates to the
 same value in every `mext` of it (`eval_expr_mext`, `eval_exprs_mext`,
@@ -3712,7 +4025,7 @@ state has:
 | `FM_GRegion` | the region of every global constant |
 | `FM_Foot` | the *footprint*: the set of blocks that the relation reads |
 | `FM_Mut` | the cells that can be written (made by `bind_mutable_local`, which a `var` declaration reaches through `bind_var_local`, in this frame or in a caller's) |
-| `FM_Heap` | the *heap blocks*: the blocks that extern calls allocated and have not freed. They are on no stack list, and no scope exit frees one |
+| `FM_Heap` | the *heap blocks*: a set that contains every block that a mutable cell reaches (blocks that extern calls allocated). They are on no stack list, and no scope exit frees one. The set is an upper bound: no clause says that a block of it is reached by a cell, or is live |
 | `FM_Bound` | for every cell, `MM_Next` when the cell was bound: what the cell reaches is a heap block or older than the cell |
 | `FM_Alias` | the *alias cells*, which have no bytes of their own: for each, the region and the type of its base (a const cell or a global) and the path of the cell's location in the base |
 | `FM_Base`, `FM_StoreBase`, `FM_Ret` | the first block and the first cell of this frame, and the region of the return buffer; read only by the statement and call claims |
@@ -3813,8 +4126,10 @@ The clauses, with the reason for each:
     the caller), but one that is older than the cell. The clause is an
     inclusion and not an equation ("the heap blocks are exactly the live
     blocks on no stack list"), so that it survives the statements of a
-    term with the frame map unchanged; exactness is the business of a
-    later theorem about leaks.
+    term with the frame map unchanged. The theorem about leaks does not
+    make it exact: its accounting is stated with what the mutable cells
+    reach (`mut_reach`, section 12.4) and not with `FM_Heap`, and is a
+    conclusion of the claims, not a clause here.
 13. `alias_ok`: an alias cell is a name for a location that is never
     written. Its base is an older const cell that has bytes of its own,
     or a global; the value of the cell is the value at the path in the
@@ -3828,16 +4143,20 @@ The clauses, with the reason for each:
     `ExternFunc` `E` with `extern_ok f E`: the module has a `FunInfo`
     `info` for `f`, the MiniC context has a model `M` for `f`
     (`MC_Externs ctx`, under the Babylon name, as `call_fun` looks it up),
-    and `extern_rep genv enc hmap info E M` (section 6.2).
+    `extern_rep genv enc hmap info E M` (section 6.2), and `tight ⟶
+    extern_no_leak genv enc hmap info E M`: when the simulation is tight,
+    the model loses no block.
     `state_matches_env` relates `IS_Functions` to the signatures only:
     there the body is some statement list that is typed. The interpreter
     runs the body it finds in the state and the generated program runs the
     lowering of the module's, so without this clause the call claim would
     be false for a related state whose function table holds another typed
     body; and it is through this clause that the hypothesis of the theorem
-    about extern functions reaches the call of one. `make_interp_state`
+    about extern functions reaches the call of one, and likewise the
+    hypothesis of the theorem about leaks. `make_interp_state`
     builds a state with the first property, the second is the hypothesis
-    of `codegen_correct` (section 8), and the interpreter never changes
+    of `codegen_correct` (section 8) and, for the last conjunct, of
+    `codegen_no_leak`, and the interpreter never changes
     `IS_Functions`, so no case has to keep the clause (`funs_rel_cong`).
     That the `ExternFunc` has `extern_fun_contract` is not in the clause:
     `state_matches_env` has it.
@@ -3873,6 +4192,15 @@ in the relation that is `alias_ok`, which is kept because neither the
 alias cell nor its base is mutable. A reference to a read-only base that
 is not lazy is a pointer to the place of the lvalue, and its cell has that
 place as its region, as for an aggregate `Let`.
+
+No clause mentions the owners of the Core state (`IS_Owned`), and none
+says that a block is live or that every live block is accounted for. The
+theorem about leaks adds no clause to the relation or to the statement
+invariant: what it needs is concluded by the claims, from the state in
+which a claim starts (section 12.4, "The accounting of blocks"). As a
+clause, "a mutable cell is an owner" would have to be kept by every
+lemma that changes the Core state, and would not be available to the
+call inside a term, which has no invariant.
 
 The relation has no MiniC typing environment and does not contain `cg_ok`
 (section 8): its clauses give the kinds and the blocks of the variables
@@ -3963,6 +4291,11 @@ and the statement invariant together (section 12.4 has the notions):
   variable), `aux_stableD` (what the frame's variables say, in any state
   that the frame clause allows);
 - two statements: `stmt_post_seq`;
+- the accounting of blocks (`SimClaims.thy`, `SimLeak.thy`; section
+  12.4): `leak_step_trans`, `leak_step_mext` (the statements of a term),
+  `leak_step_keeps`, `leak_step_grow` and `leak_step_grow_same` (a step
+  that changes no old cell), `leak_store` (a store over a value that is
+  not allocated), `leak_scope_exit`;
 - a `var` declaration (`SimStmtBind.thy`): `frame_bind_mut`, the relation
   and the invariant after `bind_var_local` (in either mode: the relation
   does not read `IS_Owned`), for a new cell in the block
@@ -3997,7 +4330,8 @@ and the statement invariant together (section 12.4 has the notions):
 - a scope exit (`SimStmtScope.thy`): `frame_scope_exit`, the relation and
   the invariant for the outer environment after `restore_scope` against
   `scope_exit`, with the frame map cut back to the surviving cells
-  (`fm_cut`).
+  (`fm_cut`); and `leak_scope_exit`, with the same premises, the body's
+  `leak_step` and `¬ scope_leaks`: the exit loses no block.
 
 ### 12.4 The claims (`SimClaims.thy`, `SimStmtCall.thy`)
 
@@ -4096,7 +4430,9 @@ arguments, the type arguments and the instantiated return type. Its
 conclusion: the statements run to some `ms'` with `names_ok`; the frame
 clause `ext_frame {} {} ms ms'` (below: nothing that existed before the
 call's statements was written or freed); `IS_World st' = MS_World ms'` for
-the state `st'` that Core returns; and `call_res_ok`: a scalar declared
+the state `st'` that Core returns; when the simulation is tight,
+`new_on_stack ms ms'` (section 12.2: the call left no block behind that
+is not on the caller's stack list); and `call_res_ok`: a scalar declared
 return type comes back as a stable expression with the value, the unit
 type as nothing with `v = CV_Record []`, anything else as a pointer into
 the return buffer with `val_at (new_blocks ms ms')` at the instantiated
@@ -4104,8 +4440,10 @@ return type. The claim has no invariant of the caller among its premises
 and concludes nothing about `st'` but its world: with no target the
 callee's write set at entry is empty, and its one user in a term, a pure
 call, has `st' = st` from Core (`pure_call_state`) and the relation from
-`frame_rel_mext`. A call that has `ref` parameters occurs only as a
-statement of its own, and has the second claim.
+`frame_rel_mext`: the frame clause, the equal worlds and `new_on_stack`
+together are `mext ms ms'` (`ext_frame_mext`). A call that has `ref`
+parameters occurs only as a statement of its own, and has the second
+claim.
 
 **`call_stmt_sim fuel f tys args`** (`SimStmtCall.thy`) is the call claim
 for the two call statements. Its premises are those of `call_sim` without
@@ -4126,8 +4464,10 @@ differs from the caller's in the footprint and the heap blocks) and
 `FM_Heap fm' ⊆ FM_Heap fm ∪ new_blocks ms ms'`; `frame_rel cg fm' st' ms'`
 and `stmt_inv cg fm' st' ms'` for the state `st'` that Core's call
 returns; `wr_le` of the write set after the call against the one before;
-and `call_res_ok` as in `call_sim`, relative to `FM_Foot fm' ∪ new_blocks
-ms ms'`. The frame clause is stated with the whole write set of the
+`call_res_ok` as in `call_sim`, relative to `FM_Foot fm' ∪ new_blocks
+ms ms'`; and `leak_step fm st ms fm' st' ms'` (below, "The accounting of
+blocks"): the call lost no block. The frame clause is stated with the
+whole write set of the
 caller and not with the locations of the `ref` arguments: the caller's
 invariant is a premise, so the arguments are inside its write set, and the
 whole write set is what `stmt_post` of the two statements asks for. What
@@ -4474,7 +4814,8 @@ existed before (`fm_kept`: the type, the region, the bound, whether the
 cell is an alias and whether it is mutable; also the function, the bases,
 the return region, the targets, the kept paths; the footprint does not shrink, a freed
 block stays in it); a heap block that is new to the frame map is a new
-block; the relation and the invariant hold for the state that Core gives
+block; nothing was lost, `leak_step fm st ms fm' (result_state res) ms'`
+(below); the relation and the invariant hold for the state that Core gives
 (with the environment after the statement, or with some environment of
 the same return kind after a return, because the generator's environment
 after a list describes variables that the state no longer has); the write
@@ -4491,6 +4832,108 @@ so the value may reach blocks outside the buffer, and a scope that the
 `return` leaves may free some of them. The caller (stage 6c) has the
 check: a value that passed it reaches no block, and then bytes that
 represent it in one memory represent it in every memory.
+
+**The accounting of blocks.** This is what `codegen_no_leak` (section 8)
+is proved from. It is one conclusion of the statement and call claims,
+and one clause of `mext` for the terms; no claim has a premise for it,
+and the relation and the invariant are as they are without it.
+
+`mut_reach fm st ms` is what the mutable cells reach: the union of
+`cell_reach` over the cells of `FM_Mut fm`, each at its type and region
+in the memory of `ms` with its value in `st`. These are the blocks that
+the frames own. For a step from `(fm, st, ms)` to `(fm', st', ms')`:
+
+    leak_step fm st ms fm' st' ms' ⟷
+        (∀a ∈ FM_Mut fm'. length (IS_Store st) ≤ a ⟶ a |∈| IS_Owned st')
+      ∧ (∀a < length (IS_Store st). a |∈| IS_Owned st ⟶ a |∈| IS_Owned st')
+      ∧ (tight ⟶ acct (mut_reach fm st ms) ms (mut_reach fm' st' ms') ms')
+
+- A mutable cell that was made since the start is an owner of the Core
+  state (`IS_Owned`, section 10). This is the link between the frame map
+  and Core's rule L1: when the scope of such a cell is left, Core has
+  checked that it holds no allocated value.
+- A cell that was an owner is one still.
+- When the simulation is tight, the blocks are accounted for (`acct`,
+  section 12.2): a block that is live at the end, and that either was not
+  live at the start or was reached by a mutable cell then, is on the
+  stack list of the current scope or is reached by a mutable cell now.
+  So a block that the step allocated is one that the scope will free or
+  one that a cell owns, and a block that a cell owned was freed or is
+  still owned.
+
+Why this form. It is stated from the start state of the claim, so it
+needs no premise ("every heap block is reached by a cell" as an
+invariant would be one, and would have to hold where a claim is used).
+It does not mention `FM_Heap`, which stays an upper bound (section 12.3).
+It composes by itself: `leak_step_trans` needs `fm_kept` of the second
+step, a store that did not shrink in the first, and a stack list that
+lost no block in the second, all of which the claims conclude anyway.
+And at the end of the run it is the theorem: the first frame has no
+mutable cell, so for the call of `main` it says that every new live
+block is on the stack list of the generated `main`.
+
+The first two conjuncts are about owners and not about blocks, and they
+hold whether or not the simulation is tight. "Every mutable cell is an
+owner" is not a clause of the relation, though it would hold: every lemma
+that changes the Core state under the relation would then owe a fact
+about `IS_Owned`, where now only the two declarations and the exits say
+anything of it. Nor is it a clause of the statement invariant: the call
+inside a term (`call_sim`) has no invariant and needs it of the callee's
+cells. Stated from the start state it is needed of new cells only, and
+the cells that a scope exit drops are new since the entry of the scope.
+
+How a claim gets it:
+
+- *The statements of a term* lose nothing: `mext` gives `new_on_stack`
+  and keeps the footprint, so the cells reach what they reached
+  (`mut_reach_keeps`, `leak_step_mext`). `leak_step_keeps` is the same
+  for any step that leaves the Core state and the frame map alone.
+- *A step that changes no old cell* (`leak_step_grow`, `SimLeak.thy`):
+  every new block is on the stack list, the footprint is kept, the old
+  cells have their values, and the frame map keeps them (`fm_kept`). New
+  cells may have been made; a new mutable cell has to be an owner, which
+  is what the two declarations show (`interp_VarDecl_owner`,
+  `interp_VarDeclCall_owner`: the module is ghost free and the state is
+  in `NotGhost` mode, so the declaration is executable). The new cell
+  reaches nothing, which `acct` does not even need.
+- *A store* (`leak_store`, `SimLeak.thy`), with the premises of
+  `frame_store` (section 12.8) and one more: the value that is replaced
+  is not allocated (L2). `frame_store` says that the cell reaches no more
+  after the store than before. That it reaches no less is by counting
+  (section 4, "Counting"): the cell owns what it reaches before and
+  after (`mut_cell_card`), `nblk_update` says that the count changed by
+  the difference of the new part and the old, and both are 0
+  (`unalloc_nblk` for the old part, `reach_empty_nblk` for the new). A
+  subset of a finite set with the same number of elements is the set.
+  Every other mutable cell is unchanged.
+- *A swap* (`leak_swap`, `SimStmtSwap.thy`): the same count over all
+  mutable cells at once (`mut_reach_card`: they are apart, so the union
+  has the sum of the counts). `frame_swap` bounds the union after the two
+  writes by the union before; Core's two updates exchange two parts of
+  one type, so the sum of the counts is the same (`nblk_update` twice).
+  Core has no rule for a swap and none is needed.
+- *A scope exit* (`leak_scope_exit`, `SimStmtScope.thy`): below.
+- *Two steps*: `leak_step_trans`; in `stmt_post_seq` and `stmt_res_seq`
+  the first step's `leak_step` is one more premise.
+- *The calls*: sections 12.9 to 12.11.
+
+*The scope exit* is where L1 is used. The body's claim gives `leak_step`
+from the state at the entry (with an empty stack list, which the clause
+does not read: `leak_step_stack`) to the body's last state, and the Core
+exit succeeded, so `¬ scope_leaks st st'`. A block that is live after
+the MiniC exit was live before it and was not on the body's stack list,
+which the exit freed; so by the body's accounting a mutable cell reached
+it. That cell is not one that the exit drops: a dropped cell was made in
+the scope, so it is an owner (first conjunct), so Core checked that its
+value is not allocated, and a mutable cell whose value is not allocated
+reaches no block (`mut_unalloc_reach`, from `unallocated_reach_empty`: a
+mutable cell has a complete type). So the cell survives, and it reaches
+after the exit what it reached before (`sx_cell_reach`). Without L1 this
+is where a block would stay live with nothing reaching it.
+`stmt_res_scope`, `stmt_post_scope` and `arms_stmt_run` take `¬
+scope_leaks` as a premise; the cases get it from the interpreter's
+equation by the `simp` that reads a successful `leave_scope` as
+`restore_scope` (`leave_scope_case_Inr`).
 
 ### 12.5 The term cases
 
@@ -4584,8 +5027,8 @@ call from the claim `call_stmt_sim` (section 12.4), and both call claims
 are proved for every function of the module (sections 12.9 to 12.11). The
 induction on the fuel is `sim_all` (section 12.1). What this section
 describes is the start of the run, where the relation is established for
-the first time, and the end of the proof of `codegen_correct` (section
-8).
+the first time, and the end of the proof of `codegen_correct` and of
+`codegen_no_leak` (section 8), which is one proof (`run_main`).
 
 | Theory | Contents |
 | --- | --- |
@@ -4595,7 +5038,8 @@ the first time, and the end of the proof of `codegen_correct` (section
 | `GlobalInitValue.thy` | one lemma for each form of value (`claim_scalar`, `claim_extern`, `claim_variant`, `claim_record`, `claim_fixed_array`, `claim_desc_empty`, `claim_desc_data`) and `init_value_claim` |
 | `GlobalInit.thy` | `global_block`, `globals_run`, `global_init` |
 | `InitFrame.thy` | the locale `codegen_start`, the frame map `init_fm`, `init_frame` |
-| `CodeGenCorrect.thy` | `codegen_correct` |
+| `CodeGenCorrect.thy` | `run_main`, `codegen_correct` |
+| `CodeGenNoLeak.thy` | `codegen_no_leak` |
 
 **Global initialisation** (`global_init`, in the locale `codegen_sim`).
 For the globals and the initialisation statements `init` of the generated
@@ -4606,8 +5050,11 @@ state `ms0` that has the same globals, locals, stack and world and a
 well-formed memory, in which every name of the global environment is in
 `fun_used`, and in which every global of the module is bound as
 `global_decl` says, to a block of its own, where its value is represented
-at its type (`cell_rep`). Nothing else about how `ms0` was made is used
-afterwards.
+at its type (`cell_rep`); and the live blocks of `ms0` are those of the
+allocated memory `mem0`, because the initialisation stores into the
+blocks of the globals and allocates and frees nothing (the memories of
+the initialisation are `shaped`, below). Nothing else about how `ms0` was
+made is used afterwards.
 
 - *The allocation* (`alloc_globals_ok`). `alloc_globals` gives the k-th
   entry of the list the k-th new block, zero-filled, of the width of the
@@ -4659,7 +5106,8 @@ afterwards.
 **The first frame** (`init_frame`, in the locale `codegen_start`, which
 extends `codegen_sim` by the state `st` with `make_interp_state w
 coreExterns externAlloc m = Inr st` and by the hypothesis of the theorem
-about extern functions, for the models of the context). For a state `ms0`
+about extern functions, for the models of the context: the contract,
+`extern_rep`, and `tight ⟶ extern_no_leak`). For a state `ms0`
 as `global_init` gives it:
 
     frame_rel (par_cg mainName cf info 0) (init_fm ms0) st ms0
@@ -4685,7 +5133,8 @@ because `main` has no type parameter; `funs_rel` (14) says that the
 functions of the state are the module's (`build_interp_funs`) and that
 each function without a body has `extern_ok`, which is the other half of
 the hypothesis, instantiated at the function (`st_funs_rel`); `gvars_ok`
-(15) is `global_init`'s.
+(15) is `global_init`'s. The frame map has no mutable cell, so
+`mut_reach` of it is empty.
 
 **The call of `main` and the end.** `check_main` gives the Core `main` no
 type parameter, no parameter and the unit return type, so `lower_call`
@@ -4697,7 +5146,26 @@ are about empty lists. Its conclusion gives the run of the call from
 the call is that of `ms0`, which is empty, extended by live blocks. Then
 `MS_Return (Some 0)`; `calls_fun` for the generated `main`, with
 `check_return` at `int32_t` and the exit of a scope whose blocks are
-live; and `run_program_def`.
+live; and `run_program_def`. This is `run_main` (`CodeGenCorrect.thy`,
+in `codegen_start`), which concludes the run of the program and `tight ⟶
+live_blocks mem' = live_blocks mem0`.
+
+*The live blocks at the end.* When the simulation is tight, `call_sim`
+also gives `new_on_stack ms0 ms'`: a block that is live after the call
+and was not live in `ms0` is on the stack list of the generated `main`,
+which the return frees. A block that was live in `ms0` is live with its
+length after the call (`ext_frame {} {}`), is on no stack list (the list
+of `ms0` is empty and grew by new blocks), and so is live at the end.
+Hence the live blocks of the final memory are those of `ms0`, which are
+those of `mem0` (`global_init`). An extern `main` is covered by the same
+claim: it has no `ref` parameter, so `extern_no_leak` says that its
+model leaves no new block.
+
+`codegen_correct` and `codegen_no_leak` interpret `codegen_start` at
+`tight = False` and at `tight = True`. At `False` the hypothesis of the
+locale about extern functions is that of `codegen_correct`; at `True` it
+is that with `extern_no_leak` for every model, which the two hypotheses
+of `codegen_no_leak` give together.
 
 **What the start found.** Two things, both about the value of a global.
 An array with elements at an allocatable type cannot be represented when
@@ -4820,6 +5288,7 @@ are proved from the interface of section 12.3 and do not unfold
 | `SimPlaceSwap.thy`, `SimPlaceSame.thy` | the exchange of two leaves of a node (`exchange_node`) and below a target (`exchange_target`); one leaf replaced and then a write apart (`part_update`, `target_part_update`); a target that neither write is below (`target_untouched`); two paths that differ in casts only lead to one place and one value (`same_place`, `same_path_value`) |
 | `SimStmtChange.thy`, `SimStmtSwapFrame.thy` | `frame_change` and `frame_swap` (section 12.3) |
 | `SimStmtLower.thy` | what does not depend on the states: the helpers of `lower_stmt` only add names (`lower_stmt_used_le`); the environment after a statement is the one that the typing gives (`lower_stmt_env`); introduction and elimination rules for the claims and for `stmt_post`; the size hypotheses of the parts |
+| `SimLeak.thy` | the accounting of blocks (section 12.4) for a step that changes no old cell and for a store: `cell_card`, `mut_cell_card`, `mut_reach_card`, `unalloc_nblk`, `reach_empty_nblk`, `leak_step_grow`, `leak_step_grow_same`, `leak_store`. It is the first import of the theories that use it |
 | `SimStmtList.thy` | `stmts_sim_Nil`, `stmts_sim_Cons` |
 | `SimStmtDecl.thy` | the declaration of a local with the store of its first value (`decl_init_run`); `stmt_sim_VarDecl_Var` |
 | `SimStmtAssign.thy` | `stmt_sim_Assign` |
@@ -4834,7 +5303,9 @@ are proved from the interface of section 12.3 and do not unfold
 | `SimStmtCall.thy` | the claim `call_stmt_sim` (section 12.4); the result of a call as the result of a term (`call_res_expr_ok`) and its cast (`cast_result_run`, `call_res_cast`); the declaration of a local that holds the unit value, with nothing to store (`decl_unit_run`); `stmt_sim_VarDeclCall`, `stmt_sim_AssignCall` |
 | `SimStmtStep.thy` | the cases in which `lower_stmt` fails (fuel 0 is in the claims; a `Ghost` flag; the six ghost forms), and `stmt_step`: the two statement claims at fuel `n` from the claims below `n`, for every statement |
 
-How the cases go:
+How the cases go. Each case also concludes `leak_step` (section 12.4,
+"The accounting of blocks", which says how); below it is mentioned where
+the case has something of its own to show.
 
 - *The statement list.* The relation and the invariant that the first
   statement leaves are the premises of the rest, for the environment that
@@ -4843,7 +5314,8 @@ How the cases go:
   first statement, and `stmt_post_seq` turns it into one about the write
   set before it (`ext_frame_trans` with `wr_le`; the stack list of the
   state between holds no block of the write set, because the write set's
-  blocks are heap blocks). A `Return` in the first statement leaves the
+  blocks are heap blocks). The two `leak_step`s compose
+  (`leak_step_trans`). A `Return` in the first statement leaves the
   rest undone, and its conclusion is the conclusion of the list.
 - *The declaration of a `var`.* The initialiser is in a value position, at
   a complete type: its value reaches no block (`value_position_reach`).
@@ -4857,7 +5329,10 @@ How the cases go:
   region is the block of the new variable, its bound the current
   `MM_Next`, and it is mutable. The new cell is a new piece of the write
   set, in a new block and reaching nothing, which `wr_le` allows; the
-  older const cells are apart from it because it is in a new block.
+  older const cells are apart from it because it is in a new block. No
+  block is lost (`leak_step_grow`): the statements are `mext`, the old
+  cells are untouched, and the new cell is an owner
+  (`interp_VarDecl_owner`).
 - *An assignment.* The statements of the right-hand side and of the
   address are `mext`; the relation and the invariant survive them with
   the same write set (`stmt_inv_mext`, `frame_wr_mext`). The lvalue
@@ -4876,7 +5351,11 @@ How the cases go:
   the target whose path the path extends), which gives the frame clause.
   The pieces after the store have the ranges they had and reach no more.
   These are the hypotheses of `frame_change` (below, with the swap) for a
-  change of one cell, and `frame_store` is that instance of it.
+  change of one cell, and `frame_store` is that instance of it. That the
+  cell reaches no *less* is `leak_store`: the value that Core read at the
+  left-hand side before the update is not allocated (L2: the equation
+  gives `overwrite_error .. = None`), and then the count of the cell's
+  blocks is unchanged (section 12.4).
 - *The two statements with a call* (`VarDeclCall`, `AssignCall`). The
   claim `call_stmt_sim` at the lower fuel gives the state after the
   call's statements: the caller's relation and invariant for the state
@@ -4907,7 +5386,12 @@ How the cases go:
   the variable is declared and holds the unit value, which has no bytes
   (`decl_unit_run`); and Core's update of the left-hand side with the unit
   value puts back the value that was there (`update_value_at_path_same`),
-  so the state after the call is the state after the assignment.
+  so the state after the call is the state after the assignment. The
+  accounting is the call's `leak_step` composed with that of the
+  declaration (`leak_step_grow`, the new cell an owner by
+  `interp_VarDeclCall_owner`) or of the store (`leak_store`, with the
+  value at the left-hand side read in the state after the call, as L2
+  reads it).
 - *The update along a path with array casts* (`SimPlaceUpdate.thy`).
   `path_loc` has no location for a cast that changes the category of an
   array, so the update is proved along `place_of`, one node at a time. A
@@ -4989,7 +5473,13 @@ How the cases go:
   invariant from these descriptions; it asks that the union of what the
   mutable cells reach has not grown, and not each cell's reach, because a
   swap of two cells exchanges what they reach (`wr_le` allows the same of
-  the pieces).
+  the pieces). For the same reason the accounting of a swap is about the
+  union (`leak_swap`): the mutable cells are apart and own what they
+  reach, so the union has as many blocks as the cells' values have arrays
+  with a data block (`mut_reach_card`); Core's two updates put each of
+  two values of one type where the other was, so that number is the same
+  after the swap (`nblk_update`, twice); and the union after is inside
+  the union before. So they are equal, and a write allocates nothing.
 
   In the third case (`frame_swap_same`) nothing changes. The two values
   are equal: they differ at most in the flag of an array value, which
@@ -5005,8 +5495,9 @@ How the cases go:
   is there.
 - *A block.* The body's claim is used from the state with an empty stack
   list, in `cg_nested cg` (`stmt_inv_stack`, `stmt_inv_nested`). The Core
-  exit is `leave_scope`, and a successful one is `restore_scope` (that it
-  dropped no allocated owner is not used). Then
+  exit is `leave_scope`, and a successful one is `restore_scope` and
+  dropped no allocated owner (`¬ scope_leaks`), which the accounting of
+  the exit uses (`leak_scope_exit`, section 12.4). Then
   `frame_scope_exit`: `scope_exit` succeeds and frees exactly the blocks
   that the body declared; the cells that survive `restore_scope` are the
   ones that existed before, with the regions they had (`fm_kept`), and
@@ -5026,7 +5517,8 @@ How the cases go:
   `MS_Return None`; the stability clause gives the pointer, `ret_buf_ok`
   a writable region outside the footprint, so the copy keeps the relation
   and the invariant (`frame_rel_keeps`), and the frame clause admits the
-  write (`ret_range`).
+  write (`ret_range`). Nothing is lost (`leak_step_keeps`): the copy
+  allocates nothing and keeps the footprint.
 - *`while` and `match`.* The body of a loop and the arm of a match are
   nested scopes: the claim of the list in `cg_nested cg` from the state
   with an empty stack list, then the scope exit, as in a block
@@ -5035,7 +5527,9 @@ How the cases go:
   iteration, and on the last one by the scope exit that `MS_Break` passes
   through (`frame_scope_break`); the next iteration is `stmt_sim` at lower
   fuel for the same statement, and the frame clauses of the iterations
-  compose (`stmt_res_seq`). The tag and the conditions of a match are
+  compose (`stmt_res_seq`), as do their `leak_step`s. Each exit is a
+  `leave_scope` in Core, and the cases hand `¬ scope_leaks` to
+  `stmt_res_scope` and `arms_stmt_run`. The tag and the conditions of a match are
   those of the term form (`SimTermMatch.thy`).
 - *The declaration of a `ref`.* Core and the generator each choose
   between two things, independently. Core looks at the base variable of
@@ -5090,7 +5584,9 @@ How the cases go:
   lazy does not pass through a cast of an array with an allocatable
   dimension: the generator refuses that declaration (`CGE_RefCast`,
   section 3.5), because the pointer would not be stable (a swap of two
-  allocatable arrays moves their data).
+  allocatable arrays moves their data). Neither kind of `ref`
+  declaration makes a mutable cell or changes an old one, and its
+  statements are `mext`, so nothing is lost (`leak_step_grow_same`).
 
   The declaration also establishes clause 8 of the invariant for the new
   variable (`SimRefApart.thy`). For a lazy reference the pointer variable
@@ -5137,7 +5633,7 @@ scalar result the store into the result variable.
 | `SimCallArgs.thy` | the arguments as `lower_call` lowers them (`call_args_sim`): `place_sim` for a parameter that is passed by pointer, `term_sim` for a scalar one; every result is valid after the last statement (`arg_ok`) |
 | `SimCallPure.thy` | entering: `call_enter_pure`, the relation, the statement invariant and `names_ok` between the two states that the body starts in |
 | `SimCallRet.thy` | leaving: `call_leave_pure`, from `stmt_post` of the body in its `Return` branch |
-| `SimCallStep.thy` | the `MS_Call`: `call_done` (what the `MS_Call` of a function without `ref` parameters has done, whatever was called), `call_run_pure` (entering, the body by `stmts_sim`, leaving; it concludes `call_done`), `callee_szok` (the size hypothesis of the body), `call_core_args` (Core's side up to the point where the callee matters) and `call_core_pure` (Core's side of a successful call of a function with a body), `ext_frame_call` (the frame clause of the whole call) |
+| `SimCallStep.thy` | the `MS_Call`: `call_done` (what the `MS_Call` of a function without `ref` parameters has done, whatever was called; when the simulation is tight, no block that it made is live after it) and `call_done_new`, `call_run_pure` (entering, the body by `stmts_sim`, leaving; it concludes `call_done`), `callee_szok` (the size hypothesis of the body), `call_core_args` (Core's side up to the point where the callee matters) and `call_core_pure` (Core's side of a successful call of a function with a body), `ext_frame_call` (the frame clause of the whole call) |
 | `SimCallClaim.thy` | what the typing of a call gives (`call_ret_well_kinded`, `call_ret_complete`, `call_result_typed`), the arguments up to the `MS_Call` (`call_mid_args`), the arguments and the call from the state after the declaration (`call_mid_ok`, and `call_mid_pure`, which concludes it), the end of the claim from `call_mid_ok` (`call_sim_tail`), `call_sim_body`, `call_step` |
 
 *What does not depend on the callee.* The proof is split at the point
@@ -5231,6 +5727,27 @@ which is live with its length. The world of the final state is the world
 of the state that Core returns (`fr_world` of the callee's relation at its
 end).
 
+*No block of the call is left* (the last conjunct of `call_done`: when
+the simulation is tight, no block from `MM_Next` of the state `ms1` of
+the `MS_Call` on is live after it). Such a block, if it is live after
+the exit, was not on the callee's stack list, so by the body's
+`leak_step` (from the entry state, in which the new blocks are the
+parameters', which are on the stack list) a mutable cell reaches it at
+the end of the body. A cell of the callee is an owner (the first
+conjunct of `leak_step`), and Core's `leave_scope` at the end of the
+body found no allocated value in it (`¬ scope_leaks st post`, which
+`call_core_pure` hands on), so it reaches nothing (`mut_unalloc_reach`).
+A cell of the caller holds the value it held at the entry, since the
+function has no `ref` parameter (`call_core_pure` also says that the
+body changed no cell of the caller), in blocks that the body did not
+write; so it reaches what it reached, which are heap blocks older than
+the call. Hence there is no such block. `call_done_new` turns this into
+the claim's `new_on_stack ms ms2` from the state `ms` before the
+arguments: a block that is live after the call and was not live in `ms`
+is older than the `MS_Call`, was live in `ms1` (the return buffer is),
+and so is a block of the arguments' statements, on the caller's stack
+list.
+
 *The result and the frame clause* (`call_sim_tail`). The frame clause of
 the claim, `ext_frame {} {}`, is from the state before the call's
 statements (`ext_frame_call`): relative to it the return buffer and the
@@ -5252,7 +5769,10 @@ back, and the typing of the value makes it `CV_Record []`.
 statement invariant; the aliasing check of the call (it compares a `ref`
 argument with another argument); the second reading of `lower_addr`
 (`lvalue_sim`); and any statement about the Core state that the call
-returns other than its world.
+returns other than its world. The accounting needs no invariant either:
+`leak_step` of the body is a conclusion of `stmts_sim`, and what it says
+of the caller's cells is used only to see that they reach no block of
+the call.
 
 ### 12.10 The call of a function with `ref` parameters
 
@@ -5283,7 +5803,7 @@ extended).
 | `SimCallEmpty.thy` | where a place of no bytes is: no pointer variable points into a block that the frame may free (`ptr_var_out`), where a walk ends that ends with casts (`cast_end`), the place of a component and the blocks below its node (`child_block`) |
 | `SimCallEnterInv.thy` | the locale `call_entry` (the hypotheses of the entry) and the callee's invariant on entry, clause by clause |
 | `SimCallView.thy` | the locale `call_exit`, which extends it with what the body's `stmt_post` gives: the caller's relation and invariant in the callee's final memory (`call_view`) |
-| `SimCallStmt.thy` | what the `MS_Call` gives (`call_out`, for the Core state that the call returns); the call site (the locale `call_site`: what holds in the state in which the arguments have been evaluated, whatever is called; `call_args_apart`, `call_mid_site`); the `MS_Call` of a function with a body (`call_run`); the arguments and the `MS_Call` (`call_stmt_mid_ok`, and `call_mid`, which concludes it); the end of the claim (`call_finish`, `call_stmt_sim_tail`); the claim (`call_stmt_sim_body`, `call_stmt_step`) |
+| `SimCallStmt.thy` | the accounting from the call to the callee's final state (`cv_leak`); what the `MS_Call` gives (`call_out`, for the Core state that the call returns, with `leak_step`); the call site (the locale `call_site`: what holds in the state in which the arguments have been evaluated, whatever is called; `call_args_apart`, `call_mid_site`); the `MS_Call` of a function with a body (`call_run`); the arguments and the `MS_Call` (`call_stmt_mid_ok`, and `call_mid`, which concludes it); the end of the claim (`call_finish`, `call_stmt_sim_tail`); the claim (`call_stmt_sim_body`, `call_stmt_step`) |
 
 *Entering a frame with targets.* Section 12.9 has the frame map
 and the entry of a callee without `ref` parameters. The two first steps
@@ -5355,7 +5875,13 @@ alike. What the `MS_Call` then has to deliver is `call_out`, for the Core
 state that the call returns; the arguments with the `MS_Call`, from any
 state after the declaration, are `call_stmt_mid_ok`, and the end of the
 claim (`call_stmt_sim_tail`, with `call_finish`) is proved from it for
-both kinds of function. The entry does not ask for a body either
+both kinds of function. `call_out` includes the accounting of the
+`MS_Call`, `leak_step fm st ms1 fm2 st' ms2` from the state `ms1` in
+which the arguments have been evaluated (`co_leak`); the end of the
+claim composes it with the arguments' statements, which are `mext`
+(`leak_step_mext`, `leak_step_trans`), and, for a scalar result, with
+the store into the result variable, a write outside the footprint
+(`leak_step_write_out`). The entry does not ask for a body either
 (`call_entry` needs the parameter names, the bound parameters and Core's
 binding of the arguments), which section 12.11 uses. The rest of this
 section says how the entry and the exit go.
@@ -5445,6 +5971,23 @@ on, with its view `b` live), the write set that it hands down is its
 target, 4 bytes, and not the cell of `r`: this is why the frame clause of
 the call claim is not stated with whole cells. `ret_ok` gives
 `call_res_ok`.
+
+*No block is lost by the call* (`cv_leak`, in the locale `call_exit`,
+stated in `SimCallStmt.thy`; `call_run`). Three steps. From the state
+`msE` of the call to the callee's final state in the caller's shape
+(`fmv`, `str`, `msv`, below): `cv_leak`, from the body's `leak_step` and
+`¬ scope_leaks st post`, which `call_core` hands on. A block that is
+live when the body has returned and is not on the callee's stack list is
+reached by a mutable cell then: by the body's accounting, since a block
+of the entry state is a parameter's, on the stack list, or older than
+the call, and then a cell of the caller reached it. That cell is not one
+that the callee made (an owner in which Core found no allocated value
+reaches nothing), and a parameter's cell is not mutable; so it is a cell
+of the caller, which the view has as the callee left it. Then the exit
+of the callee's frame, which is the exit of a scope: `leak_scope_exit`
+(section 12.4) with the premises that `call_leave` gives to
+`frame_scope_exit`. Then from `msE` back to `ms1`: the two differ in
+the return buffer, which is live in both and outside the footprint.
 
 What is proved of the exit (`SimCallView.thy`, in the locale `call_exit`).
 The callee's final state is looked at in the caller's shape (section
@@ -5744,7 +6287,7 @@ for the store that `apply_ref_updates` gives.
 | `SimLeaves.thy` | several parts of a value replaced at once: leaves (`MLeaf`, `leaf_ok`, `leaves_apart`, `node_frame`), `leaves_update`, `desc_kept`; Core's updates of the `ref` arguments in one cell as updates at leaves (`rupds`, `leaf_val`, `apply_ref_updates_cell`) |
 | `SimLeafLoc.thy` | a location whose path ends in casts, seen from the node at its path without casts: `casts_shape`, `casts_update`, `rupds_root`, `desc_leaf`, `place_of_nocast_unique`, `loc_subnode`; the leaf that stands for a `ref` argument (`casts_leaf`); the piece of such a location after the node has changed (`casts_piece`); `casts_alloc` |
 | `SimCallExtArgs.thy` | the typing of the state that a call returns (`call_state_typed`); the pieces of the call at a call site (`xpcs`); the locale `ext_entry` (the call site as the entry of a frame without cells); the premise of the hypothesis (`xs_args_rep`) |
-| `SimCallExtRun.thy` | the locale `ext_exit` (what the hypothesis says of the memory that the model handed back): the states, the frame clause, the heap blocks, the `ref` arguments as the caller sees them; the locale `ext_root` (a node of the caller and the arguments below it: `xr_leaf`, `xr_new`); the cells (`xx_cell`), the targets (`xx_target`) and the pieces (`xx_piece`, `xx_pdisj`) after the call; `xx_after`; the `MS_Call` (`xs_call`) |
+| `SimCallExtRun.thy` | the locale `ext_exit` (what the hypothesis says of the memory that the model handed back): the states, the frame clause, the heap blocks, the `ref` arguments as the caller sees them; the locale `ext_root` (a node of the caller and the arguments below it: `xr_leaf`, `xr_new`); the cells (`xx_cell`), the targets (`xx_target`) and the pieces (`xx_piece`, `xx_pdisj`) after the call; `xx_after`; counting what the updates change (`desc_count`, `piece_reach_card`, `nblk_rupds`, `ref_updates_typed`, `xx_arg_card`, `xx_cell_eq`) and `xx_leak`; the `MS_Call` (`xs_call`) |
 | `SimCallExtStmt.thy` | `call_run_extern_any`, `call_mid_extern_any`, `call_stmt_sim_extern`, `call_stmt_step_extern`; `call_step_all`, `call_stmt_step_all` |
 
 *The function that is called.* `generated_extern` gives the `MFun`, and
@@ -5777,7 +6320,10 @@ footprint with no block set, so `region_apart` holds block by block and
 no block says that every older block is as it was except the buffer's;
 `MM_Next`, `mem_wf` and the world are conclusions of the hypothesis; and
 of `results_rep` only the clause about the result is used. `ext_frame {}
-{}` says nothing of new blocks, so the model may allocate. The rest is
+{}` says nothing of new blocks, so the model may allocate; when the
+simulation is tight, `extern_no_leak` says that it kept none: with no
+`ref` parameter `results_X` is empty, so no block from `MM_Next` on is
+live in `mem'`, which is the last conjunct of `call_done`. The rest is
 `call_sim_tail`.
 
 *Core's side with `ref` parameters* (`call_core_extern`, from
@@ -5794,6 +6340,10 @@ The fold of `process_one_arg` succeeds for an extern function too; its
 result is not used by Core, and the lemma hands it on because the entry
 below is stated with it. That `st'` is typed with the store typing of the
 caller is type soundness (`call_state_typed`), and so is the type of `v`.
+The lemma also hands on `extern_fun_well_typed genv info E` (from
+`state_matches_env`), which types the updates `us` at the types of the
+`ref` parameters (`ref_updates_typed`); the accounting below needs them
+typed one by one.
 
 *The premise of the hypothesis at a call site* (`xs_args_rep`). The call
 site (`call_site`, section 12.10) is looked at as the entry of a callee
@@ -5866,7 +6416,10 @@ heap blocks that are in no piece of the call, and what the updates reach
 a model that overwrites a descriptor) leaves the heap blocks; a block
 that the model allocated and no update reaches is in no set. That a
 reached block is below the new `MM_Next` is `rep_val_reach_below`: the
-hypothesis bounds the new blocks from below only.
+hypothesis bounds the new blocks from below only. `extern_rep` allows a
+model to drop a block or to keep one back; that it did neither is the
+other hypothesis, and the accounting of the call ("No block is lost by
+the model", below) does not go through `FM_Heap`.
 
 - *A protected cell* (`xx_prot`) is frozen in every state that the frame
   clause allows (`prot_in_frozen`).
@@ -5991,6 +6544,47 @@ values of those (`xx_tag`); no argument is below two pieces
 (`xx_bl_disj`), which with the clause about two updates gives that two
 pieces reach no block in common.
 
+*No block is lost by the model* (`xx_leak`, `SimCallExtRun.thy`: the
+`leak_step` of `call_out`). The locale `ext_exit` has three assumptions
+for it: the updates are typed (`ust`), and the two clauses of
+`extern_no_leak` under `tight` for the memory that the model handed back
+(`nl1`, `nl2`); `xs_call` supplies them from `extern_ok`. `xx_cell`
+bounds what a mutable cell `c` reaches after the call from above: what
+it reached, less what the old values of the `ref` arguments in it
+reached (`xold n`), plus what their updates reach (`xnew n`).
+`xx_cell_eq` makes it an equation, by counting as for an assignment
+(section 12.4):
+
+- Core's updates of the `ref` arguments in one cell are updates at paths
+  that are apart, so they change `nblk` of the cell's value by the sum of
+  the differences between the new values and the old (`nblk_rupds`, from
+  `nblk_update`; this is where each update has to be typed, because the
+  value after one update is the container of the next).
+- The old value of a `ref` argument is a node of its cell (`gnode_walk`,
+  section 12.10), so it owns what it reaches; the new value owns what it
+  reaches by `results_rep`. So each piece is finite and has `nblk` of the
+  value blocks (`piece_reach_card`, `xx_arg_card`), up to one: the piece
+  of a view `T[]` leaves out the block of the data, which `nblk` counts.
+  `desc_count` is that one block, a function of the type and the bytes
+  of the descriptor, and the descriptor has the same bytes before and
+  after the call (`results_rep`), so it cancels.
+- The pieces `xold n` of the arguments in a cell are apart and inside
+  what the cell reached, and the `xnew n` are apart from each other and
+  from what the cell still reaches. So the right-hand side has as many
+  blocks as the cell's new value, which is what the cell reaches after
+  the call (`cell_card`); a finite set inside another with as many
+  elements is that set.
+
+Then the accounting. `results_X` is the union of the `xnew n`
+(`xx_resX`). A block that is live in `mem'` and was not live before is
+at or above the old `MM_Next` (`mem_wf`), so the first clause of the
+hypothesis puts it into some `xnew n`, and the cell of that argument
+reaches it. A block that a mutable cell reached before and that is live:
+if it is a block of a piece of the call, the second clause puts it into
+some `xnew n`; if it is not, it is in no `xold n`, and the cell that
+reached it still does. The stack list is not involved: a model declares
+nothing.
+
 *The shapes.* `alloc_array(a, n)` and `free_array(a)` for a local `a`:
 the piece of the call is the caller's piece of the cell; the cell is the
 root and the argument the leaf at the empty path; the freed block leaves
@@ -6016,6 +6610,11 @@ the protected cells, the pending temporaries of an enclosing term);
 representation and the ownership of each update (the leaves), the bound
 on what its piece reaches (`wr_le`, `heap_ok`), the unchanged descriptor
 (positions 2 and 3), that two updates reach no block in common (`mut_owned`,
-`pieces_ok`), and the result. `extern_fun_contract` is not used directly:
+`pieces_ok`), and the result. Of `extern_fun_contract` the typing clause
+is used for the updates (the accounting); otherwise
 the typing of the returned state and of the result is type soundness of
-the call, which has the contract through `state_matches_env`.
+the call, which has the contract through `state_matches_env`. Of
+`extern_no_leak` both clauses are used, and only when the simulation is
+tight; they are used together with `extern_rep` (the ownership of each
+update, that two updates reach no block in common, and the unchanged
+descriptor of a view).
