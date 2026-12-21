@@ -1,5 +1,5 @@
 theory SimStmtAssign
-  imports SimStmtStore SimStmtLower SimTermStore SimTermProj
+  imports SimLeak SimStmtStore SimStmtLower SimTermStore SimTermProj
 begin
 
 (* ========================================================================== *)
@@ -210,6 +210,7 @@ proof (rule stmt_simI)
     and vp: "value_position st (interp_term d k st t) = Inr v'"
     and upd: "update_value_at_path (IS_Store st ! adr) path v' = Inr w"
     and res: "res = Continue (st \<lparr> IS_Store := (IS_Store st)[adr := w] \<rparr>)"
+    and ow: "overwrite_error st (get_value_at_path (IS_Store st ! adr) path) = None"
     by (auto split: sum.splits prod.splits simp: Let_def)
   let ?st' = "st \<lparr> IS_Store := (IS_Store st)[adr := w] \<rparr>"
   note ev = value_position_InrD[OF vp]
@@ -218,6 +219,9 @@ proof (rule stmt_simI)
   note lw = lvalue_writable[OF fr si lv]
   from update_value_at_path_get[OF upd] obtain vold where
     gv: "get_value_at_path (IS_Store st ! adr) path = Inr vold" by blast
+  \<comment> \<open>Core's rule L2: the value that the assignment replaces is not allocated\<close>
+  have na: "\<not> is_allocated (IS_ExternAlloc st) vold"
+    using ow fr_mode[OF fr] unfolding gv by (simp add: overwrite_error_None_iff)
   \<comment> \<open>the right-hand side\<close>
   from term_simD[OF IHt low fr nm tt szs(2) ev] obtain ms1 where
     run1: "runs ctx ms St ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
@@ -270,7 +274,11 @@ proof (rule stmt_simI)
   have nm3: "names_ok ?ms3 s'" by (rule names_ok_cong[OF nm2]) simp
   have hp: "FM_Heap fm \<subseteq> FM_Heap fm \<union> new_blocks ms ?ms3" by simp
   have len: "length (IS_Store st) \<le> length (IS_Store ?st')" by simp
-  have ls: "leak_step fm st ms fm ?st' ?ms3" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
+  \<comment> \<open>nothing is lost: the statements of the terms, then the store\<close>
+  have ls: "leak_step fm st ms fm ?st' ?ms3"
+    by (rule leak_step_trans[OF leak_step_mext[OF fr ext]
+          leak_store[OF fr2 si2 lt(1) lw(1) lp lt(2) fr_ity_complete[OF fr cty] upd rep' re' wr sm gv na]
+          fm_kept_refl order_refl]) simp
   show "stmt_post cg' s' fm st ms S res"
     unfolding res cg' by (rule stmt_post_ContinueI[OF run nm3 ef fm_kept_refl hp len fs(1) fs(2) wl ls])
 qed
