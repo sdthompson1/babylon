@@ -162,9 +162,10 @@ section \<open>The MS_Call\<close>
    it: the variables and the stack list are those of ms1, no block number
    is reused, the world is w, every block that is older than the call is as
    it was, except the block of the return region R, and the result v is
-   the returned scalar or is represented in the return region. It is the
-   same for a function with a body (call_run_pure) and for an extern
-   function (call_run_extern, SimCallExtern.thy). *)
+   the returned scalar or is represented in the return region. When the
+   simulation is tight, no block that the call made is live after it. It
+   is the same for a function with a body (call_run_pure) and for an
+   extern function (call_run_extern, SimCallExtern.thy). *)
 definition call_done :: "'w InterpState \<Rightarrow> CoreType \<Rightarrow> CoreType \<Rightarrow> Region option \<Rightarrow> 'w \<Rightarrow> CoreValue
                          \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> MVal option \<Rightarrow> bool" where
   "call_done st rty irty R w v ms1 ms2 retv \<longleftrightarrow>
@@ -180,7 +181,8 @@ definition call_done :: "'w InterpState \<Rightarrow> CoreType \<Rightarrow> Cor
         | RK_Buf \<Rightarrow> retv = None
             \<and> (\<exists>r bs mem0. R = Some r
                   \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc (ity st irty)) = Some bs
-                  \<and> rep_val genv enc hmap mem0 (ity st irty) v bs))"
+                  \<and> rep_val genv enc hmap mem0 (ity st irty) v bs))
+     \<and> (tight \<longrightarrow> (\<forall>b. MM_Next (MS_Mem ms1) \<le> b \<longrightarrow> fmlookup (MM_Blocks (MS_Mem ms2)) b = None))"
 
 lemma call_doneD:
   assumes "call_done st rty irty R w v ms1 ms2 retv"
@@ -197,7 +199,33 @@ lemma call_doneD:
             \<and> (\<exists>r bs mem0. R = Some r
                   \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc (ity st irty)) = Some bs
                   \<and> rep_val genv enc hmap mem0 (ity st irty) v bs)"
+    and "tight \<longrightarrow> (\<forall>b. MM_Next (MS_Mem ms1) \<le> b \<longrightarrow> fmlookup (MM_Blocks (MS_Mem ms2)) b = None)"
   using assms unfolding call_done_def by blast+
+
+(* So every block that is live after the call and was not live in a state
+   ms before the arguments is on the stack list: it is a block of the
+   arguments' statements. *)
+lemma call_done_new:
+  fixes ms ms1 ms2 :: "'w MState"
+  assumes dn: "call_done st rty irty R w v ms1 ms2 retv" and x: "mext ms ms1"
+    and Rl: "\<forall>r. R = Some r \<longrightarrow> fmlookup (MM_Blocks (MS_Mem ms1)) (fst r) \<noteq> None"
+    and t: tight
+  shows "new_on_stack ms ms2"
+  unfolding new_on_stack_def
+proof (intro allI impI)
+  fix b assume l2: "fmlookup (MM_Blocks (MS_Mem ms2)) b \<noteq> None" and n: "fmlookup (MM_Blocks (MS_Mem ms)) b = None"
+  have lt: "b < MM_Next (MS_Mem ms1)" using call_doneD(10)[OF dn] t l2 by (meson not_le)
+  have l1: "fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None"
+  proof (cases "\<exists>r. R = Some r \<and> b = fst r")
+    case True
+    with Rl show ?thesis by blast
+  next
+    case False
+    with call_doneD(7)[OF dn] lt l2 show ?thesis by auto
+  qed
+  from mextw_new[OF x t, unfolded new_on_stack_def, rule_format, OF l1 n]
+  show "b \<in> set (MS_Stack ms2)" unfolding call_doneD(3)[OF dn] .
+qed
 
 (* The call itself, from the state ms1 in which the arguments have been
    evaluated: entering (call_enter_pure), the body (the statement-list claim
@@ -240,6 +268,8 @@ lemma call_run_pure:
     and lrr: "length rrs = length (FI_TmArgs info)"
     and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
     and xb: "interp_statement_list d k stn body = Inr (Return post v)"
+    and nl: "\<not> scope_leaks st post"
+    and c1: "\<forall>a < length (IS_Store st). IS_Store post ! a = IS_Store stn ! a"
   shows "\<exists>ms2 retv. calls ctx ms1 f (rvals @ svals @ avals) ms2 retv
        \<and> call_done st (FI_ReturnType info) (apply_subst subst (FI_ReturnType info)) R (IS_World post) v ms1 ms2 retv"
 proof -
@@ -289,7 +319,7 @@ proof -
     and heapn: "FM_Heap fmn = FM_Heap fm" and basen: "FM_Base fmn = MM_Next (MS_Mem ms1)"
     and tyn: "IS_TyArgs stn = callee_tyargs st info tys"
     and lenn: "length (IS_Store stn) = length (IS_Store st) + length (FI_TmArgs info)"
-    and funn: "FM_Fun fmn = f"
+    and funn: "FM_Fun fmn = f" and sbn: "FM_StoreBase fmn = length (IS_Store st)"
     by (elim exE conjE)
   \<comment> \<open>the body\<close>
   have pg: "TE_ProofGoal (CG_TyEnv ?cgf) = None" by (simp add: fun_cg_def module_body_env_for_def)
@@ -310,7 +340,11 @@ proof -
     using core_statement_list_type_fixed_eq[OF typed] rr unfolding e' tyenv_fixed_eq_def by simp
   have Rold: "\<forall>r. R = Some r \<longrightarrow> fst r < MM_Next (MS_Mem ms1)" using rbuf rnone by auto
   have bp2: "bind_params enc ?msc (MF_Params mf) ?vals = Some ms0" unfolding mfp by (rule bp)
-  from call_leave_pure[OF sp wrn mutn retn Rold cgr cgt lf mfe mfr bp2 fr_mem_wf[OF fr]]
+  have hpn: "FM_Heap fmn \<subseteq> {..<MM_Next (MS_Mem ms1)}"
+    unfolding heapn using fr_heap[OF fr] unfolding heap_ok_def by blast
+  have c1n: "\<forall>a \<in> FM_Mut fmn. IS_Store post ! a = IS_Store stn ! a" using mutn c1 unfolding sbn by blast
+  have len0: "length (IS_Store st) \<le> length (IS_Store stn)" unfolding lenn by simp
+  from call_leave_pure[OF sp wrn mutn retn Rold cgr cgt lf mfe mfr bp2 fr_mem_wf[OF fr] frn sin hpn c1n nl len0]
   obtain ms2 retv where call: "calls ctx ms1 f ?vals ms2 retv"
     and gl2: "MS_Globals ms2 = MS_Globals ms1" and lc2: "MS_Locals ms2 = MS_Locals ms1"
     and stk2: "MS_Stack ms2 = MS_Stack ms1"
@@ -327,6 +361,7 @@ proof -
               \<and> (\<exists>r bs mem0. R = Some r
                     \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc (ity post ?rty)) = Some bs
                     \<and> rep_val genv enc hmap mem0 (ity post ?rty) v bs)"
+    and gone: "tight \<longrightarrow> (\<forall>b. MM_Next (MS_Mem ms1) \<le> b \<longrightarrow> fmlookup (MM_Blocks (MS_Mem ms2)) b = None)"
     by (elim exE conjE)
   \<comment> \<open>the type of the result, at the callee's type arguments, is its instance at the caller's\<close>
   have "IS_TyArgs post = IS_TyArgs stn"
@@ -334,7 +369,7 @@ proof -
   then have ip: "ity post ?rty = ity st (apply_subst subst ?rty)"
     unfolding tyn subst using callee_ity[OF info tylen fun_sig_tyvars(2)[OF info]] by simp
   have "call_done st ?rty (apply_subst subst ?rty) R (IS_World post) v ms1 ms2 retv"
-    unfolding call_done_def using gl2 lc2 stk2 nx2 wf2 wd2 same stays retv[unfolded ip] by blast
+    unfolding call_done_def using gl2 lc2 stk2 nx2 wf2 wd2 same stays retv[unfolded ip] gone by blast
   with call show ?thesis by blast
 qed
 
@@ -478,7 +513,9 @@ lemma call_core_pure:
            \<and> (\<forall>i < length args. interp_term d k st (args ! i) = Inr (vs ! i))
            \<and> fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn
            \<and> interp_statement_list d k stn body = Inr (Return post v)
-           \<and> value_position st (Inr v) = Inr v \<and> st' = restore_scope st post"
+           \<and> value_position st (Inr v) = Inr v \<and> st' = restore_scope st post
+           \<and> \<not> scope_leaks st post
+           \<and> (\<forall>a < length (IS_Store st). IS_Store post ! a = IS_Store stn ! a)"
 proof -
   from call_core_args[OF fr info cf vars call] obtain ifn rrs vs pre where
     ifl: "fmlookup (IS_Functions st) f = Some ifn"
@@ -508,9 +545,36 @@ proof -
     unfolding call_body_def ifb by simp
   then obtain post where xb: "interp_statement_list d k pre body = Inr (Return post v)"
     and vp: "value_position st (Inr v) = Inr v" and st': "st' = restore_scope st post"
+    and nl: "\<not> scope_leaks st post"
     by (auto split: sum.splits ExecResult.splits dest: value_position_InrD)
+  \<comment> \<open>the callee's frame refers to no cell of the caller, so the body changes none\<close>
+  have same: "IS_Store post ! a = IS_Store pre ! a" if a: "a < length (IS_Store st)" for a
+  proof -
+    note F = fold_process_one_arg_frame[OF fold]
+    from F[THEN conjunct1] obtain extra where se: "IS_Store pre = IS_Store (cleared st info tys) @ extra" ..
+    have nr: "ref_arg_addrs (zip (IF_Args ifn) (zip rrs (map Inr vs))) = {}"
+    proof -
+      have False if mem: "((name, Ref, gh), rr, vr) \<in> set (zip (IF_Args ifn) (zip rrs (map Inr vs)))"
+        for name gh rr vr
+      proof -
+        from set_zip_leftD[OF mem] obtain i where "i < length (IF_Args ifn)" "IF_Args ifn ! i = (name, Ref, gh)"
+          by (auto simp: in_set_conv_nth)
+        with ifv show False by auto
+      qed
+      then show ?thesis unfolding ref_arg_addrs_def by blast
+    qed
+    have fa0: "frame_addrs (cleared st info tys) = {}" by (simp add: frame_addrs_def)
+    have nf: "a \<notin> frame_addrs pre"
+    proof
+      assume "a \<in> frame_addrs pre"
+      from F[THEN conjunct2, rule_format, OF this] show False unfolding fa0 nr using a by simp
+    qed
+    have lt: "a < length (IS_Store pre)" unfolding se using a by simp
+    have fs: "frame_step pre post" using interp_statement_list_frame[OF xb] by simp
+    show ?thesis by (rule frame_stepD(2)[OF fs lt nf])
+  qed
   show ?thesis
-    using ifnm ial ifv lrr lvs alen evs fold xb vp st'
+    using ifnm ial ifv lrr lvs alen evs fold xb vp st' nl same
     by (intro exI[of _ "IF_Args ifn"] exI[of _ rrs] exI[of _ vs] exI[of _ pre] exI[of _ post]) blast
 qed
 

@@ -147,6 +147,7 @@ proof -
   \<comment> \<open>the two sides of the function\<close>
   from ok obtain info' M where i': "fmlookup (TE_Functions genv) f = Some info'"
     and M: "fmlookup (MC_Externs ctx) f = Some M" and er0: "extern_rep genv enc hmap info' E M"
+    and nl0: "tight \<longrightarrow> extern_no_leak genv enc hmap info' E M"
     unfolding extern_ok_def by blast
   have ii: "info' = info" using i' info by simp
   note er = er0[unfolded ii]
@@ -384,8 +385,21 @@ proof -
   have m2: "MS_Mem ms2 = mem'" "MS_World ms2 = w'" "MS_Globals ms2 = MS_Globals ms1"
     "MS_Locals ms2 = MS_Locals ms1" "MS_Stack ms2 = MS_Stack ms1"
     by (simp_all add: ms2_def)
+  \<comment> \<open>a model that loses no block and has no ref parameter to hand a block back in leaves none\<close>
+  have gone: "tight \<longrightarrow> (\<forall>b. MM_Next ?mem \<le> b \<longrightarrow> fmlookup (MM_Blocks mem') b = None)"
+  proof (intro impI allI)
+    fix b assume t: tight and b: "MM_Next ?mem \<le> b"
+    note nlk = nl0[unfolded ii, rule_format, OF t]
+    have rx: "results_X genv enc info ?tys' mem' avals us = {}" unfolding results_X_def rp by simp
+    show "fmlookup (MM_Blocks mem') b = None"
+    proof (rule ccontr)
+      assume "fmlookup (MM_Blocks mem') b \<noteq> None"
+      then have "b \<in> live_blocks mem'" by (simp add: live_blocks_def)
+      from extern_no_leakD(1)[OF nlk p1 p2 p3 p4 p5 Er' Mr b this] show False unfolding rx by simp
+    qed
+  qed
   have "call_done st ?rty (apply_subst subst ?rty) R w' v ms1 ms2 r"
-    unfolding call_done_def m2 by (intro conjI refl nx wf' same stays retc)
+    unfolding call_done_def m2 by (intro conjI refl nx wf' same stays retc gone)
   with call show ?thesis by blast
 qed
 
@@ -507,22 +521,12 @@ proof (rule call_simI)
   \<comment> \<open>the arguments and the call\<close>
   have mid: "call_mid_ok cg fm st f tys args info s' w' v"
     by (rule call_mid_extern[OF T PL cf body info cat tcp trt vars sza szt lvs evs ok Er vt])
-  have "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
-              \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
-    unfolding wst by (rule call_sim_tail[OF low fr nm info cat tcp szr vt na mid])
-  then obtain ms' where A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
-              \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
-  have nos: "tight \<longrightarrow> new_on_stack ms ms'" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
   show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
               \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
                     (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
               \<and> (tight \<longrightarrow> new_on_stack ms ms')"
-    using A nos by (intro exI[of _ ms']) simp
+    unfolding wst by (rule call_sim_tail[OF low fr nm info cat tcp szr vt na mid])
 qed
 
 (* The call claim at fuel n, for a function of the module without a body,

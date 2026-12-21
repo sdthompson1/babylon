@@ -376,6 +376,8 @@ lemma call_mid_pure:
     and lrr: "length rrs = length (FI_TmArgs info)"
     and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
     and xb: "interp_statement_list d k stn body = Inr (Return post v)"
+    and nl: "\<not> scope_leaks st post"
+    and c1: "\<forall>a < length (IS_Store st). IS_Store post ! a = IS_Store stn ! a"
   shows "call_mid_ok cg fm st f tys args info s' (IS_World post) v"
   unfolding call_mid_ok_def
 proof (intro allI impI)
@@ -426,7 +428,7 @@ proof (intro allI impI)
   have F1: "FM_Foot fm \<subseteq> FM_Foot fm \<union> new_blocks msd ms1" by blast
   have F1b: "FM_Foot fm \<union> new_blocks msd ms1 \<subseteq> {..<MM_Next (MS_Mem ms1)}" by (rule foot_new_below[OF fr x1])
   from call_run_pure[OF SS cf body fr1 ginfo tylen tywk tcp trt cok allvar F1 F1b rt ls la svt avt sv refl
-         rbuf1 rnone lvs args' ifn ifl ifv lrr fold xb]
+         rbuf1 rnone lvs args' ifn ifl ifv lrr fold xb nl c1]
   obtain ms2 retv where call: "calls ctx ms1 f (rvals @ svals @ avals) ms2 retv"
     and dn: "call_done st (FI_ReturnType info) (apply_subst ?subst (FI_ReturnType info)) R (IS_World post) v
                ms1 ms2 retv"
@@ -448,7 +450,9 @@ section \<open>The claim\<close>
    return buffer or of the result variable, the arguments and the MS_Call
    (call_mid_ok), the frame clause and the result. Core's side gave the
    world w after the call and the value v, which has the instantiated
-   return type and is not allocated (R4). *)
+   return type and is not allocated (R4). When the simulation is tight,
+   every block that is new and live is on the stack list (the return
+   buffer or the result variable, and what the arguments declared). *)
 lemma call_sim_tail:
   fixes st :: "'w InterpState" and ms :: "'w MState"
   assumes low: "lower_call cg f tys args s = Inr ((S, res), s')"
@@ -464,7 +468,8 @@ lemma call_sim_tail:
   shows "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame {} {} ms ms' \<and> w = MS_World ms'
               \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> (tight \<longrightarrow> new_on_stack ms ms')"
 proof -
   let ?env = "CG_TyEnv cg"
   let ?subst = "fmap_of_list (zip (FI_TyArgs info) tys)"
@@ -541,7 +546,8 @@ proof -
     have vu: "v = CV_Record []" using vt unfolding irty by (cases v) (auto split: CoreType.splits)
     have cr: "call_res_ok (FM_Foot fm \<union> new_blocks ms ms2) st ms ms2 ?rty ?irty res v"
       unfolding call_res_ok_def RK_Unit res eq(4) using vu by simp
-    show ?thesis using run nm2 ef wd2 cr by (intro exI[of _ ms2]) simp
+    have nos: "tight \<longrightarrow> new_on_stack ms ms2" by (intro impI, rule call_done_new[OF dn x1]) simp_all
+    show ?thesis using run nm2 ef wd2 cr nos by (intro exI[of _ ms2]) simp
   next
     case RK_Buf
     \<comment> \<open>the return buffer is declared; the callee writes the value into it\<close>
@@ -617,7 +623,9 @@ proof -
     have e2: "eval_expr enc ms2 (ME_AddrOf r) = Some (MV_Ptr (MP_Addr ?b 0))" using lk2 by simp
     have cr: "call_res_ok (FM_Foot fm \<union> new_blocks ms ms2) st ms ms2 ?rty ?irty res v"
       unfolding call_res_ok_def RK_Buf res eq(4) using stable_AddrOf[OF lk2] e2 va by auto
-    show ?thesis using run nm2 ef wd2 cr by (intro exI[of _ ms2]) simp
+    have blk1: "fmlookup (MM_Blocks (MS_Mem ms1)) ?b \<noteq> None" using mextw_below[OF x1, of ?b] blkd by simp
+    have nos: "tight \<longrightarrow> new_on_stack ms ms2" by (intro impI, rule call_done_new[OF dn x]) (use blk1 in auto)
+    show ?thesis using run nm2 ef wd2 cr nos by (intro exI[of _ ms2]) simp
   next
     case (RK_Scalar cty)
     \<comment> \<open>the result variable is declared; the MS_Call stores the returned value in it\<close>
@@ -703,7 +711,13 @@ proof -
       unfolding var_holds_def using lk2 bnew ld lv3 lv2 by auto
     have cr: "call_res_ok (FM_Foot fm \<union> new_blocks ms ?ms3) st ms ?ms3 ?rty ?irty res v"
       unfolding call_res_ok_def RK_Scalar res eq(4) using var_holds_eval[OF vh] sv ht by auto
-    show ?thesis using run nm3 ef wd2 cr by (intro exI[of _ ?ms3]) simp
+    have nos: "tight \<longrightarrow> new_on_stack ms ?ms3"
+    proof
+      assume tight
+      then have "new_on_stack ms ms2" by (rule call_done_new[OF dn x, rotated]) simp
+      then show "new_on_stack ms ?ms3" unfolding new_on_stack_def using mem_write_block_live[OF wr] by simp
+    qed
+    show ?thesis using run nm3 ef wd2 cr nos by (intro exI[of _ ?ms3]) simp
   qed
 qed
 
@@ -735,6 +749,8 @@ proof (rule call_simI)
     and fold: "fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn"
     and xb: "interp_statement_list d k stn body = Inr (Return post v)"
     and vp: "value_position st (Inr v) = Inr v" and st'eq: "st' = restore_scope st post"
+    and nl: "\<not> scope_leaks st post"
+    and c1: "\<forall>a < length (IS_Store st). IS_Store post ! a = IS_Store stn ! a"
     by (elim exE conjE)
   have wst: "IS_World st' = IS_World post" unfolding st'eq by simp
   have vt: "value_has_type genv v
@@ -744,23 +760,14 @@ proof (rule call_simI)
     using vp fr_mode[OF fr] by (simp add: value_position_Inr_iff)
   \<comment> \<open>the arguments and the call\<close>
   have mid: "call_mid_ok cg fm st f tys args info s' (IS_World post) v"
-    by (rule call_mid_pure[OF T PL SS cf body info cat tcp trt vars sza szt cok lvs evs ifn ifl ifv lrr fold xb])
-  have "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
-              \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
-    unfolding wst by (rule call_sim_tail[OF low fr nm info cat tcp szr vt na mid])
-  then obtain ms' where A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
-              \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
-              \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
-  have nos: "tight \<longrightarrow> new_on_stack ms ms'" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
+    by (rule call_mid_pure[OF T PL SS cf body info cat tcp trt vars sza szt cok lvs evs ifn ifl ifv lrr fold xb
+              nl c1])
   show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
               \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
                     (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
               \<and> (tight \<longrightarrow> new_on_stack ms ms')"
-    using A nos by (intro exI[of _ ms']) simp
+    unfolding wst by (rule call_sim_tail[OF low fr nm info cat tcp szr vt na mid])
 qed
 
 

@@ -16,13 +16,24 @@ begin
    callee is empty, so its frame clause says that nothing older than the
    frame was written but the return buffer. This theory states what the
    caller's state is after the call in those terms: every block older than
-   the call is as it was, except the return buffer, which is still live. *)
+   the call is as it was, except the return buffer, which is still live.
+
+   And no block that the call made is live after it, when the simulation is
+   tight. Such a block is not on the callee's stack list, which is freed;
+   so by the body's leak_step a mutable cell reaches it when the body
+   returns. A cell that the callee made is an owner, and Core has checked
+   at the end of the body that it holds no allocated value (st0 is the
+   caller's state: the premise is what leave_scope found), so it reaches
+   nothing. A cell of the caller holds the value that it held at entry
+   (the function has no ref parameter), in blocks that the body did not
+   write, so it reaches what it reached: heap blocks that are older than
+   the call. *)
 
 context codegen_sim
 begin
 
 lemma call_leave_pure:
-  fixes stn post :: "'w InterpState" and ms1 ms0 :: "'w MState"
+  fixes stn post st0 :: "'w InterpState" and ms1 ms0 :: "'w MState"
   assumes sp: "stmt_post cg' s2 fmn stn ms0 (MF_Body mf) (Return post v)"
     and wr: "FM_Wr fmn = {}" and mut: "\<forall>a \<in> FM_Mut fmn. a < FM_StoreBase fmn" and ret: "FM_Ret fmn = R"
     and Rold: "\<forall>r. R = Some r \<longrightarrow> fst r < MM_Next (MS_Mem ms1)"
@@ -31,6 +42,10 @@ lemma call_leave_pure:
     and mfr: "MF_Ret mf = rk_cty (ret_kind rty)"
     and bp: "bind_params enc (ms1 \<lparr> MS_Locals := fmempty, MS_Stack := [] \<rparr>) (MF_Params mf) vals = Some ms0"
     and wf1: "mem_wf (MS_Mem ms1)"
+    and frn: "frame_rel cgn fmn stn ms0" and sin: "stmt_inv cgn fmn stn ms0"
+    and hpn: "FM_Heap fmn \<subseteq> {..<MM_Next (MS_Mem ms1)}"
+    and c1: "\<forall>a \<in> FM_Mut fmn. IS_Store post ! a = IS_Store stn ! a"
+    and nl: "\<not> scope_leaks st0 post" and len0: "length (IS_Store st0) \<le> length (IS_Store stn)"
   shows "\<exists>ms2 retv. calls ctx ms1 f vals ms2 retv
        \<and> MS_Globals ms2 = MS_Globals ms1 \<and> MS_Locals ms2 = MS_Locals ms1 \<and> MS_Stack ms2 = MS_Stack ms1
        \<and> MM_Next (MS_Mem ms1) \<le> MM_Next (MS_Mem ms2) \<and> mem_wf (MS_Mem ms2) \<and> IS_World post = MS_World ms2
@@ -44,7 +59,8 @@ lemma call_leave_pure:
           | RK_Buf \<Rightarrow> retv = None
               \<and> (\<exists>r bs mem0. R = Some r
                     \<and> mem_read (MS_Mem ms2) (region_ptr r) (gsz genv enc (ity post rty)) = Some bs
-                    \<and> rep_val genv enc hmap mem0 (ity post rty) v bs))"
+                    \<and> rep_val genv enc hmap mem0 (ity post rty) v bs))
+       \<and> (tight \<longrightarrow> (\<forall>b. MM_Next (MS_Mem ms1) \<le> b \<longrightarrow> fmlookup (MM_Blocks (MS_Mem ms2)) b = None))"
 proof -
   let ?N1 = "MM_Next (MS_Mem ms1)"
   let ?msc = "ms1 \<lparr> MS_Locals := fmempty, MS_Stack := [] \<rparr>"
@@ -59,6 +75,7 @@ proof -
     and frb: "frame_rel cg'' fm' post msb" and sib: "stmt_inv cg'' fm' post msb"
     and wl: "wr_le ms0 (frame_R fm' post msb) (frame_X fm' post msb) (frame_R fmn stn ms0) (frame_X fmn stn ms0)"
     and ro: "ret_ok cg'' fm' post msb v mv"
+    and ls: "leak_step fmn stn ms0 fm' post msb"
     by (elim exE conjE)
   have tags: "wr_tags fmn stn = {}" by (rule wr_tags_empty[OF wr]) (use mut in blast)
   have ef0: "ext_frame (ret_range cg' fmn stn) {} ms0 msb"
@@ -167,8 +184,58 @@ proof -
       using rd by (simp add: mem_read_def region_ptr_def)
     show ?thesis unfolding RK_Buf using mvn Rr rd2 rep by auto
   qed
+  \<comment> \<open>no block that the call made is left\<close>
+  have gone: "fmlookup (MM_Blocks (MS_Mem ms2)) b = None" if t: tight and b: "?N1 \<le> b" for b
+  proof (rule ccontr)
+    assume "fmlookup (MM_Blocks (MS_Mem ms2)) b \<noteq> None"
+    then have lb: "fmlookup (MM_Blocks (MS_Mem msb)) b \<noteq> None" and ns: "b \<notin> set (MS_Stack msb)"
+      using lk2[rule_format, of b] by (auto simp: ms2_def split: if_splits)
+    have n0: "fmlookup (MM_Blocks (MS_Mem ms0)) b = None"
+    proof (rule ccontr)
+      assume "fmlookup (MM_Blocks (MS_Mem ms0)) b \<noteq> None"
+      then have "b \<in> live_blocks (MS_Mem ms0)" by (simp add: live_blocks_def)
+      from mem_wf_live[OF wf0 this] have "b < ?N1 + ?np" using nx0 by simp
+      with b have "b \<in> set (MS_Stack ms0)" unfolding stk0 by simp
+      with ns show False unfolding stkb by simp
+    qed
+    from acctD[OF ls_acct[OF ls t] lb] n0 ns have "b \<in> mut_reach fm' post msb" by blast
+    then obtain a where a: "a \<in> FM_Mut fm'"
+      and ba: "b \<in> cell_reach genv enc (MS_Mem msb) (FM_Typing fm' ! a) (IS_Store post ! a) (FM_Regions fm' ! a)"
+      by (rule mut_reachE)
+    show False
+    proof (cases "length (IS_Store stn) \<le> a")
+      case True
+      have ow: "a |\<in>| IS_Owned post" by (rule ls_new[OF ls a True])
+      have alt: "a < length (IS_Store post)" by (rule mut_len[OF fr_owned[OF frb] a])
+      have na: "\<not> is_allocated (IS_ExternAlloc post) (IS_Store post ! a)"
+        using nl ow alt True len0 unfolding scope_leaks_def by auto
+      from mut_unalloc_reach[OF frb a na] ba show False by simp
+    next
+      case False
+      then have lt: "a < length (IS_Store stn)" by simp
+      from fk lt a have an: "a \<in> FM_Mut fmn" and e: "FM_Typing fm' ! a = FM_Typing fmn ! a"
+        "FM_Regions fm' ! a = FM_Regions fmn ! a"
+        unfolding fm_kept_def by blast+
+      have k: "keeps (FM_Foot fmn) ms0 msb"
+        unfolding keeps_def
+      proof
+        show "vars_le ms0 msb" using ef0 unfolding ext_frame_def by blast
+        show "mem_agree (FM_Foot fmn) (MS_Mem ms0) (MS_Mem msb)"
+          by (rule ext_frame_blocks_agree(2)[OF ef0 fr_foot_below[OF frn] _ ret_range_out[OF si_ret[OF sin]]]) simp
+      qed
+      from ba have "b \<in> cell_reach genv enc (MS_Mem msb) (FM_Typing fmn ! a) (IS_Store stn ! a) (FM_Regions fmn ! a)"
+        unfolding e c1[rule_format, OF an] .
+      then have "b \<in> mut_reach fmn stn msb" by (rule mut_reachI[OF an])
+      then have "b \<in> mut_reach fmn stn ms0" unfolding mut_reach_keeps[OF frn k] .
+      then obtain a' where a': "a' \<in> FM_Mut fmn"
+        and "b \<in> cell_reach genv enc (MS_Mem ms0) (FM_Typing fmn ! a') (IS_Store stn ! a') (FM_Regions fmn ! a')"
+        by (rule mut_reachE)
+      with mut_heap[OF fr_owned[OF frn] a'] hpn have "b < ?N1" by blast
+      with b show False by simp
+    qed
+  qed
   show ?thesis
-    using call glb nx wf2 wd same stays retv
+    using call glb nx wf2 wd same stays retv gone
     by (intro exI[of _ ms2] exI[of _ mv]) (simp add: ms2_def)
 qed
 
