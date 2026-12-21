@@ -529,8 +529,8 @@ section \<open>The setting of the initialisation\<close>
    memory that alloc_globals gives. The initialisation runs in states that
    differ in the memory only (gstate), and it never changes the size of a
    block or which blocks are live (shaped). *)
-locale ginit = codegen_sim m cnames mainName prog enc P hmap d ctx
-  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext" +
+locale ginit = codegen_sim m cnames mainName prog enc P hmap d ctx tight
+  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext" and tight +
   fixes w :: 'w and G :: MEnv and M0 :: MMem
   assumes galloc: "alloc_globals enc w empty_mem fmempty (MP_Globals prog) = Some (M0, G)"
 begin

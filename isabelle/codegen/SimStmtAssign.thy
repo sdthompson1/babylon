@@ -270,8 +270,9 @@ proof (rule stmt_simI)
   have nm3: "names_ok ?ms3 s'" by (rule names_ok_cong[OF nm2]) simp
   have hp: "FM_Heap fm \<subseteq> FM_Heap fm \<union> new_blocks ms ?ms3" by simp
   have len: "length (IS_Store st) \<le> length (IS_Store ?st')" by simp
+  have ls: "leak_step fm st ms fm ?st' ?ms3" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
   show "stmt_post cg' s' fm st ms S res"
-    unfolding res cg' by (rule stmt_post_ContinueI[OF run nm3 ef fm_kept_refl hp len fs(1) fs(2) wl])
+    unfolding res cg' by (rule stmt_post_ContinueI[OF run nm3 ef fm_kept_refl hp len fs(1) fs(2) wl ls])
 qed
 
 end

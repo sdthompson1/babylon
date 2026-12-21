@@ -739,9 +739,9 @@ end
    (stmt_post in its Return branch), the state msE (the state ms1 of the call
    with the return buffer as the callee left it) and the three definitions. *)
 
-locale call_exit = call_entry m cnames mainName prog enc P hmap d ctx cg fm fm0 fmn st stn ms1 ms0 f cf info
+locale call_exit = call_entry m cnames mainName prog enc P hmap d ctx tight cg fm fm0 fmn st stn ms1 ms0 f cf info
     tys args vs rvals svals avals rrs ifargs subst R W K F1 T k
-  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext"
+  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext" and tight
     and cg and fm and fm0 and fmn and st and stn and ms1 and ms0 and f and cf and info and tys and args and vs
     and rvals and svals and avals and rrs and ifargs and subst and R and W and K and F1 and T and k +
   fixes cg' cg'' :: CGEnv and fm' fmv :: FrameMap and post str :: "'w InterpState"

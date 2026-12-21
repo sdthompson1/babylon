@@ -1695,7 +1695,7 @@ proof -
     using fr_foot[OF fr, unfolded foot_ok_def, THEN conjunct2, THEN conjunct1, rule_format, OF ce_mut_lt[OF c] al] F1
     by blast
   \<comment> \<open>the cell as a node\<close>
-  have root: "ext_root m cnames mainName prog enc P hmap d ctx cg fm fm0 fmn st stn ms1 ms0 f cf info tys args vs
+  have root: "ext_root m cnames mainName prog enc P hmap d ctx tight cg fm fm0 fmn st stn ms1 ms0 f cf info tys args vs
                 rvals svals avals rrs ifargs subst R W K F1 T k E w' us v st' mem' r c [] (region_ptr ?rg) ?T
                 (IS_Store st ! c) bsc"
   proof (rule ext_root.intro[OF ext_exit_axioms], unfold_locales)
@@ -2073,7 +2073,7 @@ proof -
     case nem: False
     have nck: "no_cast ?kp" by (rule no_cast_strip_casts)
     have rgK: "wr_range tyK qK bsK = (qK, gsz genv enc tyK)" by (rule wr_range_complete[OF ctK nem])
-    have root: "ext_root m cnames mainName prog enc P hmap d ctx cg fm fm0 fmn st stn ms1 ms0 f cf info tys args vs
+    have root: "ext_root m cnames mainName prog enc P hmap d ctx tight cg fm fm0 fmn st stn ms1 ms0 f cf info tys args vs
                   rvals svals avals rrs ifargs subst R W K F1 T k E w' us v st' mem' r a ?kp qK tyK vK bsK"
     proof (rule ext_root.intro[OF ext_exit_axioms], unfold_locales)
       show "a \<in> FM_Mut fm" by (rule am)

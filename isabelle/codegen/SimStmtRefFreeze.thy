@@ -204,7 +204,7 @@ next
     and ld1: "mem_load enc (MS_Mem ms1) CTy_U64 (MP_Addr ?b 0) = Some (MV_U64 i)"
     by blast
   have nm1: "names_ok ms1 s1" by (rule names_ok_new_var[OF nm fnr(2) oth1])
-  have wf1: "mem_wf (MS_Mem ms1)" using ext1 wf unfolding mextw_def by blast
+  have wf1: "mem_wf (MS_Mem ms1)" using ext1 wf unfolding mextwt_def by blast
   have k1: "keeps F ms ms1" by (rule mext_keeps[OF ext1 F])
   have F1: "F \<subseteq> {..<MM_Next (MS_Mem ms1)}" using F nx1 by auto
   have es1': "list_all2 (\<lambda>e i. eval_expr enc ms1 e = Some (MV_U64 i) \<and> stable F ms1 e) es idx1"

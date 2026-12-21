@@ -82,7 +82,7 @@ proof -
   from x1 obtain new where st1: "MS_Stack ms1 = new @ MS_Stack ms" and dn: "distinct new"
     and nw: "\<forall>b \<in> set new. MM_Next (MS_Mem ms) \<le> b \<and> b < MM_Next (MS_Mem ms1)
                 \<and> fmlookup (MM_Blocks (MS_Mem ms1)) b \<noteq> None"
-    unfolding mextw_def by blast
+    unfolding mextwt_def by blast
   have stack: "\<exists>new. MS_Stack ms2 = new @ MS_Stack ms \<and> distinct new
           \<and> (\<forall>b \<in> set new. MM_Next (MS_Mem ms) \<le> b \<and> b < MM_Next (MS_Mem ms2)
                 \<and> fmlookup (MM_Blocks (MS_Mem ms2)) b \<noteq> None)"

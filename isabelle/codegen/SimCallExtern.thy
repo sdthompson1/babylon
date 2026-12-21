@@ -507,11 +507,22 @@ proof (rule call_simI)
   \<comment> \<open>the arguments and the call\<close>
   have mid: "call_mid_ok cg fm st f tys args info s' w' v"
     by (rule call_mid_extern[OF T PL cf body info cat tcp trt vars sza szt lvs evs ok Er vt])
-  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+  have "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
               \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
                     (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
     unfolding wst by (rule call_sim_tail[OF low fr nm info cat tcp szr vt na mid])
+  then obtain ms' where A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
+              \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
+  have nos: "tight \<longrightarrow> new_on_stack ms ms'" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
+  show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
+              \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> (tight \<longrightarrow> new_on_stack ms ms')"
+    using A nos by (intro exI[of _ ms']) simp
 qed
 
 (* The call claim at fuel n, for a function of the module without a body,

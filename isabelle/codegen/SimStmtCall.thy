@@ -535,6 +535,7 @@ proof (rule stmt_simI)
     and fr1: "frame_rel cg fm1 st1 ms1" and si1: "stmt_inv cg fm1 st1 ms1"
     and wl1: "wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)"
     and cro: "call_res_ok (FM_Foot fm1 \<union> new_blocks ms ms1) st ms ms1 (FI_ReturnType info) retTy cres v"
+    and ls1: "leak_step fm st ms fm1 st1 ms1"
     unfolding retTy by (elim exE conjE)
   have gh: "IS_Ghost st = IS_Ghost st1" using fr_mode[OF fr] fr_mode[OF fr1] by simp
   have st1eq: "st1 \<lparr> IS_Ghost := IS_Ghost st \<rparr> = st1" unfolding gh by simp
@@ -658,8 +659,9 @@ proof (rule stmt_simI)
     using cf(5) by (simp add: bind_var_local_eq Let_def)
   have wl: "wr_le ms (frame_R fm' ?st' ms3) (frame_X fm' ?st' ms3) (frame_R fm st ms) (frame_X fm st ms)"
     by (rule wr_le_trans[OF wl1 bm(3) nx1])
+  have ls: "leak_step fm st ms fm' ?st' ms3" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
   show "stmt_post cg' s' fm st ms S res"
-    unfolding res by (rule stmt_post_ContinueI[OF run nm3 ef kept hp len bm(1) bm(2) wl])
+    unfolding res by (rule stmt_post_ContinueI[OF run nm3 ef kept hp len bm(1) bm(2) wl ls])
 qed
 
 
@@ -719,6 +721,7 @@ proof (rule stmt_simI)
     and fr1: "frame_rel cg fm1 st1 ms1" and si1: "stmt_inv cg fm1 st1 ms1"
     and wl1: "wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)"
     and cro: "call_res_ok (FM_Foot fm1 \<union> new_blocks ms ms1) st ms ms1 (FI_ReturnType info) retTy cres v"
+    and ls1: "leak_step fm st ms fm1 st1 ms1"
     unfolding retTy by (elim exE conjE)
   have gh: "IS_Ghost st = IS_Ghost st1" using fr_mode[OF fr] fr_mode[OF fr1] by simp
   let ?st' = "st1 \<lparr> IS_Store := (IS_Store st1)[adr := w] \<rparr>"
@@ -807,8 +810,9 @@ proof (rule stmt_simI)
     have hp: "FM_Heap fm1 \<subseteq> FM_Heap fm \<union> new_blocks ms ?ms4"
       using hp1 mext_next[OF ext13] ef_next[OF fs(3)] by (auto simp: new_blocks_def)
     have len: "length (IS_Store st) \<le> length (IS_Store ?st')" using cf(5) by simp
+    have ls: "leak_step fm st ms fm1 ?st' ?ms4" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
     show ?thesis
-      unfolding res cg' by (rule stmt_post_ContinueI[OF run nm4 ef kept1 hp len fs(1) fs(2) wl])
+      unfolding res cg' by (rule stmt_post_ContinueI[OF run nm4 ef kept1 hp len fs(1) fs(2) wl ls])
   next
     \<comment> \<open>the unit type: nothing is stored, and Core's update changes nothing\<close>
     assume cu: "cres' = CR_Unit" and tyU: "lhsTy = CoreTy_Record []" and v1U: "v1 = CV_Record []"
@@ -832,8 +836,9 @@ proof (rule stmt_simI)
     have hp: "FM_Heap fm1 \<subseteq> FM_Heap fm \<union> new_blocks ms ms2"
       using hp1 mext_next[OF ext2] by (auto simp: new_blocks_def)
     have len: "length (IS_Store st) \<le> length (IS_Store st1)" using cf(5) by simp
+    have ls: "leak_step fm st ms fm1 st1 ms2" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
     show ?thesis
-      unfolding res cg' st' s' by (rule stmt_post_ContinueI[OF run nm2 ef kept1 hp len fr2 si2 wl])
+      unfolding res cg' st' s' by (rule stmt_post_ContinueI[OF run nm2 ef kept1 hp len fr2 si2 wl ls])
   qed
 qed
 

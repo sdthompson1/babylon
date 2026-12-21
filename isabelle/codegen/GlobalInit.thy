@@ -255,7 +255,7 @@ proof -
     using globals_sizes by blast
   from alloc_globals_ok[OF sz globals_names(1), of empty_mem fmempty] obtain M0 G where
     al: "alloc_globals enc w empty_mem fmempty (MP_Globals prog) = Some (M0, G)" by blast
-  interpret I: ginit m cnames mainName prog enc P hmap d ctx w G M0
+  interpret I: ginit m cnames mainName prog enc P hmap d ctx tight w G M0
     by unfold_locales (rule al)
   from I.globals_run[OF lgm gl] obtain mem' where
     run: "runs ctx (I.gstate M0) (concat (map snd rs)) (I.gstate mem') MO_Normal" and sh: "I.shaped mem'"

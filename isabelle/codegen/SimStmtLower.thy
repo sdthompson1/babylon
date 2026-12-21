@@ -278,6 +278,7 @@ lemma stmt_post_ContinueI:
     and "length (IS_Store st) \<le> length (IS_Store st')"
     and "frame_rel cg' fm' st' ms'" and "stmt_inv cg' fm' st' ms'"
     and "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+    and "leak_step fm st ms fm' st' ms'"
   shows "stmt_post cg' s' fm st ms S (Continue st')"
   unfolding stmt_post_def
   by (rule exI[of _ ms'], rule exI[of _ MO_Normal], rule exI[of _ fm']) (use assms in simp)
@@ -292,6 +293,7 @@ lemma stmt_post_ReturnI:
     and "frame_rel cg'' fm' st' ms'" and "stmt_inv cg'' fm' st' ms'"
     and "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
     and "ret_ok cg'' fm' st' ms' v mv"
+    and "leak_step fm st ms fm' st' ms'"
   shows "stmt_post cg' s' fm st ms S (Return st' v)"
   unfolding stmt_post_def
   by (rule exI[of _ ms'], rule exI[of _ "MO_Return mv"], rule exI[of _ fm'])
@@ -305,7 +307,8 @@ lemma stmt_post_ContinueD:
            \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
            \<and> length (IS_Store st) \<le> length (IS_Store st')
            \<and> frame_rel cg' fm' st' ms' \<and> stmt_inv cg' fm' st' ms'
-           \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+           \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
+           \<and> leak_step fm st ms fm' st' ms'"
   using assms unfolding stmt_post_def by auto
 
 lemma stmt_post_ReturnD:
@@ -318,7 +321,8 @@ lemma stmt_post_ReturnD:
            \<and> CG_Ret cg'' = CG_Ret cg' \<and> TE_ReturnType (CG_TyEnv cg'') = TE_ReturnType (CG_TyEnv cg')
            \<and> frame_rel cg'' fm' st' ms' \<and> stmt_inv cg'' fm' st' ms'
            \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
-           \<and> ret_ok cg'' fm' st' ms' v mv"
+           \<and> ret_ok cg'' fm' st' ms' v mv
+           \<and> leak_step fm st ms fm' st' ms'"
   using assms unfolding stmt_post_def by auto
 
 

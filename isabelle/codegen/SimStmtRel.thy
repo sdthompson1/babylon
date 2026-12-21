@@ -174,7 +174,7 @@ proof -
   from mx have stack: "\<exists>new. MS_Stack ms' = new @ MS_Stack ms \<and> distinct new
           \<and> (\<forall>b \<in> set new. MM_Next (MS_Mem ms) \<le> b \<and> b < MM_Next (MS_Mem ms')
                 \<and> fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None)"
-    unfolding mextw_def by blast
+    unfolding mextwt_def by blast
   show ?thesis
     unfolding ext_frame_def
     using mextw_globals[OF mx] mextw_vars[OF mx] mextw_next[OF mx] kept stack mextw_wf[OF mx]
@@ -1814,7 +1814,7 @@ proof -
   from mx obtain new where s1: "MS_Stack ms' = new @ MS_Stack ms"
     and n1: "\<And>b. b \<in> set new \<Longrightarrow> MM_Next (MS_Mem ms) \<le> b \<and> b < MM_Next (MS_Mem ms')
                 \<and> fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None"
-    unfolding mextw_def by blast
+    unfolding mextwt_def by blast
   note nx = mextw_next[OF mx]
   have stack: "\<forall>b \<in> set (MS_Stack ms'). b < MM_Next (MS_Mem ms') \<and> b \<notin> FM_Heap fm"
   proof
@@ -2012,6 +2012,7 @@ lemma stmt_post_seq:
     and wl1: "wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)"
     and rr: "TE_ReturnType (CG_TyEnv cg2) = TE_ReturnType (CG_TyEnv cg1)" and ta: "IS_TyArgs st1 = IS_TyArgs st"
     and post2: "stmt_post cg2 s' fm1 st1 ms1 S2 res"
+    and ls1: "leak_step fm st ms fm1 st1 ms1"
   shows "stmt_post cg2 s' fm st ms (S1 @ S2) res"
 proof -
   let ?R = "frame_R fm st ms" and ?X = "frame_X fm st ms"
@@ -2021,6 +2022,7 @@ proof -
     and ef2: "ext_frame (?R1 \<union> ret_range cg2 fm1 st1) ?X1 ms1 ms2"
     and fk2: "fm_kept fm1 fm2 (length (IS_Store st1))"
     and hp2: "FM_Heap fm2 \<subseteq> FM_Heap fm1 \<union> new_blocks ms1 ms2"
+    and ls2: "leak_step fm1 st1 ms1 fm2 (result_state res) ms2"
     and rest: "case res of
              Continue st' \<Rightarrow> out = MO_Normal \<and> length (IS_Store st1) \<le> length (IS_Store st')
                     \<and> frame_rel cg2 fm2 st' ms2 \<and> stmt_inv cg2 fm2 st' ms2
@@ -2048,6 +2050,9 @@ proof -
     using hp1 hp2 new_blocks_Un[OF nx1 nx2] by blast
   have wl: "wr_le ms R' X' ?R ?X" if "wr_le ms1 R' X' ?R1 ?X1" for R' X'
     by (rule wr_le_trans[OF wl1 that nx1])
+  have stk: "set (MS_Stack ms1) \<subseteq> set (MS_Stack ms2)" using ef2 unfolding ext_frame_def by auto
+  have ls: "leak_step fm st ms fm2 (result_state res) ms2"
+    by (rule leak_step_trans[OF ls1 ls2 fk2 len1 stk])
   have rest': "case res of
              Continue st' \<Rightarrow> out = MO_Normal \<and> length (IS_Store st) \<le> length (IS_Store st')
                     \<and> frame_rel cg2 fm2 st' ms2 \<and> stmt_inv cg2 fm2 st' ms2
@@ -2077,7 +2082,8 @@ proof -
     then show ?thesis unfolding Return using len1 wl by auto
   qed
   show ?thesis
-    unfolding stmt_post_def using run nm ef fk hp rest' by (intro exI[of _ ms2] exI[of _ out] exI[of _ fm2] conjI)
+    unfolding stmt_post_def using run nm ef fk hp ls rest'
+    by (intro exI[of _ ms2] exI[of _ out] exI[of _ fm2] conjI)
 qed
 
 end

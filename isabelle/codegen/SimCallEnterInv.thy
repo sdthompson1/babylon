@@ -319,8 +319,8 @@ section \<open>The invariant at entry, clause by clause\<close>
    locale, so that the exit of the callee (SimCallView.thy) can extend it. *)
 end
 
-locale call_entry = codegen_sim m cnames mainName prog enc P hmap d ctx
-  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext" +
+locale call_entry = codegen_sim m cnames mainName prog enc P hmap d ctx tight
+  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext" and tight +
   fixes cg :: CGEnv and fm fm0 fmn :: FrameMap and st stn :: "'w InterpState" and ms1 ms0 :: "'w MState"
     and f :: string and cf :: CoreFunction and info :: FunInfo and tys :: "CoreType list"
     and args :: "CoreTerm list" and vs :: "CoreValue list" and rvals svals avals :: "MVal list"

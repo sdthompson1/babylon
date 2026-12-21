@@ -37,6 +37,7 @@ definition stmt_res :: "CGEnv \<Rightarrow> CGState \<Rightarrow> FrameMap \<Rig
         \<and> ext_frame (frame_R fm st ms \<union> ret_range cg' fm st) (frame_X fm st ms) ms ms'
         \<and> fm_kept fm fm' (length (IS_Store st))
         \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+        \<and> leak_step fm st ms fm' (result_state res) ms'
         \<and> (case res of
              Continue st' \<Rightarrow> out = MO_Normal \<and> length (IS_Store st) \<le> length (IS_Store st')
                     \<and> frame_rel cg' fm' st' ms' \<and> stmt_inv cg' fm' st' ms'
@@ -61,6 +62,7 @@ proof -
         \<and> ext_frame (frame_R fm st ms \<union> ret_range cg' fm st) (frame_X fm st ms) ms ms'
         \<and> fm_kept fm fm' (length (IS_Store st))
         \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+        \<and> leak_step fm st ms fm' (result_state res) ms'
         \<and> (case res of
              Continue st' \<Rightarrow> out = MO_Normal \<and> length (IS_Store st) \<le> length (IS_Store st')
                     \<and> frame_rel cg' fm' st' ms' \<and> stmt_inv cg' fm' st' ms'
@@ -86,6 +88,7 @@ lemma stmt_res_ContinueI:
     and "length (IS_Store st) \<le> length (IS_Store st')"
     and "frame_rel cg' fm' st' ms'" and "stmt_inv cg' fm' st' ms'"
     and "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+    and "leak_step fm st ms fm' st' ms'"
   shows "stmt_res cg' s' fm st ms RUN (Continue st')"
   unfolding stmt_res_def
   by (rule exI[of _ ms'], rule exI[of _ MO_Normal], rule exI[of _ fm']) (use assms in simp)
@@ -100,6 +103,7 @@ lemma stmt_res_ReturnI:
     and "frame_rel cg'' fm' st' ms'" and "stmt_inv cg'' fm' st' ms'"
     and "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
     and "ret_ok cg'' fm' st' ms' v mv"
+    and "leak_step fm st ms fm' st' ms'"
   shows "stmt_res cg' s' fm st ms RUN (Return st' v)"
   unfolding stmt_res_def
   by (rule exI[of _ ms'], rule exI[of _ "MO_Return mv"], rule exI[of _ fm'])
@@ -113,7 +117,8 @@ lemma stmt_res_ContinueD:
            \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
            \<and> length (IS_Store st) \<le> length (IS_Store st')
            \<and> frame_rel cg' fm' st' ms' \<and> stmt_inv cg' fm' st' ms'
-           \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+           \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
+           \<and> leak_step fm st ms fm' st' ms'"
   using assms unfolding stmt_res_def by auto
 
 lemma stmt_res_ReturnD:
@@ -126,7 +131,8 @@ lemma stmt_res_ReturnD:
            \<and> CG_Ret cg'' = CG_Ret cg' \<and> TE_ReturnType (CG_TyEnv cg'') = TE_ReturnType (CG_TyEnv cg')
            \<and> frame_rel cg'' fm' st' ms' \<and> stmt_inv cg'' fm' st' ms'
            \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
-           \<and> ret_ok cg'' fm' st' ms' v mv"
+           \<and> ret_ok cg'' fm' st' ms' v mv
+           \<and> leak_step fm st ms fm' st' ms'"
   using assms unfolding stmt_res_def by auto
 
 (* The environment of the conclusion matters only through its return kind
@@ -147,6 +153,7 @@ proof -
     and b: "frame_rel cg'' fm' st' ms'" "stmt_inv cg'' fm' st' ms'"
       "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
       "ret_ok cg'' fm' st' ms' v mv"
+      "leak_step fm st ms fm' st' ms'"
     by (elim exE conjE)
   show ?thesis
     by (rule stmt_res_ReturnI[where cg'' = cg'' and ms' = ms' and fm' = fm' and mv = mv])
@@ -170,6 +177,7 @@ lemma stmt_res_seq:
     and wl1: "wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)"
     and rr: "TE_ReturnType (CG_TyEnv cg2) = TE_ReturnType (CG_TyEnv cg1)" and ta: "IS_TyArgs st1 = IS_TyArgs st"
     and post2: "stmt_res cg2 s' fm1 st1 ms1 RUN res"
+    and ls1: "leak_step fm st ms fm1 st1 ms1"
   shows "stmt_res cg2 s' fm st ms RUN res"
 proof -
   let ?R = "frame_R fm st ms" and ?X = "frame_X fm st ms"
@@ -179,6 +187,7 @@ proof -
     and ef2: "ext_frame (?R1 \<union> ret_range cg2 fm1 st1) ?X1 ms1 ms2"
     and fk2: "fm_kept fm1 fm2 (length (IS_Store st1))"
     and hp2: "FM_Heap fm2 \<subseteq> FM_Heap fm1 \<union> new_blocks ms1 ms2"
+    and ls2: "leak_step fm1 st1 ms1 fm2 (result_state res) ms2"
     and rest: "case res of
              Continue st' \<Rightarrow> out = MO_Normal \<and> length (IS_Store st1) \<le> length (IS_Store st')
                     \<and> frame_rel cg2 fm2 st' ms2 \<and> stmt_inv cg2 fm2 st' ms2
@@ -204,6 +213,9 @@ proof -
     using hp1 hp2 new_blocks_Un[OF nx1 nx2] by blast
   have wl: "wr_le ms R' X' ?R ?X" if "wr_le ms1 R' X' ?R1 ?X1" for R' X'
     by (rule wr_le_trans[OF wl1 that nx1])
+  have stk: "set (MS_Stack ms1) \<subseteq> set (MS_Stack ms2)" using ef2 unfolding ext_frame_def by auto
+  have ls: "leak_step fm st ms fm2 (result_state res) ms2"
+    by (rule leak_step_trans[OF ls1 ls2 fk2 len1 stk])
   have rest': "case res of
              Continue st' \<Rightarrow> out = MO_Normal \<and> length (IS_Store st) \<le> length (IS_Store st')
                     \<and> frame_rel cg2 fm2 st' ms2 \<and> stmt_inv cg2 fm2 st' ms2
@@ -233,7 +245,7 @@ proof -
     then show ?thesis unfolding Return using len1 wl by auto
   qed
   show ?thesis
-    unfolding stmt_res_def using run2 nm ef fk hp rest'
+    unfolding stmt_res_def using run2 nm ef fk hp ls rest'
     by (intro exI[of _ ms2] exI[of _ out] exI[of _ fm2] conjI)
 qed
 
@@ -257,7 +269,7 @@ proof -
   have wl1: "wr_le ms (frame_R fm st ms1) (frame_X fm st ms1) (frame_R fm st ms) (frame_X fm st ms)"
     unfolding frame_wr_mext[OF fr si mx] by simp
   show ?thesis
-    by (rule stmt_res_seq[OF fr ef1 fm_kept_refl _ order_refl si1 wl1 refl refl post]) simp
+    by (rule stmt_res_seq[OF fr ef1 fm_kept_refl _ order_refl si1 wl1 refl refl post leak_step_mext[OF fr mx]]) simp
 qed
 
 (* The same for stmt_post, with the run put together. *)
@@ -298,6 +310,7 @@ lemma stmt_res_scope:
     and rkb: "CG_Ret cgb = CG_Ret cg" and rtb: "TE_ReturnType (CG_TyEnv cgb) = TE_ReturnType (CG_TyEnv cg)"
     and sp: "static_parts_eq st (result_state rb)"
     and pb: "stmt_res cgb sb fm st (ms \<lparr> MS_Stack := [] \<rparr>) RUN rb"
+    and nl: "\<not> scope_leaks st (result_state rb)"
   shows "stmt_res cg s' fm st ms (\<lambda>ms2 out. \<exists>ms'. RUN ms' out \<and> scope_exit ms ms' = Some ms2)
            (scope_result st rb)"
 proof -
@@ -314,7 +327,8 @@ proof -
            \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ?ms0 ms'
            \<and> ?n \<le> length (IS_Store st')
            \<and> frame_rel cgb fm' st' ms' \<and> stmt_inv cgb fm' st' ms'
-           \<and> wr_le ?ms0 (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ?ms0) (frame_X fm st ?ms0)"
+           \<and> wr_le ?ms0 (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ?ms0) (frame_X fm st ?ms0)
+           \<and> leak_step fm st ?ms0 fm' st' ms'"
       by (rule stmt_res_ContinueD[OF pb[unfolded Continue]])
     then obtain ms' fm' where run: "RUN ms' MO_Normal"
       and ef: "ext_frame (frame_R fm st ms \<union> ret_range cg fm st) (frame_X fm st ms) ?ms0 ms'"
@@ -323,8 +337,10 @@ proof -
       and len: "?n \<le> length (IS_Store st')"
       and fr': "frame_rel cgb fm' st' ms'" and si': "stmt_inv cgb fm' st' ms'"
       and wl: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+      and ls: "leak_step fm st ms fm' st' ms'"
       unfolding rrb by (simp, elim exE conjE)
     from sp Continue have sp': "static_parts_eq st st'" by simp
+    from nl Continue have nl': "\<not> scope_leaks st st'" by simp
     have "\<exists>ms2. scope_exit ms ms' = Some ms2
            \<and> frame_rel cg (fm_cut fm' ?n) (restore_scope st st') ms2
            \<and> stmt_inv cg (fm_cut fm' ?n) (restore_scope st st') ms2
@@ -352,9 +368,11 @@ proof -
     have run2: "?RUN ms2 MO_Normal" using run se by blast
     have nm2: "names_ok ms2 s'" by (rule names_ok_cong[OF nm lk2])
     have len2: "?n \<le> length (IS_Store (restore_scope st st'))" using len by simp
+    have ls2: "leak_step fm st ms (fm_cut fm' ?n) (restore_scope st st') ms2"
+      by (rule leak_scope_exit[OF fr si ef fk hp len fr' si' wl rkb rtb sp' ls nl' se])
     show ?thesis
       unfolding Continue scope_result.simps
-      by (rule stmt_res_ContinueI[of ?RUN, OF run2 nm2 ef2 fk2 hp2 len2 fr2 si2 wl2])
+      by (rule stmt_res_ContinueI[of ?RUN, OF run2 nm2 ef2 fk2 hp2 len2 fr2 si2 wl2 ls2])
   next
     case (Return st' v)
     have "\<exists>ms' fm' mv cg''. RUN ms' (MO_Return mv) \<and> names_ok ms' sb
@@ -365,7 +383,8 @@ proof -
            \<and> CG_Ret cg'' = CG_Ret cgb \<and> TE_ReturnType (CG_TyEnv cg'') = TE_ReturnType (CG_TyEnv cgb)
            \<and> frame_rel cg'' fm' st' ms' \<and> stmt_inv cg'' fm' st' ms'
            \<and> wr_le ?ms0 (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ?ms0) (frame_X fm st ?ms0)
-           \<and> ret_ok cg'' fm' st' ms' v mv"
+           \<and> ret_ok cg'' fm' st' ms' v mv
+           \<and> leak_step fm st ?ms0 fm' st' ms'"
       by (rule stmt_res_ReturnD[OF pb[unfolded Return]])
     then obtain ms' fm' mv cg'' where run: "RUN ms' (MO_Return mv)"
       and ef: "ext_frame (frame_R fm st ms \<union> ret_range cg fm st) (frame_X fm st ms) ?ms0 ms'"
@@ -376,8 +395,10 @@ proof -
       and fr': "frame_rel cg'' fm' st' ms'" and si': "stmt_inv cg'' fm' st' ms'"
       and wl: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
       and ro: "ret_ok cg'' fm' st' ms' v mv"
+      and ls: "leak_step fm st ms fm' st' ms'"
       unfolding rrb by (simp, elim exE conjE)
     from sp Return have sp': "static_parts_eq st st'" by simp
+    from nl Return have nl': "\<not> scope_leaks st st'" by simp
     have "\<exists>ms2. scope_exit ms ms' = Some ms2
            \<and> frame_rel cg (fm_cut fm' ?n) (restore_scope st st') ms2
            \<and> stmt_inv cg (fm_cut fm' ?n) (restore_scope st st') ms2
@@ -407,10 +428,12 @@ proof -
     have run2: "?RUN ms2 (MO_Return mv)" using run se by blast
     have nm2: "names_ok ms2 s'" by (rule names_ok_cong[OF nm lk2])
     have len2: "?n \<le> length (IS_Store (restore_scope st st'))" using len by simp
+    have ls2: "leak_step fm st ms (fm_cut fm' ?n) (restore_scope st st') ms2"
+      by (rule leak_scope_exit[OF fr si ef fk hp len fr' si' wl rk''[unfolded rkb] rt''[unfolded rtb] sp' ls nl' se])
     show ?thesis
       unfolding Return scope_result.simps
       by (rule stmt_res_ReturnI[of ?RUN, OF run2 nm2 ef2 fk2 hp2 len2 refl refl fr2 si2 wl2
-                ro2[rule_format, OF ro]])
+                ro2[rule_format, OF ro] ls2])
   qed
 qed
 
@@ -422,8 +445,9 @@ lemma stmt_post_scope:
     and rkb: "CG_Ret cgb = CG_Ret cg" and rtb: "TE_ReturnType (CG_TyEnv cgb) = TE_ReturnType (CG_TyEnv cg)"
     and sp: "static_parts_eq st (result_state rb)"
     and pb: "stmt_post cgb sb fm st (ms \<lparr> MS_Stack := [] \<rparr>) S rb"
+    and nl: "\<not> scope_leaks st (result_state rb)"
   shows "stmt_res cg s' fm st ms (runs_scope ctx ms S) (scope_result st rb)"
-  by (rule stmt_res_mono[OF stmt_res_scope[OF fr si nm rkb rtb sp pb[unfolded stmt_post_res]]])
+  by (rule stmt_res_mono[OF stmt_res_scope[OF fr si nm rkb rtb sp pb[unfolded stmt_post_res] nl]])
      (elim exE conjE, rule runs_scope_I)
 
 (* A scope that is left by a break (the exit of a loop, whose condition's
@@ -451,11 +475,11 @@ proof -
     unfolding frame_wr_mext[OF fr0 si0 mx] by simp
   have pb: "stmt_res cg sb fm st ?ms0 (\<lambda>ms' out. out = MO_Normal \<and> RUN ms') (Continue st)"
     by (rule stmt_res_ContinueI[where ms' = ms1 and fm' = fm])
-       (use run nm1 ef1 fr1 si1 wl1 in \<open>simp_all add: new_blocks_def\<close>)
+       (use run nm1 ef1 fr1 si1 wl1 leak_step_mext[OF fr0 mx] in \<open>simp_all add: new_blocks_def\<close>)
   have "stmt_res cg s' fm st ms
           (\<lambda>ms2 out. \<exists>ms'. (out = MO_Normal \<and> RUN ms') \<and> scope_exit ms ms' = Some ms2)
           (scope_result st (Continue st))"
-    by (rule stmt_res_scope[OF fr si nm refl refl _ pb]) (simp add: static_parts_eq_refl)
+    by (rule stmt_res_scope[OF fr si nm refl refl _ pb]) (simp_all add: static_parts_eq_refl scope_leaks_def)
   then have "stmt_res cg s' fm st ms
           (\<lambda>ms2 out. \<exists>ms'. (out = MO_Normal \<and> RUN ms') \<and> scope_exit ms ms' = Some ms2) (Continue st)"
     by simp

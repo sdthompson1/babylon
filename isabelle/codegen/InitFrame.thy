@@ -17,10 +17,11 @@ begin
 
    The setting extends that of the simulation by the Core state and by the
    hypothesis of the simulation theorem about extern functions, for the
-   models of the MiniC context. *)
+   models of the MiniC context; when the simulation is tight, the models
+   also lose no block. *)
 
-locale codegen_start = codegen_sim m cnames mainName prog enc P hmap d ctx
-  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext" +
+locale codegen_start = codegen_sim m cnames mainName prog enc P hmap d ctx tight
+  for m and cnames and mainName and prog and enc and P and hmap and d and ctx :: "'w MContext" and tight +
   fixes coreExterns :: "(string, 'w ExternFunc) fmap"
     and externAlloc :: "string \<Rightarrow> CoreAllocLevel \<Rightarrow> nat \<Rightarrow> bool"
     and w :: 'w and st :: "'w InterpState"
@@ -28,7 +29,8 @@ locale codegen_start = codegen_sim m cnames mainName prog enc P hmap d ctx
     and ext: "\<forall>f info E. fmlookup (TE_Functions (CM_TyEnv m)) f = Some info \<and> fmlookup coreExterns f = Some E
                 \<longrightarrow> extern_fun_contract (CM_TyEnv m) info E
                     \<and> (\<exists>M. fmlookup (MC_Externs ctx) f = Some M
-                           \<and> extern_rep (CM_TyEnv m) enc hmap info E M)"
+                           \<and> extern_rep (CM_TyEnv m) enc hmap info E M
+                           \<and> (tight \<longrightarrow> extern_no_leak (CM_TyEnv m) enc hmap info E M))"
 begin
 
 section \<open>The Core state\<close>
@@ -98,8 +100,9 @@ proof (intro allI impI)
     case None
     with bd obtain E where E: "fmlookup coreExterns f = Some E" and body: "body = Inr E" by auto
     from ext[rule_format, OF conjI[OF info E]] obtain M where
-      M: "fmlookup (MC_Externs ctx) f = Some M" and er: "extern_rep genv enc hmap info E M" by blast
-    have "extern_ok f E" unfolding extern_ok_def using info M er by blast
+      M: "fmlookup (MC_Externs ctx) f = Some M" and er: "extern_rep genv enc hmap info E M"
+      and nl: "tight \<longrightarrow> extern_no_leak genv enc hmap info E M" by blast
+    have "extern_ok f E" unfolding extern_ok_def using info M er nl by blast
     then show ?thesis using None body by (simp add: make_interp_fun_def)
   qed
   have dcr: "IF_Decreases (make_interp_fun info cf body) = CF_Decreases cf"

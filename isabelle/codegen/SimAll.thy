@@ -44,7 +44,8 @@ proof (intro allI impI)
   then show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
               \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> (tight \<longrightarrow> new_on_stack ms ms')"
     for S s' and st' :: "'w InterpState" and res v ..
 qed
 
@@ -65,7 +66,8 @@ proof (intro allI impI)
               \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
               \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
               \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> leak_step fm st ms fm' st' ms'"
     for S s' and st' :: "'w InterpState" and res v ..
 qed
 

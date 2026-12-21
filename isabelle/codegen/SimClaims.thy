@@ -231,9 +231,12 @@ definition ext_frame :: "(MPtr \<times> nat) set \<Rightarrow> nat set \<Rightar
                 \<and> fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None))
      \<and> (mem_wf (MS_Mem ms) \<longrightarrow> mem_wf (MS_Mem ms'))"
 
-(* With nothing to write and the world unchanged, this is what a term does. *)
+(* With nothing to write and the world unchanged, this is what a term does
+   (when the simulation is tight: if it also left no new block that is not
+   on the stack list). *)
 lemma ext_frame_mext:
   assumes "ext_frame {} {} ms ms'" and "MS_World ms' = MS_World ms"
+    and "tight \<longrightarrow> new_on_stack ms ms'"
   shows "mext ms ms'"
 proof -
   from assms(1) have gl: "MS_Globals ms' = MS_Globals ms" and vl: "vars_le ms ms'"
@@ -266,7 +269,7 @@ proof -
     then show ?thesis using lk' Some by simp
   qed
   show ?thesis
-    unfolding mextw_def using gl assms(2) vl nx stk wf by (simp add: same)
+    unfolding mextwt_def using gl assms(2,3) vl nx stk wf by (simp add: same)
 qed
 
 (* The region of a cell, as a byte range. *)
@@ -410,7 +413,10 @@ definition call_res_ok :: "nat set \<Rightarrow> 'w InterpState \<Rightarrow> 'w
    The call's statements declare the return buffer or the result variable,
    evaluate the arguments and execute the MS_Call. With no ref parameter the
    callee can write nothing that existed before: the frame clause has the
-   empty write set (with equal worlds it is mext, ext_frame_mext). The
+   empty write set (with equal worlds it is mext, ext_frame_mext). When
+   the simulation is tight, the call left no block behind: every block
+   that is live after it and was not live before is on the stack list
+   (new_on_stack, MiniCExec.thy). The
    claim needs no invariant of the caller, and it concludes nothing about
    the Core state that the call returns except its world: a pure call
    returns the state it was given (pure_call_state), and the relation holds
@@ -439,7 +445,8 @@ definition call_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType list \<R
        (\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
               \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v))"
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> (tight \<longrightarrow> new_on_stack ms ms')))"
 
 
 section \<open>Statements\<close>
@@ -1024,6 +1031,160 @@ definition wr_le :: "'w MState \<Rightarrow> (MPtr \<times> nat) set \<Rightarro
      X' \<subseteq> X \<union> {MM_Next (MS_Mem ms)..}
      \<and> (\<forall>rg \<in> R'. rg \<in> R \<or> ptr_in {MM_Next (MS_Mem ms)..} (fst rg))"
 
+(* What the mutable cells reach: the blocks that the frames own. (A mutable
+   cell reaches heap blocks only, mut_owned.) *)
+definition mut_reach :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> nat set" where
+  "mut_reach fm st ms =
+     (\<Union>a \<in> FM_Mut fm. cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a))"
+
+lemma mut_reach_stack [simp]: "mut_reach fm st (ms \<lparr> MS_Stack := s \<rparr>) = mut_reach fm st ms"
+  unfolding mut_reach_def by simp
+
+lemma mut_reachI:
+  "a \<in> FM_Mut fm \<Longrightarrow> b \<in> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)
+   \<Longrightarrow> b \<in> mut_reach fm st ms"
+  unfolding mut_reach_def by blast
+
+lemma mut_reachE:
+  assumes "b \<in> mut_reach fm st ms"
+  obtains a where "a \<in> FM_Mut fm"
+    and "b \<in> cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+  using assms unfolding mut_reach_def by blast
+
+(* What a statement or a call does not lose, from the state (fm, st, ms) in
+   which it starts to the state (fm', st', ms') in which it ends.
+
+    - A mutable cell that was made since the start is an owner of the Core
+      state (IS_Owned: the cell of a `var` declaration that was executed).
+      So when its scope is left, Core has checked that it holds no
+      allocated value (leave_scope), and it reaches no block.
+    - A cell that was an owner is one still.
+    - When the simulation is tight, the blocks are accounted for (acct,
+      MiniCExec.thy): a block that is live at the end, and that either was
+      not live at the start or was reached by a mutable cell then, is on
+      the stack list of the current scope or is reached by a mutable cell
+      now. So no block was lost: one that the statements allocated is freed
+      by the scope or owned by a cell, and one that a cell owned was freed
+      or is still owned by a cell.
+
+   The clause is stated from the start state, so that no claim needs a
+   premise for it; two of them compose (leak_step_trans). *)
+definition leak_step :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState
+                          \<Rightarrow> FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "leak_step fm st ms fm' st' ms' \<longleftrightarrow>
+     (\<forall>a \<in> FM_Mut fm'. length (IS_Store st) \<le> a \<longrightarrow> a |\<in>| IS_Owned st')
+     \<and> (\<forall>a < length (IS_Store st). a |\<in>| IS_Owned st \<longrightarrow> a |\<in>| IS_Owned st')
+     \<and> (tight \<longrightarrow> acct (mut_reach fm st ms) ms (mut_reach fm' st' ms') ms')"
+
+lemma leak_stepI:
+  assumes "\<And>a. a \<in> FM_Mut fm' \<Longrightarrow> length (IS_Store st) \<le> a \<Longrightarrow> a |\<in>| IS_Owned st'"
+    and "\<And>a. a < length (IS_Store st) \<Longrightarrow> a |\<in>| IS_Owned st \<Longrightarrow> a |\<in>| IS_Owned st'"
+    and "tight \<Longrightarrow> acct (mut_reach fm st ms) ms (mut_reach fm' st' ms') ms'"
+  shows "leak_step fm st ms fm' st' ms'"
+  unfolding leak_step_def using assms by blast
+
+lemma leak_stepD:
+  assumes "leak_step fm st ms fm' st' ms'"
+  shows ls_new: "\<And>a. a \<in> FM_Mut fm' \<Longrightarrow> length (IS_Store st) \<le> a \<Longrightarrow> a |\<in>| IS_Owned st'"
+    and ls_old: "\<And>a. a < length (IS_Store st) \<Longrightarrow> a |\<in>| IS_Owned st \<Longrightarrow> a |\<in>| IS_Owned st'"
+    and ls_acct: "tight \<Longrightarrow> acct (mut_reach fm st ms) ms (mut_reach fm' st' ms') ms'"
+  using assms unfolding leak_step_def by blast+
+
+(* The start state is read through its memory, its store and its owners,
+   and not through its stack list. *)
+lemma leak_step_stack [simp]:
+  "leak_step fm st (ms \<lparr> MS_Stack := s \<rparr>) fm' st' ms' = leak_step fm st ms fm' st' ms'"
+  unfolding leak_step_def by simp
+
+(* Two steps. *)
+lemma leak_step_trans:
+  assumes 1: "leak_step fm st ms fm1 st1 ms1" and 2: "leak_step fm1 st1 ms1 fm2 st2 ms2"
+    and fk: "fm_kept fm1 fm2 (length (IS_Store st1))" and len: "length (IS_Store st) \<le> length (IS_Store st1)"
+    and stk: "set (MS_Stack ms1) \<subseteq> set (MS_Stack ms2)"
+  shows "leak_step fm st ms fm2 st2 ms2"
+proof (rule leak_stepI)
+  fix a assume a: "a \<in> FM_Mut fm2" and la: "length (IS_Store st) \<le> a"
+  show "a |\<in>| IS_Owned st2"
+  proof (cases "length (IS_Store st1) \<le> a")
+    case True
+    then show ?thesis by (rule ls_new[OF 2 a])
+  next
+    case False
+    then have lt: "a < length (IS_Store st1)" by simp
+    with fk a have "a \<in> FM_Mut fm1" unfolding fm_kept_def by blast
+    from ls_new[OF 1 this la] have "a |\<in>| IS_Owned st1" .
+    then show ?thesis by (rule ls_old[OF 2 lt])
+  qed
+next
+  fix a assume lt: "a < length (IS_Store st)" and o: "a |\<in>| IS_Owned st"
+  from lt len have lt1: "a < length (IS_Store st1)" by simp
+  show "a |\<in>| IS_Owned st2" by (rule ls_old[OF 2 lt1 ls_old[OF 1 lt o]])
+next
+  assume t: tight
+  show "acct (mut_reach fm st ms) ms (mut_reach fm2 st2 ms2) ms2"
+    by (rule acct_trans[OF ls_acct[OF 1 t] ls_acct[OF 2 t] stk])
+qed
+
+(* What the mutable cells reach is the same in a later state that keeps the
+   footprint. *)
+lemma mut_reach_keeps:
+  assumes fr: "frame_rel cg fm st ms" and k: "keeps (FM_Foot fm) ms ms'"
+  shows "mut_reach fm st ms' = mut_reach fm st ms"
+proof -
+  have "cell_reach genv enc (MS_Mem ms') (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)
+        = cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+    if a: "a \<in> FM_Mut fm" for a
+  proof -
+    note M = mut_ownedD[OF fr_owned[OF fr] a]
+    show ?thesis
+      by (rule cell_reach_frame[OF keeps_agree[OF k] foot_ok_cell[OF fr_foot[OF fr] M(1) M(2)]
+            foot_ok_cell_reach[OF fr_foot[OF fr] M(1) M(2)]])
+  qed
+  then show ?thesis unfolding mut_reach_def by simp
+qed
+
+(* A step that leaves the Core state and the frame map alone and keeps the
+   footprint loses nothing, if every block that is new is on the stack
+   list: the cells reach what they reached. *)
+lemma leak_step_keeps:
+  assumes fr: "frame_rel cg fm st ms" and k: "keeps (FM_Foot fm) ms ms'"
+    and nos: "tight \<Longrightarrow> new_on_stack ms ms'"
+  shows "leak_step fm st ms fm st ms'"
+proof (rule leak_stepI)
+  fix a assume "a \<in> FM_Mut fm" and "length (IS_Store st) \<le> a"
+  with mut_len[OF fr_owned[OF fr]] show "a |\<in>| IS_Owned st" by fastforce
+next
+  assume t: tight
+  have "mut_reach fm st ms' = mut_reach fm st ms" by (rule mut_reach_keeps[OF fr k])
+  then show "acct (mut_reach fm st ms) ms (mut_reach fm st ms') ms'"
+    using new_on_stack_acct_same[OF nos[OF t]] by simp
+qed
+
+(* The statements of a term lose nothing (mext). *)
+lemma leak_step_mext:
+  assumes fr: "frame_rel cg fm st ms" and mx: "mext ms ms'"
+  shows "leak_step fm st ms fm st ms'"
+  by (rule leak_step_keeps[OF fr mextw_keeps[OF mx fr_foot_below[OF fr]] mextw_new[OF mx]])
+
+lemma leak_step_refl: "frame_rel cg fm st ms \<Longrightarrow> leak_step fm st ms fm st ms"
+  by (rule leak_step_mext) simp_all
+
+(* A mutable cell whose value is not allocated reaches no block. *)
+lemma mut_unalloc_reach:
+  assumes fr: "frame_rel cg fm st ms" and a: "a \<in> FM_Mut fm"
+    and na: "\<not> is_allocated ea (IS_Store st ! a)"
+  shows "cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a) = {}"
+proof -
+  note M = mut_ownedD[OF fr_owned[OF fr] a]
+  from cells_rep_cell[OF fr_cells[OF fr] M(1) M(2)] obtain bs where
+    rb: "region_bytes genv enc (MS_Mem ms) (FM_Typing fm ! a) (FM_Regions fm ! a) = Some bs"
+    and rp: "rep_val genv enc hmap (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) bs"
+    unfolding cell_rep_def by blast
+  have "reach_blocks genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) bs = {}"
+    by (rule unallocated_reach_empty[OF venc genv_wf rp cell_typed[OF fr M(1)] M(3) na])
+  then show ?thesis unfolding cell_reach_def rb by simp
+qed
+
 (* The conclusion of the two statement claims, for a statement or a list
    lowered to S with the new environment cg' and run by Core to res.
 
@@ -1038,7 +1199,7 @@ definition wr_le :: "'w MState \<Rightarrow> (MPtr \<times> nat) set \<Rightarro
    not older ones), and the frame map is kept for the cells that existed
    before (fm_kept): a declaration adds a cell with its type and region, a
    scope exit drops cells. A heap block that is new to the frame map is a
-   new block.
+   new block. And nothing was lost (leak_step, above).
 
    The frame clause says what the statements did to the memory that existed
    before: they wrote only inside the frame's write set, and the return
@@ -1052,6 +1213,7 @@ definition stmt_post :: "CGEnv \<Rightarrow> CGState \<Rightarrow> FrameMap \<Ri
         \<and> ext_frame (frame_R fm st ms \<union> ret_range cg' fm st) (frame_X fm st ms) ms ms'
         \<and> fm_kept fm fm' (length (IS_Store st))
         \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+        \<and> leak_step fm st ms fm' (result_state res) ms'
         \<and> (case res of
              Continue st' \<Rightarrow> out = MO_Normal \<and> length (IS_Store st) \<le> length (IS_Store st')
                     \<and> frame_rel cg' fm' st' ms' \<and> stmt_inv cg' fm' st' ms'
@@ -1096,7 +1258,8 @@ definition stmts_sim :: "nat \<Rightarrow> CoreStatement list \<Rightarrow> bool
    Core's call returns, under a frame map that differs from the caller's in
    the footprint and the heap blocks, with a write set that has not grown
    but by new blocks. The environment is the caller's: a call declares
-   temporaries only. The result is as in call_sim. *)
+   temporaries only. The result is as in call_sim. Nothing was lost
+   (leak_step). *)
 definition call_stmt_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType list \<Rightarrow> CoreTerm list \<Rightarrow> bool" where
   "call_stmt_sim fuel f tys args \<longleftrightarrow>
     (\<forall>cg s S res s' fm (st :: 'w InterpState) ms info st' v.
@@ -1117,7 +1280,8 @@ definition call_stmt_sim :: "nat \<Rightarrow> string \<Rightarrow> CoreType lis
               \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
               \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
               \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v))"
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> leak_step fm st ms fm' st' ms'))"
 
 
 section \<open>Introduction and elimination\<close>
@@ -1279,7 +1443,8 @@ lemma call_simI:
        \<exists>ms'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
               \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> (tight \<longrightarrow> new_on_stack ms ms')"
   shows "call_sim fuel f tys args"
   unfolding call_sim_def by (intro allI impI assms)
 
@@ -1298,6 +1463,7 @@ lemma call_simD:
     and "ext_frame {} {} ms ms'" and "IS_World st' = MS_World ms'"
     and "call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
            (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+    and "tight \<longrightarrow> new_on_stack ms ms'"
 proof -
   from assms(1)[unfolded call_sim_def, rule_format, OF assms(2-9) assms(10)[rule_format] assms(11)[rule_format]
          assms(12-14)]
@@ -1305,7 +1471,8 @@ proof -
     A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
         \<and> ext_frame {} {} ms ms' \<and> IS_World st' = MS_World ms'
         \<and> call_res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-              (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v" ..
+              (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+        \<and> (tight \<longrightarrow> new_on_stack ms ms')" ..
   show thesis by (rule that[of ms']) (use A in blast)+
 qed
 
@@ -1328,7 +1495,8 @@ lemma call_stmt_simI:
               \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
               \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
               \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> leak_step fm st ms fm' st' ms'"
   shows "call_stmt_sim fuel f tys args"
   unfolding call_stmt_sim_def by (intro allI impI) (rule assms; assumption)
 
@@ -1350,7 +1518,8 @@ lemma call_stmt_simD:
               \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
               \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
               \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' (FI_ReturnType info)
-                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v"
+                    (apply_subst (fmap_of_list (zip (FI_TyArgs info) tys)) (FI_ReturnType info)) res v
+              \<and> leak_step fm st ms fm' st' ms'"
   by (rule assms(1)[unfolded call_stmt_sim_def, rule_format,
         OF assms(2-9) assms(10)[rule_format] assms(11)[rule_format] assms(12)[rule_format] assms(13-15)])
 

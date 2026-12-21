@@ -29,7 +29,7 @@ section \<open>The MS_Call\<close>
    SimCallExtRun.thy). *)
 lemma call_run_extern_any:
   fixes st st' stn :: "'w InterpState" and ms1 :: "'w MState"
-  assumes cs: "call_site m cnames mainName prog enc P hmap d ctx cg fm st ms1 f info tys args vs rvals svals avals
+  assumes cs: "call_site m cnames mainName prog enc P hmap d ctx tight cg fm st ms1 f info tys args vs rvals svals avals
                  rrs subst R F1 T k"
     and cf: "fmlookup (CM_Functions m) f = Some cf" and body: "CF_Body cf = None"
     and ok: "extern_ok f E"
@@ -98,7 +98,7 @@ proof (intro allI impI)
   obtain ms1 svals avals where run1: "runs ctx msd (concat (map fst argsL)) ms1 MO_Normal"
     and x1: "mext msd ms1" and nm1: "names_ok ms1 s'"
     and ev: "eval_exprs enc ms1 (retArgs @ map (cg_size cg) tys @ map snd argsL) = Some (rvals @ svals @ avals)"
-    and cs: "call_site m cnames mainName prog enc P hmap d ctx cg fm st ms1 f info tys args vs rvals svals avals
+    and cs: "call_site m cnames mainName prog enc P hmap d ctx tight cg fm st ms1 f info tys args vs rvals svals avals
                rrs ?subst R (FM_Foot fm \<union> new_blocks msd ms1) (new_blocks msd ms1) k"
     by (elim exE conjE)
   from call_run_extern_any[OF cs cf body ok Er aru vt sm' cok ifn ifl ifv fold]
@@ -172,7 +172,7 @@ proof (rule call_stmt_simI)
   have mid: "call_stmt_mid_ok cg fm st st' f tys args info s' v"
     by (rule call_mid_extern_any[OF T PL LV TS cf body info cat tcp trt sza szt lvs evs lrr rrsdef refok nal
           ok Er aru vt sm' cok ifn ifl ifv fold])
-  show "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+  have "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
               \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
               \<and> fm_kept fm fm' (length (IS_Store st))
               \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
@@ -180,6 +180,24 @@ proof (rule call_stmt_simI)
               \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
               \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v"
     by (rule call_stmt_sim_tail[OF low fr si nm info cat tcp szr vt na mid])
+  then obtain ms' fm' where A: "runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
+              \<and> fm_kept fm fm' (length (IS_Store st))
+              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
+              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
+              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v"
+    by (elim exE)
+  have ls: "leak_step fm st ms fm' st' ms'" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
+  show "\<exists>ms' fm'. runs ctx ms S ms' MO_Normal \<and> names_ok ms' s'
+              \<and> ext_frame (frame_R fm st ms) (frame_X fm st ms) ms ms'
+              \<and> fm_kept fm fm' (length (IS_Store st))
+              \<and> FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'
+              \<and> frame_rel cg fm' st' ms' \<and> stmt_inv cg fm' st' ms'
+              \<and> wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)
+              \<and> call_res_ok (FM_Foot fm' \<union> new_blocks ms ms') st ms ms' ?rty ?irty res v
+              \<and> leak_step fm st ms fm' st' ms'"
+    using A ls by (intro exI[of _ ms'] exI[of _ fm']) simp
 qed
 
 

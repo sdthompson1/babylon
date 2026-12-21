@@ -225,8 +225,9 @@ proof (rule stmt_simI)
     by (rule ext_frame_mono[OF mext_ext_frame[OF ext fr_mem_wf[OF fr]]]) simp_all
   have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms2" using bm(5) by simp
   have len: "length (IS_Store st) \<le> length (IS_Store ?st')" by (simp add: bind_var_local_eq Let_def)
+  have ls: "leak_step fm st ms fm' ?st' ms2" sorry \<comment> \<open>TODO (no-leak): not proved yet\<close>
   show "stmt_post cg' s' fm st ms S res"
-    unfolding res by (rule stmt_post_ContinueI[OF run nm2 ef bm(4) hp len bm(1) bm(2) bm(3)])
+    unfolding res by (rule stmt_post_ContinueI[OF run nm2 ef bm(4) hp len bm(1) bm(2) bm(3) ls])
 qed
 
 end

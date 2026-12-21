@@ -51,9 +51,10 @@ proof -
   have ext': "\<forall>f info E. fmlookup (TE_Functions (CM_TyEnv m)) f = Some info \<and> fmlookup coreExterns f = Some E
                 \<longrightarrow> extern_fun_contract (CM_TyEnv m) info E
                     \<and> (\<exists>M. fmlookup (MC_Externs ctx) f = Some M
-                           \<and> extern_rep (CM_TyEnv m) enc hmap info E M)"
-    unfolding ctx_ext by (rule ext)
-  interpret codegen_start m cnames mainName prog enc P hmap d ctx coreExterns externAlloc w st
+                           \<and> extern_rep (CM_TyEnv m) enc hmap info E M
+                           \<and> (False \<longrightarrow> extern_no_leak (CM_TyEnv m) enc hmap info E M))"
+    unfolding ctx_ext using ext by simp
+  interpret codegen_start m cnames mainName prog enc P hmap d ctx False coreExterns externAlloc w st
     by unfold_locales (rule wt closed gf norm sz cg venc ple h0 hinj mk ext' | simp add: ctx_def)+
 
   (* The Core main. *)
