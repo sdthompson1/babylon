@@ -345,6 +345,108 @@ proof -
   show thesis using that by auto
 qed
 
+
+section \<open>A function that does not leak\<close>
+
+(* The blocks that the new values of the ref parameters reach in the memory
+   mem' that the model hands back: the block sets of their pieces there
+   (what the value reaches at a complete type, what the elements reach at
+   an incomplete one). *)
+definition results_X :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> FunInfo \<Rightarrow> CoreType list \<Rightarrow> MMem \<Rightarrow> MVal list
+                         \<Rightarrow> CoreValue list \<Rightarrow> nat set" where
+  "results_X env enc info tys mem' argVals refUpds =
+     (\<Union>k < length (ref_params info).
+        snd (ptr_piece env enc mem' (ref_ty info tys k) (refUpds ! k) (ref_ptr info argVals k)))"
+
+(* extern_no_leak env enc hmap info E M: the model M loses no block, for a
+   function with the signature info and the Core function E. It is a
+   hypothesis of the theorems about leaks (codegen_no_leak), beside
+   extern_rep.
+
+   Under the premises of extern_rep, at a call at which E is defined and
+   the model returns a memory mem':
+
+   - nothing is allocated and kept back: every block that did not exist
+     before the call (from MM_Next mem on) and is live in mem' is reached by
+     the new value of a ref parameter;
+   - nothing is dropped: every block that the old value of a ref argument
+     reached (a block of a piece of the call) and that is live in mem' is
+     reached by the new value of a ref parameter.
+
+   So what the function allocated it handed back or freed, and what it was
+   given and did not hand back it freed. The result is not mentioned: Core
+   checks that it is not allocated, so it reaches no block. *)
+definition extern_no_leak :: "CoreTyEnv \<Rightarrow> MEncoding \<Rightarrow> (nat \<Rightarrow> MPtr) \<Rightarrow> FunInfo \<Rightarrow> 'w ExternFunc \<Rightarrow> 'w MExtern
+                              \<Rightarrow> bool" where
+  "extern_no_leak env enc hmap info E M \<longleftrightarrow>
+    (\<forall>w tys vs mem retArgs argVals.
+       length tys = length (FI_TyArgs info)
+       \<longrightarrow> (\<forall>ty \<in> set tys. type_tyvars ty = {} \<and> is_well_kinded env ty \<and> is_complete_type ty \<and> math_free ty
+                            \<and> gsz env enc ty < u64_max)
+       \<longrightarrow> list_all2 (value_has_type env) vs (map fst (inst_param_types info tys))
+       \<longrightarrow> mem_wf mem
+       \<longrightarrow> args_rep env enc hmap info tys vs mem retArgs argVals
+       \<longrightarrow> (\<forall>w' refUpds ret w'' mem' r.
+              E w tys vs = Some (w', refUpds, ret)
+              \<longrightarrow> M w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals) = Some (w'', mem', r)
+              \<longrightarrow> (\<forall>b. MM_Next mem \<le> b \<longrightarrow> b \<in> live_blocks mem'
+                        \<longrightarrow> b \<in> results_X env enc info tys mem' argVals refUpds)
+                \<and> (\<forall>b \<in> pieces_X (call_pieces env enc info tys vs mem retArgs argVals).
+                        b \<in> live_blocks mem' \<longrightarrow> b \<in> results_X env enc info tys mem' argVals refUpds)))"
+
+(* The hypothesis, taken apart. *)
+lemma extern_no_leakD:
+  assumes "extern_no_leak env enc hmap info E M"
+    and "length tys = length (FI_TyArgs info)"
+    and "\<forall>ty \<in> set tys. type_tyvars ty = {} \<and> is_well_kinded env ty \<and> is_complete_type ty \<and> math_free ty
+                         \<and> gsz env enc ty < u64_max"
+    and "list_all2 (value_has_type env) vs (map fst (inst_param_types info tys))"
+    and "mem_wf mem"
+    and "args_rep env enc hmap info tys vs mem retArgs argVals"
+    and "E w tys vs = Some (w', refUpds, ret)"
+    and "M w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals) = Some (w'', mem', r)"
+  shows "\<And>b. MM_Next mem \<le> b \<Longrightarrow> b \<in> live_blocks mem'
+              \<Longrightarrow> b \<in> results_X env enc info tys mem' argVals refUpds"
+    and "\<And>b. b \<in> pieces_X (call_pieces env enc info tys vs mem retArgs argVals) \<Longrightarrow> b \<in> live_blocks mem'
+              \<Longrightarrow> b \<in> results_X env enc info tys mem' argVals refUpds"
+proof -
+  note H = assms(1)[unfolded extern_no_leak_def, rule_format, OF assms(2) _ assms(4,5,6,7,8)]
+  show "\<And>b. MM_Next mem \<le> b \<Longrightarrow> b \<in> live_blocks mem'
+              \<Longrightarrow> b \<in> results_X env enc info tys mem' argVals refUpds"
+    using H assms(3) by blast
+  show "\<And>b. b \<in> pieces_X (call_pieces env enc info tys vs mem retArgs argVals) \<Longrightarrow> b \<in> live_blocks mem'
+              \<Longrightarrow> b \<in> results_X env enc info tys mem' argVals refUpds"
+    using H assms(3) by blast
+qed
+
+(* A model that allocates nothing and frees nothing, of a function whose
+   ref arguments reach no block (their types hold no allocatable array),
+   does not leak. *)
+lemma extern_no_leak_same_blocksI:
+  assumes same: "\<And>w mem args w'' mem' r. M w mem args = Some (w'', mem', r) \<Longrightarrow> live_blocks mem' = live_blocks mem"
+    and noX: "\<And>tys vs mem retArgs argVals.
+                length tys = length (FI_TyArgs info) \<Longrightarrow>
+                list_all2 (value_has_type env) vs (map fst (inst_param_types info tys)) \<Longrightarrow>
+                args_rep env enc hmap info tys vs mem retArgs argVals \<Longrightarrow>
+                pieces_X (call_pieces env enc info tys vs mem retArgs argVals) = {}"
+  shows "extern_no_leak env enc hmap info E M"
+  unfolding extern_no_leak_def
+proof (intro allI impI conjI ballI)
+  fix w tys vs mem retArgs argVals w' refUpds ret w'' mem' r b
+  assume wf: "mem_wf mem"
+    and M: "M w mem (retArgs @ map (\<lambda>ty. MV_U64 (int (gsz env enc ty))) tys @ argVals) = Some (w'', mem', r)"
+    and nb: "MM_Next mem \<le> b" and lv: "b \<in> live_blocks mem'"
+  from lv same[OF M] have "b \<in> live_blocks mem" by simp
+  with mem_wf_live[OF wf] nb show "b \<in> results_X env enc info tys mem' argVals refUpds" by fastforce
+next
+  fix w tys vs mem retArgs argVals w' refUpds ret w'' mem' r b
+  assume "length tys = length (FI_TyArgs info)"
+    and "list_all2 (value_has_type env) vs (map fst (inst_param_types info tys))"
+    and "args_rep env enc hmap info tys vs mem retArgs argVals"
+    and "b \<in> pieces_X (call_pieces env enc info tys vs mem retArgs argVals)"
+  with noX show "b \<in> results_X env enc info tys mem' argVals refUpds" by blast
+qed
+
 (* With no ref parameter the call has no piece but the return buffer. *)
 lemma ref_params_Var:
   assumes "list_all (\<lambda>(_, vor, _). vor = Var) (FI_TmArgs info)"
