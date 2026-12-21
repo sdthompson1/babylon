@@ -1328,6 +1328,8 @@ theorem frame_swap:
     and "wr_le ms (frame_R fm (st \<lparr> IS_Store := (IS_Store st)[a1 := u, a2 := w] \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>))
                   (frame_X fm (st \<lparr> IS_Store := (IS_Store st)[a1 := u, a2 := w] \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>))
                   (frame_R fm st ms) (frame_X fm st ms)"
+    and "mut_reach fm (st \<lparr> IS_Store := (IS_Store st)[a1 := u, a2 := w] \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>)
+         \<subseteq> mut_reach fm st ms"
 proof -
   let ?s2 = "(IS_Store st)[a1 := u, a2 := w]"
   let ?La = "reach_blocks genv enc (MS_Mem ms) ty' va Ba" and ?Lb = "reach_blocks genv enc (MS_Mem ms) ty' vb Bb"
@@ -1689,6 +1691,13 @@ proof -
                  (frame_X fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>))
                  (frame_R fm st ms) (frame_X fm st ms)"
     by (rule frame_change(3)[OF fr si len nm2 tw(1) tw(2) tw(3) tw(4) sm mut2 mdisj prot2 piece2 pdisj tgt2 keep2])
+  have m3: "?R2 c \<subseteq> (\<Union>c' \<in> FM_Mut fm. ?R c')" if "c \<in> FM_Mut fm" for c
+    by (rule mut2[OF that, THEN conjunct2, THEN conjunct2])
+  have "mut_reach fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>) = (\<Union>c \<in> FM_Mut fm. ?R2 c)"
+    unfolding mut_reach_def by simp
+  also have "\<dots> \<subseteq> (\<Union>c' \<in> FM_Mut fm. ?R c')" by (rule UN_least) (rule m3)
+  finally show "mut_reach fm (st \<lparr> IS_Store := ?s2 \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>) \<subseteq> mut_reach fm st ms"
+    unfolding mut_reach_def .
 qed
 
 

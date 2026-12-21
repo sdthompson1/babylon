@@ -40,6 +40,37 @@ proof -
   show ?thesis by (rule cell_card[OF cells_rep_cell[OF fr_cells[OF fr] M(1) M(2)] M(4)])
 qed
 
+(* The mutable cells together: they own what they reach and are apart, so
+   they reach as many blocks as their values have arrays with a data
+   block. *)
+lemma mut_finite:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms"
+  shows "finite (FM_Mut fm)"
+proof (rule finite_subset)
+  show "FM_Mut fm \<subseteq> {..<length (IS_Store st)}" using mut_len[OF fr_owned[OF fr]] by blast
+qed simp
+
+lemma mut_reach_card:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms"
+  shows "finite (mut_reach fm st ms)"
+    and "card (mut_reach fm st ms) = (\<Sum>a \<in> FM_Mut fm. nblk genv (FM_Typing fm ! a) (IS_Store st ! a))"
+proof -
+  let ?R = "\<lambda>a. cell_reach genv enc (MS_Mem ms) (FM_Typing fm ! a) (IS_Store st ! a) (FM_Regions fm ! a)"
+  note fin = mut_finite[OF fr]
+  have fa: "\<forall>a \<in> FM_Mut fm. finite (?R a)" using mut_cell_card[OF fr] by blast
+  have dj: "\<forall>a \<in> FM_Mut fm. \<forall>a' \<in> FM_Mut fm. a \<noteq> a' \<longrightarrow> ?R a \<inter> ?R a' = {}"
+    using fr_owned[OF fr, unfolded mut_owned_def, THEN conjunct2] by blast
+  show "finite (mut_reach fm st ms)" unfolding mut_reach_def using fin fa by blast
+  have "card (\<Union>a \<in> FM_Mut fm. ?R a) = (\<Sum>a \<in> FM_Mut fm. card (?R a))"
+    by (rule card_UN_disjoint[OF fin fa dj])
+  also have "\<dots> = (\<Sum>a \<in> FM_Mut fm. nblk genv (FM_Typing fm ! a) (IS_Store st ! a))"
+    by (rule sum.cong[OF refl]) (use mut_cell_card[OF fr] in blast)
+  finally show "card (mut_reach fm st ms) = (\<Sum>a \<in> FM_Mut fm. nblk genv (FM_Typing fm ! a) (IS_Store st ! a))"
+    unfolding mut_reach_def .
+qed
+
 (* A value that is not allocated has no array with a data block. *)
 lemma unalloc_nblk:
   assumes rp: "rep_val genv enc hmap mem ty v bs" and vt: "value_has_type genv v ty"
