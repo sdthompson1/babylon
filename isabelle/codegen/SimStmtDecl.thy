@@ -8,7 +8,7 @@ begin
 (* ========================================================================== *)
 
 (* `var x: ty = t`. Core evaluates t in a value position and binds x to a new
-   mutable cell (bind_mutable_local). The generated code is the statements
+   mutable cell (bind_var_local). The generated code is the statements
    of t, the declaration of a MiniC variable for x (a scalar when ty is a
    scalar type, a buffer otherwise) and the store of the result into it.
    All of this writes only blocks that are new, so it is an extension in the
@@ -148,11 +148,11 @@ proof (rule stmt_simI)
     and il: "init_local cg rep ty e s2 = Inr (init, s')"
     and S: "S = St @ [decl] @ init" and cg': "cg' = cg_bind_var cg env' x rep"
     by (auto split: prod.splits elim!: cg_bind_InrE)
-  from ex obtain v1 where vp: "value_position st (interp_term d k st t) = Inr v1"
-    and res: "res = Continue (bind_mutable_local x v1 st)"
-    by (auto split: sum.splits simp del: bind_mutable_local.simps)
+  from ex obtain v1 md where vp: "value_position st (interp_term d k st t) = Inr v1"
+    and res: "res = Continue (bind_var_local md x v1 st)"
+    by (auto split: sum.splits simp del: bind_var_local.simps)
   note ev = value_position_InrD[OF vp]
-  let ?st' = "bind_mutable_local x v1 st"
+  let ?st' = "bind_var_local md x v1 st"
   note szs = stmt_szok_VarDecl[OF sz]
   \<comment> \<open>the initialiser\<close>
   from term_simD[OF IH low fr nm tt szs(2) ev] obtain ms1 where
@@ -208,9 +208,11 @@ proof (rule stmt_simI)
                        TE_ConstLocals := fminus (TE_ConstLocals ?env) {|x|} \<rparr>"
   have alloc: "(st \<lparr> IS_Store := IS_Store st @ [v1] \<rparr>, length (IS_Store st)) = alloc_store st v1"
     by (simp add: Let_def)
-  have smeX: "state_matches_env ?st' ?envX (FM_Typing fm @ [ity st ty])"
+  have "state_matches_env (bind_mutable_local x v1 st) ?envX (FM_Typing fm @ [ity st ty])"
     by (rule state_matches_env_add_nonconst_local[OF fr_matches[OF fr] vt1 alloc _ refl])
        (simp add: Let_def)
+  then have smeX: "state_matches_env ?st' ?envX (FM_Typing fm @ [ity st ty])"
+    by (simp only: bind_var_local_eq state_matches_env_IS_Owned_irrelevant)
   have matches': "state_matches_env ?st' (CG_TyEnv cg') (FM_Typing fm @ [ity st ty])"
     unfolding cgE by (rule state_matches_env_transfer[OF smeX]) (simp_all add: env')
   \<comment> \<open>the relation and the invariant with the new cell\<close>
@@ -222,7 +224,7 @@ proof (rule stmt_simI)
   have ef: "ext_frame (frame_R fm st ms \<union> ret_range cg' fm st) (frame_X fm st ms) ms ms2"
     by (rule ext_frame_mono[OF mext_ext_frame[OF ext fr_mem_wf[OF fr]]]) simp_all
   have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms2" using bm(5) by simp
-  have len: "length (IS_Store st) \<le> length (IS_Store ?st')" by (simp add: Let_def)
+  have len: "length (IS_Store st) \<le> length (IS_Store ?st')" by (simp add: bind_var_local_eq Let_def)
   show "stmt_post cg' s' fm st ms S res"
     unfolding res by (rule stmt_post_ContinueI[OF run nm2 ef bm(4) hp len bm(1) bm(2) bm(3)])
 qed

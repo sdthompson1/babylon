@@ -66,6 +66,18 @@ definition store_erased :: "nat list \<Rightarrow> 'w InterpState \<Rightarrow> 
                       \<and> IS_Store erased ! i = IS_Store full ! (emb ! i))"
 
 
+(* The owners (IS_Owned) correspond: an erased cell is an owner exactly when
+   the full cell it corresponds to is one, no ghost cell is an owner, and
+   every erased owner is an erased cell. (A var declaration that erasure
+   keeps makes an owner in both runs or in neither; one that it deletes is
+   ghost, and makes none.) *)
+definition owned_erased :: "nat list \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
+  "owned_erased emb full erased \<equiv>
+    (\<forall>i < length emb. i |\<in>| IS_Owned erased \<longleftrightarrow> emb ! i |\<in>| IS_Owned full) \<and>
+    (\<forall>a. a |\<in>| IS_Owned full \<longrightarrow> a \<in> set emb) \<and>
+    (\<forall>i. i |\<in>| IS_Owned erased \<longrightarrow> i < length emb)"
+
+
 (* ========================================================================== *)
 (* Local variables *)
 (* ========================================================================== *)
@@ -103,8 +115,9 @@ definition ghost_locals_separate ::
 (* ========================================================================== *)
 
 (* The part of the relation that does not involve the current function's
-   frame: globals, world, function tables and store. This is what relates the
-   two states after a Return, when the frame is about to be discarded. *)
+   frame: globals, world, function tables, store and owners. This is what
+   relates the two states after a Return, when the frame is about to be
+   discarded. *)
 definition heap_erased ::
     "CoreTyEnv \<Rightarrow> nat list \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
   "heap_erased env emb full erased \<equiv>
@@ -114,7 +127,8 @@ definition heap_erased ::
     IS_World erased = IS_World full \<and>
     IS_ExternAlloc erased = IS_ExternAlloc full \<and>
     funs_erased env full erased \<and>
-    store_erased emb full erased"
+    store_erased emb full erased \<and>
+    owned_erased emb full erased"
 
 (* The whole relation. *)
 definition state_erased ::
@@ -134,7 +148,7 @@ lemma state_erased_update_decreases_entry_full [simp]:
      = state_erased env emb full erased"
   by (cases m)
      (simp_all add: state_erased_def heap_erased_def funs_erased_def store_erased_def
-                    locals_erased_def ghost_locals_separate_def)
+                    owned_erased_def locals_erased_def ghost_locals_separate_def)
 
 (* The relation between the results of running a statement list and its
    erasure, starting from states related by emb. The two results are of the

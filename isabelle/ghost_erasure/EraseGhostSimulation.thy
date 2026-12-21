@@ -424,7 +424,7 @@ next
                       (bind_const_local var x full) (bind_const_local var x erased)"
           by (rule state_erased_bind_both_fresh
                      [OF rel decl(1) decl(2) fnsL bind_const_local_step(1) bind_const_local_step(1)])
-             (simp_all add: bind_const_local_step(2))
+             (simp_all add: bind_const_local_step(2) Let_def)
         have fnL: "TE_Functions ?envL = TE_Functions genv" using fn_eq by simp
         have funsL: "IS_Functions (bind_const_local var x full) = funs"
           using static_parts_eqD(2)[OF fresh_binding_stepD(1)[OF bind_const_local_step(1)]] funs_eq
@@ -775,6 +775,10 @@ next
             have cF: "is_continue res"
               and stepF: "fresh_binding_step varName initVal full (result_state res)"
               and ncF: "varName |\<notin>| IS_ConstLocals (result_state res)"
+              and ownF: "IS_Owned (result_state res)
+                           = (if IS_Ghost full = NotGhost
+                              then finsert (length (IS_Store full)) (IS_Owned full)
+                              else IS_Owned full)"
               by (simp_all add: fresh_binding_step_def static_parts_eq_def Let_def)
             have "\<exists>resE. interp_statement d (Suc fuel) erased stmt' = Inr resE"
               using ivE ccE by (simp add: stmt'_eq Var Let_def)
@@ -785,11 +789,17 @@ next
             have cE: "is_continue resE"
               and stepE: "fresh_binding_step varName initVal erased (result_state resE)"
               and ncE: "varName |\<notin>| IS_ConstLocals (result_state resE)"
+              and ownE: "IS_Owned (result_state resE)
+                           = (if IS_Ghost erased = NotGhost
+                              then finsert (length (IS_Store erased)) (IS_Owned erased)
+                              else IS_Owned erased)"
               by (simp_all add: fresh_binding_step_def static_parts_eq_def Let_def)
+            \<comment> \<open>The two runs are in the same mode, so the new cell is an owner
+                in both or in neither. \<close>
             have rel': "state_erased env' (emb @ [length (IS_Store full)])
                           (result_state res) (result_state resE)"
               by (rule state_erased_bind_both_fresh[OF rel decl(1) decl(2) fns stepF stepE])
-                 (simp_all add: ncF ncE)
+                 (simp_all add: ncF ncE ownF ownE D(11))
             have re: "result_erased env' emb res resE"
               by (rule result_erased_stateI[OF cF cE rel'])
             from HE re show ?thesis by blast
@@ -828,6 +838,7 @@ next
               have cF: "is_continue res"
                 and stepF: "fresh_binding_step varName val full (result_state res)"
                 and inF: "varName |\<in>| IS_ConstLocals (result_state res)"
+                and ownF: "IS_Owned (result_state res) = IS_Owned full"
                 by (simp_all add: fresh_binding_step_def static_parts_eq_def Let_def)
               have "\<exists>resE. interp_statement d (Suc fuel) erased stmt' = Inr resE"
                 using base condE ivE by (auto simp: stmt'_eq Ref Let_def)
@@ -838,11 +849,12 @@ next
               have cE: "is_continue resE"
                 and stepE: "fresh_binding_step varName val erased (result_state resE)"
                 and inE: "varName |\<in>| IS_ConstLocals (result_state resE)"
+                and ownE: "IS_Owned (result_state resE) = IS_Owned erased"
                 by (simp_all add: fresh_binding_step_def static_parts_eq_def Let_def)
               have rel': "state_erased env' (emb @ [length (IS_Store full)])
                             (result_state res) (result_state resE)"
                 by (rule state_erased_bind_both_fresh[OF rel decl(1) decl(2) fns stepF stepE])
-                   (simp_all add: inF inE)
+                   (simp_all add: inF inE ownF ownE)
               have re: "result_erased env' emb res resE"
                 by (rule result_erased_stateI[OF cF cE rel'])
               from HE re show ?thesis by blast
@@ -951,6 +963,10 @@ next
           have cF: "is_continue res"
             and stepF: "fresh_binding_step varName initVal nf (result_state res)"
             and ncF: "varName |\<notin>| IS_ConstLocals (result_state res)"
+            and ownF: "IS_Owned (result_state res)
+                         = (if IS_Ghost full = NotGhost
+                            then finsert (length (IS_Store nf)) (IS_Owned nf)
+                            else IS_Owned nf)"
             by (simp_all add: nf_def fresh_binding_step_def static_parts_eq_def Let_def)
           have "\<exists>resE. interp_statement d (Suc fuel) erased stmt' = Inr resE"
             using callE cast castE by (simp add: stmt'_eq Let_def)
@@ -961,11 +977,15 @@ next
           have cE: "is_continue resE"
             and stepE: "fresh_binding_step varName initVal ne (result_state resE)"
             and ncE: "varName |\<notin>| IS_ConstLocals (result_state resE)"
+            and ownE: "IS_Owned (result_state resE)
+                         = (if IS_Ghost erased = NotGhost
+                            then finsert (length (IS_Store ne)) (IS_Owned ne)
+                            else IS_Owned ne)"
             by (simp_all add: ne_def fresh_binding_step_def static_parts_eq_def Let_def)
           have rel': "state_erased env' (emb @ [length (IS_Store nf)])
                         (result_state res) (result_state resE)"
             by (rule state_erased_bind_both_fresh[OF rel1 decl(1) decl(2) fns stepF stepE])
-               (simp_all add: ncF ncE)
+               (simp_all add: ncF ncE ownF ownE D(11))
           have re: "result_erased env' emb res resE"
             by (rule result_erased_stateI[OF cF cE rel'])
           from HE re show ?thesis by blast
@@ -1009,6 +1029,7 @@ next
           have ccE: "value_position ?eX (Inr rhsVal) = Inr rhsVal"
             using cc by (simp add: vpX)
           from H CoreStmt_Assign NotGhost wl rv cc obtain newVal where
+            ow: "overwrite_error ?fX (get_value_at_path (IS_Store full ! addr) path) = None" and
             upd: "update_value_at_path (IS_Store full ! addr) path rhsVal = Inr newVal"
             by (auto simp: Let_def split: sum.splits)
           from lvsX[OF lW wl] obtain i where
@@ -1018,16 +1039,20 @@ next
           note rvE = subX[OF rW rv]
           have cell: "IS_Store erased ! i = IS_Store full ! addr"
             by (rule erased_cell[OF rel i_lt ei])
-          from H[symmetric] CoreStmt_Assign NotGhost wl rv cc upd
+          \<comment> \<open>The check on the value that is replaced (L2) passed in the full
+              run; the erased run replaces the same value, in the same mode. \<close>
+          have owE: "overwrite_error ?eX (get_value_at_path (IS_Store full ! addr) path) = None"
+            using ow by (simp add: overwrite_error_value_position vpX)
+          from H[symmetric] CoreStmt_Assign NotGhost wl rv cc upd ow
           have cF: "is_continue res"
             and stepF: "store_write_step addr newVal full (result_state res)"
             by (simp_all add: store_write_step_def static_parts_eq_def Let_def)
           have "\<exists>resE. interp_statement d (Suc fuel) erased stmt' = Inr resE"
-            using wlE rvE ccE upd by (simp add: stmt'_eq cell Let_def)
+            using wlE rvE ccE upd owE by (simp add: stmt'_eq cell Let_def)
           then obtain resE where
             HE: "interp_statement d (Suc fuel) erased stmt' = Inr resE"
             by blast
-          from HE[symmetric] wlE rvE ccE upd
+          from HE[symmetric] wlE rvE ccE upd owE
           have cE: "is_continue resE"
             and stepE: "store_write_step i newVal erased (result_state resE)"
             by (simp_all add: stmt'_eq cell store_write_step_def static_parts_eq_def Let_def)
@@ -1083,6 +1108,7 @@ next
             wl: "interp_writable_lvalue d fuel newFull lhsLv = Inr (addr, path)"
             by (auto split: sum.splits)
           from H CoreStmt_AssignCall wl call cast obtain newVal where
+            ow: "overwrite_error ?fX (get_value_at_path (IS_Store newFull ! addr) path) = None" and
             upd: "update_value_at_path (IS_Store newFull ! addr) path rhsVal = Inr newVal"
             by (auto simp: Let_def split: sum.splits)
           from IH_call[OF fn_eq funsX relX info ngI cargs call] obtain newErased where
@@ -1105,16 +1131,19 @@ next
             by blast
           have cell: "IS_Store newErased ! i = IS_Store newFull ! addr"
             by (rule erased_cell[OF rel1 i_lt ei])
-          from H[symmetric] CoreStmt_AssignCall wl call cast upd
+          \<comment> \<open>The check on the value that is replaced (L2), as for Assign. \<close>
+          have owE: "overwrite_error ?eX (get_value_at_path (IS_Store newFull ! addr) path) = None"
+            using ow by (simp add: overwrite_error_value_position vpX)
+          from H[symmetric] CoreStmt_AssignCall wl call cast upd ow
           have cF: "is_continue res"
             and stepF: "store_write_step addr newVal nf (result_state res)"
             by (simp_all add: nf_def store_write_step_def static_parts_eq_def Let_def)
           have "\<exists>resE. interp_statement d (Suc fuel) erased stmt' = Inr resE"
-            using wlE callE cast castE upd by (simp add: stmt'_eq cell Let_def)
+            using wlE callE cast castE upd owE by (simp add: stmt'_eq cell Let_def)
           then obtain resE where
             HE: "interp_statement d (Suc fuel) erased stmt' = Inr resE"
             by blast
-          from HE[symmetric] wlE callE cast castE upd
+          from HE[symmetric] wlE callE cast castE upd owE
           have cE: "is_continue resE"
             and stepE: "store_write_step i newVal ne (result_state resE)"
             by (simp_all add: ne_def stmt'_eq cell store_write_step_def static_parts_eq_def Let_def)
@@ -1271,6 +1300,14 @@ next
                 bre: "result_erased bodyEnv emb bodyRes bodyResE"
                 by blast
               note sre = scope_body_erased[OF rel bodyT body bre]
+              \<comment> \<open>The full run left the scope of the body without a leak (L1),
+                  so the erased run does too. \<close>
+              from CoreStmt_While H cv CV_Bool True body
+              have nl: "\<not> scope_leaks full (result_state bodyRes)"
+                by (cases bodyRes) (auto split: sum.splits option.splits)
+              have nlE: "\<not> scope_leaks erased (result_state bodyResE)"
+                by (rule scope_result_no_leak_erased[OF rel bre _ nl])
+                   (simp add: interp_statement_list_owned_below[OF body])
               show ?thesis
               proof (cases bodyRes)
                 case (Return state1 rv)
@@ -1281,7 +1318,7 @@ next
                   by blast
                 have HE: "interp_statement d (Suc fuel) erased stmt'
                             = Inr (scope_result erased bodyResE)"
-                  using cvE CV_Bool True bodyE bE_eq by (simp add: stmt'_eq)
+                  using cvE CV_Bool True bodyE bE_eq nlE by (simp add: stmt'_eq)
                 have re: "result_erased env' emb res (scope_result erased bodyResE)"
                   unfolding env'_eq res_eq by (rule sre)
                 from HE re show ?thesis by blast
@@ -1331,7 +1368,7 @@ next
                   re: "result_erased env' emb res resE"
                   by blast
                 have HE: "interp_statement d (Suc fuel) erased stmt' = Inr resE"
-                  using cvE CV_Bool True bodyE bE_eq recE by (simp add: stmt'_eq)
+                  using cvE CV_Bool True bodyE bE_eq recE nlE by (simp add: stmt'_eq)
                 from HE re show ?thesis by blast
               qed
             qed
@@ -1371,9 +1408,8 @@ next
           from H CoreStmt_Match sv arm obtain bodyRes where
             body: "interp_statement_list d fuel full armStmts = Inr bodyRes"
             by (auto split: sum.splits)
-          have res_eq: "res = scope_result full bodyRes"
-            using H[unfolded CoreStmt_Match interp_Match_scope_result_NotGhost[OF sv arm body]]
-            by simp
+          note mD = interp_Match_NotGhost_InrD[OF sv arm body H[unfolded CoreStmt_Match]]
+          note nl = mD(1) and res_eq = mD(2)
           \<comment> \<open>The erased Match chooses the erasure of the same arm. \<close>
           note svE = subX[OF sW sv]
           note armE = find_matching_arm_map
@@ -1383,9 +1419,15 @@ next
                       (erase_ghost_statement_list ?ft armStmts) = Inr bodyResE" and
             bre: "result_erased armEnv emb bodyRes bodyResE"
             by blast
+          \<comment> \<open>The full run left the scope of the arm without a leak (L1), so
+              the erased run does too. \<close>
+          have nlE: "\<not> scope_leaks erased (result_state bodyResE)"
+            by (rule scope_result_no_leak_erased[OF rel bre _ nl])
+               (simp add: interp_statement_list_owned_below[OF body])
           have HE: "interp_statement d (Suc fuel) erased stmt'
                       = Inr (scope_result erased bodyResE)"
-            unfolding stmt'_eq by (rule interp_Match_scope_result_NotGhost[OF svE armE bodyE])
+            unfolding stmt'_eq
+            by (rule interp_Match_scope_result_NotGhost[OF svE armE bodyE nlE])
           have re: "result_erased env' emb res (scope_result erased bodyResE)"
             unfolding env'_eq res_eq by (rule scope_body_erased[OF rel armT body bre])
           from HE re show ?thesis by blast
@@ -1406,16 +1448,21 @@ next
         from H CoreStmt_Block obtain bodyRes where
           body: "interp_statement_list d fuel full blockBody = Inr bodyRes"
           by (auto split: sum.splits)
-        have res_eq: "res = scope_result full bodyRes"
-          using H[unfolded CoreStmt_Block interp_Block_scope_result[OF body]] by simp
+        note bD = interp_Block_InrD[OF body H[unfolded CoreStmt_Block]]
+        note nl = bD(1) and res_eq = bD(2)
         from IH_stmts[OF fnB funs_eq fgB relB bodyT body] obtain bodyResE where
           bodyE: "interp_statement_list d fuel erased
                     (erase_ghost_statement_list ?ft blockBody) = Inr bodyResE" and
           bre: "result_erased bodyEnv emb bodyRes bodyResE"
           by blast
+        \<comment> \<open>The full run left the scope without a leak (L1), so the erased
+            run does too. \<close>
+        have nlE: "\<not> scope_leaks erased (result_state bodyResE)"
+          by (rule scope_result_no_leak_erased[OF rel bre _ nl])
+             (simp add: interp_statement_list_owned_below[OF body])
         have HE: "interp_statement d (Suc fuel) erased stmt'
                     = Inr (scope_result erased bodyResE)"
-          unfolding stmt'_eq by (rule interp_Block_scope_result[OF bodyE])
+          unfolding stmt'_eq by (rule interp_Block_scope_result[OF bodyE nlE])
         have re: "result_erased env' emb res (scope_result erased bodyResE)"
           unfolding env'_eq res_eq by (rule scope_body_erased[OF rel bodyT body bre])
         from HE re show ?thesis by blast
@@ -1943,7 +1990,8 @@ next
             using cc
             by (simp add: state_erased_value_position(1)[OF rel])
           from bodyF Inl bodyEval Return cc
-          have newFull_eq: "newFull = restore_scope full postF"
+          have nl: "\<not> scope_leaks full postF"
+            and newFull_eq: "newFull = restore_scope full postF"
             and ret_eq: "retVal = bodyRetVal"
             by (simp_all add: call_body_def)
 
@@ -1990,11 +2038,23 @@ next
           have relN: "state_erased env emb (restore_scope full postF)
                         (restore_scope erased postE)"
             by (rule state_erased_restore_scope_both[OF rel h' fnsB' len])
+          \<comment> \<open>The full run left the scope of the body without a leak (L1), so
+              the erased run does too. Binding the arguments made no owner,
+              and the body kept the owners among the caller's cells. \<close>
+          have ownP: "IS_Owned ?enterF = IS_Owned full"
+            using fold_process_one_arg_owned[OF foldF] by (cases m) simp_all
+          have nlE: "\<not> scope_leaks erased postE"
+          proof (rule scope_no_leak_erased[OF rel h' _ nl])
+            fix a assume a_lt: "a < length (IS_Store full)" and a_in: "a |\<in>| IS_Owned postF"
+            from a_lt len1 have "a < length (IS_Store ?enterF)" by (cases m) simp_all
+            from interp_statement_list_owned_below[OF bodyEval this] a_in Return ownP
+            show "a |\<in>| IS_Owned full" by simp
+          qed
           have relN': "state_erased env emb newFull (restore_scope erased postE)"
             unfolding newFull_eq by (rule relN)
           have callE: "interp_function_call d (Suc fuel) erased fnName argTys ?argsE
                          = Inr (restore_scope erased postE, retVal)"
-            using lookE lenE tyLen_eq foldE aliasE Inl bodyE bE_eq ret_eq ccE ghF
+            using lookE lenE tyLen_eq foldE aliasE Inl bodyE bE_eq ret_eq ccE ghF nlE
             by (simp add: checked_call_no_contract call_body_def Let_def paramsE_eq' D(6) D(11))
           from callE relN' show ?thesis by blast
         qed

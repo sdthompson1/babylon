@@ -148,6 +148,7 @@ session Babylon = "HOL-Library" +
     "interpreter/CoreInterpFuelMono"
     "interpreter/CoreInterpLemmas"
     "interpreter/CoreInterpLvalueRel"
+    "interpreter/CoreInterpOwned"
     "interpreter/CoreInterpPreservation"
     "interpreter/CoreInterpQuantifier"
     "interpreter/CoreInterpTables"

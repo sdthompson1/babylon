@@ -1540,9 +1540,14 @@ dead frames' leftovers do not exist, since scopes free them).
 
 *Ownership.* Core makes an allocated value in a value position a
 `RuntimeError` (the place/value rules of section 10), so a normal Core run
-never has two *mutable* cells holding the same allocated array; dropping
-one (leaving a scope) is a leak in C and harmless to the theorem (the
-block simply stays live and unreferenced). Where Core copies, the
+never has two *mutable* cells holding the same allocated array. Nor does
+it drop one that is allocated: the cell of an executable `var` (an
+*owner*, `IS_Owned`) must not hold an allocated value when its scope
+ends, and an assignment must not replace one (the leak rules of section
+10). The relation does not use these two rules, and the theorem does not
+need them: a block that nothing refers to would simply stay live. They
+are what a theorem that the generated program does not leak will start
+from (a deferred item of section 10). Where Core copies, the
 generated code may share: a cell created by `bind_const_local` (a by-value
 parameter, a `Let` variable, a `ref` to a read-only base) holds a copy of a
 value in Core, and in MiniC it is a pointer to the place of the term it
@@ -2928,6 +2933,88 @@ are in `docs/lang-ref.md` ("Restrictions on allocated values"). Tests:
 `codegen/NonLvalueArg.b`, and `SizeofNonLvalue.b` in `codegen` and in
 `verifier`.
 
+**An allocated value is not lost (the leak rules).** The place/value
+rules keep an allocated value from being copied; two further rules keep
+one from being dropped. Like R1 to R4 they apply in `NotGhost` mode only,
+and a violation is a `RuntimeError`:
+
+- L1: the cell of a `var` declaration that was executed in `NotGhost`
+  mode must not hold an allocated value when its scope ends. The state
+  records these cells, the *owners*, in the field `IS_Owned` (a set of
+  addresses of `IS_Store`): `bind_var_local mode x v`, which the two
+  declaration equations (`CoreStmt_VarDecl .. Var ..`,
+  `CoreStmt_VarDeclCall`) apply to the mode of the declaration, is
+  `bind_mutable_local x v` and in `NotGhost` mode also adds the address of
+  the new cell. Nothing else adds to the set, so these are not owners: a
+  by-value parameter, the variable of a `Let`, of a quantifier and of a
+  `ref` declaration with a read-only base (all of them hold copies), the
+  variable of an `obtain`, and every `var` that is declared in `Ghost`
+  mode, which includes a `var` in a ghost loop, in a ghost match and in
+  the body of a function that was called from ghost code. Whether a cell
+  is checked is thus fixed when it is made, and the exit does not look at
+  the mode. `scope_leaks old new` says that an owner of `new` at an
+  address from `length (IS_Store old)` on holds an allocated value, and
+  `leave_scope old new` is a `RuntimeError` in that case and `Inr
+  (restore_scope old new)` otherwise. The interpreter leaves a scope of
+  statements through `leave_scope` in six places: a block and a match arm
+  (each with the outcomes `Continue` and `Return`), the body of a loop
+  (after an iteration, and at a `Return`), and a Core body in `call_body`
+  (after the check of R4). A `return` from nested scopes passes through
+  the exit of each. `restore_scope` puts back `IS_Owned` of the old state
+  with the other fields of the frame; a call does not clear the field,
+  since the store is one list for all active calls.
+- L2: the value that an assignment replaces must not be allocated.
+  `CoreStmt_Assign` and `CoreStmt_AssignCall` read the value at the
+  resolved left-hand side (`get_value_at_path`) in the state in which they
+  update it, and `overwrite_error`, applied to the result in the mode of
+  the statement, keeps an error of the read and makes an allocated value
+  a `RuntimeError`. For an assignment from a call the state is the one
+  after the call, so `a = g(a);`, where `g` allocates its `ref` argument
+  and returns an empty array, is an error. The left-hand side stays a
+  place position: what is checked is the value that the assignment
+  destroys.
+- Not checked: the write-back of the `ref` arguments of an extern function
+  (`apply_ref_updates`), which is how memory is freed (`free_array` turns
+  an allocated array into an empty one, and Core cannot tell that from a
+  loss); a swap, which loses neither value; and ghost code. A returned
+  value is covered by R4, and a value that is not an lvalue is never
+  allocated in executable code (I1, above), so no temporary can be lost.
+
+`interpreter/CoreInterpOwned.thy` has what a successful run says about
+the rules. A successful exit dropped no allocated owner
+(`leave_scope_Inr`). A successful call hands back the caller's `IS_Owned`
+(`interp_function_call_owned`); a statement or a statement list changes
+the set only at addresses from the old store length on
+(`interp_statement_owned`, `interp_statement_list_owned`, stated with
+`owned_step`; `.._owned_below` are the corollaries for one address), and
+statements and calls keep every owner inside the store
+(`owned_in_bounds`; `.._owned_in_bounds`). A successful assignment in
+`NotGhost` mode replaced a value that was not allocated
+(`interp_Assign_InrE`, `interp_AssignCall_InrE`, which take the equation
+apart). An executable `var` declaration makes the cell that it binds an
+owner (`interp_VarDecl_owner`, `interp_VarDeclCall_owner`).
+
+The generator does not rely on the two rules, and the simulation proof
+does not use them: in `codegen/` a successful `leave_scope old new` is
+read as `restore_scope old new`, the old value of an assignment is not
+looked at, and no clause of the relation mentions `IS_Owned`
+(`frame_bind_mut`, section 12.8, is stated for `bind_var_local` in any
+mode). They are in this list because they belong to the semantics that
+both compilers implement, and because the leak theorem (deferred, below)
+needs them. In the passes before the generator, ghost erasure relates the
+owners of the two states (`owned_erased`, a conjunct of `heap_erased`,
+`ghost_erasure/ErasedState.thy`: an erased cell is an owner exactly when
+the full cell it stands for is one, every full owner is an embedded cell,
+and every erased owner is a cell), which is what carries the two checks
+from the full run to the erased one; match compilation adds no
+declaration and its relation `mc_state` does not mention the field. The C
+verifier has both rules (`src/verifier_statements.c`: "var deallocated"
+in `verify_var_decl_stmt`, and `check_assign_allocated_conditions`), and
+the language reference states them as rules 1 and 3 of "Restrictions on
+allocated values". The agreement of Core with the verifier is by
+inspection, as for the other rules; the interpreter cannot be run on the
+tests, since it evaluates quantifiers.
+
 **An assignment from a call evaluates the right-hand side first.** For
 `lv = f(args);` where the call has side effects (`CoreStmt_AssignCall`;
 it is the only statement in which the order of two evaluations can be
@@ -3085,10 +3172,17 @@ Deferred:
   MiniC to C, which is not verified (section 11).
 - A `main` without a body (an extern function) is accepted, by
   `check_main_declaration` and by `check_main`. The theorem covers it.
-- That the generated program does not leak. The relation holds the heap
-  blocks as a set (`FM_Heap`, section 12.3) with an inclusion and not an
-  equation; a block that an extern function allocated and that no `ref`
-  result reaches is in no set (section 12.11).
+- That the generated program does not leak. Core has the rules (the leak
+  rules above: a normal run drops no allocated owner and overwrites no
+  allocated value); the theorem about MiniC is not proved. On the MiniC
+  side nothing connects the mutable cells (`FM_Mut`) with the owners
+  (`IS_Owned`); the relation holds the heap blocks as a set (`FM_Heap`,
+  section 12.3) with an inclusion and not an equation; a block that an
+  extern function allocated and that no `ref` result reaches is in no set
+  (section 12.11); and `extern_rep` lets a model drop a block of a `ref`
+  argument without freeing it (section 6.2, "What an update may reach"),
+  which Core does not rule out either (the write-back of an extern
+  function's `ref` results is exempt from L2).
 - Running generated MiniC programs in the Haskell driver, as a second
   oracle next to the C output, needs code equations for the interpreter
   without `Suc` on the left-hand side: `CodeExport.thy` uses
@@ -3617,7 +3711,7 @@ state has:
 | `FM_Regions` | the region (block and offset) of every cell of `IS_Store` |
 | `FM_GRegion` | the region of every global constant |
 | `FM_Foot` | the *footprint*: the set of blocks that the relation reads |
-| `FM_Mut` | the cells that can be written (made by `bind_mutable_local`, in this frame or in a caller's) |
+| `FM_Mut` | the cells that can be written (made by `bind_mutable_local`, which a `var` declaration reaches through `bind_var_local`, in this frame or in a caller's) |
 | `FM_Heap` | the *heap blocks*: the blocks that extern calls allocated and have not freed. They are on no stack list, and no scope exit frees one |
 | `FM_Bound` | for every cell, `MM_Next` when the cell was bound: what the cell reaches is a heap block or older than the cell |
 | `FM_Alias` | the *alias cells*, which have no bytes of their own: for each, the region and the type of its base (a const cell or a global) and the path of the cell's location in the base |
@@ -3870,7 +3964,8 @@ and the statement invariant together (section 12.4 has the notions):
   that the frame clause allows);
 - two statements: `stmt_post_seq`;
 - a `var` declaration (`SimStmtBind.thy`): `frame_bind_mut`, the relation
-  and the invariant after `bind_mutable_local`, for a new cell in the block
+  and the invariant after `bind_var_local` (in either mode: the relation
+  does not read `IS_Owned`), for a new cell in the block
   of the new MiniC variable that holds a value reaching no block; the new
   cell is a new piece of the write set, in a new block;
 - a store: in `SimStmtPlace.thy`, `lvalue_writable` (what `interp_lvalue`
@@ -4757,7 +4852,7 @@ How the cases go:
   in which the result of a term is valid, leave the new variable in a new
   block, holding the value), so the whole is `mext`, which is `ext_frame`
   with nothing written. `frame_bind_mut` gives the relation and the
-  invariant for `bind_mutable_local` with the frame map extended by the
+  invariant for `bind_var_local` with the frame map extended by the
   new cell: its
   region is the block of the new variable, its bound the current
   `MM_Next`, and it is mutable. The new cell is a new piece of the write
@@ -4909,7 +5004,9 @@ How the cases go:
   never left the descriptor it started at. So the two writes write what
   is there.
 - *A block.* The body's claim is used from the state with an empty stack
-  list, in `cg_nested cg` (`stmt_inv_stack`, `stmt_inv_nested`). Then
+  list, in `cg_nested cg` (`stmt_inv_stack`, `stmt_inv_nested`). The Core
+  exit is `leave_scope`, and a successful one is `restore_scope` (that it
+  dropped no allocated owner is not used). Then
   `frame_scope_exit`: `scope_exit` succeeds and frees exactly the blocks
   that the body declared; the cells that survive `restore_scope` are the
   ones that existed before, with the regions they had (`fm_kept`), and
@@ -5063,8 +5160,8 @@ body starts in the state with the arguments bound
 call therefore is: every argument evaluates, in the caller's state `st`, to
 a value; `process_one_arg` folded over the cleared state gives the state
 `stn` that the body starts in; the body runs to `Return post v`; `v` passes
-`value_position` in `st`; and the state returned is `restore_scope st
-post`. (Core also evaluates every argument as an lvalue, for the `ref`
+`value_position` in `st`; `leave_scope st post` succeeds; and the state
+returned is `restore_scope st post`. (Core also evaluates every argument as an lvalue, for the `ref`
 parameters and for the aliasing check; with no `ref` parameter neither
 result is used.)
 

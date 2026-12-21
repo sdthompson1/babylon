@@ -1493,6 +1493,7 @@ definition const_eval_state :: "(string, CoreValue) fmap \<Rightarrow> unit Inte
        IS_Locals = fmempty,
        IS_Refs = fmempty,
        IS_Store = [],
+       IS_Owned = {||},
        IS_ConstLocals = {||},
        IS_TyArgs = fmempty,
        IS_Ghost = NotGhost,

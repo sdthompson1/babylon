@@ -24,16 +24,18 @@ $\oerror$ and changes nothing in what follows. The comment at the
 clause of \isa{interp\_statement} says that this is to be looked at
 again.
 
-\paragraph{No rules against leaks.}
-The rules about value positions (\cref{sec:value-position-eval}) keep
-an allocated value from being copied. Nothing keeps one from being
-lost. An assignment replaces the value at a place whatever that value
-is (\rref{X-Assign}), and so may overwrite an allocated value; and
-the end of a scope or of a call drops the cells of the variables that
-were declared in it whatever they hold ($\fn{restore\_scope}$,
-\cref{sec:exec-scopes}). The comment before \isa{value\_position}
-says that there are not yet any rules to prevent memory leaks, with
-the assignment as its example, and that they are future work.
+\paragraph{What the rules against loss leave open.}
+Two rules keep an allocated value from being lost: an owner must not
+hold one when its scope ends, and an assignment must not replace one
+(L1 and L2, \cref{sec:exec-scopes,sec:exec-assign}). One way of
+replacing a value is exempt. The new values that an extern function
+gives for its reference arguments are written to their places
+whatever is there (\rref{C-Body-Extern}, $\fn{apply\_ref\_updates}$).
+The comment before \isa{value\_position} says so, and why: this is how
+an extern function frees memory. So an extern function may also
+replace an allocated value by another, or by one that is not
+allocated, without having given anything back, and the contract of
+extern functions (\cref{sec:extern-contract}) does not speak of it.
 
 \paragraph{Integer patterns and mathematical integers.}
 An integer pattern is compatible with a finite integer type only
@@ -81,8 +83,10 @@ of typing (\rref{T-Quantifier}, \rref{T-Allocated}, \rref{T-Var},
 the premises $\runtimeif{\Gamma}{g}{\tau}$). The interpreter does not
 check it. The state does not record which variables are ghost
 (\cref{sec:state}), and the interpreter consults the mode
-$\sel{S}{\isGhost}$ for three things only: the check of value
-positions (\cref{sec:value-position-eval}), the raising of the mode
+$\sel{S}{\isGhost}$ for five things only: the check of value
+positions (\cref{sec:value-position-eval}), the making of an owner by
+a declaration (\cref{sec:exec-decl}), the check of the value that an
+assignment replaces (\cref{sec:exec-assign}), the raising of the mode
 by a ghost flag (\cref{sec:exec-modes}), and the call of a ghost
 function, which is $\owrong$ in executable mode
 (\cref{sec:exec-call-rule}). A quantifier and an allocation test are
@@ -140,6 +144,17 @@ abstract type with the level of the type that another module gives it
 $\alloclevel{\Sigma}{\tau}$ to $\fn{is\_allocated}$ and to the values
 of the type $\tau$, and no theory of the interpreter mentions the
 function.
+
+\paragraph{No theorem about a whole run and its allocated values.}
+The rules about value positions and the two rules against loss are
+checks, and a run with a normal outcome has passed every one of them.
+The theories state what a single exit, a single assignment and a
+single declaration then give, and how the set of owners moves
+(\cref{sec:props-owners}). They do not state the conclusion for a
+run: that an allocated value has one owner at every moment, or that
+none is left when a program has ended. Nothing is said of the handles
+of extern types beyond what the oracle answers, and a global constant
+has no owner (\cref{sec:props-owners}).
 
 \paragraph{Ghost erasure: one direction.}
 The simulation theorem (\cref{thm:erase-simulation}) says that a run

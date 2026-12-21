@@ -71,6 +71,10 @@ record 'world InterpState =
   (* Store: maps address to value *)
   IS_Store :: "CoreValue list"
 
+  (* Addresses of the store cells made by an executable `var` declaration.
+     Such a cell must not hold an allocated value when its scope ends. *)
+  IS_Owned :: "nat fset"
+
   (* Names of read-only variables (constants).
      The interpreter will produce a TypeError if an attempt is made to
      assign to or swap any of these names. This is a subset of the local

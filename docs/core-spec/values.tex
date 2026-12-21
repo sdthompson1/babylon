@@ -336,7 +336,7 @@ of type arguments with the number of type parameters.
 \section{States}\label{sec:state}
 
 The state of the interpreter (\isa{InterpState}) is a record $S$ with
-fourteen components. As for environments, a component has the name of
+fifteen components. As for environments, a component has the name of
 the field of the record without its prefix: $\sel{S}{\isStore}$ is the
 field \isa{IS\_Store}.
 
@@ -352,6 +352,8 @@ $\sel{S}{\isRefs}$ & a finite map from variable names to pairs
   are references to a part of the cell of another variable \\
 $\sel{S}{\isStore}$ & the store, a list of values; an \emph{address}
   $a$ is a position in the list, counted from $0$ \\
+$\sel{S}{\isOwned}$ & a set of addresses: the \emph{owners}, the cells
+  that were made by a $\vrVar$ declaration in executable code \\
 $\sel{S}{\isConstLocals}$ & a set of variable names: the local
   variables that cannot be written \\
 $\sel{S}{\isTyArgs}$ & a type substitution: the types that the type
@@ -398,10 +400,30 @@ The set $\isConstLocals$ is the dynamic counterpart of the component of
 the same name of the local context (\cref{sec:context}); global
 constants are not in it and cannot be written either.
 
+\paragraph{The owners.}
+An allocated value (\cref{sec:allocated}) stands for something that
+has to be given back, and a cell that holds one must not simply
+disappear. The component $\isOwned$ says which cells are answerable
+for this. The cell of a variable that is declared with $\vrVar$
+becomes an \emph{owner} if the declaration is executed in executable
+mode (\cref{sec:store}), and no other cell is one: not the cell of a
+parameter, of a $\kw{let}$-bound variable or of a copied reference,
+which hold copies of values that have their owners elsewhere, and not
+a cell that ghost code makes. When a scope ends, the owners among the
+cells that it drops must not hold an allocated value
+(\cref{sec:exec-scopes}). The addresses of the set are addresses of
+the one store that all the calls in progress share, so that a call
+keeps the set as it is, and the end of a scope puts back the set of
+the state in which the scope was entered.
+
 \paragraph{The mode.}
-The component $\isGhost$ decides two things only: whether the check
-of value positions is made (\cref{sec:value-position-eval}), which
-applies to executable code, and whether a call of a ghost function is
+The component $\isGhost$ decides four things only. Three of them
+apply to executable code and are about allocated values: whether the
+check of value positions is made (\cref{sec:value-position-eval}),
+whether the cell of a $\vrVar$ declaration becomes an owner
+(\cref{sec:store}), and whether an assignment is refused because the
+value that it replaces is allocated (\cref{sec:exec-assign}). The
+fourth is whether a call of a ghost function is
 refused, which it is in executable code (\cref{ch:exec-statements}).
 It does not make the
 interpreter refuse the other constructs that only ghost code may use.
@@ -516,7 +538,7 @@ What an extern function must satisfy for the theorems of
 \section{The store}\label{sec:store}
 
 The store grows at its end when a variable is bound, and is cut back
-when a scope is left (\cref{ch:exec-statements}). Five functions bind
+when a scope is left (\cref{ch:exec-statements}). Six functions bind
 a variable; they are used by the evaluation of terms and of
 statements.
 \begin{align*}
@@ -547,13 +569,29 @@ and, for an address $a$ and a path $\seq{\pi}$,
 where $m \setminus x$ is the map $m$ without the entry for $x$. Each
 function removes whatever the name $x$ stood for before, so that a new
 binding hides an older one of the same name, as it does in the typing
-context (\cref{sec:context}). The functions
-$\fn{bind\_const\_local}$ and $\fn{bind\_mutable\_local}$ are the ones
+context (\cref{sec:context}). The sixth function binds the variable of
+a $\vrVar$ declaration, and takes the mode $g$ in which the
+declaration is executed. With $S_m = \fn{bind\_mutable\_local}(x, v, S)$,
+\[
+\fn{bind\_var\_local}(g, x, v, S) =
+\begin{cases}
+\upd{S_m}{\isOwned := \sel{S}{\isOwned} \cup \{\len{\sel{S}{\isStore}}\}}
+  & \text{if } g = \NotGhost \\
+S_m & \text{if } g = \Ghost .
+\end{cases}
+\]
+In executable mode the new cell, whose address is the length of the
+store of $S$, becomes an owner (\cref{sec:state}). Nothing else adds
+to $\isOwned$.
+
+The functions
+$\fn{bind\_const\_local}$, $\fn{bind\_mutable\_local}$ and
+$\fn{bind\_var\_local}$ are the ones
 used: the first for the variable of a $\kw{let}$ or of a quantifier,
 for a parameter passed by value, and for a reference to something that
-cannot be written; the second for a $\vrVar$ declaration and for
-$\kw{obtain}$. $\fn{bind\_ref}$ binds a reference that can be written,
-and allocates nothing.
+cannot be written; the second for $\kw{obtain}$; the third for a
+$\vrVar$ declaration. $\fn{bind\_ref}$ binds a reference that can be
+written, and allocates nothing.
 
 \section{The agreement of a state with an environment}\label{sec:state-matches-env}
 
@@ -663,14 +701,18 @@ Some remarks on the conditions.
   and not to evaluation.
 
 \item The relation does not mention the mode $\sel{S}{\isGhost}$, the
-  decreases-entries $\sel{S}{\isDecreases}$, the world
+  decreases-entries $\sel{S}{\isDecreases}$, the owners
+  $\sel{S}{\isOwned}$, the world
   $\sel{S}{\isWorld}$ or the oracle $\sel{S}{\isExternAlloc}$,
   and holds or fails regardless of them
   (\isa{state\_matches\_env\_IS\_Ghost\_irrelevant},
   \isa{state\_matches\_env\_IS\_Decreases\_irrelevant},
-  \isa{state\_matches\_env\_IS\_World\_irrelevant}). In particular the
-  oracle is unconstrained, and the value in a decreases-entry need not
-  have the type of the decreases-term of its function, or any type.
+  \isa{state\_matches\_env\_IS\_World\_irrelevant}, and for the owners
+  \isa{state\_matches\_env\_IS\_Owned\_irrelevant}). In particular the
+  oracle is unconstrained, the value in a decreases-entry need not
+  have the type of the decreases-term of its function, or any type,
+  and an owner need not be an address of the store; that the owners
+  of a run are is a separate fact (\cref{sec:props-owners}).
 \end{itemize}
 
 \section{Function definitions that implement a signature}\label{sec:fun-matches}

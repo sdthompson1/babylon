@@ -399,6 +399,11 @@ environment $(\Sigma, \Gamma)$ and the embedding $\eta$
   $\eta(i) < \len{\sel{S}{\isStore}}$ and
   $\sel{S_e}{\isStore}(i) = \sel{S}{\isStore}(\eta(i))$
   (\isa{store\_erased});
+\item for every $i < \len{\eta}$: $i \in \sel{S_e}{\isOwned}$ if and
+  only if $\eta(i) \in \sel{S}{\isOwned}$; every address of
+  $\sel{S}{\isOwned}$ is an address of $\eta$; and every
+  $i \in \sel{S_e}{\isOwned}$ satisfies $i < \len{\eta}$
+  (\isa{owned\_erased});
 \item $\sel{S_e}{\isTyArgs} = \sel{S}{\isTyArgs}$ and
   $\sel{S_e}{\isGhost} = \sel{S}{\isGhost}$;
 \item for every name $x$ for which
@@ -420,10 +425,22 @@ environment $(\Sigma, \Gamma)$ and the embedding $\eta$
   $a < \len{\sel{S}{\isStore}}$ and $a$ is not an address of $\eta$
   (\isa{ghost\_locals\_separate}).
 \end{enumerate}
-Conditions 1 to 3 alone are the relation \isa{heap\_erased}: the part
+Conditions 1 to 4 alone are the relation \isa{heap\_erased}: the part
 that does not concern the variables of the function that is being
 executed.
 \end{definition}
+
+Condition 4 is about the owners (\cref{sec:state}). An erased cell is
+an owner exactly when the cell of the full store that it corresponds
+to is one; no ghost cell is an owner; and the erased state has no
+owner outside its store. A $\vrVar$ declaration that erasure keeps is
+executed in the same mode in both runs and makes an owner in both or
+in neither, and one that erasure removes is ghost and makes none
+(\cref{sec:exec-decl}). The condition is what carries the two rules
+against loss (\cref{sec:exec-scopes,sec:exec-assign}) from the full
+run to the erased one: the erased run makes a check on a cell only
+where the full run has made the same check on the corresponding cell,
+which holds the same value.
 
 The relation does not mention the decreases-entries. The full program
 sets them and the erased program, whose functions have no
@@ -442,12 +459,14 @@ $\eta$, if
   erasure of $S'$ for $(\Sigma, \Gamma)$ and an embedding
   $\eta \cdot \eta'$ that extends $\eta$; or
 \item $r = \exRet{S'}{v}$ and $r_e = \exRet{S'_e}{v}$ with the same
-  value, and conditions 1 to 3 of \cref{def:state-erased} hold of
+  value, and conditions 1 to 4 of \cref{def:state-erased} hold of
   $S'$ and $S'_e$ for $(\Sigma, \Gamma)$ and an embedding
   $\eta \cdot \eta'$ that extends $\eta$.
 \end{itemize}
 After a $\kw{return}$ the variables of the function are about to be
-discarded, and nothing is asked of them.
+discarded, and nothing is asked of them. The owners are asked for
+still: the exits of the scopes that the $\kw{return}$ leaves look at
+them.
 
 \section{The simulation}\label{sec:erase-simulation}
 
@@ -478,7 +497,8 @@ A ghost statement in a function that is not ghost is invisible to the
 erased program: it does not return, and when it has run, the erased
 state that corresponded to the state before it corresponds to the
 state after it, with the same embedding. It declares only ghost
-variables, whose cells are outside the embedding; it writes only to
+variables, whose cells are outside the embedding and are no owners; it
+writes only to
 lvalues with a ghost variable at the root (\isa{ghost\_lvalue\_ok},
 \cref{sec:typing-lvalues}); a call that it makes changes only the
 cells that are passed by reference (\cref{thm:frame-calls}), which are
@@ -555,8 +575,8 @@ executable mode, and run it. If the run comes to a normal end, the
 erased statements, run in the erased state, come to a normal end of
 the same kind. The global variables, the world and the oracle are the
 same at the end of both runs, the stores correspond cell by cell under
-an embedding that extends the one at the start, and a value that is
-returned is the same value. In particular the world at the end is the
+an embedding that extends the one at the start, owners to owners, and
+a value that is returned is the same value. In particular the world at the end is the
 same: what the program does to the world does not depend on its ghost
 code. The functions of the erased state are the erased
 functions of the full state (condition 2 of
@@ -939,8 +959,8 @@ S_{\mathit{mid}} = S_{0e}[\,
 the initial state of the erased module with the tables of the initial
 state of $m$. It is an erasure of $S_0$ for $(\Sigma, \Gamma)$ and the
 empty embedding: the two states have the same global variables, the
-same world and the same oracle, both have an empty store and no local
-variables, and both are in executable mode. And $S_{0e}$ is
+same world and the same oracle, both have an empty store, no owners
+and no local variables, and both are in executable mode. And $S_{0e}$ is
 $S_{\mathit{mid}}$ with smaller tables (\cref{def:tables-sub}), since
 the tables of the erased environment are parts of the tables of
 $(\Sigma, \Gamma)$ (\cref{sec:erase-modules}). These two facts are

@@ -279,7 +279,8 @@ environment of the caller, and a value of the result type.
 It does not say that there is an outcome: a well-typed program may
 fail to terminate (\cref{sec:props-termination}). It does not exclude
 the outcome $\oerror$: a well-typed program may divide by zero, read
-outside an array, violate a contract or copy an allocated value, and
+outside an array, violate a contract, or copy or lose an allocated
+value, and
 to show that it does not is the task of a verifier, for which Core has
 no definition at the snapshot (\cref{sec:exec-proof}). And it does not
 say that the state which the theorem needs exists; for the initial
@@ -400,7 +401,8 @@ with an environment, in type soundness.
 
 The components that are not in the list are the ones that a statement
 is there to change: $\isLocals$, $\isRefs$, $\isConstLocals$ and
-$\isStore$, of which the next theorems speak, and $\isWorld$, the
+$\isStore$, of which the next theorems speak, $\isOwned$, which
+changes with the store (\cref{sec:props-owners}), and $\isWorld$, the
 subject of \cref{sec:props-world}.
 
 \subsection{The frame}
@@ -633,6 +635,107 @@ A variable is an lvalue, a global constant included, and the theorem
 says nothing of it. The theorem is about executable mode: in ghost
 mode value positions are not checked, and the value of a term that is
 not an lvalue can be allocated.
+
+\section{Owners, and values that are not lost}\label{sec:props-owners}
+
+Two rules keep an allocated value from being lost: an owner must not
+hold one when its scope ends (L1, \cref{sec:exec-scopes}), and an
+assignment must not replace one (L2, \cref{sec:exec-assign}). The
+facts of this section say how the set of owners moves and what a run
+with a normal outcome has passed. Like the theorems of
+\cref{sec:props-frame} they have no hypothesis about typing and hold
+of every state. They are in the theory \isa{CoreInterpOwned}.
+
+A state $S'$ is an \emph{owner step} from $S$,
+$\fn{owned\_step}(S, S')$, if
+\begin{enumerate}[nosep]
+\item the store has not become shorter:
+  $\len{\sel{S}{\isStore}} \le \len{\sel{S'}{\isStore}}$;
+\item the cells of $S$ are owners in $S'$ exactly when they were in
+  $S$: for every $a < \len{\sel{S}{\isStore}}$,
+  $a \in \sel{S'}{\isOwned}$ if and only if $a \in \sel{S}{\isOwned}$;
+  and
+\item an owner of $S'$ is an owner of $S$ or a cell of $S'$: every
+  $a \in \sel{S'}{\isOwned}$ is in $\sel{S}{\isOwned}$ or satisfies
+  $a < \len{\sel{S'}{\isStore}}$.
+\end{enumerate}
+
+\begin{theorem}[\isa{interp\_statement\_owned}, \isa{interp\_statement\_list\_owned}]
+\label{thm:owned-statements}
+If a statement or a list of statements has a normal outcome in $S$,
+and $S'$ is the state of the outcome, then $\fn{owned\_step}(S, S')$.
+\end{theorem}
+
+\begin{theorem}[\isa{interp\_function\_call\_owned}]
+\label{thm:owned-calls}
+If $\evcall{S}{f}{\seq{\tau}}{\seq{t}}{S'}{v}$, then
+$\sel{S'}{\isOwned} = \sel{S}{\isOwned}$.
+\end{theorem}
+
+A statement can add owners, and only for cells that it has made; it
+does not make an owner of an older cell or take the ownership of one
+away (\isa{interp\_statement\_owned\_below},
+\isa{interp\_statement\_list\_owned\_below}). A call adds none that
+outlast it: the owners that the callee made were cells of the callee,
+and the caller's set is put back when the body is left. A state has
+its \emph{owners in bounds}, $\fn{owned\_in\_bounds}(S)$, if every
+address of $\sel{S}{\isOwned}$ is below $\len{\sel{S}{\isStore}}$. The
+property passes along an owner step, and so from a state to the state
+of a normal outcome of a statement, of a list of statements or of a
+call in it (\isa{interp\_statement\_owned\_in\_bounds},
+\isa{interp\_statement\_list\_owned\_in\_bounds},
+\isa{interp\_function\_call\_owned\_in\_bounds}). The initial state of
+a program has no owners (\cref{sec:initial-state}) and so has the
+property. The agreement of a state with an environment does not
+include it (\cref{sec:state-matches-env}).
+
+Three further facts read off the rules what a normal outcome means.
+\begin{itemize}
+\item \emph{A scope that was left dropped no allocated owner.} If
+  $\fn{leave\_scope}(S, S') = S''$, then
+  $S'' = \fn{restore\_scope}(S, S')$, and
+  $\fn{is\_allocated}(\sel{S'}{\isExternAlloc}, \sel{S'}{\isStore}(a))$
+  does not hold for any $a \in \sel{S'}{\isOwned}$ with
+  $\len{\sel{S}{\isStore}} \le a < \len{\sel{S'}{\isStore}}$
+  (\isa{leave\_scope\_Inr}).
+\item \emph{An assignment that succeeded replaced a value that was not
+  allocated.} If $\sAssign{g}{t_1}{t_2}$ has a normal outcome in $S$,
+  the premises of \rref{X-Assign} hold: the left-hand side has a place
+  $(a, \seq{\pi})$, the value $u$ at the path $\seq{\pi}$ of
+  $\sel{S}{\isStore}(a)$ can be read, and if
+  $\fn{param\_mode}(\sel{S}{\isGhost}, g) = \NotGhost$ then
+  $\fn{is\_allocated}(\sel{S}{\isExternAlloc}, u)$ does not hold
+  (\isa{interp\_Assign\_InrE}). The same holds of an assignment from a
+  call and \rref{X-AssignCall}, where $u$ is the value at the place in
+  the state that the call left (\isa{interp\_AssignCall\_InrE}).
+\item \emph{An executable declaration makes an owner.} If
+  $\sel{S}{\isGhost} = \NotGhost$ and a declaration
+  $\sVarDecl{\NotGhost}{x}{\vrVar}{\tau}{t}$, or a declaration of $x$
+  from a call with the flag $\NotGhost$, has a normal outcome in $S$,
+  the outcome is $\exCont{S'}$ with
+  $\sel{S'}{\isLocals}(x) = \len{\sel{S}{\isStore}}$ and
+  $\len{\sel{S}{\isStore}} \in \sel{S'}{\isOwned}$
+  (\isa{interp\_VarDecl\_owner}, \isa{interp\_VarDeclCall\_owner}). In
+  a function without ghost code that executable code has called, the
+  owners that the body makes are therefore the cells of its $\vrVar$
+  declarations.
+\end{itemize}
+
+\paragraph{What these facts do not say.}
+They are about single steps. No theorem of the theories puts them
+together into a statement about a whole run, such as: when a call in
+the initial state has returned, no cell that was dropped on the way
+held an allocated value. The owners are the cells of the $\vrVar$
+declarations only. The cell of a parameter passed by value, of a
+$\kw{let}$ or of a copied reference may hold an allocated value when
+it is dropped, and is not looked at: in well-typed executable code
+such a value is a copy of the value of a place
+(\cref{thm:non-lvalue-unallocated}). A global constant is a place
+without a cell, and nothing is checked of it. The new values that an
+extern function gives for its reference arguments are written without a check
+(\cref{sec:exec-call-body}), and an extern function is free to
+replace an allocated value by one that is not. And nothing is said of
+ghost code, in which neither rule applies.
 
 \section{Termination}\label{sec:props-termination}
 

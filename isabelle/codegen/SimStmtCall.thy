@@ -520,10 +520,10 @@ proof (rule stmt_simI)
     and S: "S = Sc @ Scast @ [decl] @ init" and cg': "cg' = cg_bind_var cg env' x rep"
     by blast
   \<comment> \<open>Core: the call, the cast, the new cell\<close>
-  from ex obtain st1 v v1 where call: "interp_function_call d k st f tys args = Inr (st1, v)"
+  from ex obtain st1 v v1 md where call: "interp_function_call d k st f tys args = Inr (st1, v)"
     and vp: "value_position st (apply_cast_opt castOpt v) = Inr v1"
-    and res0: "res = Continue (bind_mutable_local x v1 (st1 \<lparr> IS_Ghost := IS_Ghost st \<rparr>))"
-    by (auto split: sum.splits prod.splits simp del: bind_mutable_local.simps)
+    and res0: "res = Continue (bind_var_local md x v1 (st1 \<lparr> IS_Ghost := IS_Ghost st \<rparr>))"
+    by (auto split: sum.splits prod.splits simp del: bind_var_local.simps)
   note cv = value_position_InrD[OF vp]
   note cf = interp_function_call_frame[OF call]
   \<comment> \<open>the call\<close>
@@ -542,7 +542,7 @@ proof (rule stmt_simI)
   note ta = cf(4)
   have ity1: "ity st1 = ity st" unfolding ta ..
   have szk1: "szok st1 = szok st" by (rule szok_cong[OF ta])
-  let ?st' = "bind_mutable_local x v1 st1"
+  let ?st' = "bind_var_local md x v1 st1"
   let ?F = "FM_Foot fm1 \<union> new_blocks ms ms1"
   have nx1: "MM_Next (MS_Mem ms) \<le> MM_Next (MS_Mem ms1)" by (rule ef_next[OF ef1])
   have wf: "mem_wf (MS_Mem ms)" by (rule fr_mem_wf[OF fr])
@@ -631,9 +631,11 @@ proof (rule stmt_simI)
                        TE_ConstLocals := fminus (TE_ConstLocals ?env) {|x|} \<rparr>"
   have alloc: "(st1 \<lparr> IS_Store := IS_Store st1 @ [v1] \<rparr>, length (IS_Store st1)) = alloc_store st1 v1"
     by (simp add: Let_def)
-  have smeX: "state_matches_env ?st' ?envX (FM_Typing fm1 @ [ity st1 ty])"
+  have "state_matches_env (bind_mutable_local x v1 st1) ?envX (FM_Typing fm1 @ [ity st1 ty])"
     by (rule state_matches_env_add_nonconst_local[OF fr_matches[OF fr1] vt1e[folded ity1] alloc _ refl])
        (simp add: Let_def)
+  then have smeX: "state_matches_env ?st' ?envX (FM_Typing fm1 @ [ity st1 ty])"
+    by (simp only: bind_var_local_eq state_matches_env_IS_Owned_irrelevant)
   have matches': "state_matches_env ?st' (CG_TyEnv cg') (FM_Typing fm1 @ [ity st1 ty])"
     unfolding cgE by (rule state_matches_env_transfer[OF smeX]) (simp_all add: env')
   \<comment> \<open>the relation and the invariant with the new cell\<close>
@@ -652,7 +654,8 @@ proof (rule stmt_simI)
     by (rule fm_kept_trans[OF kept1 bm4]) (simp add: cf(5))
   have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms3"
     using bm5 hp1 mext_next[OF ext13] by (auto simp: new_blocks_def)
-  have len: "length (IS_Store st) \<le> length (IS_Store ?st')" using cf(5) by (simp add: Let_def)
+  have len: "length (IS_Store st) \<le> length (IS_Store ?st')"
+    using cf(5) by (simp add: bind_var_local_eq Let_def)
   have wl: "wr_le ms (frame_R fm' ?st' ms3) (frame_X fm' ?st' ms3) (frame_R fm st ms) (frame_X fm st ms)"
     by (rule wr_le_trans[OF wl1 bm(3) nx1])
   show "stmt_post cg' s' fm st ms S res"

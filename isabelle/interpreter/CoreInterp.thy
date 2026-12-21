@@ -390,13 +390,23 @@ fun bind_const_local :: "string \<Rightarrow> CoreValue \<Rightarrow> 'w InterpS
       \<lparr> IS_ConstLocals := finsert varName (IS_ConstLocals state) \<rparr>"
 
 (* Bind a non-const local variable to a value, in a fresh store cell. Used for
-   the variable of a Var declaration (CoreStmt_VarDecl, CoreStmt_VarDeclCall)
-   or an Obtain. The name is removed from IS_ConstLocals in case it was
+   the variable of an Obtain, and (through bind_var_local) of a Var
+   declaration. The name is removed from IS_ConstLocals in case it was
    previously a const local (now shadowed by this fresh non-const binding). *)
 fun bind_mutable_local :: "string \<Rightarrow> CoreValue \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState" where
   "bind_mutable_local varName val state =
     (bind_local varName val state)
       \<lparr> IS_ConstLocals := fminus (IS_ConstLocals state) {|varName|} \<rparr>"
+
+(* Bind the variable of a Var declaration (CoreStmt_VarDecl, CoreStmt_VarDeclCall)
+   that is executed in the given mode. In NotGhost mode the new cell becomes
+   an owner (see IS_Owned). *)
+fun bind_var_local :: "GhostOrNot \<Rightarrow> string \<Rightarrow> CoreValue \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState" where
+  "bind_var_local mode varName val state =
+    (if mode = NotGhost
+     then (bind_mutable_local varName val state)
+            \<lparr> IS_Owned := finsert (length (IS_Store state)) (IS_Owned state) \<rparr>
+     else bind_mutable_local varName val state)"
 
 (* Bind a name as a ref to an existing store location (an address and a path
    into the value stored there). Used for a Ref parameter, and a Ref
@@ -413,8 +423,8 @@ fun bind_ref :: "string \<Rightarrow> (nat \<times> LValuePath list) \<Rightarro
    - old_state: the state before entering the scope
    - new_state: the state after executing the inner scope
    Returns: new_state with locals/refs restored and store truncated. The
-   type arguments, the ghost mode and the decreases-entries of the old state
-   are put back too. *)
+   type arguments, the ghost mode, the decreases-entries and the owners of
+   the old state are put back too. *)
 fun restore_scope :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState" where
   "restore_scope old_state new_state =
     new_state \<lparr> IS_Locals := IS_Locals old_state,
@@ -423,7 +433,8 @@ fun restore_scope :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> 
                 IS_TyArgs := IS_TyArgs old_state,
                 IS_Ghost := IS_Ghost old_state,
                 IS_Decreases := IS_Decreases old_state,
-                IS_Store := take (length (IS_Store old_state)) (IS_Store new_state) \<rparr>"
+                IS_Store := take (length (IS_Store old_state)) (IS_Store new_state),
+                IS_Owned := IS_Owned old_state \<rparr>"
 
 (* Exchange values at two lvalue locations *)
 fun perform_swap :: "'w InterpState \<Rightarrow> (nat \<times> LValuePath list) \<Rightarrow> (nat \<times> LValuePath list) \<Rightarrow> InterpError + 'w InterpState" where
@@ -665,7 +676,7 @@ lemma is_allocated_Record:
 
 
 (* ========================================================================== *)
-(* Allocated values may not appear in value positions *)
+(* Allocated values: no copies (value positions) and no leaks *)
 (* ========================================================================== *)
 
 (* Every subterm of a term or statement sits in a "place position" or in a "value
@@ -701,12 +712,7 @@ lemma is_allocated_Record:
    every value position is visible in the text of the interpreter.
 
    CoreStmt_Return makes no check of its own: the returned value is checked when
-   the call returns (R4, in call_body).
-
-   There are not (yet) any rules to prevent memory leaks; for example, an assignment
-   is currently allowed to "clobber" an allocated lhs, thus losing the pointer to it.
-   This will be addressed as future work.
-*)
+   the call returns (R4, in call_body). *)
 definition value_position ::
     "'w InterpState \<Rightarrow> InterpError + CoreValue \<Rightarrow> InterpError + CoreValue" where
   "value_position state r =
@@ -726,7 +732,51 @@ definition value_position_list ::
                  then Inl RuntimeError else Inr vs
      | Inl err \<Rightarrow> Inl err)"
 
-(* See also CoreInterpLemmas.thy for lemmas about value_position and value_position_list. *)
+(* Two further rules keep an allocated value from being lost. They, too, apply in
+   NotGhost mode only, and a violation is a RuntimeError:
+
+    L1. A cell made by a Var declaration that was executed in NotGhost mode (an "owner",
+        IS_Owned) must not hold an allocated value when its scope ends.
+    L2. The value that an assignment replaces must not be allocated.
+
+   The write-back of the Ref arguments of an extern function is not checked (that is
+   how an extern function frees memory).
+*)
+
+(* The check for rule L1. Returns True when the exit would drop an owner that holds an
+   allocated value. (old_state: the state before the scope was entered; new_state: the
+   state at its end). *)
+definition scope_leaks :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
+  "scope_leaks old_state new_state \<longleftrightarrow>
+    (\<exists>a. a |\<in>| IS_Owned new_state
+         \<and> length (IS_Store old_state) \<le> a \<and> a < length (IS_Store new_state)
+         \<and> is_allocated (IS_ExternAlloc new_state) (IS_Store new_state ! a))"
+
+(* A wrapper around restore_scope that checks rule L1 (scope_leaks) before closing the
+   scope. *)
+definition leave_scope :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> InterpError + 'w InterpState" where
+  "leave_scope old_state new_state =
+    (if scope_leaks old_state new_state then Inl RuntimeError
+     else Inr (restore_scope old_state new_state))"
+
+(* The check for rule L2. "r" is the result of reading the LHS of the assignment.
+   - If reading the LHS fails, then writing to it would fail too, so we propagate
+     the error.
+   - If the LHS has an allocated value (and we are in NotGhost mode) then raise a
+     RuntimeError.
+   - Otherwise, continue normally. *)
+definition overwrite_error ::
+    "'w InterpState \<Rightarrow> InterpError + CoreValue \<Rightarrow> InterpError option" where
+  "overwrite_error state r =
+    (case r of
+       Inr v \<Rightarrow> if IS_Ghost state = NotGhost
+                   \<and> is_allocated (IS_ExternAlloc state) v
+                then Some RuntimeError else None
+     | Inl err \<Rightarrow> Some err)"
+
+
+(* See also CoreInterpLemmas.thy for lemmas about value_position, value_position_list
+   and overwrite_error. *)
 
 
 (* ========================================================================== *)
@@ -1317,8 +1367,11 @@ definition call_body ::
                Inl err \<Rightarrow> Inl err
              | Inr _ \<Rightarrow>
                  \<comment> \<open>Restore the state how it was before the call (keeping ref updates)
-                    and pass the return value back to the caller.\<close>
-                 Inr (restore_scope state postCallState, retVal))
+                     and pass the return value back to the caller. `leave_scope` also
+                     checks for memory leaks.\<close>
+                 (case leave_scope state postCallState of
+                    Inl err \<Rightarrow> Inl err
+                  | Inr newState \<Rightarrow> Inr (newState, retVal)))
         | Inr (Continue _) \<Rightarrow>
             Inl RuntimeError  \<comment> \<open>Reached end of function without return statement\<close>
         | Inl err \<Rightarrow>
@@ -1766,7 +1819,9 @@ where
         and is in a value position.\<close>
     (case value_position (raise_mode state declGhost)
             (interp_term d fuel (raise_mode state declGhost) initialTm) of
-       Inr initialVal \<Rightarrow> Inr (Continue (bind_mutable_local varName initialVal state))
+       Inr initialVal \<Rightarrow>
+         Inr (Continue (bind_var_local (param_mode (IS_Ghost state) declGhost)
+                          varName initialVal state))
      | Inl err \<Rightarrow> Inl err)"
 
 | "interp_statement d (Suc fuel) state (CoreStmt_VarDeclCall declGhost varName _ castOpt fnName argTys argTms) =
@@ -1780,7 +1835,8 @@ where
          (case value_position (raise_mode state declGhost)
                  (apply_cast_opt castOpt retVal) of
             Inr initialVal \<Rightarrow>
-              Inr (Continue (bind_mutable_local varName initialVal
+              Inr (Continue (bind_var_local (param_mode (IS_Ghost state) declGhost)
+                               varName initialVal
                                (newState \<lparr> IS_Ghost := IS_Ghost state \<rparr>)))
           | Inl err \<Rightarrow> Inl err)
      | Inl err \<Rightarrow> Inl err)"
@@ -1831,11 +1887,16 @@ where
         (case value_position (raise_mode state assignGhost)
                 (interp_term d fuel (raise_mode state assignGhost) rhsTm) of
           Inr rhsVal \<Rightarrow>
-            (let oldVal = IS_Store state ! addr in
-            case update_value_at_path oldVal path rhsVal of
-              Inr newVal \<Rightarrow>
-                Inr (Continue (state \<lparr> IS_Store := (IS_Store state)[addr := newVal] \<rparr>))
-            | Inl err \<Rightarrow> Inl err)
+            \<comment> \<open>The value that the assignment replaces must not be allocated (L2).\<close>
+            (case overwrite_error (raise_mode state assignGhost)
+                    (get_value_at_path (IS_Store state ! addr) path) of
+              Some err \<Rightarrow> Inl err
+            | None \<Rightarrow>
+                (let oldVal = IS_Store state ! addr in
+                case update_value_at_path oldVal path rhsVal of
+                  Inr newVal \<Rightarrow>
+                    Inr (Continue (state \<lparr> IS_Store := (IS_Store state)[addr := newVal] \<rparr>))
+                | Inl err \<Rightarrow> Inl err))
         | Inl err \<Rightarrow> Inl err)
     | Inl err \<Rightarrow> Inl err)"
 
@@ -1855,12 +1916,19 @@ where
           Inr rhsVal \<Rightarrow>
             (case interp_lvalue d fuel True newState lhsLvalue of
               Inr (addr, path) \<Rightarrow>
-                (let oldVal = IS_Store newState ! addr in
-                case update_value_at_path oldVal path rhsVal of
-                  Inr newVal \<Rightarrow>
-                    Inr (Continue (newState \<lparr> IS_Store := (IS_Store newState)[addr := newVal],
-                                              IS_Ghost := IS_Ghost state \<rparr>))
-                | Inl err \<Rightarrow> Inl err)
+                \<comment> \<open>The value that the assignment replaces must not be allocated (L2).
+                    Checked in newState, as the call might have written to the assignment
+                    LHS (through a 'ref' parameter).\<close>
+                (case overwrite_error (raise_mode state assignGhost)
+                        (get_value_at_path (IS_Store newState ! addr) path) of
+                  Some err \<Rightarrow> Inl err
+                | None \<Rightarrow>
+                    (let oldVal = IS_Store newState ! addr in
+                    case update_value_at_path oldVal path rhsVal of
+                      Inr newVal \<Rightarrow>
+                        Inr (Continue (newState \<lparr> IS_Store := (IS_Store newState)[addr := newVal],
+                                                  IS_Ghost := IS_Ghost state \<rparr>))
+                    | Inl err \<Rightarrow> Inl err))
             | Inl err \<Rightarrow> Inl err)
         | Inl err \<Rightarrow> Inl err)
     | Inl err \<Rightarrow> Inl err)"
@@ -1896,8 +1964,7 @@ where
       - The invariants and the decreases-term are ghost code. The condition is
         evaluated in the mode raised by the loop's flag, and is in a value position.
         The body runs in the mode raised by the loop's flag too: the whole body
-        of a ghost loop is ghost code. The mode is put back afterwards (by
-        restore_scope). *)
+        of a ghost loop is ghost code. The mode is put back afterwards (by leave_scope). *)
 | "interp_statement d (Suc fuel) state (CoreStmt_While whileGhost condTm invars decr bodyStmts) =
     (case interp_term_list d fuel (state \<lparr> IS_Ghost := Ghost \<rparr>) invars of
       Inl err \<Rightarrow> Inl err
@@ -1913,17 +1980,23 @@ where
                 | Inr decrVal \<Rightarrow>
                     (case interp_statement_list d fuel (raise_mode state whileGhost) bodyStmts of
                       Inr (Continue state') \<Rightarrow>
-                        (case eval_decreases
-                                (interp_term d fuel ((restore_scope state state') \<lparr> IS_Ghost := Ghost \<rparr>))
-                                decr of
+                        (case leave_scope state state' of
                           Inl err \<Rightarrow> Inl err
-                        | Inr decrVal' \<Rightarrow>
-                            (case decreases_error (map_option DE_Value decrVal) decrVal' of
-                              Some err \<Rightarrow> Inl err
-                            | None \<Rightarrow>
-                                interp_statement d fuel (restore_scope state state')
-                                  (CoreStmt_While whileGhost condTm invars decr bodyStmts)))
-                    | Inr (Return state' retVal) \<Rightarrow> Inr (Return (restore_scope state state') retVal)
+                        | Inr state'' \<Rightarrow>
+                            (case eval_decreases
+                                    (interp_term d fuel (state'' \<lparr> IS_Ghost := Ghost \<rparr>))
+                                    decr of
+                              Inl err \<Rightarrow> Inl err
+                            | Inr decrVal' \<Rightarrow>
+                                (case decreases_error (map_option DE_Value decrVal) decrVal' of
+                                  Some err \<Rightarrow> Inl err
+                                | None \<Rightarrow>
+                                    interp_statement d fuel state''
+                                      (CoreStmt_While whileGhost condTm invars decr bodyStmts))))
+                    | Inr (Return state' retVal) \<Rightarrow>
+                        (case leave_scope state state' of
+                          Inl err \<Rightarrow> Inl err
+                        | Inr state'' \<Rightarrow> Inr (Return state'' retVal))
                     | Inl err \<Rightarrow> Inl err))
             | Inr (CV_Bool False) \<Rightarrow> Inr (Continue state)
             | Inr _ \<Rightarrow> Inl TypeError
@@ -1932,15 +2005,21 @@ where
   (* Pattern match. The scrutinee is evaluated in the mode raised by the match's
      flag, and is in a place position. The chosen arm runs in the mode raised by
      the match's flag too: every arm of a ghost match is ghost code. The mode is
-     put back afterwards (by restore_scope). *)
+     put back afterwards (by leave_scope). *)
 | "interp_statement d (Suc fuel) state (CoreStmt_Match matchGhost scrutTm arms) =
     (case interp_term d fuel (raise_mode state matchGhost) scrutTm of
       Inr scrutVal \<Rightarrow>
         (case find_matching_arm scrutVal arms of
           Inr armStmts \<Rightarrow>
             (case interp_statement_list d fuel (raise_mode state matchGhost) armStmts of
-              Inr (Continue state') \<Rightarrow> Inr (Continue (restore_scope state state'))
-            | Inr (Return state' retVal) \<Rightarrow> Inr (Return (restore_scope state state') retVal)
+              Inr (Continue state') \<Rightarrow>
+                (case leave_scope state state' of
+                  Inl err \<Rightarrow> Inl err
+                | Inr state'' \<Rightarrow> Inr (Continue state''))
+            | Inr (Return state' retVal) \<Rightarrow>
+                (case leave_scope state state' of
+                  Inl err \<Rightarrow> Inl err
+                | Inr state'' \<Rightarrow> Inr (Return state'' retVal))
             | Inl err \<Rightarrow> Inl err)
         | Inl err \<Rightarrow> Inl err)
     | Inl err \<Rightarrow> Inl err)"
@@ -1985,8 +2064,14 @@ where
   (* Block: interpret a list of statements in a fresh scope. *)
 | "interp_statement d (Suc fuel) state (CoreStmt_Block body) =
     (case interp_statement_list d fuel state body of
-      Inr (Continue state') \<Rightarrow> Inr (Continue (restore_scope state state'))
-    | Inr (Return state' retVal) \<Rightarrow> Inr (Return (restore_scope state state') retVal)
+      Inr (Continue state') \<Rightarrow>
+        (case leave_scope state state' of
+          Inl err \<Rightarrow> Inl err
+        | Inr state'' \<Rightarrow> Inr (Continue state''))
+    | Inr (Return state' retVal) \<Rightarrow>
+        (case leave_scope state state' of
+          Inl err \<Rightarrow> Inl err
+        | Inr state'' \<Rightarrow> Inr (Return state'' retVal))
     | Inl err \<Rightarrow> Inl err)"
 
   (* Interpret a list of statements *)

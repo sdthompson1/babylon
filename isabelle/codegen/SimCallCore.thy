@@ -308,7 +308,10 @@ proof -
                    Inr (Return postCallState retVal) \<Rightarrow>
                      (case value_position st (Inr retVal) of
                         Inl err \<Rightarrow> Inl err
-                      | Inr _ \<Rightarrow> Inr (restore_scope st postCallState, retVal))
+                      | Inr _ \<Rightarrow>
+                          (case leave_scope st postCallState of
+                             Inl err \<Rightarrow> Inl err
+                           | Inr newState \<Rightarrow> Inr (newState, retVal)))
                  | Inr (Continue _) \<Rightarrow> Inl RuntimeError
                  | Inl err \<Rightarrow> Inl err) = Inr (st', v)"
     unfolding call_body_def ifb by simp

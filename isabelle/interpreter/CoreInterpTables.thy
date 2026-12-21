@@ -180,6 +180,7 @@ lemma with_tables_sel [simp]:
   "IS_Locals (with_tables T st) = IS_Locals st"
   "IS_Refs (with_tables T st) = IS_Refs st"
   "IS_Store (with_tables T st) = IS_Store st"
+  "IS_Owned (with_tables T st) = IS_Owned st"
   "IS_ConstLocals (with_tables T st) = IS_ConstLocals st"
   "IS_TyArgs (with_tables T st) = IS_TyArgs st"
   "IS_Ghost (with_tables T st) = IS_Ghost st"
@@ -202,18 +203,29 @@ lemma with_tables_update [simp]:
   "IS_Ghost_update f6 (with_tables T st) = with_tables T (IS_Ghost_update f6 st)"
   "IS_Decreases_update f7 (with_tables T st) = with_tables T (IS_Decreases_update f7 st)"
   "IS_World_update f8 (with_tables T st) = with_tables T (IS_World_update f8 st)"
+  "IS_Owned_update f9 (with_tables T st) = with_tables T (IS_Owned_update f9 st)"
   by (simp_all add: with_tables_def)
 
 lemma with_tables_bind [simp]:
   "bind_local x v (with_tables T st) = with_tables T (bind_local x v st)"
   "bind_const_local x v (with_tables T st) = with_tables T (bind_const_local x v st)"
   "bind_mutable_local x v (with_tables T st) = with_tables T (bind_mutable_local x v st)"
+  "bind_var_local m x v (with_tables T st) = with_tables T (bind_var_local m x v st)"
   "bind_ref x l (with_tables T st) = with_tables T (bind_ref x l st)"
   by (simp_all add: Let_def)
 
 lemma with_tables_restore_scope [simp]:
   "restore_scope (with_tables T st) (with_tables T st') = with_tables T (restore_scope st st')"
   by simp
+
+lemma scope_leaks_with_tables [simp]:
+  "scope_leaks (with_tables T st) (with_tables T st') = scope_leaks st st'"
+  by (simp add: scope_leaks_def)
+
+lemma leave_scope_with_tables [simp]:
+  "leave_scope (with_tables T st) (with_tables T st')
+   = map_sum id (with_tables T) (leave_scope st st')"
+  by (simp add: leave_scope_def)
 
 lemma with_tables_update_decreases_entry [simp]:
   "update_decreases_entry fnName m (with_tables T st)
@@ -224,6 +236,10 @@ lemma value_position_with_tables [simp]:
   "value_position (with_tables T st) r = value_position st r"
   "value_position_list (with_tables T st) rs = value_position_list st rs"
   by (cases r; simp add: value_position_def) (cases rs; simp add: value_position_list_def)
+
+lemma overwrite_error_with_tables [simp]:
+  "overwrite_error (with_tables T st) r = overwrite_error st r"
+  by (cases r; simp add: overwrite_error_def)
 
 lemma perform_swap_with_tables [simp]:
   "perform_swap (with_tables T st) l1 l2 = map_sum id (with_tables T) (perform_swap st l1 l2)"
@@ -259,12 +275,14 @@ lemma tables_ok_update [simp]:
   "tables_ok T (IS_Ghost_update f6 st) = tables_ok T st"
   "tables_ok T (IS_Decreases_update f7 st) = tables_ok T st"
   "tables_ok T (IS_World_update f8 st) = tables_ok T st"
+  "tables_ok T (IS_Owned_update f9 st) = tables_ok T st"
   by (simp_all add: tables_ok_def tables_within_def)
 
 lemma tables_ok_bind [simp]:
   "tables_ok T (bind_local x v st) = tables_ok T st"
   "tables_ok T (bind_const_local x v st) = tables_ok T st"
   "tables_ok T (bind_mutable_local x v st) = tables_ok T st"
+  "tables_ok T (bind_var_local m x v st) = tables_ok T st"
   "tables_ok T (bind_ref x l st) = tables_ok T st"
   "tables_ok T (restore_scope st st') = tables_ok T st'"
   by (simp_all add: tables_ok_def tables_within_def Let_def)
@@ -443,7 +461,7 @@ lemma call_body_tables:
 proof (cases "IF_Body f")
   case (Inl body)
   from run[OF Inl] show ?thesis
-    by (auto simp: call_body_def Inl split: sum.splits ExecResult.splits)
+    by (auto simp: call_body_def Inl leave_scope_def split: sum.splits ExecResult.splits)
 next
   case (Inr ext)
   show ?thesis using vals refs
@@ -806,7 +824,7 @@ next
         from qf have q1: "core_term_quantifier_free lhs" and q2: "core_term_quantifier_free rhs"
           by (simp_all add: CoreStmt_Assign)
         from IHlv[OF okR[of g] q1, of True] IHt[OF okR[of g] q2] show ?thesis
-          by (auto simp: CoreStmt_Assign Let_def split: sum.splits)
+          by (auto simp: CoreStmt_Assign Let_def split: sum.splits option.splits)
       next
         case (CoreStmt_AssignCall g lhs castOpt fn tys args)
         from qf have q1: "core_term_quantifier_free lhs"
@@ -823,7 +841,7 @@ next
           from interp_function_call_static[OF Inr[unfolded r]]
           have "tables_ok T ns" using okR[of g] by (simp add: tables_ok_static)
           from IHlv[OF this q1, of True] IHc[OF okR[of g] qa, of fn tys] Inr r show ?thesis
-            by (auto simp: CoreStmt_AssignCall Let_def split: sum.splits)
+            by (auto simp: CoreStmt_AssignCall Let_def split: sum.splits option.splits)
         qed
       next
         case (CoreStmt_Swap g lhs rhs)
@@ -904,7 +922,8 @@ next
                     show ?thesis
                     proof (cases res)
                       case (Return st' rv)
-                      with A1 A2 A3 A4 I CE C D B show ?thesis by (auto simp: W)
+                      with A1 A2 A3 A4 I CE C D B show ?thesis
+                        by (auto simp: W leave_scope_def)
                     next
                       case (Continue st')
                       from interp_statement_list_static[OF B] Continue
@@ -931,18 +950,19 @@ next
                                       (interp_term d fuel
                                          ((restore_scope st st') \<lparr> IS_Ghost := Ghost \<rparr>)) decr")
                         case (Inl e)
-                        with A1 A2 A3 A4 A5 I CE C D B Continue show ?thesis by (auto simp: W)
+                        with A1 A2 A3 A4 A5 I CE C D B Continue show ?thesis
+                          by (auto simp: W leave_scope_def)
                       next
                         case D2: (Inr dv')
                         show ?thesis
                         proof (cases "decreases_error (map_option DE_Value dv) dv'")
                           case (Some e)
                           with A1 A2 A3 A4 A5 I CE C D B Continue D2 show ?thesis
-                            by (auto simp: W)
+                            by (auto simp: W leave_scope_def)
                         next
                           case None
                           with A1 A2 A3 A4 A5 A6 I CE C D B Continue D2 show ?thesis
-                            by (auto simp: W)
+                            by (auto simp: W leave_scope_def)
                         qed
                       qed
                     qed
@@ -973,7 +993,7 @@ next
               by (rule core_statement_list_quantifier_free_arm
                          [OF qa find_matching_arm_in_arms[OF fm]])
             from IHsl[OF okR[of g] this] IHt[OF okR[of g] q1] Inr fm show ?thesis
-              by (auto simp: CoreStmt_Match split: sum.splits ExecResult.splits)
+              by (auto simp: CoreStmt_Match leave_scope_def split: sum.splits ExecResult.splits)
           qed
         qed
       next
@@ -982,7 +1002,7 @@ next
       next
         case (CoreStmt_Block body)
         from IHsl[OF ok, of body] qf show ?thesis
-          by (auto simp: CoreStmt_Block split: sum.splits ExecResult.splits)
+          by (auto simp: CoreStmt_Block leave_scope_def split: sum.splits ExecResult.splits)
       qed simp_all
     qed
   next

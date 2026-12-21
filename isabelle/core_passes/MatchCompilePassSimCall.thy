@@ -469,6 +469,7 @@ proof (rule call_simI)
     from bodyF Inl obtain postF rv0 where
       bodyEval: "interp_statement_list d fuel preF body = Inr (Return postF retVal)" and
       vp: "value_position full (Inr retVal) = Inr rv0" and
+      nl: "\<not> scope_leaks full postF" and
       newFull_eq: "newFull = restore_scope full postF"
       by (auto simp: call_body_def split: sum.splits ExecResult.splits)
     note cc = vp[unfolded value_position_InrD[OF vp, symmetric]]
@@ -492,7 +493,7 @@ proof (rule call_simI)
                 (map (interp_writable_lvalue d ?G (mc_state full)) (map match_compile_term argTms))
                 (map (interp_term d ?G (mc_state full)) (map match_compile_term argTms))
                 (mc_state preF) = Inr (mc_state newFull, retVal)"
-      unfolding call_body_def mc_interp_fun_simps using Inl F1' cc newFull_eq by simp
+      unfolding call_body_def mc_interp_fun_simps using Inl F1' cc nl newFull_eq by simp
     have "interp_function_call d (Suc ?G) (mc_state full) fnName tyArgs (map match_compile_term argTms)
             = Inr (mc_state newFull, retVal)"
       by (rule interp_function_call_I[OF lk lenA lenT gh' argsNG' compiled_fold[OF agreeG]
