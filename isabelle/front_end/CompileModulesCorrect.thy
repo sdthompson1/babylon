@@ -104,15 +104,18 @@ proof -
   ultimately show ?thesis by auto
 qed
 
-(* The composition, from the normalized module to the MiniC program, with the
-   interpreter state and the run of main as hypotheses. N is a well-typed,
-   closed module with an empty substitution (the normalized linked module);
-   the checks of compile_modules after normalization have passed; the
-   extern functions have the contract at the full signature, and a MiniC
-   model at the erased one. *)
-lemma compile_normalized_correct:
+(* The stages before the code generator, from the normalized module N to
+   the module C that code is generated for (ghost erasure, then match
+   compilation), with the interpreter state and the run of main as
+   hypotheses. N is a well-typed, closed module with an empty substitution
+   (the normalized linked module) whose match scrutinees are in order, and
+   the extern functions have the contract at the full signature. Then C
+   satisfies the hypotheses of the code generator's theorems: it is well
+   typed, closed, ghost free and normalized; the extern functions have the
+   contract at its signatures, which are the erased ones; and main runs in
+   its state to the same value and the same world. *)
+lemma compile_normalized_stages:
   fixes w :: 'w and coreExterns :: "(string, 'w ExternFunc) fmap"
-    and minicExterns :: "(string, 'w MExtern) fmap" and enc :: MEncoding
   assumes wt: "core_module_well_typed N"
     and closed: "core_module_closed N"
     and norm: "CM_TypeSubst N = fmempty"
@@ -120,24 +123,24 @@ lemma compile_normalized_correct:
     and ng: "FI_Ghost info = NotGhost"
     and notyargs: "FI_TyArgs info = []" and noargs: "FI_TmArgs info = []"
     and ok: "core_module_match_scrutinees_ok (erase_ghost_module N)"
-    and sz: "sizeable_check P (match_compile_module (erase_ghost_module N)) = None"
-    and cg: "codegen_module cnames mainName (match_compile_module (erase_ghost_module N))
-               = Inr prog"
-    and venc: "valid_encoding enc" and ple: "enc_ptr_size enc \<le> P"
-    and h0: "hmap 0 = MP_Null" and hinj: "inj hmap"
     and contract: "\<And>f info E.
            \<lbrakk> fmlookup (TE_Functions (CM_TyEnv N)) f = Some info;
              fmlookup coreExterns f = Some E \<rbrakk>
            \<Longrightarrow> extern_fun_contract (CM_TyEnv N) info E"
-    and rep: "\<And>f info E.
-           \<lbrakk> fmlookup (TE_Functions (erase_ghost_tyenv (CM_TyEnv N))) f = Some info;
-             fmlookup coreExterns f = Some E \<rbrakk>
-           \<Longrightarrow> \<exists>X. fmlookup minicExterns f = Some X
-                 \<and> extern_rep (erase_ghost_tyenv (CM_TyEnv N)) enc hmap info E X"
     and mk: "make_interp_state w coreExterns externAlloc N = Inr st"
     and run: "interp_function_call d fuel st mainName [] [] = Inr (st', v)"
-  shows "\<exists>fuel' mem'. run_program fuel' enc minicExterns prog w
-           = Inr (IS_World st', mem', MV_Int Signed IntBits_32 0)"
+  obtains stC stC' fuelC where
+    "core_module_well_typed (match_compile_module (erase_ghost_module N))"
+    and "core_module_closed (match_compile_module (erase_ghost_module N))"
+    and "core_module_ghost_free (match_compile_module (erase_ghost_module N))"
+    and "CM_TypeSubst (match_compile_module (erase_ghost_module N)) = fmempty"
+    and "CM_TyEnv (match_compile_module (erase_ghost_module N)) = erase_ghost_tyenv (CM_TyEnv N)"
+    and "\<And>f infoE E. \<lbrakk> fmlookup (TE_Functions (erase_ghost_tyenv (CM_TyEnv N))) f = Some infoE;
+                         fmlookup coreExterns f = Some E \<rbrakk>
+                       \<Longrightarrow> extern_fun_contract (erase_ghost_tyenv (CM_TyEnv N)) infoE E"
+    and "make_interp_state w coreExterns externAlloc (match_compile_module (erase_ghost_module N)) = Inr stC"
+    and "interp_function_call d fuelC stC mainName [] [] = Inr (stC', v)"
+    and "IS_World stC' = IS_World st'"
 proof -
   let ?env = "CM_TyEnv N"
   let ?envE = "erase_ghost_tyenv ?env"
@@ -203,6 +206,58 @@ proof -
   have closedC: "core_module_closed ?C" using closedE by (simp add: match_compile_module_closed)
   have gfC: "core_module_ghost_free ?C" by (rule match_compile_module_ghost_free[OF gfE])
   have normC: "CM_TypeSubst ?C = fmempty" using normE by simp
+  have envC: "CM_TyEnv ?C = ?envE" by simp
+  have worldC: "IS_World (mc_state stE') = IS_World st'" using worldE by simp
+  show thesis
+    by (rule that[OF wtC closedC gfC normC envC _ mkC runC worldC]) (rule contractE; assumption)
+qed
+
+(* The composition, from the normalized module to the MiniC program, with the
+   interpreter state and the run of main as hypotheses. N is a well-typed,
+   closed module with an empty substitution (the normalized linked module);
+   the checks of compile_modules after normalization have passed; the
+   extern functions have the contract at the full signature, and a MiniC
+   model at the erased one. *)
+lemma compile_normalized_correct:
+  fixes w :: 'w and coreExterns :: "(string, 'w ExternFunc) fmap"
+    and minicExterns :: "(string, 'w MExtern) fmap" and enc :: MEncoding
+  assumes wt: "core_module_well_typed N"
+    and closed: "core_module_closed N"
+    and norm: "CM_TypeSubst N = fmempty"
+    and main: "fmlookup (TE_Functions (CM_TyEnv N)) mainName = Some info"
+    and ng: "FI_Ghost info = NotGhost"
+    and notyargs: "FI_TyArgs info = []" and noargs: "FI_TmArgs info = []"
+    and ok: "core_module_match_scrutinees_ok (erase_ghost_module N)"
+    and sz: "sizeable_check P (match_compile_module (erase_ghost_module N)) = None"
+    and cg: "codegen_module cnames mainName (match_compile_module (erase_ghost_module N))
+               = Inr prog"
+    and venc: "valid_encoding enc" and ple: "enc_ptr_size enc \<le> P"
+    and h0: "hmap 0 = MP_Null" and hinj: "inj hmap"
+    and contract: "\<And>f info E.
+           \<lbrakk> fmlookup (TE_Functions (CM_TyEnv N)) f = Some info;
+             fmlookup coreExterns f = Some E \<rbrakk>
+           \<Longrightarrow> extern_fun_contract (CM_TyEnv N) info E"
+    and rep: "\<And>f info E.
+           \<lbrakk> fmlookup (TE_Functions (erase_ghost_tyenv (CM_TyEnv N))) f = Some info;
+             fmlookup coreExterns f = Some E \<rbrakk>
+           \<Longrightarrow> \<exists>X. fmlookup minicExterns f = Some X
+                 \<and> extern_rep (erase_ghost_tyenv (CM_TyEnv N)) enc hmap info E X"
+    and mk: "make_interp_state w coreExterns externAlloc N = Inr st"
+    and run: "interp_function_call d fuel st mainName [] [] = Inr (st', v)"
+  shows "\<exists>fuel' mem'. run_program fuel' enc minicExterns prog w
+           = Inr (IS_World st', mem', MV_Int Signed IntBits_32 0)"
+proof (rule compile_normalized_stages[OF wt closed norm main ng notyargs noargs ok contract mk run])
+  let ?C = "match_compile_module (erase_ghost_module N)"
+  fix stC stC' :: "'w InterpState" and fuelC
+  assume wtC: "core_module_well_typed ?C" and closedC: "core_module_closed ?C"
+    and gfC: "core_module_ghost_free ?C" and normC: "CM_TypeSubst ?C = fmempty"
+    and envC: "CM_TyEnv ?C = erase_ghost_tyenv (CM_TyEnv N)"
+    and contractE: "\<And>f infoE E. \<lbrakk> fmlookup (TE_Functions (erase_ghost_tyenv (CM_TyEnv N))) f = Some infoE;
+                                   fmlookup coreExterns f = Some E \<rbrakk>
+                                 \<Longrightarrow> extern_fun_contract (erase_ghost_tyenv (CM_TyEnv N)) infoE E"
+    and mkC: "make_interp_state w coreExterns externAlloc ?C = Inr stC"
+    and runC: "interp_function_call d fuelC stC mainName [] [] = Inr (stC', v)"
+    and worldC: "IS_World stC' = IS_World st'"
   have szC: "core_module_sizeable P ?C" using sz by (simp add: core_module_sizeable_def)
 
   \<comment> \<open>From C to MiniC: the code generator.\<close>
@@ -211,11 +266,11 @@ proof -
                 \<longrightarrow> extern_fun_contract (CM_TyEnv ?C) infoE E
                   \<and> (\<exists>X. fmlookup minicExterns f = Some X
                          \<and> extern_rep (CM_TyEnv ?C) enc hmap infoE E X)"
-    unfolding match_compile_module_simps erase_ghost_module_simps using contractE rep by blast
+    unfolding envC using contractE rep by blast
   have "\<exists>fuel' mem'. run_program fuel' enc minicExterns prog w
-          = Inr (IS_World (mc_state stE'), mem', MV_Int Signed IntBits_32 0)"
+          = Inr (IS_World stC', mem', MV_Int Signed IntBits_32 0)"
     by (rule codegen_correct[OF wtC closedC gfC normC szC cg venc ple h0 hinj ext mkC runC])
-  then show ?thesis using worldE by simp
+  then show ?thesis using worldC by simp
 qed
 
 (* The correctness of the compiler.
