@@ -323,6 +323,7 @@ session Babylon = "HOL-Library" +
     "codegen/GlobalInit"
     "codegen/InitFrame"
     "codegen/CodeGenCorrect"
+    "codegen/CodeGenNoLeak"
 
     (* front_end *)
     "front_end/BabRenamer"
@@ -330,4 +331,5 @@ session Babylon = "HOL-Library" +
     "front_end/ShowError"
     "front_end/CompileModules"
     "front_end/CompileModulesCorrect"
+    "front_end/CompileModulesNoLeak"
     "front_end/CodeExport"
