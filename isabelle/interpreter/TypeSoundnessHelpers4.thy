@@ -1096,16 +1096,22 @@ next
               let ?state'' = "state' \<lparr> IS_Locals := fmupd varName addr (IS_Locals state'),
                                        IS_Refs := fmdrop varName (IS_Refs state'),
                                        IS_ConstLocals := fminus (IS_ConstLocals state') {|varName|} \<rparr>"
+              let ?owned = "if param_mode (IS_Ghost state) declGhost = NotGhost
+                            then finsert (length (IS_Store state)) (IS_Owned state)
+                            else IS_Owned state"
               have interp_eq: "interp_statement d (Suc fuel) state
                   (CoreStmt_VarDecl declGhost varName Var varTy initTm) =
-                  Inr (Continue ?state'')"
-                using Inr alloc_eq by (simp add: case_prod_beta)
+                  Inr (Continue (?state'' \<lparr> IS_Owned := ?owned \<rparr>))"
+                using Inr alloc_eq by (simp add: case_prod_beta Let_def)
               let ?subVarTy = "apply_subst (IS_TyArgs state) varTy"
               have sme_X: "state_matches_env ?state'' ?envX (storeTyping @ [?subVarTy])"
                 using state_matches_env_add_nonconst_local[OF "4.prems"(1) val_typed
                     alloc_eq refl refl] .
-              have new_sme: "state_matches_env ?state'' env' (storeTyping @ [?subVarTy])"
+              have "state_matches_env ?state'' env' (storeTyping @ [?subVarTy])"
                 by (rule state_matches_env_transfer[OF sme_X]) (simp_all add: env'_eq)
+              then have new_sme: "state_matches_env (?state'' \<lparr> IS_Owned := ?owned \<rparr>) env'
+                                    (storeTyping @ [?subVarTy])"
+                by (simp only: state_matches_env_IS_Owned_irrelevant)
               have ext: "storeTyping_extends storeTyping (storeTyping @ [?subVarTy])"
                 using storeTyping_extends_append .
               from new_sme ext interp_eq CoreStmt_VarDecl Var
@@ -1401,17 +1407,23 @@ next
               let ?state'' = "state' \<lparr> IS_Locals := fmupd varName addr (IS_Locals state'),
                                        IS_Refs := fmdrop varName (IS_Refs state'),
                                        IS_ConstLocals := fminus (IS_ConstLocals state') {|varName|} \<rparr>"
+              let ?owned = "if param_mode (IS_Ghost state) declGhost = NotGhost
+                            then finsert (length (IS_Store newState)) (IS_Owned newState)
+                            else IS_Owned newState"
               have interp_eq: "interp_statement d (Suc fuel) state
                   (CoreStmt_VarDeclCall declGhost varName varTy castOpt fnName tyArgs argTms)
-                    = Inr (Continue ?state'')"
+                    = Inr (Continue (?state'' \<lparr> IS_Owned := ?owned \<rparr>))"
                 using \<open>interp_function_call d fuel (raise_mode state declGhost) fnName tyArgs argTms = Inr fcResult\<close>
-                      fcResult_eq Inr alloc_eq by (simp add: case_prod_beta)
+                      fcResult_eq Inr alloc_eq by (simp add: case_prod_beta Let_def)
               let ?subVarTy = "apply_subst (IS_TyArgs ?ns) varTy"
               from state_matches_env_add_nonconst_local[OF ns_sme val_typed_ns
                   alloc_eq refl refl]
               have sme_X: "state_matches_env ?state'' ?envX (storeTyping1 @ [?subVarTy])" .
-              have new_sme_ext: "state_matches_env ?state'' env' (storeTyping1 @ [?subVarTy])"
+              have "state_matches_env ?state'' env' (storeTyping1 @ [?subVarTy])"
                 by (rule state_matches_env_transfer[OF sme_X]) (simp_all add: env'_eq)
+              then have new_sme_ext: "state_matches_env (?state'' \<lparr> IS_Owned := ?owned \<rparr>) env'
+                                        (storeTyping1 @ [?subVarTy])"
+                by (simp only: state_matches_env_IS_Owned_irrelevant)
               have ext2: "storeTyping_extends storeTyping1 (storeTyping1 @ [?subVarTy])"
                 using storeTyping_extends_append .
               have ext_total: "storeTyping_extends storeTyping (storeTyping1 @ [?subVarTy])"

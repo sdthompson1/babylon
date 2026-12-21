@@ -399,6 +399,20 @@ lemma state_matches_env_IS_Decreases_irrelevant [simp]:
         local_var_in_state_with_type_def global_var_in_state_with_type_def
         split: option.splits)
 
+(* Nor on the set of owners. *)
+lemma state_matches_env_IS_Owned_irrelevant [simp]:
+  "state_matches_env (state \<lparr> IS_Owned := ow \<rparr>) env storeTyping
+     = state_matches_env state env storeTyping"
+  by (simp add: state_matches_env_def
+        local_vars_exist_in_state_def global_vars_exist_in_state_def
+        no_extra_local_vars_def no_extra_global_vars_def
+        funs_exist_in_state_def no_extra_funs_def
+        const_locals_match_def
+        store_well_typed_def ty_args_well_formed_def
+        tables_match_def
+        local_var_in_state_with_type_def global_var_in_state_with_type_def
+        split: option.splits)
+
 lemma state_matches_env_update_decreases_entry [simp]:
   "state_matches_env (update_decreases_entry fnName m state) env storeTyping
      = state_matches_env state env storeTyping"

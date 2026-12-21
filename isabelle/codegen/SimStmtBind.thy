@@ -16,6 +16,13 @@ lemma var_loc_bind_mutable:
    = (if y = x then Some (CL_Cell (length (IS_Store st)) []) else var_loc st y)"
   by (auto simp: var_loc_def Let_def split: option.splits)
 
+(* The same for the variable of a Var declaration (bind_var_local), in
+   either mode. *)
+lemma var_loc_bind_var:
+  "var_loc (bind_var_local md x v st) y
+   = (if y = x then Some (CL_Cell (length (IS_Store st)) []) else var_loc st y)"
+  by (auto simp: var_loc_def Let_def split: option.splits)
+
 context codegen_sim
 begin
 
@@ -202,7 +209,7 @@ lemma frame_bind_mut:
     and tvs: "TE_TypeVars (CG_TyEnv cg') = TE_TypeVars (CG_TyEnv cg)"
     and lkx: "tyenv_lookup_var (CG_TyEnv cg') x = Some ty1"
     and lko: "\<And>y. y \<noteq> x \<Longrightarrow> tyenv_lookup_var (CG_TyEnv cg') y = tyenv_lookup_var (CG_TyEnv cg) y"
-    and matches': "state_matches_env (bind_mutable_local x v1 st) (CG_TyEnv cg') (FM_Typing fm @ [ity st ty1])"
+    and matches': "state_matches_env (bind_var_local md x v1 st) (CG_TyEnv cg') (FM_Typing fm @ [ity st ty1])"
     and cty: "is_complete_type ty1"
     and rep: "(rep = VR_Scalar n cty \<and> scalar_ty ty1 = Some cty
                  \<and> MiniCSemantics.lookup_var ms' n = Some (MVar_Scalar cty b))
@@ -213,16 +220,16 @@ lemma frame_bind_mut:
                \<Longrightarrow> reach_blocks genv enc mem (ity st ty1) v1 bs = {}"
     and fm': "fm' = (fm_push fm (ity st ty1) (b, 0) (MM_Next (MS_Mem ms')))
                       \<lparr> FM_Foot := insert b (FM_Foot fm), FM_Mut := insert (length (IS_Store st)) (FM_Mut fm) \<rparr>"
-  shows "frame_rel cg' fm' (bind_mutable_local x v1 st) ms'"
-    and "stmt_inv cg' fm' (bind_mutable_local x v1 st) ms'"
-    and "wr_le ms (frame_R fm' (bind_mutable_local x v1 st) ms') (frame_X fm' (bind_mutable_local x v1 st) ms')
+  shows "frame_rel cg' fm' (bind_var_local md x v1 st) ms'"
+    and "stmt_inv cg' fm' (bind_var_local md x v1 st) ms'"
+    and "wr_le ms (frame_R fm' (bind_var_local md x v1 st) ms') (frame_X fm' (bind_var_local md x v1 st) ms')
                   (frame_R fm st ms) (frame_X fm st ms)"
     and "fm_kept fm fm' (length (IS_Store st))" and "FM_Heap fm' = FM_Heap fm"
 proof -
   let ?N = "length (IS_Store st)"
   let ?ty = "ity st ty1"
   let ?rg = "(MP_Addr b 0, gsz genv enc ?ty)"
-  define st' where "st' = bind_mutable_local x v1 st"
+  define st' where "st' = bind_var_local md x v1 st"
 
   (* The relation and the invariant in the later MiniC state; the new block
      is in no set of blocks of the old frame map. *)
@@ -257,7 +264,7 @@ proof -
     and sFn: "IS_Functions st' = IS_Functions st"
     by (simp_all add: st'_def Let_def)
   have vloc: "\<And>y. var_loc st' y = (if y = x then Some (CL_Cell ?N []) else var_loc st y)"
-    unfolding st'_def by (rule var_loc_bind_mutable)
+    unfolding st'_def by (rule var_loc_bind_var)
   have oT: "\<And>a. a < ?N \<Longrightarrow> FM_Typing fm' ! a = FM_Typing fm ! a" by (simp add: fT nth_append lenT)
   have oR: "\<And>a. a < ?N \<Longrightarrow> FM_Regions fm' ! a = FM_Regions fm ! a" by (simp add: fRg nth_append lenR)
   have oS: "\<And>a. a < ?N \<Longrightarrow> IS_Store st' ! a = IS_Store st ! a" by (simp add: sS nth_append)
@@ -853,9 +860,9 @@ proof -
     unfolding fm_kept_def
     by (auto simp: fFun fBase fSB fRet fG fWr fK fF fM oT oR oA fB nth_append lenB)
 
-  show "frame_rel cg' fm' (bind_mutable_local x v1 st) ms'" using F1 unfolding st'_def .
-  show "stmt_inv cg' fm' (bind_mutable_local x v1 st) ms'" using SI unfolding st'_def .
-  show "wr_le ms (frame_R fm' (bind_mutable_local x v1 st) ms') (frame_X fm' (bind_mutable_local x v1 st) ms')
+  show "frame_rel cg' fm' (bind_var_local md x v1 st) ms'" using F1 unfolding st'_def .
+  show "stmt_inv cg' fm' (bind_var_local md x v1 st) ms'" using SI unfolding st'_def .
+  show "wr_le ms (frame_R fm' (bind_var_local md x v1 st) ms') (frame_X fm' (bind_var_local md x v1 st) ms')
                  (frame_R fm st ms) (frame_X fm st ms)"
     using WL unfolding st'_def .
   show "fm_kept fm fm' (length (IS_Store st))" by (rule FK)

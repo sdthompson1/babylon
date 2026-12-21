@@ -54,6 +54,7 @@ lemma mc_state_simps [simp]:
   "IS_Locals (mc_state s) = IS_Locals s"
   "IS_Refs (mc_state s) = IS_Refs s"
   "IS_Store (mc_state s) = IS_Store s"
+  "IS_Owned (mc_state s) = IS_Owned s"
   "IS_ConstLocals (mc_state s) = IS_ConstLocals s"
   "IS_TyArgs (mc_state s) = IS_TyArgs s"
   "IS_Datatypes (mc_state s) = IS_Datatypes s"
@@ -80,6 +81,7 @@ lemma mc_state_update_simps [simp]:
   "mc_state (s \<lparr> IS_Ghost := gm \<rparr>) = (mc_state s) \<lparr> IS_Ghost := gm \<rparr>"
   "mc_state (s \<lparr> IS_World := w \<rparr>) = (mc_state s) \<lparr> IS_World := w \<rparr>"
   "mc_state (s \<lparr> IS_Decreases := ds \<rparr>) = (mc_state s) \<lparr> IS_Decreases := ds \<rparr>"
+  "mc_state (s \<lparr> IS_Owned := ow \<rparr>) = (mc_state s) \<lparr> IS_Owned := ow \<rparr>"
   by (simp_all add: mc_state_def)
 
 (* The scope and binding operations commute with mc_state. *)
@@ -97,6 +99,10 @@ lemma bind_const_local_mc [simp]:
 
 lemma bind_mutable_local_mc [simp]:
   "bind_mutable_local x v (mc_state s) = mc_state (bind_mutable_local x v s)"
+  by (simp add: mc_state_def Let_def)
+
+lemma bind_var_local_mc [simp]:
+  "bind_var_local m x v (mc_state s) = mc_state (bind_var_local m x v s)"
   by (simp add: mc_state_def Let_def)
 
 lemma bind_ref_mc [simp]:

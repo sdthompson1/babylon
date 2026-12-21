@@ -1,7 +1,7 @@
 theory SimCoreFacts
   imports CodeGenTyping RepValDefault "../interpreter/TypeSoundness" "../interpreter/CoreInterpFrame"
           "../interpreter/CoreInterpWorld" "../interpreter/CoreInterpPreservation"
-          "../interpreter/NonLvalueUnallocated"
+          "../interpreter/CoreInterpOwned" "../interpreter/NonLvalueUnallocated"
 begin
 
 (* ========================================================================== *)
@@ -352,6 +352,10 @@ lemma datatypes_eq_restore_scope_mode:
 
 lemma datatypes_eq_bind_mutable_local:
   "datatypes_eq state (bind_mutable_local varName val state)"
+  by (simp add: datatypes_eq_def Let_def)
+
+lemma datatypes_eq_bind_var_local:
+  "datatypes_eq state (bind_var_local mode varName val state)"
   by (simp add: datatypes_eq_def Let_def)
 
 lemma datatypes_eq_reset_ghost:
@@ -932,7 +936,8 @@ proof -
     from fr(6)[OF a this] show "IS_Store state' ! a = IS_Store state ! a" .
   qed
   show ?thesis
-    by (rule InterpState.equality) (simp_all add: fr(1-3) st dt store)
+    by (rule InterpState.equality)
+       (simp_all add: fr(1-3) st dt store interp_function_call_owned[OF call])
 qed
 
 (* The world too, when the function table respects purity

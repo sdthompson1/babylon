@@ -390,13 +390,23 @@ fun bind_const_local :: "string \<Rightarrow> CoreValue \<Rightarrow> 'w InterpS
       \<lparr> IS_ConstLocals := finsert varName (IS_ConstLocals state) \<rparr>"
 
 (* Bind a non-const local variable to a value, in a fresh store cell. Used for
-   the variable of a Var declaration (CoreStmt_VarDecl, CoreStmt_VarDeclCall)
-   or an Obtain. The name is removed from IS_ConstLocals in case it was
+   the variable of an Obtain, and (through bind_var_local) of a Var
+   declaration. The name is removed from IS_ConstLocals in case it was
    previously a const local (now shadowed by this fresh non-const binding). *)
 fun bind_mutable_local :: "string \<Rightarrow> CoreValue \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState" where
   "bind_mutable_local varName val state =
     (bind_local varName val state)
       \<lparr> IS_ConstLocals := fminus (IS_ConstLocals state) {|varName|} \<rparr>"
+
+(* Bind the variable of a Var declaration (CoreStmt_VarDecl, CoreStmt_VarDeclCall)
+   that is executed in the given mode. In NotGhost mode the new cell becomes
+   an owner (see IS_Owned). *)
+fun bind_var_local :: "GhostOrNot \<Rightarrow> string \<Rightarrow> CoreValue \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState" where
+  "bind_var_local mode varName val state =
+    (if mode = NotGhost
+     then (bind_mutable_local varName val state)
+            \<lparr> IS_Owned := finsert (length (IS_Store state)) (IS_Owned state) \<rparr>
+     else bind_mutable_local varName val state)"
 
 (* Bind a name as a ref to an existing store location (an address and a path
    into the value stored there). Used for a Ref parameter, and a Ref
@@ -413,8 +423,8 @@ fun bind_ref :: "string \<Rightarrow> (nat \<times> LValuePath list) \<Rightarro
    - old_state: the state before entering the scope
    - new_state: the state after executing the inner scope
    Returns: new_state with locals/refs restored and store truncated. The
-   type arguments, the ghost mode and the decreases-entries of the old state
-   are put back too. *)
+   type arguments, the ghost mode, the decreases-entries and the owners of
+   the old state are put back too. *)
 fun restore_scope :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState" where
   "restore_scope old_state new_state =
     new_state \<lparr> IS_Locals := IS_Locals old_state,
@@ -423,7 +433,8 @@ fun restore_scope :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> 
                 IS_TyArgs := IS_TyArgs old_state,
                 IS_Ghost := IS_Ghost old_state,
                 IS_Decreases := IS_Decreases old_state,
-                IS_Store := take (length (IS_Store old_state)) (IS_Store new_state) \<rparr>"
+                IS_Store := take (length (IS_Store old_state)) (IS_Store new_state),
+                IS_Owned := IS_Owned old_state \<rparr>"
 
 (* Exchange values at two lvalue locations *)
 fun perform_swap :: "'w InterpState \<Rightarrow> (nat \<times> LValuePath list) \<Rightarrow> (nat \<times> LValuePath list) \<Rightarrow> InterpError + 'w InterpState" where
@@ -1766,7 +1777,9 @@ where
         and is in a value position.\<close>
     (case value_position (raise_mode state declGhost)
             (interp_term d fuel (raise_mode state declGhost) initialTm) of
-       Inr initialVal \<Rightarrow> Inr (Continue (bind_mutable_local varName initialVal state))
+       Inr initialVal \<Rightarrow>
+         Inr (Continue (bind_var_local (param_mode (IS_Ghost state) declGhost)
+                          varName initialVal state))
      | Inl err \<Rightarrow> Inl err)"
 
 | "interp_statement d (Suc fuel) state (CoreStmt_VarDeclCall declGhost varName _ castOpt fnName argTys argTms) =
@@ -1780,7 +1793,8 @@ where
          (case value_position (raise_mode state declGhost)
                  (apply_cast_opt castOpt retVal) of
             Inr initialVal \<Rightarrow>
-              Inr (Continue (bind_mutable_local varName initialVal
+              Inr (Continue (bind_var_local (param_mode (IS_Ghost state) declGhost)
+                               varName initialVal
                                (newState \<lparr> IS_Ghost := IS_Ghost state \<rparr>)))
           | Inl err \<Rightarrow> Inl err)
      | Inl err \<Rightarrow> Inl err)"

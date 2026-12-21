@@ -195,8 +195,8 @@ next
   \<comment> \<open>The initializer is in a value position: the original run checked its
       value, and the compiled run checks the same value in the same mode.\<close>
   from ev obtain v where vp: "value_position full (interp_term d fuel full initTm) = Inr v"
-    and res_eq: "res = Continue (bind_mutable_local x v full)"
-    by (auto split: sum.splits)
+    and res_eq: "res = Continue (bind_var_local g x v full)"
+    by (auto split: sum.splits simp del: bind_var_local.simps)
   note v = value_position_InrD[OF vp]
   note cc = vp[unfolded v]
   from term_simD[OF IH fe fs sme wf gm t ok' v] obtain f1 where
@@ -404,8 +404,8 @@ next
   note nfg [simp] = call_result_mode[OF call]
   from ev call obtain v where
     vp: "value_position full (apply_cast_opt castOpt retVal) = Inr v" and
-    res_eq: "res = Continue (bind_mutable_local x v newFull)"
-    by (auto split: sum.splits)
+    res_eq: "res = Continue (bind_var_local g x v newFull)"
+    by (auto split: sum.splits simp del: bind_var_local.simps)
   note cast = value_position_InrD[OF vp]
   note chk = vp[unfolded cast]
   from call_simD[OF IH fe fs sme wf gm fi args len_ty wk refs ok' call] obtain f1 where

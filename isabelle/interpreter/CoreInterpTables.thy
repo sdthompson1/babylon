@@ -180,6 +180,7 @@ lemma with_tables_sel [simp]:
   "IS_Locals (with_tables T st) = IS_Locals st"
   "IS_Refs (with_tables T st) = IS_Refs st"
   "IS_Store (with_tables T st) = IS_Store st"
+  "IS_Owned (with_tables T st) = IS_Owned st"
   "IS_ConstLocals (with_tables T st) = IS_ConstLocals st"
   "IS_TyArgs (with_tables T st) = IS_TyArgs st"
   "IS_Ghost (with_tables T st) = IS_Ghost st"
@@ -202,12 +203,14 @@ lemma with_tables_update [simp]:
   "IS_Ghost_update f6 (with_tables T st) = with_tables T (IS_Ghost_update f6 st)"
   "IS_Decreases_update f7 (with_tables T st) = with_tables T (IS_Decreases_update f7 st)"
   "IS_World_update f8 (with_tables T st) = with_tables T (IS_World_update f8 st)"
+  "IS_Owned_update f9 (with_tables T st) = with_tables T (IS_Owned_update f9 st)"
   by (simp_all add: with_tables_def)
 
 lemma with_tables_bind [simp]:
   "bind_local x v (with_tables T st) = with_tables T (bind_local x v st)"
   "bind_const_local x v (with_tables T st) = with_tables T (bind_const_local x v st)"
   "bind_mutable_local x v (with_tables T st) = with_tables T (bind_mutable_local x v st)"
+  "bind_var_local m x v (with_tables T st) = with_tables T (bind_var_local m x v st)"
   "bind_ref x l (with_tables T st) = with_tables T (bind_ref x l st)"
   by (simp_all add: Let_def)
 
@@ -259,12 +262,14 @@ lemma tables_ok_update [simp]:
   "tables_ok T (IS_Ghost_update f6 st) = tables_ok T st"
   "tables_ok T (IS_Decreases_update f7 st) = tables_ok T st"
   "tables_ok T (IS_World_update f8 st) = tables_ok T st"
+  "tables_ok T (IS_Owned_update f9 st) = tables_ok T st"
   by (simp_all add: tables_ok_def tables_within_def)
 
 lemma tables_ok_bind [simp]:
   "tables_ok T (bind_local x v st) = tables_ok T st"
   "tables_ok T (bind_const_local x v st) = tables_ok T st"
   "tables_ok T (bind_mutable_local x v st) = tables_ok T st"
+  "tables_ok T (bind_var_local m x v st) = tables_ok T st"
   "tables_ok T (bind_ref x l st) = tables_ok T st"
   "tables_ok T (restore_scope st st') = tables_ok T st'"
   by (simp_all add: tables_ok_def tables_within_def Let_def)

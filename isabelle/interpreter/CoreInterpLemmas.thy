@@ -235,6 +235,7 @@ lemma value_position_update_irrelevant [simp]:
   "value_position (state \<lparr> IS_Locals := lo \<rparr>) = value_position state"
   "value_position (state \<lparr> IS_Refs := rf \<rparr>) = value_position state"
   "value_position (state \<lparr> IS_Store := sto \<rparr>) = value_position state"
+  "value_position (state \<lparr> IS_Owned := ow \<rparr>) = value_position state"
   "value_position (state \<lparr> IS_ConstLocals := cl \<rparr>) = value_position state"
   "value_position (state \<lparr> IS_TyArgs := ta \<rparr>) = value_position state"
   "value_position (state \<lparr> IS_Functions := fs \<rparr>) = value_position state"
@@ -246,6 +247,7 @@ lemma value_position_list_update_irrelevant [simp]:
   "value_position_list (state \<lparr> IS_Locals := lo \<rparr>) = value_position_list state"
   "value_position_list (state \<lparr> IS_Refs := rf \<rparr>) = value_position_list state"
   "value_position_list (state \<lparr> IS_Store := sto \<rparr>) = value_position_list state"
+  "value_position_list (state \<lparr> IS_Owned := ow \<rparr>) = value_position_list state"
   "value_position_list (state \<lparr> IS_ConstLocals := cl \<rparr>) = value_position_list state"
   "value_position_list (state \<lparr> IS_TyArgs := ta \<rparr>) = value_position_list state"
   "value_position_list (state \<lparr> IS_Functions := fs \<rparr>) = value_position_list state"
@@ -259,6 +261,24 @@ lemma value_position_bind_const_local [simp]:
 lemma value_position_bind_mutable_local [simp]:
   "value_position (bind_mutable_local varName val state) = value_position state"
   by (rule ext, rule value_position_cong_state; simp add: Let_def)
+
+lemma value_position_bind_var_local [simp]:
+  "value_position (bind_var_local mode varName val state) = value_position state"
+  by (rule ext, rule value_position_cong_state; simp add: Let_def)
+
+(* bind_var_local is bind_mutable_local, followed in NotGhost mode by making
+   the new cell an owner. *)
+lemma bind_var_local_eq:
+  "bind_var_local mode varName val state
+     = (bind_mutable_local varName val state)
+         \<lparr> IS_Owned := (if mode = NotGhost
+                        then finsert (length (IS_Store state)) (IS_Owned state)
+                        else IS_Owned state) \<rparr>"
+  by (simp add: Let_def)
+
+lemma bind_var_local_Ghost [simp]:
+  "bind_var_local Ghost varName val state = bind_mutable_local varName val state"
+  by simp
 
 (* A scalar is never allocated, so it passes the check. *)
 lemma value_position_Bool [simp]: "value_position state (Inr (CV_Bool b)) = Inr (CV_Bool b)"
