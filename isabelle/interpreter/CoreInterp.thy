@@ -712,18 +712,7 @@ lemma is_allocated_Record:
    every value position is visible in the text of the interpreter.
 
    CoreStmt_Return makes no check of its own: the returned value is checked when
-   the call returns (R4, in call_body).
-
-   Two further rules keep an allocated value from being lost. They, too, apply in
-   NotGhost mode only, and a violation is a RuntimeError:
-
-    L1. A cell made by a Var declaration that was executed in NotGhost mode (an "owner",
-        IS_Owned) must not hold an allocated value when its scope ends (leave_scope).
-    L2. The value that an assignment replaces must not be allocated (overwrite_error).
-
-   The write-back of the Ref arguments of an extern function is not checked (that is
-   how an extern function frees memory).
-*)
+   the call returns (R4, in call_body). *)
 definition value_position ::
     "'w InterpState \<Rightarrow> InterpError + CoreValue \<Rightarrow> InterpError + CoreValue" where
   "value_position state r =
@@ -743,23 +732,39 @@ definition value_position_list ::
                  then Inl RuntimeError else Inr vs
      | Inl err \<Rightarrow> Inl err)"
 
-(* Rule L1: leaving a scope of statements (old_state: the state before the scope
-   was entered; new_state: the state at its end). scope_leaks says that the exit
-   would drop an owner that holds an allocated value. *)
+(* Two further rules keep an allocated value from being lost. They, too, apply in
+   NotGhost mode only, and a violation is a RuntimeError:
+
+    L1. A cell made by a Var declaration that was executed in NotGhost mode (an "owner",
+        IS_Owned) must not hold an allocated value when its scope ends.
+    L2. The value that an assignment replaces must not be allocated.
+
+   The write-back of the Ref arguments of an extern function is not checked (that is
+   how an extern function frees memory).
+*)
+
+(* The check for rule L1. Returns True when the exit would drop an owner that holds an
+   allocated value. (old_state: the state before the scope was entered; new_state: the
+   state at its end). *)
 definition scope_leaks :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> bool" where
   "scope_leaks old_state new_state \<longleftrightarrow>
     (\<exists>a. a |\<in>| IS_Owned new_state
          \<and> length (IS_Store old_state) \<le> a \<and> a < length (IS_Store new_state)
          \<and> is_allocated (IS_ExternAlloc new_state) (IS_Store new_state ! a))"
 
+(* A wrapper around restore_scope that checks rule L1 (scope_leaks) before closing the
+   scope. *)
 definition leave_scope :: "'w InterpState \<Rightarrow> 'w InterpState \<Rightarrow> InterpError + 'w InterpState" where
   "leave_scope old_state new_state =
     (if scope_leaks old_state new_state then Inl RuntimeError
      else Inr (restore_scope old_state new_state))"
 
-(* Rule L2: r is the result of reading the value that an assignment is about to
-   replace. (The left-hand side is a place position; this is a check on the value
-   that is destroyed, not on a value that is copied.) *)
+(* The check for rule L2. "r" is the result of reading the LHS of the assignment.
+   - If reading the LHS fails, then writing to it would fail too, so we propagate
+     the error.
+   - If the LHS has an allocated value (and we are in NotGhost mode) then raise a
+     RuntimeError.
+   - Otherwise, continue normally. *)
 definition overwrite_error ::
     "'w InterpState \<Rightarrow> InterpError + CoreValue \<Rightarrow> InterpError option" where
   "overwrite_error state r =
@@ -768,6 +773,7 @@ definition overwrite_error ::
                    \<and> is_allocated (IS_ExternAlloc state) v
                 then Some RuntimeError else None
      | Inl err \<Rightarrow> Some err)"
+
 
 (* See also CoreInterpLemmas.thy for lemmas about value_position, value_position_list
    and overwrite_error. *)
@@ -1360,9 +1366,9 @@ definition call_body ::
             (case value_position state (Inr retVal) of
                Inl err \<Rightarrow> Inl err
              | Inr _ \<Rightarrow>
-                 \<comment> \<open>Leave the scope of the body (L1): this restores the state how it
-                    was before the call (keeping ref updates). Pass the return value
-                    back to the caller.\<close>
+                 \<comment> \<open>Restore the state how it was before the call (keeping ref updates)
+                     and pass the return value back to the caller. `leave_scope` also
+                     checks for memory leaks.\<close>
                  (case leave_scope state postCallState of
                     Inl err \<Rightarrow> Inl err
                   | Inr newState \<Rightarrow> Inr (newState, retVal)))
@@ -1875,8 +1881,7 @@ where
     \<comment> \<open>Resolve the lhs to an address and path; the rhs is an ordinary (pure)
         term (impure-call rhs's use CoreStmt_AssignCall). State is unchanged by
         evaluating it. Both sides are evaluated in the mode raised by the assignment's
-        flag. The lhs is in a place position and the rhs in a value position.
-        The value at the lhs is read before it is replaced, for the check of L2.\<close>
+        flag. The lhs is in a place position and the rhs in a value position.\<close>
     (case interp_lvalue d fuel True (raise_mode state assignGhost) lhsLvalue of
       Inr (addr, path) \<Rightarrow>
         (case value_position (raise_mode state assignGhost)
@@ -1911,8 +1916,9 @@ where
           Inr rhsVal \<Rightarrow>
             (case interp_lvalue d fuel True newState lhsLvalue of
               Inr (addr, path) \<Rightarrow>
-                \<comment> \<open>The value that the assignment replaces (the one that the call
-                    left there) must not be allocated (L2).\<close>
+                \<comment> \<open>The value that the assignment replaces must not be allocated (L2).
+                    Checked in newState, as the call might have written to the assignment
+                    LHS (through a 'ref' parameter).\<close>
                 (case overwrite_error (raise_mode state assignGhost)
                         (get_value_at_path (IS_Store newState ! addr) path) of
                   Some err \<Rightarrow> Inl err
@@ -1958,8 +1964,7 @@ where
       - The invariants and the decreases-term are ghost code. The condition is
         evaluated in the mode raised by the loop's flag, and is in a value position.
         The body runs in the mode raised by the loop's flag too: the whole body
-        of a ghost loop is ghost code. The scope of the body is left after each
-        iteration (leave_scope), which puts the mode back. *)
+        of a ghost loop is ghost code. The mode is put back afterwards (by leave_scope). *)
 | "interp_statement d (Suc fuel) state (CoreStmt_While whileGhost condTm invars decr bodyStmts) =
     (case interp_term_list d fuel (state \<lparr> IS_Ghost := Ghost \<rparr>) invars of
       Inl err \<Rightarrow> Inl err
@@ -1999,8 +2004,8 @@ where
 
   (* Pattern match. The scrutinee is evaluated in the mode raised by the match's
      flag, and is in a place position. The chosen arm runs in the mode raised by
-     the match's flag too: every arm of a ghost match is ghost code. The scope
-     of the arm is left afterwards (leave_scope), which puts the mode back. *)
+     the match's flag too: every arm of a ghost match is ghost code. The mode is
+     put back afterwards (by leave_scope). *)
 | "interp_statement d (Suc fuel) state (CoreStmt_Match matchGhost scrutTm arms) =
     (case interp_term d fuel (raise_mode state matchGhost) scrutTm of
       Inr scrutVal \<Rightarrow>
@@ -2056,7 +2061,7 @@ where
 | "interp_statement _ (Suc _) _ (CoreStmt_Fix _ _) = Inl TypeError"
 | "interp_statement _ (Suc _) _ (CoreStmt_Use _) = Inl TypeError"
 
-  (* Block: interpret a list of statements in a fresh scope, and leave it. *)
+  (* Block: interpret a list of statements in a fresh scope. *)
 | "interp_statement d (Suc fuel) state (CoreStmt_Block body) =
     (case interp_statement_list d fuel state body of
       Inr (Continue state') \<Rightarrow>

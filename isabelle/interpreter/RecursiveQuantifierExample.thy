@@ -205,9 +205,7 @@ lemma interp_f_pred:
 
 (* A call of f whose argument has the value j is a run of the body in a state
    where n is j. The argument is evaluated, and the body run, at the same fuel.
-   The scope of the body is left when it returns; leaving it from the state p
-   in which the body started finds no leak (the only new cell holds an
-   integer). *)
+   No memory leak is created (the only new cell holds an integer). *)
 lemma f_call_body:
   fixes s :: "'w InterpState"
   assumes hf: "has_f s"
@@ -291,7 +289,7 @@ proof -
   show thesis by (rule that[OF npre nl eq])
 qed
 
-(* If the body returns true, in the state it started in, in every state where
+(* If the body returns true (without changing the state) in every state where
    n is j, the call returns true. *)
 lemma f_call_true:
   fixes s :: "'w InterpState"
