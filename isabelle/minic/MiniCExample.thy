@@ -495,7 +495,7 @@ lemma example_array_run:
 section \<open>What the driver exports\<close>
 
 (* The example programs with their expected stdout, by name, for the driver
-   (Main.hs, option --minic) and the C-level check of DESIGN.md section 11.
+   (minic-example, isabelle/driver) and the C-level check of DESIGN.md section 11.
    The expected text is the documented one, which the lemmas example_run and
    example_array_run above check against the interpreter. (The interpreter
    itself is not exported: its equations match on Suc, which the binary

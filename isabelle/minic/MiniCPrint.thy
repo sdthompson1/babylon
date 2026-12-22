@@ -343,8 +343,9 @@ section \<open>Extern C names\<close>
    scope at any call of that extern is fine: it hides the function harmlessly.
    Two externs with the same C name are not checked: C accepts a repeated
    prototype when the types agree, and the C compiler reports the clash when
-   they do not. Checked by the driver (Main.hs, --minic) and, once there is a
-   code generator, by its driver before printing its output; a clash is a
+   they do not. Checked by the two drivers (isabelle/driver: minic-example
+   for the hand-written examples, babv for the output of the code generator)
+   before printing; a clash is a
    compile error whose message names the function and variable involved.
    See DESIGN.md, section 3.9. *)
 

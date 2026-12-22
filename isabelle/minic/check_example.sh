@@ -4,7 +4,7 @@
 #
 # For each example program NAME (default: all of them) and each way of
 # printing MS_Uninit (memset: the default; omit: nothing is printed):
-#   1. Main --minic --uninit=MODE NAME prints the program to NAME-MODE.c and
+#   1. minic-example --uninit=MODE NAME prints the program to NAME-MODE.c and
 #      writes the stdout that the MiniC interpreter computes for it to
 #      NAME.expected;
 #   2. NAME-MODE.c is compiled with gcc -std=c99 -Wall -Wextra -pedantic
@@ -23,7 +23,7 @@
 # free_*_array renamed away, because both files define those symbols.
 #
 # Usage, from the root of the repository, after building the Isabelle
-# compiler (see CLAUDE.md / isabelle/README.md):
+# compiler (make babv; see isabelle/README.md):
 #
 #   ./isabelle/minic/check_example.sh [NAME ...]
 #
@@ -32,14 +32,14 @@
 set -u
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-MAIN="$ROOT/build/minic-example"
+MINIC_EXAMPLE="$ROOT/build/minic-example"
 TEST_C="$ROOT/test/test-support-0.1/src/Test.c"
 ARRAY_C="$ROOT/packages/coretypes/src/Array.c"
 WORK="${TMPDIR:-/tmp}/minic-check"
 CC="${CC:-gcc}"
 
-if ! [ -x "$MAIN" ]; then
-    echo "$MAIN not found; build the Isabelle compiler first."
+if ! [ -x "$MINIC_EXAMPLE" ]; then
+    echo "$MINIC_EXAMPLE not found; build the Isabelle compiler first (make babv)."
     exit 1
 fi
 
@@ -61,8 +61,8 @@ for NAME in "${NAMES[@]}"; do
     C="$WORK/$NAME-$MODE.c"
     EXPECTED="$WORK/$NAME.expected"
     rm -f "$C" "$EXPECTED"
-    if ! "$MAIN" "--uninit=$MODE" "$NAME" "$C" "$EXPECTED"; then
-        fail "$NAME ($MODE): Main --minic"
+    if ! "$MINIC_EXAMPLE" "--uninit=$MODE" "$NAME" "$C" "$EXPECTED"; then
+        fail "$NAME ($MODE): minic-example"
         continue
     fi
     WARN=(-Wall -Wextra -pedantic -Werror)

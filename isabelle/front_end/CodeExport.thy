@@ -21,17 +21,21 @@ code_identifier
 
 (* Code Export *)
 
-(* Main compiler entry point for testing.
+(* Main compiler entry point.
 
-   The input is a list of (module name, module source text) pairs; the first
-   module in the list is the root module for compilation purposes. All the
-   modules are placed into a single package named "main".
+   The input is a list of packages (RawPackage, BabLoader.thy: for each its
+   name, its dependencies, its exported modules and the texts of its modules),
+   the name of the root package, the names of the root modules (modules of the
+   root package: everything they import is compiled with them), and the name of
+   the main function, given as a module of the root package and a function of
+   that module. The main module should be one of the root modules, or imported
+   by one, as the main function is looked for among the loaded modules.
 
    This runs the front end (lexer, parser, loader, renamer), and then, if that
    succeeds, compile_modules (CompileModules.thy), which does everything else:
    from the elaboration of the modules to the generation of the MiniC program.
-   The main function is the function main of the root module. The driver runs
-   extern_clashes on the program and prints it (minic/DESIGN.md, section 11).
+   The driver runs extern_clashes on the program and prints it
+   (minic/DESIGN.md, section 11).
 
    What is proved of the result is about compile_modules
    (compile_modules_correct, CompileModulesCorrect.thy; minic/DESIGN.md,
@@ -39,28 +43,27 @@ code_identifier
    are not covered by a theorem; the facts about elaborator output that are
    not proved are checked at runtime by compile_modules, and are listed in
    its comment. *)
-fun run_compiler :: "(string \<times> string) list \<Rightarrow> CompileResult"
+definition compile_packages ::
+    "RawPackage list \<Rightarrow> string \<Rightarrow> string list \<Rightarrow> string \<Rightarrow> string \<Rightarrow> CompileResult"
   where
-"run_compiler [] = CR_Errors [''no input modules'']"
-| "run_compiler ((rootModName, rootModText) # otherModules) =
-  (let rawPkg = \<lparr> RP_Name = ''main'',
-                  RP_Dependencies = [],
-                  RP_ExportedModules = [],
-                  RP_Modules = (rootModName, rootModText) # otherModules \<rparr>
-   in case compiler_front_end [rawPkg] ''main'' rootModName of
-        Inl errs \<Rightarrow> CR_Errors (map frontend_error_to_string errs)
-      | Inr babModules \<Rightarrow> compile_modules (''main:'' @ rootModName @ ''.main'') babModules)"
+"compile_packages rawPkgs rootPkgName rootModNames mainModName mainFunName =
+  (case compiler_front_end rawPkgs rootPkgName rootModNames of
+     Inl errs \<Rightarrow> CR_Errors (map frontend_error_to_string errs)
+   | Inr babModules \<Rightarrow>
+       compile_modules (full_module_name rootPkgName mainModName @ ''.'' @ mainFunName)
+                       babModules)"
 
-(* Also exported: the MiniC-to-C printer (print_program, with its options:
-   default_print_opts, and the two ways of printing MS_Uninit), the check
-   that no extern C name clashes with a mangled name (extern_clashes, with
-   extern_clash_message for reporting), and the hand-written MiniC example
-   programs with the stdout the MiniC interpreter computes for them
-   (minic_examples), which the driver (Main.hs, option --minic) checks and
-   prints to a .c file for the C-level check described in minic/DESIGN.md.
-   The driver applies the same check and printer to the program that
-   run_compiler generates (option -o). *)
-export_code run_compiler CR_Success CR_Errors
+(* Also exported: the constructor of RawPackage, with which the driver (babv,
+   isabelle/driver) builds the input of compile_packages; the MiniC-to-C
+   printer (print_program, with its options: default_print_opts, and the two
+   ways of printing MS_Uninit) and the check that no extern C name clashes
+   with a mangled name (extern_clashes, with extern_clash_message for
+   reporting), which the driver applies to the program that compile_packages
+   generates; and the hand-written MiniC example programs with the stdout the
+   MiniC interpreter computes for them (minic_examples), which a second
+   driver (minic-example) checks and prints to a .c file for the C-level
+   check described in minic/DESIGN.md. *)
+export_code compile_packages RawPackage_ext CR_Success CR_Errors
   print_program default_print_opts PO_Uninit_update UP_Memset UP_Omit
   extern_clashes extern_clash_message minic_examples
   in Haskell

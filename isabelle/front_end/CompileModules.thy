@@ -1,7 +1,7 @@
 (* CompileModules: the compiler after the front end, from the renamed
    Babylon modules to a MiniC program (compile_modules).
 
-   run_compiler (CodeExport.thy) runs the front end and calls it; the code
+   compile_packages (CodeExport.thy) runs the front end and calls it; the code
    generation setup and the export are there, so that a theory about
    compile_modules does not need them. *)
 

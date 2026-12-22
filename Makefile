@@ -267,6 +267,7 @@ uninstall-babv:
 check-babv: $(BABV_EXE) $(MINIC_EXAMPLE_EXE)
 	test/isabelle_test.sh
 	test/isabelle_codegen_test.sh
+	test/isabelle_package_test.sh
 	isabelle/minic/check_example.sh
 	@echo "All babv tests passed!"
 

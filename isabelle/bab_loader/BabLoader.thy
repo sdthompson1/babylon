@@ -11,7 +11,9 @@ record RawPackage =
   RP_Name :: string
   RP_Dependencies :: "string list"  (* names of packages that this one depends on *)
   RP_ExportedModules :: "string list"   (* names of modules that are "exported" by this package *)
-  RP_Modules :: "(string \<times> string) list"  (* pairs of (module name, unparsed module text) *)
+  RP_Modules :: "(string \<times> string \<times> string) list"
+    (* triples of (module name, file name, unparsed module text). The file name is only
+       used for display: it is the file name of the locations in error messages. *)
 
 (* LoaderError datatype covering all error cases *)
 datatype LoaderError =
@@ -73,14 +75,16 @@ fun get_package_dependencies :: "string \<Rightarrow> RawPackage list \<Rightarr
       None \<Rightarrow> []
       | Some pkg \<Rightarrow> RP_Dependencies pkg)"
 
-(* Helper function to find a module in RawPackage list *)
-fun find_module_in_raw_packages :: "string \<Rightarrow> string \<Rightarrow> RawPackage list \<Rightarrow> string option" where
+(* Helper function to find a module in RawPackage list.
+   Returns the module's file name and text. *)
+fun find_module_in_raw_packages :: "string \<Rightarrow> string \<Rightarrow> RawPackage list \<Rightarrow>
+                                    (string \<times> string) option" where
   "find_module_in_raw_packages pkgName modName rawPkgs =
     (case find_package pkgName rawPkgs of
       None \<Rightarrow> None
       | Some pkg \<Rightarrow>
         (case find (\<lambda>(name, _). name = modName) (RP_Modules pkg) of
-          Some (_, text) \<Rightarrow> Some text
+          Some (_, fileAndText) \<Rightarrow> Some fileAndText
           | None \<Rightarrow> None))"
 
 (* Helper function to check if a module is exported by a package *)
@@ -94,19 +98,27 @@ fun is_module_exported :: "string \<Rightarrow> string \<Rightarrow> RawPackage 
 (* Running the lexer and parser on a module *)
 (*-----------------------------------------------------------------------------*)
 
-(* Helper function to convert raw text to BabModule *)
-fun parse_module_text :: "string \<Rightarrow> string \<Rightarrow> string \<Rightarrow>
+(* The full name of a module: the package name, a slash, and the module's name within
+   the package. The slash is the separator of the C compiler (docs/c-interface.md), so
+   the C names of the generated functions are the same; strip_package_prefix
+   (BabRenamer.thy) reads it. Neither package names nor module names contain a slash. *)
+definition full_module_name :: "string \<Rightarrow> string \<Rightarrow> string" where
+  "full_module_name pkgName modName = pkgName @ ''/'' @ modName"
+
+(* Helper function to convert raw text to BabModule.
+   fileName is the file name of the locations that the lexer and parser produce. *)
+fun parse_module_text :: "string \<Rightarrow> string \<Rightarrow> string \<Rightarrow> string \<Rightarrow>
                           (LoaderError list, BabModule) sum" where
-  "parse_module_text pkgName modName text =
-    (case lex (pkgName @ '':'' @ modName @ ''.b'') text of
+  "parse_module_text pkgName modName fileName text =
+    (case lex fileName text of
       LR_Error lexLoc \<Rightarrow> Inl [LoaderError_LexError lexLoc]
       | LR_Success tokens \<Rightarrow>
-        (case run_parser parse_module (pkgName @ '':'' @ modName @ ''.b'') tokens of
+        (case run_parser parse_module fileName tokens of
           PR_Success module _ _ \<Rightarrow>
             (if Mod_Name module \<noteq> modName then
                Inl [LoaderError_WrongModuleName modName (Mod_Name module)]
              else
-               let fullModName = pkgName @ '':'' @ modName;
+               let fullModName = full_module_name pkgName modName;
                    renamedModule = module \<lparr> Mod_Name := fullModName \<rparr>
                in Inr renamedModule)
           | PR_Error parseLoc \<Rightarrow> Inl [LoaderError_ParseError parseLoc]))"
@@ -146,7 +158,7 @@ fun process_imports :: "string \<Rightarrow> RawPackage list \<Rightarrow> BabIm
            case find_module_for_import pkgName (Imp_ModuleName imp) (Imp_Location imp) rawPkgs of
              Inl err \<Rightarrow> (Some err, imp, None)
              | Inr (foundPkg, foundMod) \<Rightarrow>
-                 let fullModName = foundPkg @ '':'' @ foundMod;
+                 let fullModName = full_module_name foundPkg foundMod;
                      updatedImp = imp \<lparr> Imp_ModuleName := fullModName \<rparr>
                  in (None, updatedImp, Some (foundPkg, foundMod)));
          results = map processImport imports;
@@ -156,9 +168,10 @@ fun process_imports :: "string \<Rightarrow> RawPackage list \<Rightarrow> BabIm
      in (errors, updatedImports, validPkgMods))"
 
 (* Helper function to process a module that was found *)
-fun process_found_module :: "RawPackage list \<Rightarrow> string \<Rightarrow> string \<Rightarrow> string \<Rightarrow> LoaderState \<Rightarrow> LoaderState" where
-  "process_found_module rawPkgs pkgName modName moduleText state =
-    (case parse_module_text pkgName modName moduleText of
+fun process_found_module :: "RawPackage list \<Rightarrow> string \<Rightarrow> string \<Rightarrow> string \<Rightarrow> string \<Rightarrow>
+                             LoaderState \<Rightarrow> LoaderState" where
+  "process_found_module rawPkgs pkgName modName fileName moduleText state =
+    (case parse_module_text pkgName modName fileName moduleText of
       Inl parseErrors \<Rightarrow>
         state \<lparr> LS_Errors := parseErrors @ LS_Errors state \<rparr>
       | Inr parsedModule \<Rightarrow>
@@ -180,21 +193,21 @@ fun process_found_module :: "RawPackage list \<Rightarrow> string \<Rightarrow> 
 
 (* Helper function for processing a module that needs to be loaded *)
 (* Note: All modules reaching this function are guaranteed to exist in rawPkgs.
-   The root module is checked upfront in load_packages, and imported modules are only
+   The root modules are checked upfront in load_packages, and imported modules are only
    added to the stack if they exist (via find_module_for_import). *)
 fun process_module :: "RawPackage list \<Rightarrow> string \<Rightarrow> string \<Rightarrow> LoaderState \<Rightarrow> LoaderState" where
   "process_module rawPkgs pkgName modName state =
-    (let moduleText = the (find_module_in_raw_packages pkgName modName rawPkgs);
-         processedState = process_found_module rawPkgs pkgName modName moduleText state;
+    (let (fileName, moduleText) = the (find_module_in_raw_packages pkgName modName rawPkgs);
+         processedState = process_found_module rawPkgs pkgName modName fileName moduleText state;
          remainingWithoutCurrent = LS_RemainingModules state |-| {|(pkgName, modName)|}
      in processedState \<lparr> LS_RemainingModules := remainingWithoutCurrent \<rparr>)"
 
 (* Main loading algorithm - initial state *)
-fun initialize_loader_state :: "RawPackage list \<Rightarrow> string \<Rightarrow> string \<Rightarrow> LoaderState" where
-  "initialize_loader_state rawPkgs rootPkgName rootModName =
+fun initialize_loader_state :: "RawPackage list \<Rightarrow> string \<Rightarrow> string list \<Rightarrow> LoaderState" where
+  "initialize_loader_state rawPkgs rootPkgName rootModNames =
     (let allModules = concat (map (\<lambda>pkg. map (\<lambda>(modName, _). (RP_Name pkg, modName)) (RP_Modules pkg)) rawPkgs)
      in \<lparr>
-       LS_Stack = [(rootPkgName, rootModName)],
+       LS_Stack = map (\<lambda>rootModName. (rootPkgName, rootModName)) rootModNames,
        LS_Errors = [],
        LS_ParsedModules = [],
        LS_RemainingModules = fset_of_list allModules
@@ -227,7 +240,7 @@ proof -
          LS_RemainingModules (process_module rawPkgs pkgName modName (state \<lparr> LS_Stack := restStack \<rparr>))"
     by metis
   also have "... = LS_RemainingModules (state \<lparr> LS_Stack := restStack \<rparr>) |-| {|(pkgName, modName)|}"
-    by simp
+    by (simp add: case_prod_beta)
   also have "... = LS_RemainingModules state |-| {|(pkgName, modName)|}"
     by simp
   finally show ?thesis .
@@ -284,20 +297,26 @@ qed
 (* Main entry point *)
 (*-----------------------------------------------------------------------------*)
 
-fun load_packages :: "RawPackage list \<Rightarrow> string \<Rightarrow> string \<Rightarrow>
+(* Load the root modules (all of them modules of the root package) and everything
+   that they import, directly or indirectly. *)
+fun load_packages :: "RawPackage list \<Rightarrow> string \<Rightarrow> string list \<Rightarrow>
                       (LoaderError list, BabModule list) sum" where
-  "load_packages rawPkgs rootPkgName rootModName =
+  "load_packages rawPkgs rootPkgName rootModNames =
     (let depErrors = validate_dependencies rawPkgs;
          exportErrors = validate_exported_modules rawPkgs;
-         validationErrors = depErrors @ exportErrors
-     in case find_module_in_raw_packages rootPkgName rootModName rawPkgs of
-          None \<Rightarrow> Inl (validationErrors @ [LoaderError_RootModuleNotFound rootPkgName rootModName])
-          | Some _ \<Rightarrow>
-            (let finalState = run_loader_steps rawPkgs (initialize_loader_state rawPkgs rootPkgName rootModName);
-                 allErrors = validationErrors @ LS_Errors finalState
-             in if allErrors = [] then
-                  Inr (LS_ParsedModules finalState)
-                else
-                  Inl allErrors))"
+         validationErrors = depErrors @ exportErrors;
+         missingRoots = filter (\<lambda>rootModName.
+                           find_module_in_raw_packages rootPkgName rootModName rawPkgs = None)
+                         rootModNames
+     in if missingRoots \<noteq> [] then
+          Inl (validationErrors @ map (LoaderError_RootModuleNotFound rootPkgName) missingRoots)
+        else
+          (let finalState = run_loader_steps rawPkgs
+                              (initialize_loader_state rawPkgs rootPkgName rootModNames);
+               allErrors = validationErrors @ LS_Errors finalState
+           in if allErrors = [] then
+                Inr (LS_ParsedModules finalState)
+              else
+                Inl allErrors))"
 
 end
