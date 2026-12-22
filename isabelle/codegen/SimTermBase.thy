@@ -17,22 +17,22 @@ section \<open>MiniC: temporaries and scopes\<close>
 
 (* A term's statements keep the blocks that existed before them. *)
 lemma mext_keeps:
-  assumes "mext ms ms'" and "F \<subseteq> {..<MM_Next (MS_Mem ms)}"
+  assumes "mextt t ms ms'" and "F \<subseteq> {..<MM_Next (MS_Mem ms)}"
   shows "keeps F ms ms'"
   using mextw_keeps[OF assms] .
 
 lemma mextw_mext_trans:
-  assumes "mextw n ms1 ms2" and "mextw n ms2 ms3"
-  shows "mextw n ms1 ms3"
+  assumes "mextwt t n ms1 ms2" and "mextwt t n ms2 ms3"
+  shows "mextwt t n ms1 ms3"
   using mextw_trans'[OF assms] .
 
 (* mext, weakened to an earlier starting point, composes. *)
 lemma mext_weaken:
-  assumes "mext ms1 ms2" and "n \<le> MM_Next (MS_Mem ms1)"
-  shows "mextw n ms1 ms2"
+  assumes "mextt t ms1 ms2" and "n \<le> MM_Next (MS_Mem ms1)"
+  shows "mextwt t n ms1 ms2"
   using mextw_mono[OF assms] .
 
-lemma mext_next: "mext ms ms' \<Longrightarrow> MM_Next (MS_Mem ms) \<le> MM_Next (MS_Mem ms')"
+lemma mext_next: "mextt t ms ms' \<Longrightarrow> MM_Next (MS_Mem ms) \<le> MM_Next (MS_Mem ms')"
   by (rule mextw_next)
 
 (* A fresh scalar variable, declared and assigned. *)
@@ -41,7 +41,7 @@ lemma runs_decl_assign:
     and venc: "valid_encoding (MC_Enc ctx)"
     and ev: "eval_expr (MC_Enc ctx) ms e = Some v" and ty: "val_has_ty v cty"
   obtains ms' where "runs ctx ms [MS_DeclScalar x cty, MS_Assign x e] ms' MO_Normal"
-    and "mext ms ms'" and "MM_Next (MS_Mem ms') = Suc (MM_Next (MS_Mem ms))"
+    and "mextt t ms ms'" and "MM_Next (MS_Mem ms') = Suc (MM_Next (MS_Mem ms))"
     and "MiniCSemantics.lookup_var ms' x = Some (MVar_Scalar cty (MM_Next (MS_Mem ms)))"
     and "\<And>y. y \<noteq> x \<Longrightarrow> MiniCSemantics.lookup_var ms' y = MiniCSemantics.lookup_var ms y"
     and "mem_read (MS_Mem ms') (MP_Addr (MM_Next (MS_Mem ms)) 0) (ty_width (MC_Enc ctx) cty)
@@ -52,7 +52,7 @@ proof -
   let ?b = "MM_Next (MS_Mem ms)"
   let ?ms1 = "declare_var ms x (MVar_Scalar cty) (ty_width ?enc cty)"
   have r1: "runs1 ctx ms (MS_DeclScalar x cty) ?ms1 MO_Normal" by (rule runs1_DeclScalar)
-  have e1: "mext ms ?ms1" by (rule mext_declare[OF fresh])
+  have e1: "mextt t ms ?ms1" by (rule mext_declare[OF fresh])
   have ev1: "eval_expr ?enc ?ms1 e = Some v" by (rule eval_expr_mext[OF e1 wf ev])
   have lk1: "MiniCSemantics.lookup_var ?ms1 x = Some (MVar_Scalar cty ?b)" by (simp add: lookup_var_declare)
   have blk1: "fmlookup (MM_Blocks (MS_Mem ?ms1)) ?b = Some (replicate (ty_width ?enc cty) MB_Undef)"
@@ -68,8 +68,8 @@ proof -
   have r2: "runs1 ctx ?ms1 (MS_Assign x e) ?ms2 MO_Normal" by (rule runs1_Assign[OF ev1 av])
   have run: "runs ctx ms [MS_DeclScalar x cty, MS_Assign x e] ?ms2 MO_Normal"
     by (rule runs_Cons[OF r1 runs_single[OF r2]])
-  have e2: "mextw ?b ?ms1 ?ms2" by (rule mextw_store[OF st]) simp
-  have ext: "mext ms ?ms2" by (rule mextw_mext_trans[OF e1 e2])
+  have e2: "mextwt t ?b ?ms1 ?ms2" by (rule mextw_store[OF st]) simp
+  have ext: "mextt t ms ?ms2" by (rule mextw_mext_trans[OF e1 e2])
   have nx: "MM_Next (MS_Mem ?ms2) = Suc ?b" using mem_write_next[OF wr] by simp
   have lk2: "MiniCSemantics.lookup_var ?ms2 x = Some (MVar_Scalar cty ?b)" using lk1 by simp
   have oth: "\<And>y. y \<noteq> x \<Longrightarrow> MiniCSemantics.lookup_var ?ms2 y = MiniCSemantics.lookup_var ms y"
@@ -86,7 +86,7 @@ lemma runs_decl_buf:
   assumes fresh: "MiniCSemantics.lookup_var ms x = None"
     and sz: "eval_size (MC_Enc ctx) ms e = Some n" and nz: "n \<noteq> 0"
   shows "runs ctx ms [MS_DeclBuf x e] (declare_var ms x MVar_Buf n) MO_Normal"
-    and "mext ms (declare_var ms x MVar_Buf n)"
+    and "mextt t ms (declare_var ms x MVar_Buf n)"
   by (rule runs_single[OF runs1_DeclBuf[OF sz nz]]) (rule mext_declare[OF fresh])
 
 (* A nested scope: the body runs with an empty stack list and may write
@@ -94,15 +94,15 @@ lemma runs_decl_buf:
    bindings back. *)
 lemma runs_scope_mextw:
   assumes run: "runs ctx (ms \<lparr> MS_Stack := [] \<rparr>) S msj out"
-    and ext: "mextw n (ms \<lparr> MS_Stack := [] \<rparr>) msj" and n: "n \<le> MM_Next (MS_Mem ms)"
-  obtains ms' where "runs_scope ctx ms S ms' out" and "mextw n ms ms'"
+    and ext: "mextwt t n (ms \<lparr> MS_Stack := [] \<rparr>) msj" and n: "n \<le> MM_Next (MS_Mem ms)"
+  obtains ms' where "runs_scope ctx ms S ms' out" and "mextwt t n ms ms'"
     and "MiniCSemantics.lookup_var ms' = MiniCSemantics.lookup_var ms"
     and "MS_Stack ms' = MS_Stack ms"
     and "MM_Next (MS_Mem ms') = MM_Next (MS_Mem msj)"
     and "\<And>b. b < MM_Next (MS_Mem ms) \<Longrightarrow> fmlookup (MM_Blocks (MS_Mem ms')) b = fmlookup (MM_Blocks (MS_Mem msj)) b"
 proof -
   from mextw_scope_exit[OF ext n] obtain ms' where ex: "scope_exit ms msj = Some ms'"
-    and e: "mextw n ms ms'" and loc: "MS_Locals ms' = MS_Locals ms" and stk: "MS_Stack ms' = MS_Stack ms"
+    and e: "mextwt t n ms ms'" and loc: "MS_Locals ms' = MS_Locals ms" and stk: "MS_Stack ms' = MS_Stack ms"
     and nx: "MM_Next (MS_Mem ms') = MM_Next (MS_Mem msj)"
     and blk: "\<And>b. b < MM_Next (MS_Mem ms) \<Longrightarrow> fmlookup (MM_Blocks (MS_Mem ms')) b = fmlookup (MM_Blocks (MS_Mem msj)) b"
     by blast

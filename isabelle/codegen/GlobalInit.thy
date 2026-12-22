@@ -244,7 +244,8 @@ theorem global_init:
      \<and> (\<forall>g ty. fmlookup (TE_GlobalVars genv) g = Some ty \<longrightarrow>
           (\<exists>b. fmlookup G g = Some (case scalar_ty ty of Some cty \<Rightarrow> MVar_Scalar cty b | None \<Rightarrow> MVar_Buf b)
                \<and> (\<forall>v. fmlookup (CM_GlobalVars m) g = Some v \<longrightarrow>
-                     cell_rep genv enc hmap (MS_Mem ms0) ty v (b, 0))))"
+                     cell_rep genv enc hmap (MS_Mem ms0) ty v (b, 0))))
+     \<and> live_blocks (MS_Mem ms0) = live_blocks mem0"
 proof -
   obtain init rs gst' where ml: "lookup_fun prog ''main'' = Some (main_fun mainName init)"
     and lgm: "cg_mapM (lower_global_f genv) gvs gst0 = Inr (rs, gst')"
@@ -255,7 +256,7 @@ proof -
     using globals_sizes by blast
   from alloc_globals_ok[OF sz globals_names(1), of empty_mem fmempty] obtain M0 G where
     al: "alloc_globals enc w empty_mem fmempty (MP_Globals prog) = Some (M0, G)" by blast
-  interpret I: ginit m cnames mainName prog enc P hmap d ctx w G M0
+  interpret I: ginit m cnames mainName prog enc P hmap d ctx tight w G M0
     by unfold_locales (rule al)
   from I.globals_run[OF lgm gl] obtain mem' where
     run: "runs ctx (I.gstate M0) (concat (map snd rs)) (I.gstate mem') MO_Normal" and sh: "I.shaped mem'"
@@ -290,9 +291,17 @@ proof -
       using cr gty that by (simp add: in_sorted_list_of_fmap)
     then show ?thesis using gb(1) by blast
   qed
+  \<comment> \<open>the initialisation stores into the blocks of the globals, and allocates and frees nothing\<close>
+  have live: "live_blocks mem' = live_blocks M0"
+  proof -
+    have "(fmlookup (MM_Blocks mem') b \<noteq> None) = (fmlookup (MM_Blocks M0) b \<noteq> None)" for b
+      using sh[unfolded I.shaped_def, THEN conjunct2, rule_format, of b]
+      by (cases "fmlookup (MM_Blocks mem') b"; cases "fmlookup (MM_Blocks M0) b") simp_all
+    then show ?thesis unfolding live_blocks_def by simp
+  qed
   show ?thesis
     apply (rule exI[of _ init], rule exI[of _ G], rule exI[of _ M0], rule exI[of _ "I.gstate mem'"])
-    using ml al run[folded init] I.shaped_wf[OF sh] used globs by (simp add: I.gstate_def)
+    using ml al run[folded init] I.shaped_wf[OF sh] used globs live by (simp add: I.gstate_def)
 qed
 
 end

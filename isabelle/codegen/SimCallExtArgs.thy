@@ -228,14 +228,14 @@ proof
 qed
 
 lemma xe_site:
-  "call_site m cnames mainName prog enc P hmap d ctx cg fm st ms1 f info tys args vs rvals svals avals
+  "call_site m cnames mainName prog enc P hmap d ctx tight cg fm st ms1 f info tys args vs rvals svals avals
      rrs subst R F1 T k"
   by (rule call_site.intro[OF codegen_sim_axioms call_site_axioms.intro[OF fr si info tylen tywk tycp tyrt szt F1
         F1b rt ls la svt avt sv subst xe_rbuf rnone lvs alen args refs rrsdef evs nal apart Tnew TF1 walks lrr]])
 
 end
 
-sublocale ext_entry \<subseteq> cs: call_site m cnames mainName prog enc P hmap d ctx cg fm st ms1 f info tys args vs
+sublocale ext_entry \<subseteq> cs: call_site m cnames mainName prog enc P hmap d ctx tight cg fm st ms1 f info tys args vs
                               rvals svals avals rrs subst R F1 T k
   by (rule xe_site)
 

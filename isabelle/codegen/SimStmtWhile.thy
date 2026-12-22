@@ -46,9 +46,10 @@ proof -
     and fr': "frame_rel cg'' fm' st' ms'" and si': "stmt_inv cg'' fm' st' ms'"
     and wl: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
     and ro: "ret_ok cg'' fm' st' ms' v mv"
+    and ls: "leak_step fm st ms fm' st' ms'"
     by (elim exE conjE)
   show ?thesis
-    by (rule stmt_res_ReturnI[of RUN', OF mono[OF run] nm ef fk hp len rk rt fr' si' wl ro])
+    by (rule stmt_res_ReturnI[of RUN', OF mono[OF run] nm ef fk hp len rk rt fr' si' wl ro ls])
 qed
 
 (* The scope of a break (the then-branch of the loop's test): it declares
@@ -222,10 +223,13 @@ proof (rule stmt_simI)
     have pL: "stmt_post cgb s' fm st ?ms0 ?L rb"
       using stmt_post_mext[OF fr0 si0 mxn runpre pb] unfolding eqL .
     have sp: "static_parts_eq st (result_state rb)" by (rule interp_statement_list_static[OF xb])
+    \<comment> \<open>Core's check of the owners at the end of the iteration (rule L1) passed\<close>
+    have nl: "\<not> scope_leaks st (result_state rb)"
+      using ex vp True xb by (cases rb) (simp_all add: iv conditions_error_def del: restore_scope.simps)
     have sr: "stmt_res cg s' fm st ms
                 (\<lambda>ms2 out. \<exists>ms'. runs ctx ?ms0 ?L ms' out \<and> scope_exit ms ms' = Some ms2)
                 (scope_result st rb)"
-      by (rule stmt_res_scope[OF fr si nm' rkb rtb sp pL[unfolded stmt_post_res]])
+      by (rule stmt_res_scope[OF fr si nm' rkb rtb sp pL[unfolded stmt_post_res] nl])
     show ?thesis
     proof (cases rb)
       case (Return st' v)
@@ -257,7 +261,8 @@ proof (rule stmt_simI)
              \<and> FM_Heap fm2 \<subseteq> FM_Heap fm \<union> new_blocks ms ms2
              \<and> ?n \<le> length (IS_Store st2)
              \<and> frame_rel cg fm2 st2 ms2 \<and> stmt_inv cg fm2 st2 ms2
-             \<and> wr_le ms (frame_R fm2 st2 ms2) (frame_X fm2 st2 ms2) (frame_R fm st ms) (frame_X fm st ms)"
+             \<and> wr_le ms (frame_R fm2 st2 ms2) (frame_X fm2 st2 ms2) (frame_R fm st ms) (frame_X fm st ms)
+             \<and> leak_step fm st ms fm2 st2 ms2"
         unfolding st2_def by (rule stmt_res_ContinueD[OF sr[unfolded Continue scope_result.simps]])
       then obtain ms2 fm2 msj where rj: "runs ctx ?ms0 ?L msj MO_Normal"
         and se: "scope_exit ms msj = Some ms2"
@@ -267,6 +272,7 @@ proof (rule stmt_simI)
         and len1: "?n \<le> length (IS_Store st2)"
         and fr2: "frame_rel cg fm2 st2 ms2" and si2: "stmt_inv cg fm2 st2 ms2"
         and wl1: "wr_le ms (frame_R fm2 st2 ms2) (frame_X fm2 st2 ms2) (frame_R fm st ms) (frame_X fm st ms)"
+        and ls1: "leak_step fm st ms fm2 st2 ms2"
         by (elim exE conjE)
       \<comment> \<open>the scope exit puts the variables back: the names are those of the loop's entry\<close>
       have lk2: "MiniCSemantics.lookup_var ms2 = MiniCSemantics.lookup_var ms"
@@ -279,7 +285,7 @@ proof (rule stmt_simI)
       have p2': "stmt_res cg s' fm2 st2 ms2 (runs ctx ms2 [MS_Loop ?L]) res"
         using p2 unfolding S cg' stmt_post_res .
       have sq: "stmt_res cg s' fm st ms (runs ctx ms2 [MS_Loop ?L]) res"
-        by (rule stmt_res_seq[OF fr ef1 fk1 hp1 len1 si2 wl1 refl ta2 p2'])
+        by (rule stmt_res_seq[OF fr ef1 fk1 hp1 len1 si2 wl1 refl ta2 p2' ls1])
       have "stmt_res cg s' fm st ms (runs ctx ms [MS_Loop ?L]) res"
       proof (rule stmt_res_mono[OF sq])
         fix ms3 out

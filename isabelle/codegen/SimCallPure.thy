@@ -232,7 +232,7 @@ lemma call_enter_pure:
            \<and> FM_Heap fmn = FM_Heap fm \<and> FM_Base fmn = MM_Next (MS_Mem ms1)
            \<and> IS_TyArgs stn = callee_tyargs st info tys
            \<and> length (IS_Store stn) = length (IS_Store st) + length (FI_TmArgs info)
-           \<and> FM_Fun fmn = f"
+           \<and> FM_Fun fmn = f \<and> FM_StoreBase fmn = length (IS_Store st)"
 proof -
   let ?N1 = "MM_Next (MS_Mem ms1)"
   let ?msc = "ms1 \<lparr> MS_Locals := fmempty, MS_Stack := [] \<rparr>"
@@ -433,7 +433,7 @@ proof -
   have funn: "FM_Fun fmn = f" unfolding pi(1) fm0_def by simp
   show ?thesis
     using frn si names pi(8)[unfolded fm0W] mutb pi(7)[unfolded fm0R] foot pi(4)[unfolded fm0H]
-      pi(5)[unfolded fm0B] tyn lenn funn
+      pi(5)[unfolded fm0B] tyn lenn funn pi(6)[unfolded fm0S]
     by (intro exI[of _ fmn]) blast
 qed
 

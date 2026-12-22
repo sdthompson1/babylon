@@ -260,7 +260,9 @@ qed
 
 (* A successful call of a function with a body: the arguments, the state
    that the body starts in, the body's run to a `return`, the check of the
-   returned value, and the state handed back. *)
+   returned value, the check of the owners at the end of the body
+   (leave_scope: none holds an allocated value), and the state handed
+   back. *)
 lemma call_core:
   fixes st st' :: "'w InterpState"
   assumes fr: "frame_rel cg fm st ms"
@@ -281,7 +283,8 @@ lemma call_core:
                  interp_lvalue d k False st (args ! j) = Inr l2 \<longrightarrow> \<not> lvalues_alias l1 l2)
            \<and> fold process_one_arg (zip ifargs (zip rrs (map Inr vs))) (Inr (cleared st info tys)) = Inr stn
            \<and> interp_statement_list d k stn body = Inr (Return post v)
-           \<and> value_position st (Inr v) = Inr v \<and> st' = restore_scope st post"
+           \<and> value_position st (Inr v) = Inr v \<and> st' = restore_scope st post
+           \<and> \<not> scope_leaks st post"
 proof -
   from call_core_any[OF fr info cf call] obtain ifn rrs vs pre where
     ifl: "fmlookup (IS_Functions st) f = Some ifn"
@@ -317,11 +320,12 @@ proof -
     unfolding call_body_def ifb by simp
   then obtain post where xb: "interp_statement_list d k pre body = Inr (Return post v)"
     and vp: "value_position st (Inr v) = Inr v" and st': "st' = restore_scope st post"
+    and nl: "\<not> scope_leaks st post"
     by (auto split: sum.splits ExecResult.splits dest: value_position_InrD)
   show ?thesis
     by (rule exI[of _ "IF_Args ifn"], rule exI[of _ rrs], rule exI[of _ vs], rule exI[of _ pre],
         rule exI[of _ post])
-       (intro conjI ifnm ial ifv lrr lvs alen rrsdef evs refs noal fold xb vp st')
+       (intro conjI ifnm ial ifv lrr lvs alen rrsdef evs refs noal fold xb vp st' nl)
 qed
 
 

@@ -635,8 +635,10 @@ proof (rule stmt_simI)
                                 lvalue_writable(1)[OF fr si lvI] kind nb fm'_def stab lzb vlb newp]
     have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'" by (simp add: fm'_def)
     have len: "length (IS_Store st) \<le> length (IS_Store (bind_ref x (adr, path) st))" by simp
+    have ls: "leak_step fm st ms fm' (bind_ref x (adr, path) st) ms'"
+      by (rule leak_step_grow_same[OF fr ext br(4)]) (simp_all add: fm'_def)
     show ?thesis
-      unfolding res by (rule stmt_post_ContinueI[OF run nm' ef br(4) hp len br(1) br(2) br(3)])
+      unfolding res by (rule stmt_post_ContinueI[OF run nm' ef br(4) hp len br(1) br(2) br(3) ls])
   next
     case False
     \<comment> \<open>a read-only base: Core binds x to a new const cell that holds a copy\<close>
@@ -714,8 +716,10 @@ proof (rule stmt_simI)
     have hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'" by (simp add: fm'_def fm_push_def)
     have len: "length (IS_Store st) \<le> length (IS_Store (bind_const_local x v st))"
       by (simp add: Let_def)
+    have ls: "leak_step fm st ms fm' (bind_const_local x v st) ms'"
+      by (rule leak_step_grow_same[OF fr ext ba(4)]) (simp_all add: fm'_def fm_push_def Let_def nth_append)
     show ?thesis
-      unfolding res by (rule stmt_post_ContinueI[OF run nm' ef ba(4) hp len ba(1) ba(2) ba(3)])
+      unfolding res by (rule stmt_post_ContinueI[OF run nm' ef ba(4) hp len ba(1) ba(2) ba(3) ls])
   qed
 qed
 

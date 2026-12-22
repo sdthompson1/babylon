@@ -133,11 +133,12 @@ proof (rule term_sim_ownI)
   obtain ms1 where run1: "runs ctx ms S1 ms1 MO_Normal" and nm1: "names_ok ms1 s1"
     and ef: "ext_frame {} {} ms ms1" and w1: "IS_World st' = MS_World ms1"
     and cr: "call_res_ok (FM_Foot fm \<union> new_blocks ms ms1) st ms ms1 (FI_ReturnType info) ?irty res v"
+    and nos: "tight \<longrightarrow> new_on_stack ms ms1"
     by (rule call_simD[OF IH lc fr nm info ct(1) tcp trt vars conjunct1[OF szs] conjunct2[OF szs] szr
           term_all_FunctionCall_site[OF sz] call])
   have w: "MS_World ms1 = MS_World ms"
     using w1 fr_world[OF fr] unfolding st' by simp
-  have ext1: "mext ms ms1" by (rule ext_frame_mext[OF ef w])
+  have ext1: "mext ms ms1" by (rule ext_frame_mext[OF ef w nos])
   let ?F1 = "FM_Foot fm \<union> new_blocks ms ms1"
   show "\<exists>ms'. runs ctx ms S ms' MO_Normal \<and> mext ms ms' \<and> names_ok ms' s'
               \<and> res_ok (FM_Foot fm \<union> new_blocks ms ms') st ms' e rty v

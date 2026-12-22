@@ -722,10 +722,17 @@ Three further facts read off the rules what a normal outcome means.
 \end{itemize}
 
 \paragraph{What these facts do not say.}
-They are about single steps. No theorem of the theories puts them
+They are about single steps. No theorem about Core puts them
 together into a statement about a whole run, such as: when a call in
 the initial state has returned, no cell that was dropped on the way
-held an allocated value. The owners are the cells of the $\vrVar$
+held an allocated value. The statement about a whole run that the
+theories have is about the program that the code generator makes, and
+is outside Core (\cref{sec:not-covered}): when the Core run of the
+entry function of a program has a normal outcome and no extern function
+loses memory, the generated program has freed, when it ends, every block of memory
+that it allocated (\isain{codegen\_no\_leak}{CodeGenNoLeak}). Its proof
+uses the facts of this section at each exit, assignment and
+declaration. The owners are the cells of the $\vrVar$
 declarations only. The cell of a parameter passed by value, of a
 $\kw{let}$ or of a copied reference may hold an allocated value when
 it is dropped, and is not looked at: in well-typed executable code

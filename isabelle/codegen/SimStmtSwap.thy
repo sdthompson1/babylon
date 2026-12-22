@@ -226,6 +226,118 @@ proof -
     by blast+
 qed
 
+(* And it loses no block. The mutable cells reach no more than before
+   (frame_swap), and as many blocks: Core's two updates exchange two parts
+   of one type, so the values have as many arrays with a data block as
+   before (nblk_update). *)
+lemma leak_swap:
+  fixes st :: "'w InterpState" and ms :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms"
+    and ad1: "a1 < length (IS_Store st)"
+    and wl1: "a1 \<in> fm_own fm st \<or> (\<exists>p q0 rest. (a1, p, q0) \<in> FM_Wr fm \<and> p1 = p @ rest)"
+    and pl1: "lv_place G1 fm ms a1 p1 (MP_Addr ba offa)"
+    and tp1: "type_at_path genv (FM_Typing fm ! a1) p1 = Some ty'"
+    and go1: "get_value_at_path (IS_Store st ! a1) p1 = Inr va"
+    and rda: "mem_read (MS_Mem ms) (MP_Addr ba offa) (gsz genv enc ty') = Some Ba"
+    and ad2: "a2 < length (IS_Store st)"
+    and wl2: "a2 \<in> fm_own fm st \<or> (\<exists>p q0 rest. (a2, p, q0) \<in> FM_Wr fm \<and> p2 = p @ rest)"
+    and pl2: "lv_place G2 fm ms a2 p2 (MP_Addr bb offb)"
+    and tp2: "type_at_path genv (FM_Typing fm ! a2) p2 = Some ty'"
+    and go2: "get_value_at_path (IS_Store st ! a2) p2 = Inr vb"
+    and rdb: "mem_read (MS_Mem ms) (MP_Addr bb offb) (gsz genv enc ty') = Some Bb"
+    and cty: "is_complete_type ty'"
+    and wr1: "mem_write (MS_Mem ms) (MP_Addr ba offa) Bb = Some mem1"
+    and wr2: "mem_write mem1 (MP_Addr bb offb) Ba = Some mem2"
+    and u1: "update_value_at_path (IS_Store st ! a1) p1 vb = Inr u"
+    and u2: "update_value_at_path ((IS_Store st)[a1 := u] ! a2) p2 va = Inr w"
+    and sm: "state_matches_env (st \<lparr> IS_Store := (IS_Store st)[a1 := u, a2 := w] \<rparr>) (CG_TyEnv cg) (FM_Typing fm)"
+  shows "leak_step fm st ms fm (st \<lparr> IS_Store := (IS_Store st)[a1 := u, a2 := w] \<rparr>) (ms \<lparr> MS_Mem := mem2 \<rparr>)"
+proof -
+  let ?s2 = "(IS_Store st)[a1 := u, a2 := w]"
+  let ?st' = "st \<lparr> IS_Store := ?s2 \<rparr>" and ?ms' = "ms \<lparr> MS_Mem := mem2 \<rparr>"
+  have "(a1 \<noteq> a2 \<or> (\<not> path_prefix (strip_casts p1) (strip_casts p2)
+                              \<and> \<not> path_prefix (strip_casts p2) (strip_casts p1)))
+        \<or> (a1 = a2 \<and> strip_casts p1 = strip_casts p2)"
+  proof (cases "a1 = a2")
+    case True
+    from genv_same_type_paths[OF tp1 tp2[folded True]] True show ?thesis by blast
+  qed simp
+  then show ?thesis
+  proof
+    assume same: "a1 = a2 \<and> strip_casts p1 = strip_casts p2"
+    then have e: "a2 = a1" and se: "strip_casts p1 = strip_casts p2" by simp_all
+    note fs = frame_swap_same[OF fr si ad1 wl1 pl1 tp1 go1 rda pl2[unfolded e] tp2[unfolded e] go2[unfolded e]
+                                 rdb cty se wr1 wr2 u1 u2[unfolded e]]
+    have s: "?st' = st" unfolding e fs(1) by simp
+    have m': "?ms' = ms" unfolding fs(2) by simp
+    show ?thesis unfolding s m' by (rule leak_step_refl[OF fr])
+  next
+    assume apart: "a1 \<noteq> a2 \<or> (\<not> path_prefix (strip_casts p1) (strip_casts p2)
+                              \<and> \<not> path_prefix (strip_casts p2) (strip_casts p1))"
+    note fs = frame_swap[OF fr si ad1 wl1 pl1 tp1 go1 rda ad2 wl2 pl2 tp2 go2 rdb cty apart wr1 wr2 u1 u2 sm]
+    let ?f = "\<lambda>c. nblk genv (FM_Typing fm ! c) (IS_Store st ! c)"
+    let ?g = "\<lambda>c. nblk genv (FM_Typing fm ! c) (?s2 ! c)"
+    note W1 = fr si ad1 wl1 pl1 tp1 cty go1 and W2 = fr si ad2 wl2 pl2 tp2 cty go2
+    have m1: "a1 \<in> FM_Mut fm" by (rule wp_mut[OF W1])
+    have m2: "a2 \<in> FM_Mut fm" by (rule wp_mut[OF W2])
+    note vt1 = cell_typed[OF fr ad1] and vt2 = cell_typed[OF fr ad2]
+    note fin = mut_finite[OF fr]
+    have vbt: "value_has_type genv vb ty'" by (rule get_value_at_path_type[OF vt2 tp2 go2])
+    from nblk_update[OF vt1 tp1 go1 u1]
+    have e1: "nblk genv (FM_Typing fm ! a1) u + nblk genv ty' va = ?f a1 + nblk genv ty' vb" .
+    have sm_eq: "sum ?g (FM_Mut fm) = sum ?f (FM_Mut fm)"
+    proof (cases "a1 = a2")
+      case True
+      from apart True have ap1: "\<not> path_prefix (strip_casts p1) (strip_casts p2)"
+        and ap2: "\<not> path_prefix (strip_casts p2) (strip_casts p1)" by blast+
+      have u2': "update_value_at_path u p2 va = Inr w" using u2 True ad1 by simp
+      have gu: "get_value_at_path u p2 = Inr vb" by (rule update_get_other[OF u1 ap1 ap2 go2[folded True]])
+      have vtu: "value_has_type genv u (FM_Typing fm ! a1)"
+        by (rule update_value_at_path_preserves_type[OF vt1 u1 tp1 vbt])
+      from nblk_update[OF vtu tp2[folded True] gu u2']
+      have e2: "nblk genv (FM_Typing fm ! a1) w + nblk genv ty' vb = nblk genv (FM_Typing fm ! a1) u + nblk genv ty' va" .
+      have ga: "?g a1 = ?f a1" using e1 e2 True ad1 by simp
+      have "?g c = ?f c" for c using ga True by (cases "c = a1") simp_all
+      then show ?thesis by simp
+    next
+      case False
+      have u2': "update_value_at_path (IS_Store st ! a2) p2 va = Inr w" using u2 False by simp
+      from nblk_update[OF vt2 tp2 go2 u2']
+      have e2: "nblk genv (FM_Typing fm ! a2) w + nblk genv ty' vb = ?f a2 + nblk genv ty' va" .
+      have g1: "?g a1 = nblk genv (FM_Typing fm ! a1) u" using False ad1 by simp
+      have g2: "?g a2 = nblk genv (FM_Typing fm ! a2) w" using ad2 by simp
+      have go: "?g c = ?f c" if "c \<noteq> a1" "c \<noteq> a2" for c using that by simp
+      let ?M = "FM_Mut fm - {a1} - {a2}"
+      have m2': "a2 \<in> FM_Mut fm - {a1}" using m2 False by simp
+      have fin': "finite (FM_Mut fm - {a1})" using fin by simp
+      have sg: "sum ?g (FM_Mut fm) = ?g a1 + (?g a2 + sum ?g ?M)"
+        unfolding sum.remove[OF fin m1, of ?g] sum.remove[OF fin' m2', of ?g] ..
+      have sf: "sum ?f (FM_Mut fm) = ?f a1 + (?f a2 + sum ?f ?M)"
+        unfolding sum.remove[OF fin m1, of ?f] sum.remove[OF fin' m2', of ?f] ..
+      have so: "sum ?g ?M = sum ?f ?M" by (rule sum.cong[OF refl]) (simp add: go)
+      show ?thesis unfolding sg sf so g1 g2 using e1 e2 by simp
+    qed
+    note c0 = mut_reach_card[OF fr] and c1 = mut_reach_card[OF fs(1)]
+    have ce: "card (mut_reach fm ?st' ?ms') = card (mut_reach fm st ms)"
+      unfolding c0(2) c1(2) using sm_eq by simp
+    have mr: "mut_reach fm ?st' ?ms' = mut_reach fm st ms"
+      by (rule card_subset_eq[OF c0(1) fs(5) ce])
+    show ?thesis
+    proof (rule leak_stepI)
+      fix a assume "a \<in> FM_Mut fm" and "length (IS_Store st) \<le> a"
+      with mut_len[OF fr_owned[OF fr]] show "a |\<in>| IS_Owned ?st'" by fastforce
+    next
+      fix a assume "a |\<in>| IS_Owned st"
+      then show "a |\<in>| IS_Owned ?st'" by simp
+    next
+      have nos: "new_on_stack ms ?ms'"
+        unfolding new_on_stack_def using mem_write_block_live[OF wr1] mem_write_block_live[OF wr2] by auto
+      show "acct (mut_reach fm st ms) ms (mut_reach fm ?st' ?ms') ?ms'"
+        unfolding mr by (rule new_on_stack_acct_same[OF nos])
+    qed
+  qed
+qed
+
 
 section \<open>The three moves\<close>
 
@@ -689,8 +801,13 @@ proof (rule stmt_simI)
   have nm6: "names_ok ?ms6 s'" unfolding s' by (rule names_ok_cong[OF nm5]) simp
   have hp: "FM_Heap fm \<subseteq> FM_Heap fm \<union> new_blocks ms ?ms6" by simp
   have len: "length (IS_Store st) \<le> length (IS_Store ?st')" by simp
+  have ls5: "leak_step fm st ms5 fm ?st' ?ms6"
+    by (rule leak_swap[OF fr5 si5 lt1(1) lw1(1) lp15 lt1(2) go1 rda5 lt2(1) lw2(1) lp25 lt2(2) go2 rdb5
+                          cT wr1 wr2 u1 u2 sm])
+  have ls: "leak_step fm st ms fm ?st' ?ms6"
+    by (rule leak_step_trans[OF leak_step_mext[OF fr ext] ls5]) simp_all
   show "stmt_post cg' s' fm st ms S res"
-    unfolding res st' cg' by (rule stmt_post_ContinueI[OF run nm6 ef fm_kept_refl hp len fs(1) fs(2) wl])
+    unfolding res st' cg' by (rule stmt_post_ContinueI[OF run nm6 ef fm_kept_refl hp len fs(1) fs(2) wl ls])
 qed
 
 end

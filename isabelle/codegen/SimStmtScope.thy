@@ -1092,6 +1092,53 @@ next
     unfolding ret_ok_def RK_Buf using mv r2 rd2 rv by auto
 qed
 
+(* Nothing is lost by the exit. A block that is live after it was live
+   before it and was not on the body's stack list, so by the body's
+   accounting a mutable cell reached it. That cell is not one that the exit
+   drops: such a cell was made in the scope, so it is an owner, Core has
+   checked that it holds no allocated value (rule L1: scope_leaks), and it
+   reaches nothing. So the cell survives, and it reaches after the exit
+   what it reached before. *)
+lemma sx_leak:
+  assumes ls: "leak_step fm st ms fm' st' ms'" and nl: "\<not> scope_leaks st st'"
+  shows "leak_step fm st ms fmc str ms2"
+proof (rule leak_stepI)
+  fix a assume "a \<in> FM_Mut fmc" and "length (IS_Store st) \<le> a"
+  then have False by (simp add: sx_fmc ndef)
+  then show "a |\<in>| IS_Owned str" ..
+next
+  fix a assume "a |\<in>| IS_Owned st"
+  then show "a |\<in>| IS_Owned str" unfolding str by simp
+next
+  assume t: tight
+  show "acct (mut_reach fm st ms) ms (mut_reach fmc str ms2) ms2"
+  proof (rule acctI)
+    fix b assume l2: "fmlookup (MM_Blocks (MS_Mem ms2)) b \<noteq> None"
+      and o: "fmlookup (MM_Blocks (MS_Mem ms)) b \<noteq> None \<Longrightarrow> b \<in> mut_reach fm st ms"
+    from l2 lk2 have nstk: "b \<notin> set (MS_Stack ms')" and l': "fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None"
+      by (auto split: if_splits)
+    from acctD[OF ls_acct[OF ls t] l' o] nstk have "b \<in> mut_reach fm' st' ms'" by blast
+    then obtain a where a: "a \<in> FM_Mut fm'"
+      and ba: "b \<in> cell_reach genv enc (MS_Mem ms') (FM_Typing fm' ! a) (IS_Store st' ! a) (FM_Regions fm' ! a)"
+      by (rule mut_reachE)
+    have an: "a < n"
+    proof (rule ccontr)
+      assume "\<not> a < n"
+      then have ge: "length (IS_Store st) \<le> a" using ndef by simp
+      have ow: "a |\<in>| IS_Owned st'" by (rule ls_new[OF ls a ge])
+      have lt': "a < length (IS_Store st')" by (rule mut_len[OF fr_owned[OF fr'] a])
+      from nl ow ge lt' have na: "\<not> is_allocated (IS_ExternAlloc st') (IS_Store st' ! a)"
+        unfolding scope_leaks_def by blast
+      from mut_unalloc_reach[OF fr' a na] ba show False by simp
+    qed
+    have "a \<in> FM_Mut fmc" using a an by (simp add: sx_fmc)
+    moreover have "b \<in> cell_reach genv enc (MS_Mem ms2) (FM_Typing fmc ! a) (IS_Store str ! a) (FM_Regions fmc ! a)"
+      unfolding sx_cell_reach[OF an mut_plain[OF fr_owned[OF fr'] a]] by (rule ba)
+    ultimately have "b \<in> mut_reach fmc str ms2" by (rule mut_reachI)
+    then show "b \<in> set (MS_Stack ms2) \<or> b \<in> mut_reach fmc str ms2" ..
+  qed
+qed
+
 end
 
 lemma frame_scope_exit:
@@ -1140,6 +1187,35 @@ proof -
   have ro2: "\<forall>v mv. ret_ok cg' fm' st' ms' v mv \<longrightarrow> ret_ok cg ?fmc ?str ms2 v mv"
     using sx_ret_ok[OF S] by blast
   from ex fr2 si2 ef2 fk2 hp2 wl2 ro2 lv2 show ?thesis by (intro exI[of _ ms2] conjI)
+qed
+
+(* And the exit loses nothing, when the body lost nothing and Core's check
+   of the owners passed (sx_leak). *)
+lemma leak_scope_exit:
+  fixes st st' :: "'w InterpState" and ms ms' :: "'w MState"
+  assumes fr: "frame_rel cg fm st ms" and si: "stmt_inv cg fm st ms"
+    and ef: "ext_frame (frame_R fm st ms \<union> ret_range cg fm st) (frame_X fm st ms) (ms \<lparr> MS_Stack := [] \<rparr>) ms'"
+    and fk: "fm_kept fm fm' (length (IS_Store st))"
+    and hp: "FM_Heap fm' \<subseteq> FM_Heap fm \<union> new_blocks ms ms'"
+    and len: "length (IS_Store st) \<le> length (IS_Store st')"
+    and fr': "frame_rel cg' fm' st' ms'" and si': "stmt_inv cg' fm' st' ms'"
+    and wl: "wr_le ms (frame_R fm' st' ms') (frame_X fm' st' ms') (frame_R fm st ms) (frame_X fm st ms)"
+    and rk: "CG_Ret cg' = CG_Ret cg" and rt: "TE_ReturnType (CG_TyEnv cg') = TE_ReturnType (CG_TyEnv cg)"
+    and sp: "static_parts_eq st st'"
+    and ls: "leak_step fm st ms fm' st' ms'" and nl: "\<not> scope_leaks st st'"
+    and se: "scope_exit ms ms' = Some ms2"
+  shows "leak_step fm st ms (fm_cut fm' (length (IS_Store st))) (restore_scope st st') ms2"
+proof -
+  from se_scope_exit_frame[OF ef fr_mem_wf[OF fr]] se
+  have ef2: "ext_frame (frame_R fm st ms \<union> ret_range cg fm st) (frame_X fm st ms) ms ms2"
+    and nx2: "MM_Next (MS_Mem ms2) = MM_Next (MS_Mem ms')"
+    and lk2: "\<forall>b. fmlookup (MM_Blocks (MS_Mem ms2)) b
+                 = (if b \<in> set (MS_Stack ms') then None else fmlookup (MM_Blocks (MS_Mem ms')) b)"
+    and stk2: "MS_Stack ms2 = MS_Stack ms" and w2: "MS_World ms2 = MS_World ms'"
+    and wf2: "mem_wf (MS_Mem ms2)"
+    by auto
+  note S = fr si ef fk hp len fr' si' wl rk rt sp refl refl refl ef2 nx2 lk2 stk2 w2 wf2
+  show ?thesis by (rule sx_leak[OF S ls nl])
 qed
 
 end

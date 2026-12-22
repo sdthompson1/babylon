@@ -170,7 +170,7 @@ proof (rule stmt_simI)
     have si1: "stmt_inv cg fm st ms1" by (rule stmt_inv_mext[OF fr si mx])
     show "stmt_post cg s2 fm st ms1 [MS_Return oe] (Return st v)"
       by (rule stmt_post_ReturnI[OF runs_single[OF rr] nm1 ext_frame_refl fm_kept_refl _ order_refl
-                refl refl fr1 si1 wr_le_refl ro]) simp
+                refl refl fr1 si1 wr_le_refl ro leak_step_refl[OF fr1]]) simp
   qed
   show "stmt_post cg' s' fm st ms S res"
   proof (cases "CG_Ret cg")
@@ -202,7 +202,7 @@ proof (rule stmt_simI)
       show ?thesis
         unfolding S cg' res s'
         by (rule stmt_post_ReturnI[OF runs_single[OF runs1_Return_None] nm ext_frame_refl fm_kept_refl _
-                  order_refl refl refl fr si wr_le_refl ro]) simp
+                  order_refl refl refl fr si wr_le_refl ro leak_step_refl[OF fr]]) simp
     next
       case False
       from l obtain S1 e where low: "lower_term cg t s = Inr ((S1, e), s')"
@@ -270,9 +270,17 @@ proof (rule stmt_simI)
       using mem_read_mem_write[OF wr[unfolded region_ptr_def]] by (simp add: len region_ptr_def)
     have ro: "ret_ok cg fm st ?ms2 v None"
       unfolding ret_ok_def RK_Buf using r rd2 rep by auto
+    (* Nothing is lost: the buffer is outside the footprint, and a write allocates nothing. *)
+    have ls: "leak_step fm st ms1 fm st ?ms2"
+    proof (rule leak_step_keeps[OF fr1])
+      have nf: "fst r \<notin> FM_Foot fm" using ret_buf_ok_out[OF si_ret[OF si1]] r by blast
+      show "keeps (FM_Foot fm) ms1 ?ms2" by (rule keeps_write[OF wr[unfolded region_ptr_def] nf])
+      show "new_on_stack ms1 ?ms2" if tight
+        by (rule mextw_new[OF mextw_write[OF wr[unfolded region_ptr_def] order_refl] that])
+    qed
     have post: "stmt_post cg s' fm st ms1 [MS_Copy (ME_Var ret_param) p (cg_size cg ?rty), MS_Return None]
                   (Return st v)"
-      by (rule stmt_post_ReturnI[OF run2 nm2 frs(3) fm_kept_refl _ order_refl refl refl frs(1) frs(2) wl ro])
+      by (rule stmt_post_ReturnI[OF run2 nm2 frs(3) fm_kept_refl _ order_refl refl refl frs(1) frs(2) wl ro ls])
          simp
     show ?thesis unfolding S cg' res by (rule stmt_post_mext[OF fr si mx run1 post])
   qed

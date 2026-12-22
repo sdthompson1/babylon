@@ -227,6 +227,7 @@ session Babylon = "HOL-Library" +
     "codegen/SimLower"
     "codegen/RepValRanges"
     "codegen/PlaceRanges"
+    "codegen/RepValCount"
     "codegen/ExternRep"
     "codegen/DefaultValue"
     "codegen/RepValUpdate"
@@ -267,6 +268,7 @@ session Babylon = "HOL-Library" +
     "codegen/SimStmtChange"
     "codegen/SimStmtSwapFrame"
     "codegen/SimStmtStore"
+    "codegen/SimLeak"
     "codegen/SimStmtScope"
     "codegen/SimStmtLower"
     "codegen/SimStmtList"
@@ -323,6 +325,7 @@ session Babylon = "HOL-Library" +
     "codegen/GlobalInit"
     "codegen/InitFrame"
     "codegen/CodeGenCorrect"
+    "codegen/CodeGenNoLeak"
 
     (* front_end *)
     "front_end/BabRenamer"
@@ -330,4 +333,5 @@ session Babylon = "HOL-Library" +
     "front_end/ShowError"
     "front_end/CompileModules"
     "front_end/CompileModulesCorrect"
+    "front_end/CompileModulesNoLeak"
     "front_end/CodeExport"

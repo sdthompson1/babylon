@@ -28,7 +28,8 @@ proof (rule stmts_simI)
   from ex have res: "res = Continue st" by simp
   show "stmt_post cg' s' fm st ms S res"
     unfolding S cg' s' res
-    by (rule stmt_post_ContinueI[where ms' = ms and fm' = fm]) (simp_all add: nm fr si new_blocks_def)
+    by (rule stmt_post_ContinueI[where ms' = ms and fm' = fm])
+       (simp_all add: nm fr si new_blocks_def leak_step_refl[OF fr])
 qed
 
 lemma stmts_sim_Cons:
@@ -73,7 +74,8 @@ proof (rule stmts_simI)
            \<and> FM_Heap fm1 \<subseteq> FM_Heap fm \<union> new_blocks ms ms1
            \<and> length (IS_Store st) \<le> length (IS_Store st1)
            \<and> frame_rel cg1 fm1 st1 ms1 \<and> stmt_inv cg1 fm1 st1 ms1
-           \<and> wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)"
+           \<and> wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)
+           \<and> leak_step fm st ms fm1 st1 ms1"
       by (rule stmt_post_ContinueD[OF p1[unfolded Continue]])
     then obtain ms1 fm1 where run1: "runs ctx ms S1 ms1 MO_Normal" and nm1: "names_ok ms1 s1"
       and ef1: "ext_frame (frame_R fm st ms \<union> ret_range cg1 fm st) (frame_X fm st ms) ms ms1"
@@ -82,11 +84,12 @@ proof (rule stmts_simI)
       and len1: "length (IS_Store st) \<le> length (IS_Store st1)"
       and fr1: "frame_rel cg1 fm1 st1 ms1" and si1: "stmt_inv cg1 fm1 st1 ms1"
       and wl1: "wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)"
+      and ls1: "leak_step fm st ms fm1 st1 ms1"
       by (elim exE conjE)
     have p2: "stmt_post cg' s' fm1 st1 ms1 S2 res"
       by (rule stmts_simD[OF s2 l2 fr1 si1 nm1 pg1 t2' g2 stmts_szok_Cons(2)[OF sz t1 e1(1) ta1] x2])
     show ?thesis
-      unfolding S by (rule stmt_post_seq[OF fr si run1 ef1 fk1 hp1 len1 fr1 si1 wl1 rr ta1 p2])
+      unfolding S by (rule stmt_post_seq[OF fr si run1 ef1 fk1 hp1 len1 fr1 si1 wl1 rr ta1 p2 ls1])
   next
     case (Return st1 v)
     from ex x1 Return have res: "res = Return st1 v" by simp
@@ -98,7 +101,8 @@ proof (rule stmts_simI)
            \<and> CG_Ret cg'' = CG_Ret cg1 \<and> TE_ReturnType (CG_TyEnv cg'') = TE_ReturnType (CG_TyEnv cg1)
            \<and> frame_rel cg'' fm1 st1 ms1 \<and> stmt_inv cg'' fm1 st1 ms1
            \<and> wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)
-           \<and> ret_ok cg'' fm1 st1 ms1 v mv"
+           \<and> ret_ok cg'' fm1 st1 ms1 v mv
+           \<and> leak_step fm st ms fm1 st1 ms1"
       by (rule stmt_post_ReturnD[OF p1[unfolded Return]])
     then obtain ms1 fm1 mv cg'' where run1: "runs ctx ms S1 ms1 (MO_Return mv)" and nm1: "names_ok ms1 s1"
       and ef1: "ext_frame (frame_R fm st ms \<union> ret_range cg1 fm st) (frame_X fm st ms) ms ms1"
@@ -109,13 +113,14 @@ proof (rule stmts_simI)
       and fr1: "frame_rel cg'' fm1 st1 ms1" and si1: "stmt_inv cg'' fm1 st1 ms1"
       and wl1: "wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)"
       and ro: "ret_ok cg'' fm1 st1 ms1 v mv"
+      and ls1: "leak_step fm st ms fm1 st1 ms1"
       by (elim exE conjE)
     have run: "runs ctx ms (S1 @ S2) ms1 (MO_Return mv)" by (rule runs_append_abrupt[OF run1]) simp
     have nm': "names_ok ms1 s'" by (rule names_ok_used_le[OF nm1 lower_stmt_used_le(2)[OF l2]])
     have rrng: "ret_range cg' fm st = ret_range cg1 fm st" by (rule ret_range_cong[OF refl rr refl])
     show ?thesis
       unfolding S res
-      by (rule stmt_post_ReturnI[OF run nm' ef1[folded rrng] fk1 hp1 len1 _ _ fr1 si1 wl1 ro])
+      by (rule stmt_post_ReturnI[OF run nm' ef1[folded rrng] fk1 hp1 len1 _ _ fr1 si1 wl1 ro ls1])
          (simp_all add: rk r2 rt rr)
   qed
 qed

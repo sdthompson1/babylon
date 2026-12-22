@@ -106,6 +106,7 @@ lemma arms_stmt_run:
   fixes st :: "'w InterpState" and ms :: "'w MState"
   assumes tg: "tag_val scrutTy sv tv" and pg: "TE_ProofGoal (CG_TyEnv cg) = None"
     and xb: "interp_statement_list d k st armStmts = Inr rb"
+    and nl: "\<not> scope_leaks st (result_state rb)"
   shows "cg_mapM (\<lambda>(pat, body). cg_bind (arm_cond cg scrutTy tag pat)
                     (\<lambda>c. cg_bind (lower_stmts (cg_nested cg) body)
                       (\<lambda>(Sb, cgb). cg_return (c, Sb)))) arms s = Inr (armsL, s')
@@ -165,7 +166,7 @@ next
       using core_statement_list_type_fixed_eq[OF tb] unfolding envb tyenv_fixed_eq_def
       by (simp add: cg_nested_def)
     have r: "stmt_res cg s' fm st ms (runs_scope ctx ms Sb) (scope_result st rb)"
-      by (rule stmt_post_scope[OF fr si nm' rkb rtb sp pb'])
+      by (rule stmt_post_scope[OF fr si nm' rkb rtb sp pb' nl])
     have c: "case c of None \<Rightarrow> True | Some ce \<Rightarrow> eval_int enc ms ce = Some 1"
       using dec True by (simp split: option.splits)
     show ?thesis
@@ -195,10 +196,12 @@ next
     have r0: "stmt_res cg s' fm st ?ms0 (runs ctx ?ms0 (if_chain restL)) (scope_result st rb)"
       by (rule Cons.IH[OF rest _ _ fa' fr0 si0 nm0 ev']) (rule IHs, assumption, rule IHc, assumption)
     have sp': "static_parts_eq st (result_state (scope_result st rb))" by (rule scope_result_static[OF sp])
+    have nl': "\<not> scope_leaks st (result_state (scope_result st rb))"
+      by (cases rb) (simp_all add: scope_leaks_def)
     have r1: "stmt_res cg s' fm st ms
                 (\<lambda>ms2 out. \<exists>ms'. runs ctx ?ms0 (if_chain restL) ms' out \<and> scope_exit ms ms' = Some ms2)
                 (scope_result st (scope_result st rb))"
-      by (rule stmt_res_scope[OF fr si nm' refl refl sp' r0])
+      by (rule stmt_res_scope[OF fr si nm' refl refl sp' r0 nl'])
     show ?thesis
     proof (rule stmt_res_mono[OF r1[unfolded scope_result_idem]])
       fix ms2 out
@@ -265,6 +268,8 @@ proof (rule stmt_simI)
     by (auto split: sum.splits)
   have res: "res = scope_result st rb"
     using ex' evs fa xb by (cases rb) (simp_all del: restore_scope.simps)
+  have nl: "\<not> scope_leaks st (result_state rb)"
+    using ex' evs fa xb by (cases rb) (simp_all del: restore_scope.simps)
   \<comment> \<open>the scrutinee\<close>
   from term_simD[OF IHs low1 fr nm tys sza(1) evs] obtain ms1 where
     run1: "runs ctx ms Ss ms1 MO_Normal" and ext1: "mext ms ms1" and nm1: "names_ok ms1 s1"
@@ -282,7 +287,7 @@ proof (rule stmt_simI)
   have si2: "stmt_inv cg fm st ms2" by (rule stmt_inv_mext[OF fr1 si1 ext2])
   \<comment> \<open>the chain of arms\<close>
   have chain: "stmt_res cg s' fm st ms2 (runs ctx ms2 (if_chain armsL)) (scope_result st rb)"
-    by (rule arms_stmt_run[OF tg pg xb lowA _ _ fa fr2 si2 nm2 evt])
+    by (rule arms_stmt_run[OF tg pg xb nl lowA _ _ fa fr2 si2 nm2 evt])
        (rule IHa, assumption, rule armsOK, assumption)
   \<comment> \<open>together\<close>
   have p2: "stmt_post cg s' fm st ms2 (if_chain armsL) res" unfolding stmt_post_res res by (rule chain)

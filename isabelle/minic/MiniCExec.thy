@@ -458,8 +458,75 @@ lemma keeps_stack [simp]:
   "keeps F ms (ms' \<lparr> MS_Stack := s \<rparr>) = keeps F ms ms'"
   by (simp_all add: keeps_def vars_le_def)
 
-(* mextw n: what the execution of generated statements does to a state when
-   the only old blocks it writes are at or above n.
+(* The accounting of blocks. A block that is live in ms' and that either
+   was not live in ms or was in R is on the stack list of ms' or in R'.
+   With R the blocks that some owner reaches before and R' the blocks that
+   some owner reaches after, it says that the step lost no block: every
+   block that it allocated and did not free, and every block that was
+   reached and is still live, is one that the current scope frees when it
+   is left or one that is still reached. *)
+definition acct :: "nat set \<Rightarrow> 'w MState \<Rightarrow> nat set \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "acct R ms R' ms' \<longleftrightarrow>
+     (\<forall>b. fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None \<longrightarrow>
+          (fmlookup (MM_Blocks (MS_Mem ms)) b \<noteq> None \<longrightarrow> b \<in> R) \<longrightarrow>
+          b \<in> set (MS_Stack ms') \<or> b \<in> R')"
+
+lemma acctI:
+  assumes "\<And>b. fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None \<Longrightarrow>
+              (fmlookup (MM_Blocks (MS_Mem ms)) b \<noteq> None \<Longrightarrow> b \<in> R) \<Longrightarrow>
+              b \<in> set (MS_Stack ms') \<or> b \<in> R'"
+  shows "acct R ms R' ms'"
+  unfolding acct_def using assms by blast
+
+lemma acctD:
+  assumes "acct R ms R' ms'" and "fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None"
+    and "fmlookup (MM_Blocks (MS_Mem ms)) b \<noteq> None \<Longrightarrow> b \<in> R"
+  shows "b \<in> set (MS_Stack ms') \<or> b \<in> R'"
+  using assms unfolding acct_def by blast
+
+lemma acct_refl [simp]: "acct R ms R ms"
+  unfolding acct_def by blast
+
+(* Two steps, when the stack list did not lose a block in the second. *)
+lemma acct_trans:
+  assumes "acct R1 ms1 R2 ms2" and "acct R2 ms2 R3 ms3" and "set (MS_Stack ms2) \<subseteq> set (MS_Stack ms3)"
+  shows "acct R1 ms1 R3 ms3"
+  using assms unfolding acct_def by blast
+
+lemma acct_mono: "acct R ms R' ms' \<Longrightarrow> R0 \<subseteq> R \<Longrightarrow> R' \<subseteq> R1 \<Longrightarrow> acct R0 ms R1 ms'"
+  unfolding acct_def by blast
+
+(* The accounting reads the states through their memories and the stack
+   list of the second. *)
+lemma acct_cong:
+  assumes "acct R ms R' ms'" and "MS_Mem ms0 = MS_Mem ms" and "MS_Mem ms1 = MS_Mem ms'"
+    and "MS_Stack ms1 = MS_Stack ms'"
+  shows "acct R ms0 R' ms1"
+  using assms unfolding acct_def by simp
+
+lemma acct_stack_start [simp]: "acct R (ms \<lparr> MS_Stack := s \<rparr>) R' ms' = acct R ms R' ms'"
+  unfolding acct_def by simp
+
+(* A step that allocates and frees nothing that it does not account for
+   itself: every block that is live after it and was not live before is on
+   the stack list. Then whatever was reached before and is reached after
+   is accounted for. *)
+definition new_on_stack :: "'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "new_on_stack ms ms' \<longleftrightarrow>
+     (\<forall>b. fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None \<longrightarrow> fmlookup (MM_Blocks (MS_Mem ms)) b = None
+          \<longrightarrow> b \<in> set (MS_Stack ms'))"
+
+lemma new_on_stack_acct: "new_on_stack ms ms' = acct {} ms {} ms'"
+  unfolding new_on_stack_def acct_def by blast
+
+lemma new_on_stack_acct_same: "new_on_stack ms ms' \<Longrightarrow> acct R ms R ms'"
+  unfolding new_on_stack_def acct_def by blast
+
+lemma new_on_stack_refl [simp]: "new_on_stack ms ms"
+  unfolding new_on_stack_def by auto
+
+(* mextwt t n: what the execution of generated statements does to a state
+   when the only old blocks it writes are at or above n.
     - the globals and the world are unchanged;
     - every visible variable keeps its binding;
     - MM_Next only grows, the blocks below n are unchanged, and a block
@@ -467,14 +534,24 @@ lemma keeps_stack [simp]:
       been written if it is at or above n, but not freed);
     - the stack list of the current scope grew by blocks that are new,
       live and distinct, so that the enclosing scope can free them;
-    - a well-formed memory stays well formed.
-   mext is the case n = MM_Next: no old block was written. That is what the
-   statements of a term do (the "extends" of DESIGN.md). mextw with a
+    - a well-formed memory stays well formed;
+    - if t holds: every block that is live now and was not live before is
+      on the stack list (new_on_stack), so the statements left no block
+      that the enclosing scope does not free.
+   mextt is the case n = MM_Next: no old block was written. That is what
+   the statements of a term do (the "extends" of DESIGN.md). mextwt with a
    smaller n is needed inside a term: the statements of a nested scope
    assign to a temporary that the enclosing term declared before the scope
-   was entered. *)
-definition mextw :: "nat \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
-  "mextw n ms ms' \<longleftrightarrow>
+   was entered.
+
+   The last clause is under a condition because the statements of a term
+   may call an extern function, whose model may leave a block behind unless
+   it is known not to leak (extern_no_leak, codegen/ExternRep.thy). The
+   simulation fixes t (the parameter `tight` of the locale codegen_sim,
+   where mextw and mext are these relations at t = tight); every rule here
+   holds for either value. *)
+definition mextwt :: "bool \<Rightarrow> nat \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "mextwt t n ms ms' \<longleftrightarrow>
      MS_Globals ms' = MS_Globals ms \<and> MS_World ms' = MS_World ms
      \<and> vars_le ms ms'
      \<and> MM_Next (MS_Mem ms) \<le> MM_Next (MS_Mem ms')
@@ -485,19 +562,31 @@ definition mextw :: "nat \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Right
      \<and> (\<exists>new. MS_Stack ms' = new @ MS_Stack ms \<and> distinct new
           \<and> (\<forall>b \<in> set new. MM_Next (MS_Mem ms) \<le> b \<and> b < MM_Next (MS_Mem ms')
                 \<and> fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None))
-     \<and> (mem_wf (MS_Mem ms) \<longrightarrow> mem_wf (MS_Mem ms'))"
+     \<and> (mem_wf (MS_Mem ms) \<longrightarrow> mem_wf (MS_Mem ms'))
+     \<and> (t \<longrightarrow> new_on_stack ms ms')"
 
-abbreviation mext :: "'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
-  "mext ms ms' \<equiv> mextw (MM_Next (MS_Mem ms)) ms ms'"
+abbreviation mextt :: "bool \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "mextt t ms ms' \<equiv> mextwt t (MM_Next (MS_Mem ms)) ms ms'"
 
-lemma mextw_refl [simp]: "mextw n ms ms"
-  unfolding mextw_def by simp
+lemma mextw_refl [simp]: "mextwt t n ms ms"
+  unfolding mextwt_def by simp
 
-lemma mextw_mono: "mextw n ms ms' \<Longrightarrow> n' \<le> n \<Longrightarrow> mextw n' ms ms'"
-  unfolding mextw_def by auto
+lemma mextw_mono: "mextwt t n ms ms' \<Longrightarrow> n' \<le> n \<Longrightarrow> mextwt t n' ms ms'"
+  unfolding mextwt_def by auto
+
+(* The relation without the last clause is the relation at t = False, and
+   the relation with it implies the one without. *)
+lemma mextw_weaken: "mextwt t n ms ms' \<Longrightarrow> mextwt False n ms ms'"
+  unfolding mextwt_def by simp
+
+lemma mextw_tightI: "mextwt False n ms ms' \<Longrightarrow> (t \<Longrightarrow> new_on_stack ms ms') \<Longrightarrow> mextwt t n ms ms'"
+  unfolding mextwt_def by simp
+
+lemma mextw_new: "mextwt t n ms ms' \<Longrightarrow> t \<Longrightarrow> new_on_stack ms ms'"
+  unfolding mextwt_def by simp
 
 lemma mextwD:
-  assumes "mextw n ms ms'"
+  assumes "mextwt t n ms ms'"
   shows mextw_globals: "MS_Globals ms' = MS_Globals ms"
     and mextw_world: "MS_World ms' = MS_World ms"
     and mextw_vars: "vars_le ms ms'"
@@ -507,27 +596,27 @@ lemma mextwD:
            map_option length (fmlookup (MM_Blocks (MS_Mem ms')) b)
            = map_option length (fmlookup (MM_Blocks (MS_Mem ms)) b)"
     and mextw_wf: "mem_wf (MS_Mem ms) \<Longrightarrow> mem_wf (MS_Mem ms')"
-  using assms unfolding mextw_def by auto
+  using assms unfolding mextwt_def by auto
 
 lemma mextw_stack:
-  assumes "mextw n ms ms'"
+  assumes "mextwt t n ms ms'"
   obtains new where "MS_Stack ms' = new @ MS_Stack ms" and "distinct new"
     and "\<And>b. b \<in> set new \<Longrightarrow> MM_Next (MS_Mem ms) \<le> b \<and> b < MM_Next (MS_Mem ms')
                 \<and> fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None"
-  using assms unfolding mextw_def by blast
+  using assms unfolding mextwt_def by blast
 
-lemma mextw_var: "mextw n ms ms' \<Longrightarrow> lookup_var ms x = Some v \<Longrightarrow> lookup_var ms' x = Some v"
-  unfolding mextw_def vars_le_def by blast
+lemma mextw_var: "mextwt t n ms ms' \<Longrightarrow> lookup_var ms x = Some v \<Longrightarrow> lookup_var ms' x = Some v"
+  unfolding mextwt_def vars_le_def by blast
 
 (* A live block below the old MM_Next is still live. *)
 lemma mextw_live:
-  assumes "mextw n ms ms'" and "b < MM_Next (MS_Mem ms)" and "fmlookup (MM_Blocks (MS_Mem ms)) b \<noteq> None"
+  assumes "mextwt t n ms ms'" and "b < MM_Next (MS_Mem ms)" and "fmlookup (MM_Blocks (MS_Mem ms)) b \<noteq> None"
   shows "fmlookup (MM_Blocks (MS_Mem ms')) b \<noteq> None"
   using mextw_length[OF assms(1,2)] assms(3) by (cases "fmlookup (MM_Blocks (MS_Mem ms')) b") auto
 
 lemma mextw_trans:
-  assumes 1: "mextw n ms1 ms2" and 2: "mextw n' ms2 ms3"
-  shows "mextw (min n n') ms1 ms3"
+  assumes 1: "mextwt t n ms1 ms2" and 2: "mextwt t n' ms2 ms3"
+  shows "mextwt t (min n n') ms1 ms3"
 proof -
   obtain new1 where s1: "MS_Stack ms2 = new1 @ MS_Stack ms1" and d1: "distinct new1"
     and n1: "\<And>b. b \<in> set new1 \<Longrightarrow> MM_Next (MS_Mem ms1) \<le> b \<and> b < MM_Next (MS_Mem ms2)
@@ -554,7 +643,7 @@ proof -
       with n2[of b] nx show ?thesis by simp
     next
       case 2
-      with n1[of b] nx mextw_live[OF \<open>mextw n' ms2 ms3\<close>, of b] show ?thesis by simp
+      with n1[of b] nx mextw_live[OF \<open>mextwt t n' ms2 ms3\<close>, of b] show ?thesis by simp
     qed
   qed
   have len: "\<forall>b < MM_Next (MS_Mem ms1).
@@ -563,40 +652,46 @@ proof -
     using mextw_length[OF 1] mextw_length[OF 2] nx by simp
   have below: "\<forall>b < min n n'. fmlookup (MM_Blocks (MS_Mem ms3)) b = fmlookup (MM_Blocks (MS_Mem ms1)) b"
     using mextw_below[OF 1] mextw_below[OF 2] by simp
+  have tight: "t \<longrightarrow> new_on_stack ms1 ms3"
+  proof
+    assume t: t
+    from mextw_new[OF 1 t] mextw_new[OF 2 t] show "new_on_stack ms1 ms3"
+      unfolding new_on_stack_def using s2 by (metis Un_iff set_append)
+  qed
   show ?thesis
-    unfolding mextw_def
+    unfolding mextwt_def
     using mextw_globals[OF 1] mextw_globals[OF 2] mextw_world[OF 1] mextw_world[OF 2]
       vars_le_trans[OF mextw_vars[OF 1] mextw_vars[OF 2]] nx below len stack dist new
-      mextw_wf[OF 1] mextw_wf[OF 2]
-    by (intro conjI) (simp, simp, simp, simp, blast, blast, blast, blast)
+      mextw_wf[OF 1] mextw_wf[OF 2] tight
+    by (intro conjI) (simp, simp, simp, simp, blast, blast, blast, blast, blast)
 qed
 
 (* Two steps that each write no block below n. *)
 lemma mextw_trans':
-  assumes "mextw n ms1 ms2" and "mextw n ms2 ms3"
-  shows "mextw n ms1 ms3"
+  assumes "mextwt t n ms1 ms2" and "mextwt t n ms2 ms3"
+  shows "mextwt t n ms1 ms3"
   using mextw_trans[OF assms] by simp
 
 (* The strict relation is transitive. *)
 lemma mext_trans:
-  assumes "mext ms1 ms2" and "mext ms2 ms3"
-  shows "mext ms1 ms3"
+  assumes "mextt t ms1 ms2" and "mextt t ms2 ms3"
+  shows "mextt t ms1 ms3"
   using mextw_trans[OF assms] mextw_next[OF assms(1)] by (simp add: min_def)
 
 (* A strict step after a step that wrote nothing below n. *)
 lemma mextw_mext:
-  assumes "mextw n ms1 ms2" and "mext ms2 ms3" and "n \<le> MM_Next (MS_Mem ms1)"
-  shows "mextw n ms1 ms3"
+  assumes "mextwt t n ms1 ms2" and "mextt t ms2 ms3" and "n \<le> MM_Next (MS_Mem ms1)"
+  shows "mextwt t n ms1 ms3"
   using mextw_trans[OF assms(1,2)] mextw_next[OF assms(1)] assms(3) by (simp add: min_def)
 
 lemma mextw_keeps:
-  assumes "mextw n ms ms'" and "F \<subseteq> {..<n}"
+  assumes "mextwt t n ms ms'" and "F \<subseteq> {..<n}"
   shows "keeps F ms ms'"
   unfolding keeps_def mem_agree_def using mextw_vars[OF assms(1)] mextw_below[OF assms(1)] assms(2) by auto
 
 (* In a well-formed memory the strict relation keeps every live block. *)
 lemma mext_mem_le:
-  assumes "mext ms ms'" and "mem_wf (MS_Mem ms)"
+  assumes "mextt t ms ms'" and "mem_wf (MS_Mem ms)"
   shows "mem_le (MS_Mem ms) (MS_Mem ms')"
   unfolding mem_le_def
 proof (intro allI impI)
@@ -607,9 +702,9 @@ qed
 
 (* A change of the stack list of the start state: the grown part is the same. *)
 lemma mextw_stack_reset:
-  assumes "mextw n (ms \<lparr> MS_Stack := [] \<rparr>) ms'"
-  shows "mextw n ms (ms' \<lparr> MS_Stack := MS_Stack ms' @ MS_Stack ms \<rparr>)"
-  using assms unfolding mextw_def vars_le_def by auto
+  assumes "mextwt t n (ms \<lparr> MS_Stack := [] \<rparr>) ms'"
+  shows "mextwt t n ms (ms' \<lparr> MS_Stack := MS_Stack ms' @ MS_Stack ms \<rparr>)"
+  using assms unfolding mextwt_def vars_le_def new_on_stack_def by auto
 
 
 subsection \<open>Declarations\<close>
@@ -631,9 +726,11 @@ lemma lookup_var_declare:
 (* Declaring a variable whose name is not visible is a strict extension. *)
 lemma mext_declare:
   assumes "lookup_var ms x = None"
-  shows "mext ms (declare_var ms x mk k)"
-  unfolding mextw_def
+  shows "mextt t ms (declare_var ms x mk k)"
+  unfolding mextwt_def
 proof (intro conjI)
+  show "t \<longrightarrow> new_on_stack ms (declare_var ms x mk k)"
+    unfolding new_on_stack_def by (auto split: if_splits)
   show "vars_le ms (declare_var ms x mk k)"
     using assms by (auto simp: vars_le_def lookup_var_declare)
   show "\<exists>new. MS_Stack (declare_var ms x mk k) = new @ MS_Stack ms \<and> distinct new
@@ -646,7 +743,7 @@ qed simp_all
 
 lemma mextw_declare:
   assumes "lookup_var ms x = None" and "n \<le> MM_Next (MS_Mem ms)"
-  shows "mextw n ms (declare_var ms x mk k)"
+  shows "mextwt t n ms (declare_var ms x mk k)"
   using mextw_mono[OF mext_declare[OF assms(1)] assms(2)] .
 
 (* The new variable's block. *)
@@ -669,15 +766,17 @@ lemma mem_write_Some_Addr: "mem_write m p new = Some m' \<Longrightarrow> \<exis
 (* A write to a block at or above n. *)
 lemma mextw_write:
   assumes w: "mem_write (MS_Mem ms) (MP_Addr b off) new = Some m'" and nb: "n \<le> b"
-  shows "mextw n ms (ms \<lparr> MS_Mem := m' \<rparr>)"
+  shows "mextwt t n ms (ms \<lparr> MS_Mem := m' \<rparr>)"
 proof -
   have lk: "\<And>b'. fmlookup (MM_Blocks m') b' = (if b' = b then map_option (splice off new) (fmlookup (MM_Blocks (MS_Mem ms)) b)
                                        else fmlookup (MM_Blocks (MS_Mem ms)) b')"
     using mem_write_lookup[OF w] by simp
   have len: "\<And>b'. map_option length (fmlookup (MM_Blocks m') b') = map_option length (fmlookup (MM_Blocks (MS_Mem ms)) b')"
     using w by (auto simp: mem_write_def split: option.splits if_splits)
-  show ?thesis
-    unfolding mextw_def
+  have "new_on_stack ms (ms \<lparr> MS_Mem := m' \<rparr>)"
+    unfolding new_on_stack_def using lk by (auto split: if_splits)
+  then show ?thesis
+    unfolding mextwt_def
     using mem_write_next[OF w] lk nb len mem_wf_write[OF _ w]
     by (auto simp: vars_le_def)
 qed
@@ -699,7 +798,7 @@ lemma mem_store_write: "mem_store enc m ty p v = Some m' \<Longrightarrow> mem_w
 
 lemma mextw_store:
   assumes "mem_store enc (MS_Mem ms) ty (MP_Addr b off) v = Some m'" and "n \<le> b"
-  shows "mextw n ms (ms \<lparr> MS_Mem := m' \<rparr>)"
+  shows "mextwt t n ms (ms \<lparr> MS_Mem := m' \<rparr>)"
   using mextw_write[OF mem_store_write[OF assms(1)] assms(2)] .
 
 (* A write to one block keeps every other block. *)
@@ -717,8 +816,8 @@ subsection \<open>Scopes\<close>
    and the state after it is related to the state at entry in the same way,
    with the variables and the stack list of the entry state. *)
 lemma mextw_scope_exit:
-  assumes body: "mextw n (ms \<lparr> MS_Stack := [] \<rparr>) msj" and n: "n \<le> MM_Next (MS_Mem ms)"
-  obtains ms' where "scope_exit ms msj = Some ms'" and "mextw n ms ms'"
+  assumes body: "mextwt t n (ms \<lparr> MS_Stack := [] \<rparr>) msj" and n: "n \<le> MM_Next (MS_Mem ms)"
+  obtains ms' where "scope_exit ms msj = Some ms'" and "mextwt t n ms ms'"
     and "MS_Locals ms' = MS_Locals ms" and "MS_Stack ms' = MS_Stack ms"
     and "MM_Next (MS_Mem ms') = MM_Next (MS_Mem msj)"
     and "\<And>b. b < MM_Next (MS_Mem ms) \<Longrightarrow> fmlookup (MM_Blocks (MS_Mem ms')) b = fmlookup (MM_Blocks (MS_Mem msj)) b"
@@ -743,9 +842,24 @@ proof -
   note below = mextw_below[OF body, simplified]
   note len = mextw_length[OF body, simplified]
   note nxt = mextw_next[OF body, simplified]
-  have "mextw n ms ?ms'"
-    unfolding mextw_def
+  have "mextwt t n ms ?ms'"
+    unfolding mextwt_def
   proof (intro conjI)
+    show "t \<longrightarrow> new_on_stack ms ?ms'"
+    proof
+      assume t
+      from mextw_new[OF body this] have nb: "new_on_stack (ms \<lparr> MS_Stack := [] \<rparr>) msj" .
+      show "new_on_stack ms ?ms'"
+        unfolding new_on_stack_def
+      proof (intro allI impI)
+        fix b assume l: "fmlookup (MM_Blocks (MS_Mem ?ms')) b \<noteq> None"
+          and o: "fmlookup (MM_Blocks (MS_Mem ms)) b = None"
+        from l lk[of b] have nn: "b \<notin> set new" and lj: "fmlookup (MM_Blocks (MS_Mem msj)) b \<noteq> None"
+          by (auto split: if_splits)
+        from nb[unfolded new_on_stack_def, rule_format, OF lj] o have "b \<in> set (MS_Stack msj)" by simp
+        with nn st show "b \<in> set (MS_Stack ?ms')" by simp
+      qed
+    qed
     show "vars_le ms ?ms'" unfolding vars_le_def lv by simp
     show "\<forall>b<n. fmlookup (MM_Blocks (MS_Mem ?ms')) b = fmlookup (MM_Blocks (MS_Mem ms)) b"
     proof (intro allI impI)
@@ -889,32 +1003,32 @@ lemma eval_ptr_le:
 
 (* The same, for a strict extension of a state with a well-formed memory. *)
 lemma eval_expr_mext:
-  assumes "mext ms ms'" and "mem_wf (MS_Mem ms)" and "eval_expr enc ms e = Some r"
+  assumes "mextt t ms ms'" and "mem_wf (MS_Mem ms)" and "eval_expr enc ms e = Some r"
   shows "eval_expr enc ms' e = Some r"
   using eval_expr_le[OF mextw_vars[OF assms(1)] mext_mem_le[OF assms(1,2)] assms(3)] .
 
 lemma eval_exprs_mext:
-  assumes "mext ms ms'" and "mem_wf (MS_Mem ms)" and "eval_exprs enc ms es = Some rs"
+  assumes "mextt t ms ms'" and "mem_wf (MS_Mem ms)" and "eval_exprs enc ms es = Some rs"
   shows "eval_exprs enc ms' es = Some rs"
   using eval_exprs_le[OF mextw_vars[OF assms(1)] mext_mem_le[OF assms(1,2)] assms(3)] .
 
 lemma eval_size_mext:
-  assumes "mext ms ms'" and "mem_wf (MS_Mem ms)" and "eval_size enc ms e = Some n"
+  assumes "mextt t ms ms'" and "mem_wf (MS_Mem ms)" and "eval_size enc ms e = Some n"
   shows "eval_size enc ms' e = Some n"
   using eval_size_le[OF mextw_vars[OF assms(1)] mext_mem_le[OF assms(1,2)] assms(3)] .
 
 lemma eval_ptr_mext:
-  assumes "mext ms ms'" and "mem_wf (MS_Mem ms)" and "eval_ptr enc ms e = Some p"
+  assumes "mextt t ms ms'" and "mem_wf (MS_Mem ms)" and "eval_ptr enc ms e = Some p"
   shows "eval_ptr enc ms' e = Some p"
   using eval_ptr_le[OF mextw_vars[OF assms(1)] mext_mem_le[OF assms(1,2)] assms(3)] .
 
 lemma mem_read_mext:
-  assumes "mext ms ms'" and "mem_wf (MS_Mem ms)" and "mem_read (MS_Mem ms) p n = Some bs"
+  assumes "mextt t ms ms'" and "mem_wf (MS_Mem ms)" and "mem_read (MS_Mem ms) p n = Some bs"
   shows "mem_read (MS_Mem ms') p n = Some bs"
   using mem_read_le[OF assms(3) mext_mem_le[OF assms(1,2)]] .
 
 lemma mem_load_mext:
-  assumes "mext ms ms'" and "mem_wf (MS_Mem ms)" and "mem_load enc (MS_Mem ms) ty p = Some v"
+  assumes "mextt t ms ms'" and "mem_wf (MS_Mem ms)" and "mem_load enc (MS_Mem ms) ty p = Some v"
   shows "mem_load enc (MS_Mem ms') ty p = Some v"
   using mem_load_le[OF assms(3) mext_mem_le[OF assms(1,2)]] .
 

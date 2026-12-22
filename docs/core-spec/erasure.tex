@@ -900,7 +900,9 @@ Core: the correctness theorem of the compiler,
 contract for the signatures of the normalised module only, and its
 proof obtains the contract for the erased module by the theorem of
 this section (the compiler and its theorem are not covered here,
-\cref{sec:not-covered}). The theorem about a run of an erased module
+\cref{sec:not-covered}). The theorem that the compiled program loses no
+memory, \isain{compile\_modules\_no\_leak}{CompileModulesNoLeak}, makes
+the same application. The theorem about a run of an erased module
 (\cref{thm:erase-module-simulation}) assumes the contract for the
 signatures of the erased module, next to the contract for those of the
 module.
@@ -1057,9 +1059,10 @@ function (\cref{sec:erase-modules}); and
 \cref{thm:extern-contract-erased} takes the contract from $\phi$ to
 $\phi'$. This is the argument of \cref{sec:erase-externs}. The theorem
 has both hypotheses all the same. The theories make the argument where
-the theorem is used, in the proof of the correctness theorem of the
-compiler, \isa{compile\_modules\_correct}, which assumes the first
-only (\cref{sec:erase-externs}).
+the theorem is used, in the proofs of the two theorems about the
+compiler, \isa{compile\_modules\_correct} and
+\isa{compile\_modules\_no\_leak}, which assume the first only
+(\cref{sec:erase-externs}).
 
 \paragraph{What it does not say.}
 \begin{itemize}

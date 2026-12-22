@@ -31,11 +31,17 @@ hold one when its scope ends, and an assignment must not replace one
 replacing a value is exempt. The new values that an extern function
 gives for its reference arguments are written to their places
 whatever is there (\rref{C-Body-Extern}, $\fn{apply\_ref\_updates}$).
-The comment before \isa{value\_position} says so, and why: this is how
+The comment before \isa{scope\_leaks} says so, and why: this is how
 an extern function frees memory. So an extern function may also
 replace an allocated value by another, or by one that is not
 allocated, without having given anything back, and the contract of
 extern functions (\cref{sec:extern-contract}) does not speak of it.
+The theorem about the memory of the generated program
+(\isa{codegen\_no\_leak}, outside Core) therefore has a hypothesis of
+its own about the extern functions, \isa{extern\_no\_leak}: it is
+stated for the implementation of an extern function in the target
+language, and says that what the function was given through a
+reference argument and did not give back, it freed.
 
 \paragraph{Integer patterns and mathematical integers.}
 An integer pattern is compatible with a finite integer type only
@@ -151,9 +157,15 @@ checks, and a run with a normal outcome has passed every one of them.
 The theories state what a single exit, a single assignment and a
 single declaration then give, and how the set of owners moves
 (\cref{sec:props-owners}). They do not state the conclusion for a
-run: that an allocated value has one owner at every moment, or that
-none is left when a program has ended. Nothing is said of the handles
-of extern types beyond what the oracle answers, and a global constant
+run of Core: that an allocated value has one owner at every moment, or
+that none is left when a program has ended. The conclusion is stated
+for the generated program and not for Core: when its entry function
+has returned, the memory that is still allocated is that of the global
+constants (\isa{codegen\_no\_leak} and, for the whole compiler,
+\isa{compile\_modules\_no\_leak}; both are outside this document,
+\cref{sec:not-covered}). Nothing is said of the handles
+of extern types beyond what the oracle answers, in Core or in that
+theorem, and a global constant
 has no owner (\cref{sec:props-owners}).
 
 \paragraph{Ghost erasure: one direction.}

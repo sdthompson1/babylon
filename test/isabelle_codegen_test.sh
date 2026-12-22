@@ -22,10 +22,22 @@
 #      on stderr, and print on stdout exactly the test's .output file with
 #      the // comments stripped (as run_test in test/run_tests.sh does).
 #
+# With --leak-check there is a fourth step:
+#
+#   4. the executable is run again under valgrind, which must find no
+#      error and no block that is still allocated at exit (of any kind:
+#      definitely, indirectly or possibly lost, or still reachable).
+#
+# This is the test beside the theorem that the generated program does not
+# leak (DESIGN.md section 8): the theorem is about the MiniC program and
+# models of the extern functions, the test about the C program and
+# Test.c. It is off by default (it needs valgrind and takes several times
+# as long).
+#
 # Usage, from the root of the repository, after building the Isabelle
 # compiler (see CLAUDE.md / isabelle/README.md):
 #
-#   ./test/isabelle_codegen_test.sh [FILTER]
+#   ./test/isabelle_codegen_test.sh [--leak-check] [FILTER]
 #
 # FILTER restricts the run to the tests whose path contains it. The files
 # of each test are left in $TMPDIR/isabelle-codegen-test (default
@@ -50,6 +62,14 @@ TIMEOUT=120
 NOWARN=(-Wno-overflow -Wno-div-by-zero -Wno-stringop-overread
         -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter)
 
+LEAK_CHECK=0
+if [ "${1:-}" = "--leak-check" ]; then
+    LEAK_CHECK=1
+    shift
+fi
+VALGRIND="${VALGRIND:-valgrind}"
+VALGRIND_TIMEOUT=600
+
 FILTER=${1:-}
 
 if ! [ -d $CASES_DIR ]; then
@@ -59,6 +79,11 @@ fi
 
 if ! [ -x $MAIN ]; then
     echo "$MAIN not found; please build the Isabelle compiler first."
+    exit 1
+fi
+
+if [ $LEAK_CHECK -eq 1 ] && ! command -v "$VALGRIND" > /dev/null; then
+    echo "--leak-check needs valgrind ($VALGRIND not found)."
     exit 1
 fi
 
@@ -128,6 +153,19 @@ run_test()
                 fail "$name ($mode, $opt): stdout differs from $output:"
                 head -20 "$exe.diff"
                 ok=0
+            fi
+            if [ $LEAK_CHECK -eq 1 ]; then
+                # -q: valgrind prints only errors, so an empty log and
+                # status 0 mean that no block was left.
+                timeout $VALGRIND_TIMEOUT "$VALGRIND" -q --leak-check=full --show-leak-kinds=all \
+                    --errors-for-leak-kinds=all --error-exitcode=99 \
+                    "$exe" > /dev/null 2> "$exe.valgrind"
+                status=$?
+                if [ $status -ne 0 ] || [ -s "$exe.valgrind" ]; then
+                    fail "$name ($mode, $opt): valgrind (exit status $status):"
+                    head -20 "$exe.valgrind"
+                    ok=0
+                fi
             fi
         done
     done

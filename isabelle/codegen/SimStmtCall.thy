@@ -1,5 +1,5 @@
 theory SimStmtCall
-  imports SimStmtDecl SimStmtAssign SimTermCast SimTermCall
+  imports SimLeak SimStmtDecl SimStmtAssign SimTermCast SimTermCall
 begin
 
 (* ========================================================================== *)
@@ -535,6 +535,7 @@ proof (rule stmt_simI)
     and fr1: "frame_rel cg fm1 st1 ms1" and si1: "stmt_inv cg fm1 st1 ms1"
     and wl1: "wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)"
     and cro: "call_res_ok (FM_Foot fm1 \<union> new_blocks ms ms1) st ms ms1 (FI_ReturnType info) retTy cres v"
+    and ls1: "leak_step fm st ms fm1 st1 ms1"
     unfolding retTy by (elim exE conjE)
   have gh: "IS_Ghost st = IS_Ghost st1" using fr_mode[OF fr] fr_mode[OF fr1] by simp
   have st1eq: "st1 \<lparr> IS_Ghost := IS_Ghost st \<rparr> = st1" unfolding gh by simp
@@ -658,8 +659,32 @@ proof (rule stmt_simI)
     using cf(5) by (simp add: bind_var_local_eq Let_def)
   have wl: "wr_le ms (frame_R fm' ?st' ms3) (frame_X fm' ?st' ms3) (frame_R fm st ms) (frame_X fm st ms)"
     by (rule wr_le_trans[OF wl1 bm(3) nx1])
+  \<comment> \<open>nothing is lost: the call, then the new cell, which is an owner\<close>
+  have ls2: "leak_step fm1 st1 ms1 fm' ?st' ms3"
+  proof (rule leak_step_grow[OF fr1 mextw_keeps[OF ext13 fr_foot_below[OF fr1]] mextw_new[OF ext13] bm4])
+    fix a assume "a < length (IS_Store st1)"
+    then show "IS_Store ?st' ! a = IS_Store st1 ! a"
+      by (simp add: bind_var_local_eq Let_def nth_append del: bind_var_local.simps)
+  next
+    fix a assume a: "a \<in> FM_Mut fm'" and ge: "length (IS_Store st1) \<le> a"
+    have fmM: "FM_Mut fm' = insert (length (IS_Store st1)) (FM_Mut fm1)" unfolding fm'_def by simp
+    have "a \<notin> FM_Mut fm1" using ge mut_len[OF fr_owned[OF fr1], of a] by auto
+    with a have a_eq: "a = length (IS_Store st1)" unfolding fmM by simp
+    obtain state' where r': "res = Continue state'"
+      and "fmlookup (IS_Locals state') x = Some (length (IS_Store st))"
+      and ow: "length (IS_Store st) |\<in>| IS_Owned state'"
+      by (rule interp_VarDeclCall_owner[OF ex fr_mode[OF fr]])
+    have "state' = ?st'" using r'[unfolded res] by (simp del: bind_var_local.simps)
+    with ow show "a |\<in>| IS_Owned ?st'" unfolding a_eq cf(5) by (simp del: bind_var_local.simps)
+  next
+    fix a assume "a |\<in>| IS_Owned st1"
+    then show "a |\<in>| IS_Owned ?st'" by (simp add: bind_var_local_eq Let_def del: bind_var_local.simps)
+  qed
+  have stk13: "set (MS_Stack ms1) \<subseteq> set (MS_Stack ms3)" by (rule mextw_stack[OF ext13]) auto
+  have ls: "leak_step fm st ms fm' ?st' ms3"
+    by (rule leak_step_trans[OF ls1 ls2 bm4 _ stk13]) (simp add: cf(5))
   show "stmt_post cg' s' fm st ms S res"
-    unfolding res by (rule stmt_post_ContinueI[OF run nm3 ef kept hp len bm(1) bm(2) wl])
+    unfolding res by (rule stmt_post_ContinueI[OF run nm3 ef kept hp len bm(1) bm(2) wl ls])
 qed
 
 
@@ -707,6 +732,7 @@ proof (rule stmt_simI)
     and lv: "interp_lvalue d k True st1 lv = Inr (adr, path)"
     and upd: "update_value_at_path (IS_Store st1 ! adr) path v1 = Inr w"
     and res0: "res = Continue (st1 \<lparr> IS_Store := (IS_Store st1)[adr := w], IS_Ghost := IS_Ghost st \<rparr>)"
+    and ow: "overwrite_error st (get_value_at_path (IS_Store st1 ! adr) path) = None"
     by (auto split: sum.splits prod.splits simp: Let_def)
   note cv = value_position_InrD[OF vp]
   note cf = interp_function_call_frame[OF call]
@@ -719,6 +745,7 @@ proof (rule stmt_simI)
     and fr1: "frame_rel cg fm1 st1 ms1" and si1: "stmt_inv cg fm1 st1 ms1"
     and wl1: "wr_le ms (frame_R fm1 st1 ms1) (frame_X fm1 st1 ms1) (frame_R fm st ms) (frame_X fm st ms)"
     and cro: "call_res_ok (FM_Foot fm1 \<union> new_blocks ms ms1) st ms ms1 (FI_ReturnType info) retTy cres v"
+    and ls1: "leak_step fm st ms fm1 st1 ms1"
     unfolding retTy by (elim exE conjE)
   have gh: "IS_Ghost st = IS_Ghost st1" using fr_mode[OF fr] fr_mode[OF fr1] by simp
   let ?st' = "st1 \<lparr> IS_Store := (IS_Store st1)[adr := w] \<rparr>"
@@ -739,6 +766,9 @@ proof (rule stmt_simI)
   note lw = lvalue_writable[OF fr1 si1 lv]
   from update_value_at_path_get[OF upd] obtain vold where
     gv: "get_value_at_path (IS_Store st1 ! adr) path = Inr vold" by blast
+  \<comment> \<open>Core's rule L2: the value that the assignment replaces is not allocated\<close>
+  have na: "\<not> is_allocated (IS_ExternAlloc st) vold"
+    using ow fr_mode[OF fr] unfolding gv by (simp add: overwrite_error_None_iff)
   \<comment> \<open>the cast\<close>
   have "\<exists>ms2. runs ctx ms1 Scast ms2 MO_Normal \<and> mext ms1 ms2 \<and> names_ok ms2 s2
            \<and> ((\<exists>e. call_result_expr lhsTy cres' = Some e \<and> res_ok (?F \<union> new_blocks ms1 ms2) st1 ms2 e lhsTy v1)
@@ -807,8 +837,16 @@ proof (rule stmt_simI)
     have hp: "FM_Heap fm1 \<subseteq> FM_Heap fm \<union> new_blocks ms ?ms4"
       using hp1 mext_next[OF ext13] ef_next[OF fs(3)] by (auto simp: new_blocks_def)
     have len: "length (IS_Store st) \<le> length (IS_Store ?st')" using cf(5) by simp
+    \<comment> \<open>nothing is lost: the call, the statements of the terms, the store\<close>
+    have stk13: "set (MS_Stack ms1) \<subseteq> set (MS_Stack ms3)" by (rule mextw_stack[OF ext13]) auto
+    have ls3: "leak_step fm1 st1 ms1 fm1 ?st' ?ms4"
+      by (rule leak_step_trans[OF leak_step_mext[OF fr1 ext13]
+            leak_store[OF fr3 si3 lt(1) lw(1) lp lt(2) fr_ity_complete[OF fr1 cty] upd rep' re' wr sm gv na]
+            fm_kept_refl order_refl]) simp
+    have ls: "leak_step fm st ms fm1 ?st' ?ms4"
+      by (rule leak_step_trans[OF ls1 ls3 fm_kept_refl]) (use cf(5) stk13 in simp_all)
     show ?thesis
-      unfolding res cg' by (rule stmt_post_ContinueI[OF run nm4 ef kept1 hp len fs(1) fs(2) wl])
+      unfolding res cg' by (rule stmt_post_ContinueI[OF run nm4 ef kept1 hp len fs(1) fs(2) wl ls])
   next
     \<comment> \<open>the unit type: nothing is stored, and Core's update changes nothing\<close>
     assume cu: "cres' = CR_Unit" and tyU: "lhsTy = CoreTy_Record []" and v1U: "v1 = CV_Record []"
@@ -832,8 +870,11 @@ proof (rule stmt_simI)
     have hp: "FM_Heap fm1 \<subseteq> FM_Heap fm \<union> new_blocks ms ms2"
       using hp1 mext_next[OF ext2] by (auto simp: new_blocks_def)
     have len: "length (IS_Store st) \<le> length (IS_Store st1)" using cf(5) by simp
+    have stk12: "set (MS_Stack ms1) \<subseteq> set (MS_Stack ms2)" by (rule mextw_stack[OF ext2]) auto
+    have ls: "leak_step fm st ms fm1 st1 ms2"
+      by (rule leak_step_trans[OF ls1 leak_step_mext[OF fr1 ext2] fm_kept_refl _ stk12]) (simp add: cf(5))
     show ?thesis
-      unfolding res cg' st' s' by (rule stmt_post_ContinueI[OF run nm2 ef kept1 hp len fr2 si2 wl])
+      unfolding res cg' st' s' by (rule stmt_post_ContinueI[OF run nm2 ef kept1 hp len fr2 si2 wl ls])
   qed
 qed
 

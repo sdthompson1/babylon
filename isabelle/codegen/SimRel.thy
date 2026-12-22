@@ -431,11 +431,17 @@ section \<open>The setting\<close>
    generated from it, under the hypotheses of codegen_well_typed; a valid
    encoding whose pointer size is within the bound of the size check; the
    handle map; the depth of the Core interpreter, which executable code
-   never changes; the MiniC context. *)
+   never changes; the MiniC context.
+
+   The last parameter, tight, says whether the simulation accounts for the
+   blocks: when it holds, the models of the extern functions are known not
+   to leak (extern_ok, below), and the claims conclude that no block is
+   lost. Nothing is assumed of it: codegen_correct takes it to be False,
+   and the theorem about leaks takes it to be True. *)
 locale codegen_sim =
   fixes m :: CoreModule and cnames :: "(string, string) fmap" and mainName :: string
     and prog :: MProgram and enc :: MEncoding and P :: nat and hmap :: "nat \<Rightarrow> MPtr"
-    and d :: QDepth and ctx :: "'w MContext"
+    and d :: QDepth and ctx :: "'w MContext" and tight :: bool
   assumes wt: "core_module_well_typed m" and closed: "core_module_closed m"
     and gf: "core_module_ghost_free m" and norm: "CM_TypeSubst m = fmempty"
     and sizeable: "core_module_sizeable P m"
@@ -446,6 +452,14 @@ locale codegen_sim =
 begin
 
 abbreviation genv :: CoreTyEnv where "genv \<equiv> CM_TyEnv m"
+
+(* What the statements of a term do to a MiniC state (MiniCExec.thy), with
+   the accounting of new blocks when the simulation is tight. *)
+abbreviation mextw :: "nat \<Rightarrow> 'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "mextw \<equiv> mextwt tight"
+
+abbreviation mext :: "'w MState \<Rightarrow> 'w MState \<Rightarrow> bool" where
+  "mext ms ms' \<equiv> mextwt tight (MM_Next (MS_Mem ms)) ms ms'"
 
 (* The module's environment: well formed, closed, with acyclic datatypes
    whose tags fit and whose payloads have no mathematical types. *)
@@ -785,11 +799,14 @@ definition alias_ok :: "FrameMap \<Rightarrow> 'w InterpState \<Rightarrow> bool
    the generated program calls the model that the MiniC context has for it
    (MC_Externs): the two are related by extern_rep (ExternRep.thy), the
    hypothesis of the simulation theorem about extern functions. (That the
-   ExternFunc has extern_fun_contract is part of state_matches_env.) *)
+   ExternFunc has extern_fun_contract is part of state_matches_env.) When
+   the simulation is tight, the model also loses no block (extern_no_leak,
+   ExternRep.thy). *)
 definition extern_ok :: "string \<Rightarrow> 'w ExternFunc \<Rightarrow> bool" where
   "extern_ok f E \<longleftrightarrow>
      (\<exists>info M. fmlookup (TE_Functions genv) f = Some info \<and> fmlookup (MC_Externs ctx) f = Some M
-               \<and> extern_rep genv enc hmap info E M)"
+               \<and> extern_rep genv enc hmap info E M
+               \<and> (tight \<longrightarrow> extern_no_leak genv enc hmap info E M))"
 
 definition funs_rel :: "'w InterpState \<Rightarrow> bool" where
   "funs_rel st \<longleftrightarrow>
