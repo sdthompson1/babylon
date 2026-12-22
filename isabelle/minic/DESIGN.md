@@ -3408,7 +3408,10 @@ Deferred:
   composition takes: `match_compile_module_simulation_noargs`
   (`core_passes/MatchCompilePassSimulation.thy`) and
   `erase_ghost_module_simulation_noargs`
-  (`ghost_erasure/EraseGhostModuleSimulation.thy`). The second says that
+  (`ghost_erasure/EraseGhostModuleSimulation.thy`). Each is the case
+  without arguments of a theorem about a call with arguments
+  (`match_compile_module_simulation`, `erase_ghost_module_simulation`),
+  which the composition does not use. The second says that
   a call that succeeds in the state of a closed, well-typed module `m`
   succeeds in the state of `erase_ghost_module m`, at the same fuel, with
   the same return value and the same final world; it asks for the extern
