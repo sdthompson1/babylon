@@ -9,9 +9,10 @@ begin
    make_interp_state builds for a module m and for erase_ghost_module m, and
    to a call of a function that is not ghost: if the call succeeds in the
    state of m, the call without its ghost arguments succeeds in the state of
-   the erased module, at the same depth and fuel, with the same return value,
-   and its final state is the state of the erased module with the final world
-   of the call in m (erase_ghost_module_simulation, at the end, and
+   the erased module, at the same depth and fuel, with the same return value.
+   The state of the erased module is the erased state of m, and the final
+   state of the call is the erased final state of the call in m
+   (erase_ghost_state; erase_ghost_module_simulation, at the end, and
    erase_ghost_module_simulation_noargs for a function without parameters,
    such as main).
 
@@ -195,20 +196,120 @@ qed
 
 
 (* ========================================================================== *)
+(* The erased state *)
+(* ========================================================================== *)
+
+(* A state with its static parts erased: the functions that are not ghost,
+   each of them erased, and the constructor tables of the erased environment.
+
+   This is the state of the erased program when the state has no frame and an
+   empty store, as the state built for a module has, and the state after a
+   call made from it. Inside a function the two runs have different stores,
+   and what relates them is state_erased (ErasedState.thy). *)
+definition erase_ghost_state :: "CoreTyEnv \<Rightarrow> 'w InterpState \<Rightarrow> 'w InterpState" where
+  "erase_ghost_state env st =
+     st \<lparr> IS_Functions := fmmap_keys (erase_ghost_interp_fun (TE_Functions env))
+                             (fmfilter (tyenv_nonghost_fun env) (IS_Functions st)),
+          IS_Datatypes := TE_Datatypes (erase_ghost_tyenv env),
+          IS_DataCtors := TE_DataCtors (erase_ghost_tyenv env),
+          IS_DataCtorsByType := TE_DataCtorsByType (erase_ghost_tyenv env) \<rparr>"
+
+lemma erase_ghost_state_simps [simp]:
+  "IS_Globals (erase_ghost_state env st) = IS_Globals st"
+  "IS_Locals (erase_ghost_state env st) = IS_Locals st"
+  "IS_Refs (erase_ghost_state env st) = IS_Refs st"
+  "IS_Store (erase_ghost_state env st) = IS_Store st"
+  "IS_Owned (erase_ghost_state env st) = IS_Owned st"
+  "IS_ConstLocals (erase_ghost_state env st) = IS_ConstLocals st"
+  "IS_TyArgs (erase_ghost_state env st) = IS_TyArgs st"
+  "IS_Ghost (erase_ghost_state env st) = IS_Ghost st"
+  "IS_Decreases (erase_ghost_state env st) = IS_Decreases st"
+  "IS_World (erase_ghost_state env st) = IS_World st"
+  "IS_ExternAlloc (erase_ghost_state env st) = IS_ExternAlloc st"
+  by (simp_all add: erase_ghost_state_def)
+
+(* The interpreter state of the erased module is the erased interpreter state
+   of the module. *)
+theorem make_interp_state_erase_ghost:
+  fixes state :: "'w InterpState"
+  assumes closed: "core_module_closed m"
+    and norm: "CM_TypeSubst m = fmempty"
+    and mk: "make_interp_state world externs externAlloc m = Inr state"
+  shows "make_interp_state world externs externAlloc (erase_ghost_module m)
+         = Inr (erase_ghost_state (CM_TyEnv m) state)"
+proof -
+  let ?env = "CM_TyEnv m"
+  let ?ft = "TE_Functions ?env"
+  let ?mE = "erase_ghost_module m"
+  have normE: "CM_TypeSubst ?mE = fmempty" using norm by simp
+  from make_interp_state_erase_ghost_succeeds[OF closed norm mk]
+  obtain erased :: "'w InterpState" where
+    mkE: "make_interp_state world externs externAlloc ?mE = Inr erased"
+    by blast
+  from make_interp_state_normalizedE[OF norm mk] obtain funs where
+    st: "state = base_interp_state ?env world externAlloc
+                   \<lparr> IS_Globals := CM_GlobalVars m, IS_Functions := funs \<rparr>"
+    by blast
+  from make_interp_state_normalizedE[OF normE mkE] obtain funsE where
+    bifE: "build_interp_funs externs (CM_TyEnv ?mE) (sorted_list_of_fmap (CM_Functions ?mE))
+             = Inr funsE" and
+    stE: "erased = base_interp_state (CM_TyEnv ?mE) world externAlloc
+                     \<lparr> IS_Globals := CM_GlobalVars ?mE, IS_Functions := funsE \<rparr>"
+    by blast
+  have fe: "funs_erased ?env state erased"
+    by (rule make_interp_state_erase_ghost_funs_erased[OF closed norm mk mkE])
+  \<comment> \<open>The function table: the functions that are not ghost, erased, and no other.\<close>
+  have "funsE = fmmap_keys (erase_ghost_interp_fun ?ft) (fmfilter (tyenv_nonghost_fun ?env) funs)"
+  proof (rule fmap_ext)
+    fix name
+    show "fmlookup funsE name
+            = fmlookup (fmmap_keys (erase_ghost_interp_fun ?ft)
+                          (fmfilter (tyenv_nonghost_fun ?env) funs)) name"
+    proof (cases "tyenv_nonghost_fun ?env name")
+      case True
+      then obtain info where "fmlookup ?ft name = Some info" and "FI_Ghost info = NotGhost"
+        by (auto simp: tyenv_nonghost_fun_def split: option.splits)
+      with fe have "fmlookup (IS_Functions erased) name
+                      = map_option (erase_ghost_interp_fun ?ft name)
+                                   (fmlookup (IS_Functions state) name)"
+        unfolding funs_erased_def by blast
+      with True show ?thesis by (simp add: st stE)
+    next
+      case False
+      have "fmlookup funsE name = None"
+      proof (rule ccontr)
+        assume "fmlookup funsE name \<noteq> None"
+        then obtain f where "fmlookup funsE name = Some f" by auto
+        from build_interp_funs_lookup_inv[OF bifE this] obtain infoE where
+          "fmlookup (TE_Functions (CM_TyEnv ?mE)) name = Some infoE"
+          by blast
+        hence "\<exists>info. fmlookup ?ft name = Some info \<and> FI_Ghost info = NotGhost"
+          unfolding erase_ghost_module_simps erase_ghost_tyenv_fun_lookup by blast
+        hence "tyenv_nonghost_fun ?env name" by (auto simp: tyenv_nonghost_fun_def)
+        with False show False ..
+      qed
+      with False show ?thesis by simp
+    qed
+  qed
+  hence "erased = erase_ghost_state ?env state"
+    by (simp add: st stE erase_ghost_state_def base_interp_state_def cong del: fmfilter_cong)
+  with mkE show ?thesis by simp
+qed
+
+
+(* ========================================================================== *)
 (* A call made at module scope *)
 (* ========================================================================== *)
 
 (* A call from the state built for a module changes only the world: the state
-   has no frame and an empty store, and the call gives both back. (That
-   IS_Datatypes is the same is a hypothesis, because the lemmas about what a
-   call keeps do not speak of this table; for a well-typed call it follows
-   from type soundness.) *)
+   has no frame and an empty store, and the call gives both back. (IS_Datatypes
+   is left out, because the lemmas about what a call keeps do not speak of
+   this table; for a well-typed call it is kept too, by type soundness.) *)
 lemma make_interp_state_call_world_only:
   fixes state :: "'w InterpState"
   assumes mk: "make_interp_state world externs externAlloc m = Inr state"
     and run: "interp_function_call d fuel state fnName tyArgs argTms = Inr (state', retVal)"
-    and dt: "IS_Datatypes state' = IS_Datatypes state"
-  shows "state' = state \<lparr> IS_World := IS_World state' \<rparr>"
+  shows "state' = state \<lparr> IS_World := IS_World state', IS_Datatypes := IS_Datatypes state' \<rparr>"
 proof -
   from mk have "IS_Store state = []"
     by (auto simp: make_interp_state_def base_interp_state_def Let_def split: sum.splits)
@@ -218,9 +319,19 @@ proof -
   note frame = interp_function_call_frame(1-3)[OF run]
   show ?thesis
     by (rule InterpState.equality)
-       (simp_all add: static frame store dt interp_function_call_owned[OF run])
+       (simp_all add: static frame store interp_function_call_owned[OF run])
 qed
 
+(* So the erased state after the call is the erased state before it, with the
+   new world. *)
+lemma erase_ghost_state_call:
+  fixes state :: "'w InterpState"
+  assumes mk: "make_interp_state world externs externAlloc m = Inr state"
+    and run: "interp_function_call d fuel state fnName tyArgs argTms = Inr (state', retVal)"
+  shows "erase_ghost_state env state'
+         = (erase_ghost_state env state) \<lparr> IS_World := IS_World state' \<rparr>"
+  by (subst make_interp_state_call_world_only[OF mk run])
+     (simp add: erase_ghost_state_def cong del: fmfilter_cong)
 
 (* The environment of a module has no local variable, so no term is a writable
    lvalue in it. *)
@@ -240,9 +351,9 @@ lemma module_scope_not_writable_lvalue:
    call of a function that is not ghost succeeds in the state built from m,
    then the same call without its ghost arguments succeeds in the state built
    from the erased module, at the same depth and fuel, with the same return
-   value. Its final state is the state built from the erased module, with the
-   final world of the call in m (a call made at module scope changes nothing
-   else, see make_interp_state_call_world_only).
+   value. The state built from the erased module is the erased state of m
+   (erase_ghost_state), and the final state of the call is the erased final
+   state of the call in m.
 
    The hypotheses on the call are those of the type soundness theorem
    (interp_function_call_sound) for a call from executable code, and one more:
@@ -280,12 +391,12 @@ theorem erase_ghost_module_simulation:
       and refs_w: "\<forall>i < length argTms.
             fst (snd (FI_TmArgs funInfo ! i)) = Ref \<longrightarrow> is_writable_lvalue (CM_TyEnv m) (argTms ! i)"
       and run: "interp_function_call d fuel state fnName tyArgs argTms = Inr (newState, retVal)"
-  shows "\<exists>erased.
-           make_interp_state world externs externAlloc (erase_ghost_module m) = Inr erased
-         \<and> interp_function_call d fuel erased fnName tyArgs
-             (erase_ghost_args (TE_Functions (CM_TyEnv m)) fnName
-                (map (erase_ghost_term (TE_Functions (CM_TyEnv m))) argTms))
-             = Inr (erased \<lparr> IS_World := IS_World newState \<rparr>, retVal)"
+  shows "make_interp_state world externs externAlloc (erase_ghost_module m)
+         = Inr (erase_ghost_state (CM_TyEnv m) state)"
+    and "interp_function_call d fuel (erase_ghost_state (CM_TyEnv m) state) fnName tyArgs
+           (erase_ghost_args (TE_Functions (CM_TyEnv m)) fnName
+              (map (erase_ghost_term (TE_Functions (CM_TyEnv m))) argTms))
+         = Inr (erase_ghost_state (CM_TyEnv m) newState, retVal)"
 proof -
   let ?env = "CM_TyEnv m"
   let ?ft = "TE_Functions ?env"
@@ -311,10 +422,9 @@ proof -
     by (rule tyenv_erased_erase_ghost_tyenv) (use scope in \<open>simp add: tyenv_module_scope_def\<close>)
 
   \<comment> \<open>The three states.\<close>
-  from make_interp_state_erase_ghost_succeeds[OF closed norm mk]
-  obtain erased :: "'w InterpState" where
-    mkE: "make_interp_state world externs externAlloc ?mE = Inr erased"
-    by blast
+  define erased where "erased = erase_ghost_state ?env state"
+  have mkE: "make_interp_state world externs externAlloc ?mE = Inr erased"
+    unfolding erased_def by (rule make_interp_state_erase_ghost[OF closed norm mk])
   define mid where
     "mid = erased \<lparr> IS_Datatypes := IS_Datatypes state,
                     IS_DataCtors := IS_DataCtors state,
@@ -467,14 +577,27 @@ proof -
     unfolding tables_sub_iff by auto
   with world have worldE: "IS_World newErased = IS_World newState" by simp
 
-  \<comment> \<open>Its final state is the state of the erased module, with the new world.\<close>
+  \<comment> \<open>Its final state is the state of the erased module with the new world, which
+      is the erased final state.\<close>
   from snd[unfolded runE] obtain storeTyping' where
     "state_matches_env newErased ?E storeTyping'" by auto
-  with smeE have "IS_Datatypes newErased = IS_Datatypes erased"
+  with smeE have dtE: "IS_Datatypes newErased = IS_Datatypes erased"
     by (simp add: state_matches_env_def tables_match_def)
-  from make_interp_state_call_world_only[OF mkE runE this] worldE
-  have "newErased = erased \<lparr> IS_World := IS_World newState \<rparr>" by simp
-  with mkE runE show ?thesis unfolding argsE_eq by auto
+  have "newErased = erased \<lparr> IS_World := IS_World newErased,
+                                IS_Datatypes := IS_Datatypes newErased \<rparr>"
+    by (rule make_interp_state_call_world_only[OF mkE runE])
+  also have "\<dots> = erased \<lparr> IS_World := IS_World newState \<rparr>"
+    by (rule InterpState.equality) (simp_all add: worldE dtE)
+  also have "\<dots> = erase_ghost_state ?env newState"
+    unfolding erased_def by (rule erase_ghost_state_call[OF mk run, symmetric])
+  finally have "newErased = erase_ghost_state ?env newState" .
+  with runE
+  show "interp_function_call d fuel (erase_ghost_state ?env state) fnName tyArgs
+          (erase_ghost_args ?ft fnName (map (erase_ghost_term ?ft) argTms))
+        = Inr (erase_ghost_state ?env newState, retVal)"
+    unfolding argsE_eq erased_def by simp
+  show "make_interp_state world externs externAlloc ?mE = Inr (erase_ghost_state ?env state)"
+    using mkE unfolding erased_def .
 qed
 
 (* The same for a function without parameters, such as main. *)
@@ -496,21 +619,24 @@ corollary erase_ghost_module_simulation_noargs:
       and ng: "FI_Ghost funInfo = NotGhost"
       and noargs: "FI_TmArgs funInfo = []" and notyargs: "FI_TyArgs funInfo = []"
       and run: "interp_function_call d fuel state fnName [] [] = Inr (newState, retVal)"
-  shows "\<exists>erased.
-           make_interp_state world externs externAlloc (erase_ghost_module m) = Inr erased
-         \<and> interp_function_call d fuel erased fnName [] []
-             = Inr (erased \<lparr> IS_World := IS_World newState \<rparr>, retVal)"
+  shows "make_interp_state world externs externAlloc (erase_ghost_module m)
+         = Inr (erase_ghost_state (CM_TyEnv m) state)"
+    and "interp_function_call d fuel (erase_ghost_state (CM_TyEnv m) state) fnName [] []
+         = Inr (erase_ghost_state (CM_TyEnv m) newState, retVal)"
 proof -
   let ?ft = "TE_Functions (CM_TyEnv m)"
-  have "\<exists>erased.
-          make_interp_state world externs externAlloc (erase_ghost_module m) = Inr erased
-        \<and> interp_function_call d fuel erased fnName []
-            (erase_ghost_args ?ft fnName (map (erase_ghost_term ?ft) []))
-            = Inr (erased \<lparr> IS_World := IS_World newState \<rparr>, retVal)"
-    by (rule erase_ghost_module_simulation
+  show "make_interp_state world externs externAlloc (erase_ghost_module m)
+        = Inr (erase_ghost_state (CM_TyEnv m) state)"
+    by (rule make_interp_state_erase_ghost[OF closed norm mk])
+  have "interp_function_call d fuel (erase_ghost_state (CM_TyEnv m) state) fnName []
+          (erase_ghost_args ?ft fnName (map (erase_ghost_term ?ft) []))
+        = Inr (erase_ghost_state (CM_TyEnv m) newState, retVal)"
+    by (rule erase_ghost_module_simulation(2)
                [OF wt closed norm externs_ok externs_okE mk fi ng _ _ _ _ _ run])
        (simp_all add: noargs notyargs)
-  thus ?thesis by (simp add: erase_ghost_args_def fi)
+  thus "interp_function_call d fuel (erase_ghost_state (CM_TyEnv m) state) fnName [] []
+        = Inr (erase_ghost_state (CM_TyEnv m) newState, retVal)"
+    by (simp add: erase_ghost_args_def fi)
 qed
 
 end
