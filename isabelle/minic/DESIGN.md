@@ -3414,7 +3414,10 @@ Deferred:
   which the composition does not use. The second says that
   a call that succeeds in the state of a closed, well-typed module `m`
   succeeds in the state of `erase_ghost_module m`, at the same fuel, with
-  the same return value and the same final world; it asks for the extern
+  the same return value, and that its final state is the state of
+  `erase_ghost_module m` with the final world of the call in `m` (a call
+  made at module scope changes only the world:
+  `make_interp_state_call_world_only`); it asks for the extern
   contract at both signatures, and section 6.2 has the lemma that gives
   the erased one from the full one. What stays outside the theorem: the
   three facts about elaborator output that `compile_modules` checks at

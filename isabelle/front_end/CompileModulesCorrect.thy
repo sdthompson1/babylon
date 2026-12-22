@@ -165,16 +165,16 @@ proof -
   qed
 
   \<comment> \<open>From N to E: ghost erasure.\<close>
-  have "\<exists>stE stE'. make_interp_state w coreExterns externAlloc ?E = Inr stE
-          \<and> interp_function_call d fuel stE mainName [] [] = Inr (stE', v)
-          \<and> IS_World stE' = IS_World st'"
+  have "\<exists>stE. make_interp_state w coreExterns externAlloc ?E = Inr stE
+          \<and> interp_function_call d fuel stE mainName [] []
+              = Inr (stE \<lparr> IS_World := IS_World st' \<rparr>, v)"
     by (rule erase_ghost_module_simulation_noargs[OF wt closed norm _ _ mk main ng
               noargs notyargs run])
        ((rule contract; assumption), (rule contractE; assumption))
   then obtain stE stE' where mkE: "make_interp_state w coreExterns externAlloc ?E = Inr stE"
     and runE: "interp_function_call d fuel stE mainName [] [] = Inr (stE', v)"
     and worldE: "IS_World stE' = IS_World st'"
-    by blast
+    by auto
   have wtE: "core_module_well_typed ?E" by (rule erase_ghost_module_well_typed[OF wt norm])
   have closedE: "core_module_closed ?E" by (rule core_module_closed_erase_ghost_module[OF closed])
   have gfE: "core_module_ghost_free ?E" by (rule erase_ghost_module_ghost_free)
