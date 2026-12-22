@@ -46,7 +46,7 @@
 
 set -u
 
-MAIN="isabelle/export/Babylon.CodeExport/code/export1/Main"
+MAIN="build/babv"
 CASES_DIR="test/cases/codegen"
 TEST_MODULE="test/test-support-0.1/src/Test.b"
 TEST_C="test/test-support-0.1/src/Test.c"

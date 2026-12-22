@@ -20,7 +20,7 @@
 #   (run from the root directory; FILTER restricts to tests whose path
 #   contains FILTER)
 
-MAIN="isabelle/export/Babylon.CodeExport/code/export1/Main"
+MAIN="build/babv"
 CASES_DIR="test/cases"
 TEST_MODULE="test/test-support-0.1/src/Test.b"
 TIMEOUT=60

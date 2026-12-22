@@ -18,6 +18,29 @@
 #      (PREFIX variable also supported -- see above)
 #
 #
+# The verified compiler (`babv`):
+#
+#   None of these is part of `make all`: they need Isabelle 2025
+#   (`isabelle`) and GHC (`ghc`) on the PATH. See isabelle/README.md.
+#
+#   `make babv` -- checks the Isabelle theories (isabelle/), exports the
+#      Haskell code generated from them to `build/babv-export`, and
+#      compiles it with the driver (isabelle/driver/) to `build/babv`.
+#      Also builds `build/minic-example`, a small program used by
+#      `make check-babv`. The first run checks every proof, which takes
+#      a long time; after that the theories are only rechecked when a
+#      `.thy` file or isabelle/ROOT has changed.
+#
+#   `make install-babv` -- install the `babv` command to /usr/local/bin/
+#      (PREFIX variable also supported, as for `make install`)
+#
+#   `make uninstall-babv` -- removes the installed `babv` command if
+#      present (PREFIX variable also supported)
+#
+#   `make check-babv` -- run the tests of `babv` (needs gcc; see the
+#      rule below for the scripts it runs)
+#
+#
 # Demos/Examples:
 #
 #   `make chess` -- builds the chess demo (requires libsdl).
@@ -94,6 +117,20 @@ COVERAGE_EXE := build/$(BINARY_NAME).coverage
 # Install location
 PREFIX := /usr/local
 
+# The verified compiler (babv)
+ISABELLE := isabelle
+GHC := ghc
+BABV_NAME := babv
+BABV_EXE := build/$(BABV_NAME)
+MINIC_EXAMPLE_EXE := build/minic-example
+BABV_EXPORT_DIR := build/babv-export
+BABV_EXPORT_STAMP := build/babv-export.stamp
+BABV_VERSION_HS := build/babv-gen/Babv/Version.hs
+BABV_THYS := isabelle/ROOT $(wildcard isabelle/*/*.thy)
+BABV_DRIVER_SRCS := $(wildcard isabelle/driver/Babv/*.hs)
+BABV_GHC_FLAGS := -O -XStrictData -i$(BABV_EXPORT_DIR) -iisabelle/driver -ibuild/babv-gen \
+	-outputdir build/babv-obj
+
 # File patterns
 SRCS := $(wildcard src/*.c)
 DEBUG_OBJS := $(patsubst src/%.c,build/debug/%.o,$(SRCS))
@@ -112,7 +149,8 @@ COVERAGE_DEPS := $(patsubst src/%.c,build/coverage/%.d,$(SRCS))
 	package-tests package-tests-valgrind \
 	packages \
 	chess verify-chess \
-	install uninstall
+	install uninstall \
+	babv install-babv uninstall-babv check-babv
 
 # Default build
 all: release
@@ -184,6 +222,53 @@ install: $(RELEASE_EXE)
 
 uninstall:
 	rm -f $(PREFIX)/bin/$(BINARY_NAME)
+
+
+#
+# The verified compiler (babv)
+#
+
+babv: $(BABV_EXE) $(MINIC_EXAMPLE_EXE)
+
+# Check the theories and export the generated Haskell code. The old export
+# is removed first, so that no module of an earlier export stays behind.
+# (-p 3 drops the directories Babylon.CodeExport/code/export1 from the
+# names of the exported files.)
+$(BABV_EXPORT_STAMP): $(BABV_THYS)
+	@mkdir -p $(@D)
+	rm -rf $(BABV_EXPORT_DIR)
+	$(ISABELLE) export -d isabelle -O $(BABV_EXPORT_DIR) -p 3 -x 'Babylon.CodeExport:code/**' Babylon
+	touch $@
+
+# The version string is written in one place, src/version.h.
+$(BABV_VERSION_HS): src/version.h
+	@mkdir -p $(@D)
+	sed -n 's/^#define VERSION_STRING \(".*"\)$$/module Babv.Version (versionString) where\nversionString :: String\nversionString = \1/p' $< > $@
+
+# -XStrictData: without it, the source locations that the generated parser
+# computes are kept as unevaluated thunks for the whole run.
+$(BABV_EXE): $(BABV_EXPORT_STAMP) $(BABV_DRIVER_SRCS) $(BABV_VERSION_HS)
+	$(GHC) $(BABV_GHC_FLAGS) -main-is Babv.Main -o $@ isabelle/driver/Babv/Main.hs
+	@touch $@
+
+# The printer of the hand-written MiniC examples (isabelle/minic/check_example.sh).
+# It shares the object files of babv, so it is built after it.
+$(MINIC_EXAMPLE_EXE): $(BABV_EXE)
+	$(GHC) $(BABV_GHC_FLAGS) -main-is Babv.MiniCExample -o $@ isabelle/driver/Babv/MiniCExample.hs
+	@touch $@
+
+install-babv: $(BABV_EXE)
+	install -d $(PREFIX)/bin
+	install -m755 $(BABV_EXE) $(PREFIX)/bin/$(BABV_NAME)
+
+uninstall-babv:
+	rm -f $(PREFIX)/bin/$(BABV_NAME)
+
+check-babv: $(BABV_EXE) $(MINIC_EXAMPLE_EXE)
+	test/isabelle_test.sh
+	test/isabelle_codegen_test.sh
+	isabelle/minic/check_example.sh
+	@echo "All babv tests passed!"
 
 
 #

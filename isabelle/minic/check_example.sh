@@ -32,7 +32,7 @@
 set -u
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-MAIN="$ROOT/isabelle/export/Babylon.CodeExport/code/export1/Main"
+MAIN="$ROOT/build/minic-example"
 TEST_C="$ROOT/test/test-support-0.1/src/Test.c"
 ARRAY_C="$ROOT/packages/coretypes/src/Array.c"
 WORK="${TMPDIR:-/tmp}/minic-check"
@@ -61,7 +61,7 @@ for NAME in "${NAMES[@]}"; do
     C="$WORK/$NAME-$MODE.c"
     EXPECTED="$WORK/$NAME.expected"
     rm -f "$C" "$EXPECTED"
-    if ! "$MAIN" --minic "--uninit=$MODE" "$NAME" "$C" "$EXPECTED"; then
+    if ! "$MAIN" "--uninit=$MODE" "$NAME" "$C" "$EXPECTED"; then
         fail "$NAME ($MODE): Main --minic"
         continue
     fi
