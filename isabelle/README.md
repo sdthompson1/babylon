@@ -1,53 +1,139 @@
 This directory contains Isabelle code for a (very early version of) a
-verified Babylon compiler. Currently it implements the compiler "front
-end" (lexer, parser, module loader and renamer) together with an
-elaborator which converts the input program into a typechecked "Core"
-language.
+verified Babylon compiler. It implements the compiler "front end"
+(lexer, parser, module loader and renamer), an elaborator which
+converts the input program into a typechecked "Core" language, and a
+code generator from Core to MiniC, a small subset of C. The design of
+the code generator and the theorems about it are described in
+`minic/DESIGN.md`.
 
-To build this, you can use the following Isabelle command:
+The compiler is run through a command named `babv` ("Babylon
+verified"): a small Haskell driver (in `driver/`) around the Haskell
+code that Isabelle generates from the theories.
 
-```
-isabelle export -d. -x Babylon.CodeExport:code/** Babylon
-```
 
-(Note: the `isabelle` executable can be found in the `bin` directory
-of your [Isabelle](https://isabelle.in.tum.de/) distribution. At the
-time of writing I am using Isabelle 2025 for Linux.)
+# Building
 
-The above `isabelle` command will create Haskell code in
-`export/Babylon.CodeExport/code/export1/`. You can then copy (or
-symlink) the provided `Main.hs` into that directory, then `cd` to that
-directory and run
-
-```
-ghc -O Main.hs
-```
-
-This will create an executable named `Main`, which can be run as
-follows:
+You need [Isabelle](https://isabelle.in.tum.de/) (at the time of
+writing I am using Isabelle 2025 for Linux; the `isabelle` executable
+is in the `bin` directory of the distribution) and
+[GHC](https://www.haskell.org/ghc/) (9.6 is known to work; only the
+libraries that come with GHC are used). Both `isabelle` and `ghc` must
+be on your `PATH`. Then, from the root of the repository:
 
 ```
-./Main Foo.b Bar.b ...
+make babv
 ```
 
-Each filename given on the command line is read as the source code of
-one Babylon module. The first module on the command line is the root
-module for the compilation. Each module's name (in the source text)
-must correspond to the filename, e.g. `dir/Foo.b` must be the module
-`Foo`.
+This runs
 
-Alternatively, a module name can be given explicitly by writing an
-argument in the form `Name=filename`, e.g. `A.B.C=dir/C.b`. This is
-needed for modules with dotted names.
+```
+isabelle export -d isabelle -O build/babv-export -p 3 -x 'Babylon.CodeExport:code/**' Babylon
+```
 
-`Main` can also print one of the hand-written MiniC programs (the
-target language of the verified code generator, see `minic/DESIGN.md`)
-as C: `./Main --minic example example.c example.expected`
-(`--uninit=omit` after `--minic` prints the `MS_Uninit` statement as
-nothing instead of a `memset` to zero; see `minic/DESIGN.md`, section
-11.2). The script `minic/check_example.sh` compiles and runs the result,
-in both modes, and compares its output with the expected one.
+which checks every theory and proof of the session `Babylon` and writes
+the generated Haskell modules to `build/babv-export`, and then compiles
+them, together with the driver, to the executable `build/babv`. (It
+also builds `build/minic-example`, see below.) Checking the proofs takes
+a long time; it is only done again when a `.thy` file or `ROOT` has
+changed.
 
-The program runs the front end and elaborator on the given modules. If
-everything succeeds it prints `Success`; otherwise the error messages
-are printed to stderr and the exit code is nonzero.
+`make install-babv` copies `babv` to `/usr/local/bin` (or to
+`$PREFIX/bin`, as in `make install-babv PREFIX=$HOME`), and
+`make uninstall-babv` removes it.
+
+To check the proofs without building `babv`, run
+`isabelle build -d. -v Babylon` in this directory.
+
+
+# Running
+
+`babv` has the command line of `bab`, the C implementation of the
+compiler, restricted to three commands:
+
+```
+babv translate [options]
+babv help [command]
+babv version
+```
+
+`babv translate` reads a Babylon package as `bab translate` does (see
+`docs/package.md`): the root package is the one whose `package.toml` is
+in the build root, and its dependencies are searched for in the
+directories given with `-p`, then in the `paths` of the `[packages]`
+section of `babylon.toml` (in `$XDG_CONFIG_HOME/babylon`, or in
+`$HOME/.config/babylon`; the other sections of that file are not used,
+and it need not exist). The options are:
+
+```
+  -r, --root <path>            Specify build root directory (default '.')
+  -p, --package-path <path>    Specify a directory to search for dependency packages
+                               (multiple -p options may be given)
+  -o, --output-path <path>     Set the output path (default: '<build-root>/buildv')
+      --uninit=memset|omit     Whether the unused bytes of a datatype value are set
+                               to zero (memset) or left as they are (omit, the default)
+```
+
+For example, from the root of the repository,
+
+```
+build/babv translate -r packages/example01-hello -p packages
+```
+
+writes `packages/example01-hello/buildv/c/example01-hello.c`.
+
+Differences from `bab translate`:
+
+ - The output is one C file for the whole program,
+   `<output-path>/c/<root package name>.c`, not one file per module. It
+   contains the C `main` function. The names of the Babylon functions in
+   it are the ones described in `docs/c-interface.md`.
+
+ - The root package must have both a `main-module` and a
+   `main-function`. A library package, or a package whose `main` is
+   written in C, cannot be translated yet.
+
+ - The `[system-packages]` section of `package.toml` is not used
+   (`pkg-config` is not run), and `babylon.toml` is not created if it
+   does not exist.
+
+ - The error messages are different, and not every error that `bab`
+   reports is reported: there is no verifier, and `babv` checks only
+   what a compiler has to check.
+
+Nothing is printed on success. The exit status is 0 on success, 1 if
+the program has an error or a file is missing or malformed, and 3 if
+`babv` itself fails with an exception.
+
+To make an executable, compile the C file with a C compiler together
+with the C files of the modules that have `extern` functions, e.g. (for
+the example above)
+
+```
+gcc -std=c99 packages/example01-hello/buildv/c/example01-hello.c \
+    packages/io/src/Console.c
+```
+
+(`babv compile`, which would do this, does not exist yet.)
+
+
+# Testing
+
+`make check-babv` (from the root of the repository) builds `babv` if
+necessary and runs:
+
+ - `test/isabelle_test.sh`: `babv translate` on the test cases of the C
+   compiler (`test/cases`), checking only whether it succeeds or fails;
+
+ - `test/isabelle_codegen_test.sh`: the tests in `test/cases/codegen`
+   are translated, compiled with `gcc`, and run, and their output is
+   compared with the expected output;
+
+ - `test/isabelle_package_test.sh`: `babv translate` on the packages of
+   `test/package_tests` and on the examples in `packages`;
+
+ - `minic/check_example.sh`: this uses the second executable,
+   `build/minic-example`, which prints one of the hand-written MiniC
+   programs of `minic/MiniCExample.thy` as C
+   (`build/minic-example example example.c example.expected`); the
+   script compiles and runs the result and compares its output with the
+   expected one.

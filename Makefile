@@ -57,7 +57,8 @@
 #
 #   `make mostlyclean` -- same as `make clean` except that
 #      packages/*/build folders (created by `make packages`
-#      or `make chess`) are left in place.
+#      or `make chess`) and packages/*/buildv folders (created
+#      by `babv translate`) are left in place.
 #
 #
 # Testing:
@@ -279,7 +280,7 @@ mostlyclean:
 	rm -rf build gcov test/output_tmp
 
 clean: mostlyclean
-	rm -rf packages/*/build
+	rm -rf packages/*/build packages/*/buildv
 
 
 #

@@ -158,6 +158,15 @@ folder, and/or look at the `example` directories under
 [packages](packages) (reading these in numerical order will provide a
 tutorial of sorts).
 
+The Isabelle implementation (work in progress) can be built as well, if
+Isabelle 2025 and GHC are installed: `make babv` checks the proofs and
+creates an executable `build/babv` ("Babylon verified"). It has the
+command line of `bab`, but so far only the `translate` command, which
+turns a Babylon package into a single C file: for example,
+`build/babv translate -r packages/example01-hello -p packages`. There
+is no verifier in it yet. See [isabelle/README.md](isabelle/README.md)
+for details; `make check-babv` runs its tests.
+
 
 # Further Info
 

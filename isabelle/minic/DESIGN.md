@@ -127,10 +127,10 @@ the error messages and the two checks on `main` (section 3.8).
 `compile_modules_elab` and `compile_modules_correct`, and
 `front_end/CompileModulesNoLeak.thy` the third, `compile_modules_no_leak`
 (section 8.1).
-`front_end/CodeExport.thy` has `run_compiler` (the front end, then
+`front_end/CodeExport.thy` has `compile_packages` (the front end, then
 `compile_modules`) and exports it, `print_program`, `extern_clashes` and
-`minic_examples` to Haskell; the driver `isabelle/Main.hs` runs them
-(section 11.1).
+`minic_examples` to Haskell; the driver in `isabelle/driver` runs them
+(`babv` and `minic-example`, section 11.1).
 
 
 ## 1. The MiniC language
@@ -1213,9 +1213,11 @@ the globals zero-filled, call `main`, return its `int`.
 is the `MFun` above; `check_main` requires `mainName` to be in
 `CM_Functions` and `TE_Functions` with no type parameters, no parameters
 and return type `{}`, else `CGE_MainMissing` or `CGE_MainWrongType`. The
-Core name of the root module's `main` is `main:Root.main`: the loader puts
-the modules into a package named `main` (`run_compiler` in
-`CodeExport.thy`).
+Core name of the main function is `pkg/Mod.f`, for the root package
+`pkg`, its `main-module` `Mod` and its `main-function` `f` (from
+`package.toml`; `compile_packages` in `CodeExport.thy` puts the name
+together): the loader names a module by its package and its name within
+the package (section 3.9).
 
 **The checks on `main` before the generator (`CompileModules.thy`).**
 `check_main` sees the erased module, and that is too late for the user's
@@ -1265,7 +1267,13 @@ module's interface and implementation it has the entry `(DF_Name df,
 cname)`, with `cname = DF_ExternName df` if given and the unqualified name
 otherwise (`unqualify`, as `get_extern_name` in `codegen.c`). The renamer
 (`front_end/BabRenamer.thy`) has already replaced `DF_Name` by the
-qualified name `Mod.name`, which is exactly the key `elab_function_decl`
+qualified name `Mod.name`, where `Mod` is the full name of the module:
+the loader (`bab_loader/BabLoader.thy`, `full_module_name`) writes it as
+`package/Module`, with the slash that `bab` and `docs/c-interface.md`
+use, so that the C names of the generated functions are the same as
+`bab`'s (`ChessLogic.f` of the package `chess` is `chess/ChessLogic.f`,
+printed as `chesszsChessLogicz_f`, section 11.2). The qualified name is
+exactly the key `elab_function_decl`
 (`ElabDecl.thy`) uses for `TE_Functions` and `CM_Functions`, so the map
 agrees with the elaborator's naming without touching the elaborator or any
 of its theorems (the string hoisting that `elab_program` applies first
@@ -3086,7 +3094,7 @@ generator (and `src/codegen.c`) with it. Most are also rules of the C
 verifier; the agreement between Core and the verifier is by inspection,
 since nothing about the verifier is formalised.
 
-**The pipeline order.** `run_compiler` (`CodeExport.thy`) runs the front
+**The pipeline order.** `compile_packages` (`CodeExport.thy`) runs the front
 end and then `compile_modules` (`CompileModules.thy`), which runs: the
 check of extern C names, elaboration, the check of the declaration of
 `main`, link, normalization, the check of the Core signature of `main`
@@ -3464,37 +3472,61 @@ Deferred:
 
 ### 11.1 Building, printing, compiling, running
 
-From `isabelle/`, the full build with export (it checks every theory,
-including the `eval` of the examples, and writes the Haskell code):
+From the root of the repository, the full build (it checks every theory,
+including the `eval` of the examples, writes the Haskell code and
+compiles it with the driver):
 
-    isabelle export -d. -x 'Babylon.CodeExport:code/**' Babylon
-    cd export/Babylon.CodeExport/code/export1 && cp ../../../../Main.hs . && ghc -O Main.hs
+    make babv
 
-Then, from the root of the repository:
+The rule runs `isabelle export -d isabelle -O build/babv-export -p 3 -x
+'Babylon.CodeExport:code/**' Babylon` (after removing the previous
+export, and only if a `.thy` file or `ROOT` is newer than the last one),
+then `ghc -O -XStrictData` on the driver, `isabelle/driver/Babv/*.hs`,
+with `build/babv-export` on the include path and the object files in
+`build/babv-obj`. Without `-XStrictData` the source locations that the
+generated parser computes stay unevaluated for the whole run, which
+costs several times the memory. There are two executables: `build/babv`,
+the compiler, and `build/minic-example`, the printer of the hand-written
+examples. `isabelle/README.md` describes `babv` for its users.
 
+Then:
+
+    make check-babv                              # everything below
     ./isabelle/minic/check_example.sh            # all examples
     ./isabelle/minic/check_example.sh example    # one of them
     ./test/isabelle_codegen_test.sh [FILTER]     # the codegen tests (section 11.5)
 
-The compiler mode of the driver is
+The compiler is
 
-    Main [--uninit=memset|omit] [-o out.c] [Name=]Root.b [[Name=]Other.b ...]
+    babv translate [-r root] [-p package-path]... [-o output-path] [--uninit=memset|omit]
 
-which runs `run_compiler` (`CodeExport.thy`: the front end, then
-`compile_modules`, whose steps are listed in section 10), then
-`extern_clashes` on the generated program, reporting each clash on stderr
-and exiting with status 1 if there are any, and, if `-o` was given,
-prints the program to the file with the chosen `MS_Uninit` mode. Without
-`-o` it reports success or failure only; `test/isabelle_test.sh` runs it
-that way on its test cases (section 11.5), so the generator and the clash
-check are exercised on all of them.
+with the command line of `bab translate` (`src/main.c`). The driver
+reads the root package (`package.toml` in the root) and its dependencies
+as `bab` does (a port of `src/package.c`, in `Babv/Package.hs`; the
+search path is the `-p` directories and then `paths` of `[packages]` in
+`babylon.toml`), and makes of each package a `RawPackage`
+(`BabLoader.thy`) with every module under its `src`, each with its file
+name for the error messages and its text, which is read only if the
+loader asks for it. It then runs `compile_packages` (`CodeExport.thy`:
+the front end, then `compile_modules`, whose steps are listed in section
+10) with the exported modules and the main module of the root package
+as the root modules, and `main-module` and `main-function` as the main
+function; a root package without both is refused. Then it runs
+`extern_clashes` on the generated program, reporting each clash on
+stderr and exiting with status 1 if there are any, and prints the
+program to `<output-path>/c/<root package>.c` (default output path:
+`buildv` in the root) with the chosen `MS_Uninit` mode (default `omit`).
+The exit status is 0 on success, 1 for an error the user can put right
+(a compile error, a bad option, a missing or malformed file) and 3 for
+an uncaught exception, so that the tests can tell a crash from a
+failure.
 
 `check_example.sh` runs, for each example `NAME` (by default `example` and
 `example_array`, the two entries of `minic_examples` in
 `MiniCExample.thy`) and each `MODE` in `memset`, `omit` (the two ways of
 printing `MS_Uninit`, section 11.2):
 
-    isabelle/export/Babylon.CodeExport/code/export1/Main --minic --uninit=MODE NAME NAME-MODE.c NAME.expected
+    build/minic-example --uninit=MODE NAME NAME-MODE.c NAME.expected
 
 which first runs `extern_clashes` (section 3.9) on the program, reporting
 each clash on stderr and exiting with status 1 if there are any, and
@@ -3508,7 +3540,7 @@ mode `-Wno-uninitialized -Wno-maybe-uninitialized` is added: that mode
 copies a variant with never-written bytes, which is the warning the
 `memset` mode exists to avoid (section 11.4), and the point of checking it
 is that the output is still right. (`--uninit=` may be left out of a
-`Main --minic` call; the default is `memset`.) The files are left in
+`minic-example` call; the default there is `memset`.) The files are left in
 `$TMPDIR/minic-check` (default `/tmp/minic-check`) for inspection. This
 script checks the semantics and the printer against a C compiler, on
 programs whose result the interpreter has computed; the generator is
@@ -3573,7 +3605,11 @@ definitions. Conventions:
   them, and zero and "whatever was there" are both C states that `MB_Undef`
   stands for. Putting the choice in the printer keeps it out of the
   generator (which just emits `MS_Uninit`) and out of the proofs. The
-  driver's `--uninit=memset|omit` selects it (section 11.1).
+  option `--uninit=memset|omit` of the two drivers selects it (section
+  11.1). `minic-example` prints with `default_print_opts` (`UP_Memset`)
+  unless told otherwise; `babv translate` prints with `UP_Omit` unless
+  told otherwise, which is what `bab` generates (`codegen_variant` writes
+  no `memset`).
 - **Shifts** are the helpers `bab_shl_<ty>`/`bab_shr_<ty>` of section 5.3
   (the idiom of `shift_binop` in `codegen.c`), taking the count as a
   `uint64_t`. **`CB_Max`** is the helper `bab_max_<ty>`, except at file
@@ -3716,8 +3752,11 @@ the end-to-end oracle of the generator: for every test program in
 `test/cases/codegen` (the single `.b` files and the `multi.txt`
 directories with `Main.b` as root, exactly as `isabelle_test.sh`
 enumerates them) and for each `MS_Uninit` mode (`memset`, `omit`) it
-compiles the program together with `test/test-support-0.1/src/Test.b` to
-one `.c` file with `Main -o`, compiles that with `gcc -std=c99` and the
+makes a package of the program as `run_test` in `test/run_tests.sh` does
+(`package.toml` from `test/package_template.toml`, the sources linked
+into `src/`; the module `Test` comes from the package
+`test/test-support-0.1`), translates it to one `.c` file with
+`babv translate`, compiles that with `gcc -std=c99` and the
 flags of section 11.3 at `-O0` and at `-O2`, links it against `Test.c`,
 runs it, and requires exit status 0, an empty stderr and a stdout equal
 to the test's `.output` file with the `//` comments stripped (as
@@ -3737,13 +3776,24 @@ behaviour that happens to give the right output. Compiling a generated
 file with `gcc -fsanitize=undefined` does; `EmptyArrayCast.b` is a test
 whose point shows only that way (section 10).
 
-`test/isabelle_test.sh` runs the compiler without `-o` on the tests of
-the `codegen`, `parser`, `renamer`, `typechecker` and `verifier`
+`test/isabelle_test.sh` runs `babv translate` in the same way on the
+tests of the `codegen`, `parser`, `renamer`, `typechecker` and `verifier`
 directories and checks only whether it succeeds. In the first four it
 expects failure on exactly the tests that have a `.errors` file; in
 `verifier` it expects success on exactly the tests whose root module
 defines `main` (`compile_modules` requires one, as `bab compile` does,
 and nothing on the Isabelle side verifies).
+
+`test/isabelle_package_test.sh` is about the driver's reading of
+packages. It runs `babv translate` on the six packages of
+`test/package_tests` (the tests of `bab`'s package loader), checking the
+exit status against a table in the script: `diamond_import` succeeds
+(two versions of a dependency are asked for, and the higher is used);
+two fail on their TOML; three fail because their root package has no
+`main-function`. It also translates the example packages
+`example01-hello` to `example14-gcd` and `chess` (with its dependencies
+`gfx-engine` and `coretypes`) and requires that `gcc -std=c99
+-fsyntax-only` accepts each C file.
 
 A second oracle, running the generated MiniC in the interpreter, does not
 exist; section 10 records what it needs.
