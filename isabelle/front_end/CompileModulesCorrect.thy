@@ -165,16 +165,16 @@ proof -
   qed
 
   \<comment> \<open>From N to E: ghost erasure.\<close>
-  have "\<exists>stE stE'. make_interp_state w coreExterns externAlloc ?E = Inr stE
-          \<and> interp_function_call d fuel stE mainName [] [] = Inr (stE', v)
-          \<and> IS_World stE' = IS_World st'"
-    by (rule erase_ghost_module_simulation_noargs[OF wt closed norm _ _ mk main ng
+  define stE where "stE = erase_ghost_state ?env st"
+  define stE' where "stE' = erase_ghost_state ?env st'"
+  have mkE: "make_interp_state w coreExterns externAlloc ?E = Inr stE"
+    unfolding stE_def by (rule make_interp_state_erase_ghost[OF closed norm mk])
+  have runE: "interp_function_call d fuel stE mainName [] [] = Inr (stE', v)"
+    unfolding stE_def stE'_def
+    by (rule erase_ghost_module_simulation_noargs(2)[OF wt closed norm _ _ mk main ng
               noargs notyargs run])
        ((rule contract; assumption), (rule contractE; assumption))
-  then obtain stE stE' where mkE: "make_interp_state w coreExterns externAlloc ?E = Inr stE"
-    and runE: "interp_function_call d fuel stE mainName [] [] = Inr (stE', v)"
-    and worldE: "IS_World stE' = IS_World st'"
-    by blast
+  have worldE: "IS_World stE' = IS_World st'" by (simp add: stE'_def)
   have wtE: "core_module_well_typed ?E" by (rule erase_ghost_module_well_typed[OF wt norm])
   have closedE: "core_module_closed ?E" by (rule core_module_closed_erase_ghost_module[OF closed])
   have gfE: "core_module_ghost_free ?E" by (rule erase_ghost_module_ghost_free)

@@ -3408,10 +3408,22 @@ Deferred:
   composition takes: `match_compile_module_simulation_noargs`
   (`core_passes/MatchCompilePassSimulation.thy`) and
   `erase_ghost_module_simulation_noargs`
-  (`ghost_erasure/EraseGhostModuleSimulation.thy`). The second says that
+  (`ghost_erasure/EraseGhostModuleSimulation.thy`). Each is the case
+  without arguments of a theorem about a call with arguments
+  (`match_compile_module_simulation`, `erase_ghost_module_simulation`),
+  which the composition does not use. The second says that
   a call that succeeds in the state of a closed, well-typed module `m`
   succeeds in the state of `erase_ghost_module m`, at the same fuel, with
-  the same return value and the same final world; it asks for the extern
+  the same return value. Like the first, it gives the two states as
+  functions of the states of `m`: the state of `erase_ghost_module m` is
+  `erase_ghost_state` of the state of `m` (the functions that are not
+  ghost, erased, and the constructor tables of the erased environment;
+  `make_interp_state_erase_ghost`), and the final state is
+  `erase_ghost_state` of the final state in `m`. The function describes
+  the erased run only at module scope, where there is no frame and the
+  store is empty (a call made there changes only the world:
+  `make_interp_state_call_world_only`); inside a function the two runs
+  are related by `state_erased`. The theorem asks for the extern
   contract at both signatures, and section 6.2 has the lemma that gives
   the erased one from the full one. What stays outside the theorem: the
   three facts about elaborator output that `compile_modules` checks at
