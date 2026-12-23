@@ -1,7 +1,5 @@
--- The compiler's configuration file, babylon.toml, of which babv uses one
--- thing: the directories to search for packages (paths in [packages]).
--- The file is the one of the C compiler (src/config_file.c), which has more
--- in it; the rest is not looked at, but the whole file has to parse.
+-- Read the package search path (packages.paths) out of the compiler's config file
+-- (babylon.toml). Other entries in the file are ignored for now.
 
 module Babv.Config
   ( configPackagePaths

@@ -1,14 +1,15 @@
--- Things that every part of the driver needs: the conversion between
--- Haskell strings and the strings of the Isabelle-generated code, files
--- read and written as bytes, and the two ways the driver ends a failed run.
+-- Miscellaneous helper functions used throughout the "babv" driver.
 --
--- Two kinds of String occur in the driver. A "byte string" has one Char
--- (0-255) per byte: the contents of a source file, the generated C, and
--- every string given to or returned by the generated code. A "text string"
--- is what the Haskell libraries use for file names and command line
--- arguments: bytes decoded with the file system encoding, in which every
--- byte sequence can be decoded and encoded back unchanged. textToBytes and
--- bytesToText convert between the two.
+-- The driver uses two kinds of String:
+--  1) A "byte string" is a sequence of bytes from 0-255, represented as
+--     Chars. This is used for the contents of source files, the
+--     generated C code, and any strings passed to or from Isabelle.
+--  2) A "text string" is a normal String composed of Unicode characters.
+--     This is what the Haskell libraries expect, and is used for filenames
+--     and command line arguments.
+-- "textToBytes" and "bytesToText" convert between the two. These use the
+-- file system encoding, in which every byte sequence can be decoded and
+-- encoded back again unchanged.
 
 module Babv.Base
   ( toIsabelleString
@@ -53,15 +54,15 @@ unmakeChar (Str.Char b0 b1 b2 b3 b4 b5 b6 b7) =
                | (b, n) <- zip [b0, b1, b2, b3, b4, b5, b6, b7]
                                [1, 2, 4, 8, 16, 32, 64, 128] ]
 
--- A byte string as a string of the generated code, and back.
+-- Convert a byte string to Isabelle's format, and back again.
 toIsabelleString :: String -> [Str.Char]
 toIsabelleString = map makeChar
 
 fromIsabelleString :: [Str.Char] -> String
 fromIsabelleString = map unmakeChar
 
--- The bytes of a text string (a file name, a command line argument, a
--- string of a TOML file) in the file system encoding, and back.
+-- Convert text strings to byte strings, and back again, using the
+-- filesystem encoding.
 textToBytes :: String -> IO String
 textToBytes text = do
   enc <- getFileSystemEncoding
@@ -72,8 +73,8 @@ bytesToText bytes = do
   enc <- getFileSystemEncoding
   withCAStringLen bytes (GHC.Foreign.peekCStringLen enc)
 
--- Make a handle (stderr) write text strings as the bytes they came from:
--- a file name is printed exactly as it is on disk, whatever the locale.
+-- Make a handle (stderr) write text strings as the bytes they came from.
+-- This allows a file name to be printed exactly as it is on disk, whatever the locale.
 useFileSystemEncoding :: Handle -> IO ()
 useFileSystemEncoding h = getFileSystemEncoding >>= hSetEncoding h
 
@@ -84,17 +85,18 @@ useFileSystemEncoding h = getFileSystemEncoding >>= hSetEncoding h
 readBinaryFile :: FilePath -> IO String
 readBinaryFile path = withBinaryFile path ReadMode hGetContents'
 
--- Read a file whose strings are used as file names (a TOML file): as a
+-- Read a file whose strings are used as filenames (e.g. a TOML file), as a
 -- text string.
 readTextFile :: FilePath -> IO String
 readTextFile path = readBinaryFile path >>= bytesToText
 
+-- Write a byte string to a file, as raw bytes.
 writeBinaryFile :: FilePath -> String -> IO ()
 writeBinaryFile path text = withBinaryFile path WriteMode (\h -> hPutStr h text)
 
--- End the run because of something the user can put right (a compile
--- error, a bad option, a missing or malformed file): the message on stderr,
--- exit status 1.
+-- Print the given message to stderr, then exit with status 1. Used for
+-- errors that the user can put right (e.g. compile errors, bad command line
+-- syntax, missing or malformed file).
 failWith :: String -> IO a
 failWith msg = do
   hPutStrLn stderr msg
@@ -103,7 +105,7 @@ failWith msg = do
 -- Run a main program so that an uncaught exception gives exit status 3
 -- (and a message with the program's name). Without this, GHC would exit
 -- with status 1, which is also the status of an ordinary failure such as a
--- compile error; the tests could not tell a crash from a failure.
+-- compile error; the tests would then be unable to tell a crash from a failure.
 exitOnException :: String -> IO () -> IO ()
 exitOnException prog body = body `catch` handler
   where

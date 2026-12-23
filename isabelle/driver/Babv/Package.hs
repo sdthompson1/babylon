@@ -1,8 +1,4 @@
--- Packages: reading package.toml, finding the dependencies on the search
--- path, and listing the modules of each package. A port of src/package.c;
--- docs/package.md is the specification. [system-packages] is read and
--- checked like [dependencies], but nothing is done with it (pkg-config is
--- not run).
+-- Functions to read and work with Babylon package files (package.toml).
 
 module Babv.Package
   ( Package(..)
@@ -18,29 +14,29 @@ import Data.IORef
 import Data.List (find, intercalate, isSuffixOf, sort)
 import System.Directory (doesDirectoryExist, listDirectory)
 
+-- Data structure representing a package.
 data Package = Package
   { pkgName :: String
   , pkgVersion :: String
-  , pkgDeps :: [(String, String)]      -- name and minimum version
+  , pkgDeps :: [(String, String)]      -- dependencies (name and minimum version)
   , pkgPrefix :: FilePath              -- the package's directory: ends in a slash, or is ""
   , pkgExportedModules :: [String]
   , pkgMainModule :: Maybe String
   , pkgMainFunction :: Maybe String
-  , pkgModules :: [(String, FilePath)] -- every module under src: its name and its file
+  , pkgModules :: [(String, FilePath)] -- every module under src (module name and filename)
   }
 
 packageTomlName :: String
 packageTomlName = "package.toml"
 
--- A path used as a prefix: "" stays, anything else ends in a slash.
+-- Add a trailing slash to a path if needed ("" stays; anything else must end in a slash)
 addTrailingSlash :: FilePath -> FilePath
 addTrailingSlash path
   | null path || last path == '/' = path
   | otherwise = path ++ "/"
 
--- Version strings are compared component by component (the components are
--- separated by dots): two components made of digits as numbers, any other
--- two as strings.
+-- Compare two version strings. Versions are compared component-wise, where components
+-- are separated by dots.
 versionCompare :: String -> String -> Ordering
 versionCompare [] [] = EQ
 versionCompare [] _ = LT
@@ -56,6 +52,8 @@ versionCompare a b =
                ([], []) -> EQ
        r -> r
 
+-- If both components are entirely numeric digits (0-9) then they are compared
+-- as numbers, otherwise as strings.
 componentCompare :: String -> String -> Ordering
 componentCompare a b
   | all isDigit09 a && all isDigit09 b = compare (number a) (number b)
@@ -65,13 +63,15 @@ componentCompare a b
     number :: String -> Integer
     number ds = if null ds then 0 else read ds
 
+-- Package names must be non-empty and made entirely from alphanumerics, underscores
+-- and hyphens.
 validPackageName :: String -> Bool
 validPackageName name =
   not (null name) && all (\c -> isAscii c && (isAlphaNum c || c == '_' || c == '-')) name
 
--- The modules of a package: every file src/A/B/C.b is the module A.B.C.
--- Only names that a Babylon module can have are listed (letters, digits and
--- underscores in each component).
+-- Discover the modules of a package. Any file of the form src/A/B/C.b is considered
+-- to represent the module A.B.C. Only valid Babylon module names (consisting of
+-- ASCII alphanumeric characters and underscores) are included.
 listModules :: FilePath -> IO [(String, FilePath)]
 listModules prefix = do
   let src = prefix ++ "src"
@@ -93,16 +93,17 @@ listModules prefix = do
       not (null comp) && all (\c -> isAscii c && (isAlphaNum c || c == '_')) comp
     dropEnd n xs = take (length xs - n) xs
 
--- Read the [dependencies] or the [system-packages] table.
+-- Read the [dependencies] or [system-packages] table.
 readDeps :: FilePath -> Table -> IO [(String, String)]
 readDeps filename table = forM table $ \(name, v) ->
   case v of
     String version -> return (name, version)
     _ -> failWith (filename ++ ": invalid version string found for '" ++ name ++ "'")
 
--- Load the package at a prefix. Nothing if there is no package.toml there,
--- or if it is not the package (name and version) that was asked for; an
--- unreadable or malformed file ends the run.
+-- Try to load a specific package (name and version) from a given path prefix.
+-- Returns Nothing if there is no package.toml file there, or if it is not the
+-- package that was asked for.
+-- An unreadable or malformed package.toml file ends the run.
 loadPackage :: FilePath -> Maybe (String, String) -> IO (Maybe Package)
 loadPackage prefix requested = do
   let filename = prefix ++ packageTomlName
@@ -141,8 +142,8 @@ loadPackage prefix requested = do
             , pkgModules = modules
             })
 
--- A newly loaded package must have an exported module or a main module, and
--- the files of all of them.
+-- A newly loaded package must have an exported module or a main module (or both),
+-- and any mentioned modules must actually exist.
 checkExportedAndMainModules :: Package -> IO ()
 checkExportedAndMainModules package = do
   let filename = pkgPrefix package ++ packageTomlName
@@ -153,19 +154,25 @@ checkExportedAndMainModules package = do
     Just m -> failWith (filename ++ ": Module '" ++ m ++ "' not found in this package")
     Nothing -> return ()
 
--- The packages loaded so far, by name, in the order in which they were
--- first loaded.
+-- The packages loaded so far, in the order in which they were first loaded.
 type Loader = IORef [Package]
 
+-- Look up a package by name. Returns Nothing if no package by that name has
+-- been loaded yet.
 lookupPackage :: Loader -> String -> IO (Maybe Package)
 lookupPackage loader name = find ((== name) . pkgName) <$> readIORef loader
 
--- Find a package of a given name and minimum version, and load its
--- dependencies. If a package of that name is already loaded at the same or
--- a higher version, that one is the answer. Otherwise the search path is
--- searched for <name>/package.toml and <name>-<version>/package.toml, with
--- exactly that name and version, and what is found replaces the package of
--- the same name (if any): the highest minimum version wins.
+-- Load a package of a given name and minimum version, along with its dependencies.
+--  - If a package of that name is already loaded, at the same or higher version,
+--    it is returned immediately.
+--  - Otherwise, the search path is checked for <name>/package.toml or
+--    <name>-<version>/package.toml. If any of these exist, and contain a package of
+--    exactly the requested name and version, then that is used (replacing the
+--    previously loaded, lower-versioned, copy of the package, if there was one).
+-- The intention is that if a package imports some-lib v0.2, then the user should
+-- arrange for some-lib v0.2 to exist on disk. If both some-lib v0.2 and some-lib v0.4
+-- are imported (by different packages), then both should exist on disk, but the higher
+-- version is the one that gets used.
 findPackage :: Loader -> [FilePath] -> String -> String -> IO ()
 findPackage loader searchPath name version = do
   existing <- lookupPackage loader name
@@ -198,7 +205,8 @@ findPackage loader searchPath name version = do
 
 -- Load the dependencies of a package, one after the other. If one of them
 -- (through its own dependencies) replaces the package itself by a newer
--- version, the rest is skipped: the newer version has loaded its own.
+-- version, the rest are skipped (because the newer version has already
+-- loaded its own dependencies).
 loadDependencies :: Loader -> [FilePath] -> Package -> IO ()
 loadDependencies loader searchPath package = go (pkgDeps package)
   where
@@ -210,8 +218,9 @@ loadDependencies loader searchPath package = go (pkgDeps package)
         Just p | pkgVersion p == pkgVersion package -> go deps
         _ -> return ()
 
--- Load the root package (at rootPrefix) and everything it depends on.
--- Returns the root package and all the packages, the root among them.
+-- Load the root package (directly from rootPrefix/package.toml), along with everything
+-- it depends on.
+-- Returns the root package, and a list of all the packages (including the root).
 loadRootPackageAndDependencies :: FilePath -> [FilePath] -> IO (Package, [Package])
 loadRootPackageAndDependencies rootPrefix searchPath = do
   let filename = rootPrefix ++ packageTomlName

@@ -1,18 +1,21 @@
--- babv translate: from a package on disk to one C file.
+-- Implements the "translate" subcommand, which translates a Babylon program
+-- (more specifically, a root package and its dependencies) into a single C file.
 --
--- The root package (package.toml in the build root) and its dependencies
--- (found on the search path: the -p directories, then the paths of
--- babylon.toml) are read as the C compiler reads them. Every package
--- becomes one RawPackage of the generated code, with all the modules under
--- its src directory; the text of a module is only read if the compiler
--- looks at it. compile_packages (CodeExport.thy) then runs the whole
--- pipeline from the exported modules and the main module of the root
--- package: the front end, elaboration, link, normalisation, ghost erasure,
--- match compilation, the size check and the code generator. The generated
--- MiniC program is checked for extern C names that clash with mangled
--- names (extern_clashes) and printed as C to
--- <output-path>/c/<root package name>.c. See isabelle/minic/DESIGN.md,
--- section 11.
+-- package.toml is loaded from the build root (-r option), and its dependencies
+-- are loaded from the search path (-p options, then [packages.paths] from
+-- babylon.toml). Each package is converted to an Isabelle RawPackage,
+-- including all the modules (.b files) under its src/ directory. (The module
+-- files are read lazily only when the Isabelle code looks at them, courtesy
+-- of unsafeInterleaveIO.)
+--
+-- The Isabelle compile_packages function is then called. (It is given the
+-- root package's main module, plus all its exported modules, if any, as the starting
+-- points for the compilation.) This runs the full pipeline: front end (parsing, lexing, renaming),
+-- elaboration, link, normalization, ghost erasure, match compilation, size
+-- check, and finally the code generator. If that is successful, we then run
+-- the extern name clash check (extern_clashes) and the MiniC printer
+-- (print_program). The output is written to <output-path>/c/<root package name>.c.
+-- See also isabelle/minic/DESIGN.md, section 11.
 
 module Babv.Translate
   ( TranslateOptions(..)
@@ -42,11 +45,11 @@ data TranslateOptions = TranslateOptions
   , optUninit :: UninitPrint         -- --uninit
   }
 
--- A text string (a name from package.toml, a file name) for the generated
--- code.
+-- Convert a text string (a name from package.toml, or a filename) to Isabelle format.
 isabelle :: String -> IO [Str.Char]
 isabelle text = toIsabelleString <$> textToBytes text
 
+-- Convert our Package structure to Isabelle's RawPackage.
 rawPackage :: Package -> IO (RawPackage_ext ())
 rawPackage package = do
   name <- isabelle (pkgName package)
@@ -60,12 +63,13 @@ rawPackage package = do
     return (moduleName', (file', text))
   return (RawPackage_ext name deps exported modules ())
 
--- Messages of the generated code (byte strings), one per line on stderr.
+-- Print Isabelle's error messages to stderr, one per line, and then exit with status 1.
 reportAndFail :: [[Str.Char]] -> IO a
 reportAndFail messages = do
   mapM_ (\m -> bytesToText (fromIsabelleString m) >>= hPutStrLn stderr) messages
   exitWith (ExitFailure 1)
 
+-- The entry point for the "translate" subcommand.
 translate :: TranslateOptions -> IO ()
 translate opts = do
   configPaths <- configPackagePaths
@@ -75,7 +79,7 @@ translate opts = do
   (root, packages) <- loadRootPackageAndDependencies rootPrefix searchPath
   (mainModule, mainFunction) <- case (pkgMainModule root, pkgMainFunction root) of
     (Just m, Just f) -> return (m, f)
-    _ -> failWith (rootPrefix ++ "package.toml: the verified compiler needs a main function: "
+    _ -> failWith (rootPrefix ++ "package.toml: this compiler does not (yet) support library packages: "
                    ++ "'main-module' and 'main-function' must both be set in [modules]")
   rawPackages <- mapM rawPackage packages
   rootName <- isabelle (pkgName root)

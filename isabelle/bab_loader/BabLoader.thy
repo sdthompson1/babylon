@@ -99,14 +99,13 @@ fun is_module_exported :: "string \<Rightarrow> string \<Rightarrow> RawPackage 
 (*-----------------------------------------------------------------------------*)
 
 (* The full name of a module: the package name, a slash, and the module's name within
-   the package. The slash is the separator of the C compiler (docs/c-interface.md), so
-   the C names of the generated functions are the same; strip_package_prefix
-   (BabRenamer.thy) reads it. Neither package names nor module names contain a slash. *)
+   the package. strip_package_prefix (BabRenamer.thy) reads module names in this format.
+   Neither package names nor module names contain a slash. *)
 definition full_module_name :: "string \<Rightarrow> string \<Rightarrow> string" where
   "full_module_name pkgName modName = pkgName @ ''/'' @ modName"
 
 (* Helper function to convert raw text to BabModule.
-   fileName is the file name of the locations that the lexer and parser produce. *)
+   fileName is the file name that should be used in the lexer's and parser's Locations. *)
 fun parse_module_text :: "string \<Rightarrow> string \<Rightarrow> string \<Rightarrow> string \<Rightarrow>
                           (LoaderError list, BabModule) sum" where
   "parse_module_text pkgName modName fileName text =

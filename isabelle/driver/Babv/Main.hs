@@ -1,10 +1,5 @@
--- babv ("Babylon verified"): the command line of the compiler generated
--- from the Isabelle theories. It has the interface of bab (src/main.c),
--- restricted to
---
---   babv translate [options]
---   babv help [command]      babv -h      babv --help
---   babv version             babv -V      babv --version
+-- babv ("Babylon verified"): the compiler generated from the Isabelle theories.
+-- It has a subset of bab's command line interface (src/main.c).
 --
 -- Exit status: 0 on success; 1 for every failure the user can cause (a
 -- compile error, a bad option, a missing or malformed file); 3 for an
@@ -68,12 +63,14 @@ translateHelp prog = unlines
   , "                               (multiple -p options may be given)"
   , "  -o, --output-path <path>     Set the output path (default: '<build-root>/buildv')"
   , "      --uninit=memset|omit     Whether the unused bytes of a datatype value are set"
-  , "                               to zero (memset) or left as they are (omit, the default)"
+  , "                               to zero (memset) or left as they are (omit, the default)."
+  , "                               'omit' is more efficient, but may trigger (harmless)"
+  , "                               uninitialized-memory warnings on some compilers."
   , ""
   ]
 
--- Print help on stdout, or a message on stderr and False if there is no
--- such command. name is the command as the user wrote it.
+-- Print help on stdout, or a message on stderr and False if the requested subcommand
+-- is unknown or unimplemented. "name" is the command as the user wrote it.
 printHelpForSubcommand :: String -> Subcommand -> String -> IO Bool
 printHelpForSubcommand prog cmd name = case cmd of
   CmdUnknown -> do
