@@ -90,9 +90,10 @@ function all_dot_splits :: "string \<Rightarrow> (string \<times> string list) l
 termination
   by (relation "measure length", auto simp: split_at_last_dot_shorter)
 
-(* Strip a package prefix from a module name *)
+(* Strip a package prefix from a module name. A full module name consists of a package
+   name, a slash, and the underlying module name (see full_module_name, BabLoader.thy). *)
 fun strip_package_prefix :: "string \<Rightarrow> string" where
-  "strip_package_prefix s = tl (dropWhile (\<lambda>c. c \<noteq> CHR '':'') s)"
+  "strip_package_prefix s = tl (dropWhile (\<lambda>c. c \<noteq> CHR ''/'') s)"
 
 
 (*-----------------------------------------------------------------------------*)

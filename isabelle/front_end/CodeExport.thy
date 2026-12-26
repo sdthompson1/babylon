@@ -19,48 +19,41 @@ code_identifier
   code_module Set \<rightharpoonup> (Haskell) Set_Impl
   | code_module List \<rightharpoonup> (Haskell) Set_Impl
 
-(* Code Export *)
 
-(* Main compiler entry point for testing.
+(* Main compiler entry point.
 
-   The input is a list of (module name, module source text) pairs; the first
-   module in the list is the root module for compilation purposes. All the
-   modules are placed into a single package named "main".
+   Inputs the Babylon source text (in the form of a RawPackage list),
+   and information about what is to be compiled (root package name,
+   exported modules, location of the main function), and outputs
+   either a compiled MiniC program, or a list of errors.
 
-   This runs the front end (lexer, parser, loader, renamer), and then, if that
-   succeeds, compile_modules (CompileModules.thy), which does everything else:
-   from the elaboration of the modules to the generation of the MiniC program.
-   The main function is the function main of the root module. The driver runs
-   extern_clashes on the program and prints it (minic/DESIGN.md, section 11).
+   The compilation is split into compiler_front_end (the unverified
+   part: lexer, parser, loader, renamer) and compile_modules (the
+   verified part: elaborator, linking, ghost erasure, match compilation,
+   code generation).
 
-   What is proved of the result is about compile_modules
-   (compile_modules_correct, CompileModulesCorrect.thy; minic/DESIGN.md,
-   section 8.1). The front end before it, the printer and extern_clashes
-   are not covered by a theorem; the facts about elaborator output that are
-   not proved are checked at runtime by compile_modules, and are listed in
-   its comment. *)
-fun run_compiler :: "(string \<times> string) list \<Rightarrow> CompileResult"
+   For what precisely is verified, and under what assumptions, see
+   the theorems proved in CompileModulesCorrect.thy.
+*)
+definition compile_packages ::
+    "RawPackage list \<Rightarrow> string \<Rightarrow> string list \<Rightarrow> string \<Rightarrow> string \<Rightarrow> CompileResult"
   where
-"run_compiler [] = CR_Errors [''no input modules'']"
-| "run_compiler ((rootModName, rootModText) # otherModules) =
-  (let rawPkg = \<lparr> RP_Name = ''main'',
-                  RP_Dependencies = [],
-                  RP_ExportedModules = [],
-                  RP_Modules = (rootModName, rootModText) # otherModules \<rparr>
-   in case compiler_front_end [rawPkg] ''main'' rootModName of
-        Inl errs \<Rightarrow> CR_Errors (map frontend_error_to_string errs)
-      | Inr babModules \<Rightarrow> compile_modules (''main:'' @ rootModName @ ''.main'') babModules)"
+"compile_packages rawPkgs rootPkgName rootModNames mainModName mainFunName =
+  (case compiler_front_end rawPkgs rootPkgName rootModNames of
+     Inl errs \<Rightarrow> CR_Errors (map frontend_error_to_string errs)
+   | Inr babModules \<Rightarrow>
+       compile_modules (full_module_name rootPkgName mainModName @ ''.'' @ mainFunName)
+                       babModules)"
 
-(* Also exported: the MiniC-to-C printer (print_program, with its options:
-   default_print_opts, and the two ways of printing MS_Uninit), the check
-   that no extern C name clashes with a mangled name (extern_clashes, with
-   extern_clash_message for reporting), and the hand-written MiniC example
-   programs with the stdout the MiniC interpreter computes for them
-   (minic_examples), which the driver (Main.hs, option --minic) checks and
-   prints to a .c file for the C-level check described in minic/DESIGN.md.
-   The driver applies the same check and printer to the program that
-   run_compiler generates (option -o). *)
-export_code run_compiler CR_Success CR_Errors
+
+(* Generate Haskell code for compile_packages and various other helpers
+   needed by the babv driver (isabelle/driver/Babv/Main.hs and its
+   imported Haskell files).
+
+   Also export minic_examples, which is a small smoke test for the MiniC
+   semantics, tested by isabelle/driver/Babv/MiniCExample.hs.
+*)
+export_code compile_packages RawPackage_ext CR_Success CR_Errors
   print_program default_print_opts PO_Uninit_update UP_Memset UP_Omit
   extern_clashes extern_clash_message minic_examples
   in Haskell

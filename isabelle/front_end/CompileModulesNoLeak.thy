@@ -1,16 +1,12 @@
-(* CompileModulesNoLeak: the program that compile_modules makes does not
-   leak.
-
-   compile_modules_no_leak stands beside compile_modules_correct
-   (CompileModulesCorrect.thy), with one more hypothesis about the extern
-   functions and one more conjunct in its conclusion: when the MiniC main
-   has returned, the live blocks are those of the globals. It is the same
-   composition of the theorems of the stages, with codegen_no_leak
-   (CodeGenNoLeak.thy) for the code generator. *)
+(* The proof that the compiled MiniC code does not leak memory. *)
 
 theory CompileModulesNoLeak
   imports CompileModulesCorrect "../codegen/CodeGenNoLeak"
 begin
+
+(* ========================================================================== *)
+(* Helpers *)
+(* ========================================================================== *)
 
 (* The composition from the normalized module, as compile_normalized_correct,
    with the hypothesis that no model leaks, at the erased signature. *)
@@ -81,15 +77,22 @@ proof (rule compile_normalized_stages[OF wt closed norm main ng notyargs noargs 
   then show ?thesis using worldC by simp
 qed
 
-(* The program that compile_modules makes does not leak.
+(* ========================================================================== *)
+(* The theorem *)
+(* ========================================================================== *)
 
-   The hypotheses are those of compile_modules_correct, and: every model
-   of minicExterns satisfies extern_no_leak against the supplied extern
-   function of the same name, at the non-ghost signature (the signature at
-   which extern_rep is asked). Then, besides what compile_modules_correct
-   says, the blocks that are live when the MiniC main has returned are the
-   blocks of the globals: those of mem0, the memory in which run_program
-   calls main. *)
+(* The program produced by compile_modules does not leak memory.
+
+   This has the same hypotheses as compile_modules_correct, plus one more:
+   the MiniC extern function models do not leak memory (extern_no_leak).
+
+   It re-proves the same conclusions as compile_modules_correct, plus one
+   more: that the live blocks in the final state are the ones containing
+   the global variables only (all other blocks have been freed by the
+   end of the program).
+
+   The theorem currently covers only memory blocks, not extern handles.
+*)
 theorem compile_modules_no_leak:
   fixes w :: 'w
   assumes "compile_modules mainName bms = CR_Success prog"

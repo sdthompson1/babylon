@@ -2,8 +2,9 @@
    lexer, parser, import resolution ("loader"), and renamer.
 
    The input to the FrontEnd is a list of RawPackages (essentially unparsed Babylon
-   code strings), and the output is a list of parsed and renamed BabModules,
-   ready to be consumed by later stages.
+   code strings) and the names of the root modules (modules of the root package).
+   The output is a list of parsed and renamed BabModules, ready to be consumed by
+   later stages.
 *)
 
 theory FrontEnd
@@ -93,11 +94,11 @@ next
 qed
 
 (* Main front-end function *)
-fun compiler_front_end :: "RawPackage list \<Rightarrow> string \<Rightarrow> string \<Rightarrow>
+fun compiler_front_end :: "RawPackage list \<Rightarrow> string \<Rightarrow> string list \<Rightarrow>
                            (FrontEndError list, BabModule list) sum"
   where
-"compiler_front_end rawPkgs rootPkgName rootModName =
-  (case load_packages rawPkgs rootPkgName rootModName of
+"compiler_front_end rawPkgs rootPkgName rootModNames =
+  (case load_packages rawPkgs rootPkgName rootModNames of
     Inl loaderErrs \<Rightarrow> Inl (map FrontEndError_Loader loaderErrs)
     | Inr loadedModules \<Rightarrow>
       (let renameResults = map (\<lambda>module. rename_module module loadedModules) loadedModules

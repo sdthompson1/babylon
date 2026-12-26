@@ -20,7 +20,7 @@ begin
 
    The elaborator already rejects recursive datatypes (check_sccs in
    ElabModule.thy), so the check cannot fail on elaborator output; it is run
-   anyway (run_compiler, CodeExport.thy), by the principle of section 3.9 of
+   anyway (compile_modules, CompileModules.thy), by the principle of section 3.9 of
    the design: no unchecked hypothesis on the Core input. *)
 
 

@@ -8,8 +8,11 @@
 # isabelle_test.sh enumerates them), and for each way of printing the
 # MiniC MS_Uninit statement (memset and omit, see DESIGN.md 11.2):
 #
-#   1. the Isabelle compiler (Main -o) compiles the program, together with
-#      test/test-support-0.1/src/Test.b, to a single .c file;
+#   1. the Isabelle compiler (babv translate) compiles the program to a
+#      single .c file. The package of the test is made as run_test in
+#      test/run_tests.sh makes it: package.toml from
+#      test/package_template.toml, and the sources linked into src/; the
+#      module Test comes from the package test/test-support-0.1;
 #   2. the .c file is compiled with gcc -std=c99 -Wall -Wextra -pedantic
 #      -Werror plus the -Wno-... flags of test/config/babylon/babylon.toml
 #      (which the C compiler's own tests need too) and the three unused-name
@@ -35,7 +38,7 @@
 # as long).
 #
 # Usage, from the root of the repository, after building the Isabelle
-# compiler (see CLAUDE.md / isabelle/README.md):
+# compiler (make babv; see isabelle/README.md):
 #
 #   ./test/isabelle_codegen_test.sh [--leak-check] [FILTER]
 #
@@ -46,9 +49,8 @@
 
 set -u
 
-MAIN="isabelle/export/Babylon.CodeExport/code/export1/Main"
+BABV="build/babv"
 CASES_DIR="test/cases/codegen"
-TEST_MODULE="test/test-support-0.1/src/Test.b"
 TEST_C="test/test-support-0.1/src/Test.c"
 WORK="${TMPDIR:-/tmp}/isabelle-codegen-test"
 CC="${CC:-gcc}"
@@ -77,8 +79,8 @@ if ! [ -d $CASES_DIR ]; then
     exit 1
 fi
 
-if ! [ -x $MAIN ]; then
-    echo "$MAIN not found; please build the Isabelle compiler first."
+if ! [ -x $BABV ]; then
+    echo "$BABV not found; please build the Isabelle compiler first (make babv)."
     exit 1
 fi
 
@@ -88,7 +90,8 @@ if [ $LEAK_CHECK -eq 1 ] && ! command -v "$VALGRIND" > /dev/null; then
 fi
 
 mkdir -p "$WORK"
-rm -f "$WORK"/*
+rm -rf "$WORK"/*
+PKG="$WORK/package"
 
 NUM_PASS=0
 FAILED=()
@@ -105,26 +108,41 @@ fi
 
 run_test()
 {
-    # $1 is the test name (path of the root .b file), $2 the .output file;
-    # remaining args are the files to give to Main (root module first).
-    local name=$1
-    local output=$2
+    # $1 is the test folder, $2 the root .b file name (including
+    # extension); remaining args are the files or folders of $1 to link
+    # into src/.
+    local folder=$1
+    local root_module=$2
     shift 2
-    local base
-    base=$(basename "$name" .b)
+    local name=$folder/$root_module
+    local output=$folder/${root_module%.b}.output
+    local base=${root_module%.b}
     local ok=1
     local mode
 
     sed -e 's# *//.*##' "$output" > "$WORK/$base.expected"
 
+    # Make the package
+    rm -rf "$PKG"
+    mkdir -p "$PKG/src"
+    sed -e "s/MODULE_NAME/$base/g" test/package_template.toml > "$PKG/package.toml"
+    local filename
+    for filename in "$@"; do
+        ln -s "$(pwd)/$folder/$filename" "$PKG/src/"
+    done
+
     for mode in memset omit; do
         local c="$WORK/$base-$mode.c"
-        if ! timeout $TIMEOUT $MAIN "--uninit=$mode" -o "$c" "$@" "$TEST_MODULE" > "$WORK/$base-$mode.compiler.out" 2>&1; then
+        if ! XDG_CONFIG_HOME=test/config timeout $TIMEOUT $BABV translate "--uninit=$mode" \
+               --root "$PKG" --package-path test --output-path "$PKG/out" \
+               > "$WORK/$base-$mode.compiler.out" 2>&1; then
             fail "$name ($mode): the Isabelle compiler failed:"
             cat "$WORK/$base-$mode.compiler.out"
             ok=0
             continue
         fi
+        # The output is named after the package (package_template.toml).
+        mv "$PKG/out/c/test-binary.c" "$c"
         local warn=(-Wall -Wextra -pedantic -Werror "${NOWARN[@]}")
         if [ "$mode" = omit ]; then
             warn+=(-Wno-uninitialized -Wno-maybe-uninitialized)
@@ -183,20 +201,18 @@ run_dir()
     if [ -e $dir/multi.txt ]; then
         local root=$dir/Main.b
         if [[ $root =~ $FILTER ]]; then
-            local others=()
-            local f name
-            for f in $(find $dir -name '*.b' ! -path $root | sort); do
-                name=${f#$dir/}
-                name=${name%.b}
-                others+=("${name//\//.}=$f")
+            local entries=()
+            local f
+            for f in $dir/*; do
+                entries+=("$(basename $f)")
             done
-            run_test $root $dir/Main.output $root "${others[@]}"
+            run_test $dir Main.b "${entries[@]}"
         fi
     else
         local f
         for f in $dir/*; do
             if [[ -f $f && $f == *.b && $f =~ $FILTER ]]; then
-                run_test $f ${f%.b}.output $f
+                run_test $dir $(basename $f) $(basename $f)
             elif [ -d $f ]; then
                 run_dir $f
             fi

@@ -1,9 +1,7 @@
-(* CompileModules: the compiler after the front end, from the renamed
-   Babylon modules to a MiniC program (compile_modules).
+(* CompileModules: The verified part of the compiler pipeline - starting
+   from the renamer output, and ending with a MiniC program.
 
-   run_compiler (CodeExport.thy) runs the front end and calls it; the code
-   generation setup and the export are there, so that a theory about
-   compile_modules does not need them. *)
+   See CompileModulesCorrect.thy for the correctness proofs. *)
 
 theory CompileModules
   imports
@@ -19,18 +17,23 @@ begin
 (* Results and error messages                                                 *)
 (* ========================================================================== *)
 
-(* Result of a compiler run: either success, with the generated MiniC
+(* Result of a compiler run -- either success, with a generated MiniC
    program, or a list of human-readable error messages. *)
 datatype CompileResult =
   CR_Success MProgram
   | CR_Errors "string list"
 
-(* The pointer size bound P at which the static size check of
-   codegen/SizeBound.thy is run (minic/DESIGN.md, section 3.2): the
-   theorems about the generated code take enc_ptr_size enc <= P as a
-   hypothesis, so the generated code is covered on every target whose
-   pointers are at most this many bytes. This is the only place where the
-   bound is a literal. *)
+(* Pointer size bound. It is assumed that sizeof(void*), on the target
+   machine, is equal to or less than codegen_ptr_size_bound (currently
+   8).
+
+   This is used in the "size check" in codegen/SizeBound.thy (see
+   minic/DESIGN.md, section 3.2). In practice, most (all?) target
+   machines have pointers of 8 bytes or less, so this is no real
+   limitation; and if a target with larger pointers was ever needed,
+   the value below could be increased (it only needs to be changed
+   in this one place).
+*)
 definition codegen_ptr_size_bound :: nat where
   "codegen_ptr_size_bound = 8"
 
@@ -183,35 +186,32 @@ lemma check_main_signature_None:
 (* compile_modules                                                            *)
 (* ========================================================================== *)
 
-(* From the modules that the front end produced to a MiniC program.
-   mainName is the Core name of the main function.
+(* The main compile pipeline (from the output of compiler_front_end to
+   a MiniC program). "mainName" is the Core name of the main function.
 
-   This checks the explicit C names of extern functions
-   (invalid_extern_names), elaborates all the modules to Core (which includes
-   typechecking them), checks the declaration of main
-   (check_main_declaration), runs the whole-program link, normalizes the
-   linked module (normalize_module), erases ghost code, compiles the pattern
-   matches to flat ones (match_compile_module), runs the static checks of the
-   code generator on the result (sizeable_check), and generates the MiniC
-   program (codegen_module).
+   The main steps are:
+    - Elaborate: this typechecks the Bab modules and converts them
+      to (well-typed) Core modules.
+    - Link: this merges all the Core modules into one.
+    - Normalize: this substitutes away any remaining abstract types,
+      replacing them with their realizations.
+    - Erase ghost: removes all ghost constructs, leaving behind only
+      executable code.
+    - Match compile: converts complex pattern matches into flat ones.
+    - Generate code: turns the final Core module into MiniC code.
 
-   Three facts that should always be true of elaborator output are not
-   proved yet: that the link succeeds, that main has in Core the signature
-   of its declaration (check_main_signature), and the hypothesis of the
-   match compilation pass (every non-flat match has a variable scrutinee).
-   They are checked at runtime below, and an internal compiler error is
-   reported if a check fails. The acyclicity parts of sizeable_check cannot
-   fail on elaborator output either, but the size bound computed by
-   sizeable_check is a property of the program and does genuinely have to
-   be checked.
+   (Aside from the above there are also certain error checks, e.g.
+   correctness of main's signature, and the "size check", which exists
+   only to rule out pathological programs that create data structures
+   larger than 2^64 bytes.)
 
-   What a successful result means is proved in CompileModulesCorrect.thy:
-   compile_modules_elab (the modules were elaborated and linked into a
-   well-typed Core module with a main of the expected signature) and
-   compile_modules_correct (if the Core main runs to a normal result, the
-   MiniC program terminates without undefined behaviour in the same
-   world). Both are about a successful run, and take the three facts above
-   from the runtime checks. *)
+   In CompileModulesCorrect.thy it's proved (under certain assumptions)
+   that if the Core main function runs to a successful result, then the
+   MiniC also succeeds and "does the same thing" (i.e. leaves the "world"
+   in the same state). Nothing is said about unsuccessful runs (these
+   are analogous to C's "undefined behaviour", and would be ruled out by
+   a verifier pass - not implemented yet).
+*)
 definition compile_modules :: "string \<Rightarrow> BabModule list \<Rightarrow> CompileResult" where
   "compile_modules mainName babModules =
     (if invalid_extern_names babModules \<noteq> []

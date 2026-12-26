@@ -1,9 +1,13 @@
 #!/bin/bash
 
-# Simple test script for the Isabelle compiler.
+# Simple test script for the Isabelle compiler (babv).
 #
-# Runs the Isabelle compiler on the test cases in the directories listed
+# Runs `babv translate` on the test cases in the directories listed
 # below, and checks only its success/failure status (not its output).
+# For each test a package is made as run_test in test/run_tests.sh makes
+# it: package.toml from test/package_template.toml (the root module is the
+# main module, with the main function `main`, and the package depends on
+# test-support), and the sources linked into src/.
 #
 # - codegen, parser, renamer, typechecker: the compiler should succeed if
 #   the test has no .errors file, and fail if it does.
@@ -20,9 +24,10 @@
 #   (run from the root directory; FILTER restricts to tests whose path
 #   contains FILTER)
 
-MAIN="isabelle/export/Babylon.CodeExport/code/export1/Main"
+BABV="build/babv"
 CASES_DIR="test/cases"
-TEST_MODULE="test/test-support-0.1/src/Test.b"
+WORK="${TMPDIR:-/tmp}/isabelle-test"
+PKG="$WORK/package"
 TIMEOUT=60
 
 FILTER=$1
@@ -33,25 +38,40 @@ then
     exit 1
 fi
 
-if ! [ -x $MAIN ]
+if ! [ -x $BABV ]
 then
-    echo "$MAIN not found; please build the Isabelle compiler first."
+    echo "$BABV not found; please build the Isabelle compiler first (make babv)."
     exit 1
 fi
+
+mkdir -p "$WORK"
 
 NUM_PASS=0
 UNEXPECTED=()
 
 run_test()
 {
-    # $1 is the test name (path of the root .b file)
-    # $2 is "pass" if the compiler is expected to succeed, "fail" otherwise
-    # Remaining args are the files to give to Main (root module first)
-    local name=$1
-    local expected=$2
-    shift 2
+    # $1 is the test folder
+    # $2 is the root .b file name (including extension)
+    # $3 is "pass" if the compiler is expected to succeed, "fail" otherwise
+    # Remaining args are the files or folders of $1 to link into src/
+    local folder=$1
+    local root_module=$2
+    local expected=$3
+    shift 3
+    local name=$folder/$root_module
 
-    timeout $TIMEOUT $MAIN "$@" "$TEST_MODULE" >/dev/null 2>&1
+    # Make the package
+    rm -rf "$PKG"
+    mkdir -p "$PKG/src"
+    sed -e "s/MODULE_NAME/${root_module%.b}/g" test/package_template.toml > "$PKG/package.toml"
+    local filename
+    for filename in "$@"
+    do
+        ln -s "$(pwd)/$folder/$filename" "$PKG/src/"
+    done
+
+    XDG_CONFIG_HOME=test/config timeout $TIMEOUT $BABV translate --root "$PKG" --package-path test >/dev/null 2>&1
     local status=$?
 
     local actual
@@ -99,22 +119,19 @@ run_dir()
 
     if [ -e $dir/multi.txt ]
     then
-        # Multi-module test: Main.b is the root, all other .b files
-        # (including those in subdirectories) are supplied as well.
-        # Each of these is named explicitly according to its path
-        # relative to $dir, e.g. $dir/A/B/C.b is module A.B.C.
+        # Multi-module test: Main.b is the root, and everything in the
+        # directory (the other .b files, and the subdirectories, whose
+        # files are the modules with dotted names) is linked into src/.
         local root=$dir/Main.b
         if [[ $root =~ $FILTER ]]
         then
-            local others=()
-            local f name
-            for f in $(find $dir -name '*.b' ! -path $root | sort)
+            local entries=()
+            local f
+            for f in $dir/*
             do
-                name=${f#$dir/}
-                name=${name%.b}
-                others+=("${name//\//.}=$f")
+                entries+=("$(basename $f)")
             done
-            run_test $root $(expected_result $category $root) $root "${others[@]}"
+            run_test $dir Main.b $(expected_result $category $root) "${entries[@]}"
         fi
     else
         local f
@@ -122,7 +139,7 @@ run_dir()
         do
             if [[ -f $f && $f == *.b && $f =~ $FILTER ]]
             then
-                run_test $f $(expected_result $category $f) $f
+                run_test $dir $(basename $f) $(expected_result $category $f) $(basename $f)
             elif [ -d $f ]
             then
                 run_dir $category $f
