@@ -5,7 +5,7 @@
 module Example08
 
 interface {
-    function main();
+    impure function main();
 }
 
 import Console;
@@ -24,7 +24,7 @@ function change_to_100(ref x: i32)
 
 // To use it we can do the following:
 
-function fun1()
+impure function fun1()
 {
     var x = 10;
     change_to_100(x);   // x is now 100
@@ -61,7 +61,7 @@ function sum_and_product(ref x: i32, ref y: i32)
 
 // Let's see how it works:
 
-function fun2()
+impure function fun2()
 {
     var x: i32 = 10;
     var y: i32 = 20;
@@ -97,7 +97,7 @@ function test_ref_and_return(ref x: i32): bool
     }
 }
 
-function fun3()
+impure function fun3()
 {
     var x: i32 = 250;
 
@@ -181,7 +181,7 @@ function clear_array(ref a: i32[])
 // is, variables declared using "ref" instead of "var". This is demonstrated
 // below.
 
-function fun4()
+impure function fun4()
 {
     var i: i32 = 10;
 
@@ -202,7 +202,7 @@ function fun4()
 }
 
 
-function main()
+impure function main()
 {
     fun1();
     fun2();

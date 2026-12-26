@@ -3,7 +3,7 @@
 module Example10
 
 interface {
-    function main();
+    impure function main();
 }
 
 import Console;
@@ -24,7 +24,7 @@ datatype Fruit = Apple | Banana | Pear;
 // We can use the new type(s) anywhere a normal type could be used.
 // For example they can be function parameters:
 
-function colour_func(col: Colour)
+impure function colour_func(col: Colour)
 {
     // Datatypes can be used in a match statement:
     match col {
@@ -39,7 +39,7 @@ function colour_func(col: Colour)
     }
 }
 
-function fruit_func(fruit: Fruit)
+impure function fruit_func(fruit: Fruit)
 {
     // Note that (similar to records and tuples) it is not currently supported
     // to use == with datatypes, in executable code (although it is allowed
@@ -61,7 +61,7 @@ function fruit_func(fruit: Fruit)
     }
 }
 
-function fun1()
+impure function fun1()
 {
     // We can also (of course) make variables of a datatype.
     
@@ -87,7 +87,7 @@ datatype Payload = A(i32) | B(i32) | C(i32);
 
 // It might be used as follows:
 
-function fun2()
+impure function fun2()
 {
     var p: Payload = B(100);
 
@@ -154,7 +154,7 @@ function eval_expr(expr: Expr): i64
 
 // Example of usage of the above.
 
-function fun3()
+impure function fun3()
 {
     print_i64(eval_expr(Plus{100, 200}));   // prints 300
     println("");
@@ -191,7 +191,7 @@ type StockInfo = {item_id: u32, price: i32, quantity: i32};
 // Then we would be able to use "StockInfo" instead of typing out the full
 // record name, e.g.
 
-function print_stock(info: StockInfo)
+impure function print_stock(info: StockInfo)
 {
     print("We have ");
     print_i32(info.quantity);
@@ -200,7 +200,7 @@ function print_stock(info: StockInfo)
     println(" in stock.");
 }
 
-function fun4()
+impure function fun4()
 {
     // Note: the explicit casts to u32 (in the item_ids below) are required,
     // because otherwise the record would end up with type {item_id:i32, ...}
@@ -216,7 +216,7 @@ function fun4()
 }
 
 
-function main()
+impure function main()
 {
     fun1();
     fun2();

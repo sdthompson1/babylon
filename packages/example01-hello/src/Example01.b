@@ -14,7 +14,7 @@ module Example01
 // which will be the entry point for the program.
 
 interface {
-    function main();
+    impure function main();
 }
 
 
@@ -27,8 +27,10 @@ import Console;
 
 
 // We are now ready to give the definition of "main", as follows.
+// ("impure" simply means that the function is allowed to do I/O --
+// printing a string in this case.)
 
-function main()
+impure function main()
 {
     println("Hello, world!");
 }

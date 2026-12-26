@@ -6,7 +6,7 @@
 module Example06
 
 interface {
-    function main();
+    impure function main();
 }
 
 
@@ -153,7 +153,7 @@ ghost function is_prime(p: i32): bool
 // "verification-only" contexts. For example, the following function has a
 // precondition that it must be called on a prime number.
 
-function fun2(p: i32)
+impure function fun2(p: i32)
     requires is_prime(p);
 {
     print("fun2 called on ");
@@ -164,7 +164,7 @@ function fun2(p: i32)
 // But the following function would not work, because it is not allowed to
 // call a ghost function at runtime.
 
-// function not_allowed(x: i32)
+// impure function not_allowed(x: i32)
 // {
 //     if is_prime(x) {    // ERROR: calling ghost function from executable code
 //         println("x is prime");
@@ -176,7 +176,7 @@ function fun2(p: i32)
 
 // The "fun2" function (above) can be used as follows:
 
-function fun3()
+impure function fun3()
 {
     // This works -- the automated provers are able to show that 7 is prime.
     fun2(7);
@@ -252,7 +252,7 @@ function fun4()
 }
 
 
-function main()
+impure function main()
 {
     fun1();
     fun3();

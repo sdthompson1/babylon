@@ -3,7 +3,7 @@
 module Example09
 
 interface {
-    function main();
+    impure function main();
 }
 
 import Console;
@@ -16,7 +16,7 @@ import Console;
 
 // This function takes a tuple named "t" of the above type.
 
-function fun1(t: {bool, i32, i32})
+impure function fun1(t: {bool, i32, i32})
 {
     // The elements of the tuple can be accessed by using ".0" to access
     // the first element, ".1" to access the second, and so on.
@@ -138,7 +138,7 @@ function fun1(t: {bool, i32, i32})
 // For example: {field1: i32, field2: i32} is a record with two fields named
 // "field1" and "field2".
 
-function fun2()
+impure function fun2()
 {
     // Create a record
     var my_record = {field1 = 100, field2 = 200};
@@ -230,7 +230,7 @@ function fun3()
 
 
 // Main program.
-function main()
+impure function main()
 {
     fun1({true, 56, 78});
     fun2();

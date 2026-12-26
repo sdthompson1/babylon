@@ -17,8 +17,8 @@ import Array;
 import Console;
 
 
-// Note: A function that allocates memory must be marked "impure".
-// (TODO: write an example that explains "impure" in more detail.)
+// Note: The array allocation functions in Array.b are "impure",
+// so any function that calls them must be marked "impure" as well.
 impure function fun1()
 {
     // An array of fixed size can be created as follows:
@@ -81,7 +81,7 @@ impure function fun1()
 }
 
 
-function fun2()
+impure function fun2()
 {
     // Here we show how to access array elements.
     var a: i32[10];
@@ -147,7 +147,7 @@ function count_zeroes(a: i32[]): u64
 
 
 // A simple example to demonstrate count_zeroes.
-function count_example()
+impure function count_example()
 {
     var a: i32[10];
     a[0] = 1;

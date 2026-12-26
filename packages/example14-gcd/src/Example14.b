@@ -8,7 +8,7 @@
 module Example14
 
 interface {
-    function main();
+    impure function main();
 }
 
 import Console;
@@ -328,7 +328,7 @@ function gcd(a_input: i32, b_input: i32): i32
 
 
 // Let's make a small main function that prints out some GCDs.
-function main()
+impure function main()
 {
     var max: i32 = 100;
 

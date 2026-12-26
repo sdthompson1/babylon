@@ -8,7 +8,7 @@
 module Example03
 
 interface {
-    function main();
+    impure function main();
 }
 
 import Console;
@@ -20,7 +20,7 @@ function fun1(): i32
     return 100;
 }
 
-function fun2()
+impure function fun2()
 {
     // This creates a variable "x", of type i32, and sets it to 42.
     var x: i32 = 42;
@@ -103,7 +103,7 @@ function fun3(x: i32)
     // the verifier.
 }
 
-function fun4(x: i32)
+impure function fun4(x: i32)
 {
     // The language has "if" statements.
     // Note that unlike C (but like Rust), there is no need to put brackets
@@ -134,7 +134,7 @@ function fun4(x: i32)
     }
 }
 
-function fun5()
+impure function fun5()
 {
     // Now let's consider "while" loops.
     
@@ -273,7 +273,7 @@ function fun5()
 }
 
 
-function sum_of_numbers_upto(n: i32): i32
+impure function sum_of_numbers_upto(n: i32): i32
     requires n >= 0;
     requires n <= 46340;
 {
@@ -354,7 +354,7 @@ function sum_of_numbers_upto(n: i32): i32
 }
 
 
-function fun6(i: i32)
+impure function fun6(i: i32)
 {
     // The next statement we will introduce is "match".
 
@@ -413,7 +413,7 @@ function fun6(i: i32)
 }
 
 
-function main()
+impure function main()
 {
     fun2();
     fun3(99);

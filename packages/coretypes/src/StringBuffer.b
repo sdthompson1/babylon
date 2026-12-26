@@ -19,7 +19,7 @@ interface {
         ensures return ==> sb.pos == 0;
         ensures capacity == 0 ==> return;
 
-    function free_string_buffer(ref sb: StringBuffer)
+    impure function free_string_buffer(ref sb: StringBuffer)
         ensures sizeof(sb.buf) == 0;
     
     ghost function valid_string_buffer(sb: StringBuffer): bool
@@ -60,7 +60,7 @@ impure function alloc_string_buffer(ref sb: StringBuffer,
     return alloc_result;
 }
 
-function free_string_buffer(ref sb: StringBuffer)
+impure function free_string_buffer(ref sb: StringBuffer)
     ensures sizeof(sb.buf) == 0;
 {
     free_array(sb.buf);

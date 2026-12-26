@@ -7,48 +7,105 @@ interface {
 
     // ** Array allocation and freeing
 
-    // This is 'impure' because the allocation might either succeed or fail,
-    // in a non-deterministic way.
+    // These are marked "impure" because they depend on (and modify)
+    // external state, in particular, the state of the heap and the
+    // amount of free memory in the system.
+
     extern impure function alloc_array<T> (ref arr: T[*], size: u64): bool
+        // Array must initially be empty
         requires sizeof(arr) == 0;
+
+        // New size must be non-zero
         requires size != 0;
+
+        // default<T>() must not be allocated
+        requires !allocated(default<T>());
+
+        // On success, array has the requested size
         ensures return ==> sizeof(arr) == size;
+
+        // On success, array is filled with default<T>()
         ensures return ==> forall (i: u64) i < size ==> arr[i] == default<T>();
+
+        // On failure, array is left unchanged
         ensures !return ==> arr == old(arr);
 
-    // Freeing always succeeds, so free_array does not need to be 'impure'.
-    extern function free_array<T> (ref arr: T[*])
+    extern impure function free_array<T> (ref arr: T[*])
+        // The elements must have been freed first
+        requires forall (i: u64) i < sizeof(arr) ==> !allocated(arr[i]);
+
+        // Always succeeds, leaving the array empty
         ensures sizeof(arr) == 0;
 
     extern impure function alloc_2d_array<T> (ref arr: T[*,*], size0: u64, size1: u64): bool
+        // Array must initially be empty
         requires !allocated(arr);
+
+        // New size must be non-zero
         requires int(0) < int(size0) * int(size1) <= int(U64_MAX);
+
+        // default<T>() must not be allocated
+        requires !allocated(default<T>());
+
+        // On success, array has the requested size
         ensures return ==> sizeof(arr) == {size0, size1};
+
+        // On success, array is filled with default<T>()
         ensures return ==>
             forall (i: u64) i < size0 ==>
                 forall (j: u64) j < size1 ==>
                     arr[i, j] == default<T>();
+
+        // On failure, array is left unchanged
         ensures !return ==> arr == old(arr);
 
-    extern function free_2d_array<T> (ref arr: T[*,*])
+    extern impure function free_2d_array<T> (ref arr: T[*,*])
+        // The elements must have been freed first
+        requires forall (i: u64) i < sizeof(arr).0 ==>
+            forall (j: u64) j < sizeof(arr).1 ==>
+                !allocated(arr[i,j]);
+
+        // Always succeeds, leaving the array empty
         ensures sizeof(arr) == {u64(0), u64(0)};
 
     extern impure function alloc_3d_array<T> (ref arr: T[*,*,*], size0: u64, size1: u64, size2: u64): bool
+        // Array must initially be empty
         requires !allocated(arr);
+
+        // New size must be non-zero
         requires int(0) < int(size0) * int(size1) * int(size2) <= int(U64_MAX);
+
+        // default<T> must not be allocated
+        requires !allocated(default<T>());
+
+        // On success, array has the requested size
         ensures return ==> sizeof(arr) == {size0, size1, size2};
+
+        // On success, array is filled with default<T>()
         ensures return ==>
             forall (i: u64) i < size0 ==>
                 forall (j: u64) j < size1 ==>
                     forall (k: u64) k < size2 ==>
                         arr[i, j, k] == default<T>();
+
+        // On failure, array is left unchanged
         ensures !return ==> arr == old(arr);
 
-    extern function free_3d_array<T>(ref arr: T[*,*,*])
+    extern impure function free_3d_array<T>(ref arr: T[*,*,*])
+        // The elements must have been freed first
+        // The elements must have been freed first
+        requires forall (i: u64) i < sizeof(arr).0 ==>
+            forall (j: u64) j < sizeof(arr).1 ==>
+                forall (k: u64) k < sizeof(arr).2 ==>
+                    !allocated(arr[i,j,k]);
+
+        // Always succeeds, leaving the array empty
         ensures sizeof(arr) == {u64(0), u64(0), u64(0)};
 
 
     // ** Ghost array allocation
+
+    // These always succeed, and don't need to be "impure".
 
     ghost function alloc_ghost_array<T> (ref arr: T[*], size: u64)
         ensures sizeof(arr) == size;

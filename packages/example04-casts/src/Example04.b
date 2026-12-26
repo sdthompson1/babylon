@@ -6,7 +6,7 @@
 module Example04
 
 interface {
-    function main();
+    impure function main();
 }
 
 import Console;
@@ -124,7 +124,7 @@ function fun3(x: i32)
 }
 
 
-function main()
+impure function main()
 {
     print_i32(f(13));
     println("");

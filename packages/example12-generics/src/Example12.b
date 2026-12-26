@@ -6,7 +6,7 @@
 module Example12
 
 interface {
-    function main();
+    impure function main();
 }
 
 import Console;
@@ -45,7 +45,7 @@ function id<T>(x: T): T
 
 // Let's show how to use the id function.
 
-function fun1()
+impure function fun1()
 {
     // When calling a generic function, we can optionally specify the type being used
     // in < > brackets. Here we call the id function with type i32:
@@ -91,7 +91,7 @@ function is_just<T>(x: Maybe<T>): bool
     }
 }
 
-function fun2()
+impure function fun2()
 {
     var m1: Maybe<i32> = Nothing;
     var m2: Maybe<i32> = Just(100);
@@ -105,7 +105,7 @@ function fun2()
 }
 
 
-function main()
+impure function main()
 {
     fun1();
     fun2();

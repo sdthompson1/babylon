@@ -3,7 +3,7 @@
 module Example13
 
 interface {
-    function main();
+    impure function main();
 }
 
 import Console;
@@ -13,7 +13,7 @@ import Console;
 
 // Match and If Expressions:
 
-function fun1(x: i32)
+impure function fun1(x: i32)
 {
     // We explained before how if statements and match statements work.
 
@@ -107,7 +107,7 @@ function exist_test()
 
 // For example:
 
-function fun2()
+impure function fun2()
 {
     // This is not allowed.
     // var s = "Hello, world!\n";
@@ -255,7 +255,7 @@ function assume_test(x: i32, y: i32, z: i32)
 }
 
 
-function main()
+impure function main()
 {
     fun1(200);
     fun2();

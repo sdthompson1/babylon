@@ -20,10 +20,10 @@ interface {
     // returns another value of type "i32".
     // Note: "i32" refers to a signed 32-bit integer, that is to say,
     // an integer between -2147483648 and +2147483647 inclusive.
-    function fun1(x: i32, y: i32): i32;
+    impure function fun1(x: i32, y: i32): i32;
 
     // Here is a function that takes an "i32" but doesn't return any value.
-    function fun2(x: i32);
+    impure function fun2(x: i32);
 
 
     // This next function has a precondition (or "requires" clause).
@@ -63,7 +63,7 @@ interface {
 
 
     // We will also write a small "main" function to demonstrate the above.
-    function main();
+    impure function main();
 }
 
 
@@ -72,13 +72,13 @@ import Console;
 
 // Here are the implementations of fun1 and fun2.
 
-function fun1(x: i32, y: i32): i32
+impure function fun1(x: i32, y: i32): i32
 {
     println("This is fun1");
     return x;
 }
 
-function fun2(x: i32)
+impure function fun2(x: i32)
 {
     print("fun2 was called with: ");
     print_i32(x);
@@ -169,7 +169,7 @@ function fun4(x: i32, y: i32): i32
 
 // A small demo program.
 
-function main()
+impure function main()
 {
     // Variables can be declared with the "var" keyword.
     // Here we assign the result of fun1 to a variable "a" (of type i32).
