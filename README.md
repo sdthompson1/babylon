@@ -4,8 +4,8 @@
 **Babylon** is a new programming language with support for formal
 verification. It is an imperative, low-level language, with C-like
 syntax and semantics, and without garbage collection, but with support
-for `requires`, `ensures` and other verification features (checked by
-SMT solvers).
+for `requires`, `ensures` and other verification features, checked by
+SMT solvers.
 
 Compared to other similar languages (such as SPARK, Verus, Dafny, and
 others), Babylon's main design goal is to keep the language as small
@@ -21,10 +21,10 @@ working on such a compiler, written in Isabelle.
 # Current Status
 
  - An initial prototype implementation, written in C, has been
-   completed. Preliminary [documentation](docs) is also available.
+   completed. Preliminary [documentation](docs) is available.
 
-    - This is enough to act as a proof of concept for the language,
-      although it is not ready for production use yet. For example:
+    - This is enough for a proof of concept for the language, although
+      it is not ready for production use yet. For example:
        - some important features (such as recursion) are not yet
          implemented;
        - bugs may be present;
@@ -45,7 +45,9 @@ working on such a compiler, written in Isabelle.
       sense).
 
    Work on this is currently underway, and will be completed perhaps
-   some time in 2028--9.
+   some time in 2028--9. (As of December 2026, the type soundness and
+   code generator proofs are completed, but the Isabelle verifier is
+   not yet started.)
 
 
 # Examples
@@ -122,8 +124,8 @@ a future project!*
 
 # Building/Installing
 
-This section describes how to build the current C implementation of
-the Babylon compiler.
+This section describes how to build `bab`, the current (unverified) C
+implementation of the Babylon compiler.
 
 A Linux machine, with the `gcc` and `make` commands and the
 `libsqlite3` library, is required.
@@ -158,14 +160,34 @@ folder, and/or look at the `example` directories under
 [packages](packages) (reading these in numerical order will provide a
 tutorial of sorts).
 
-The Isabelle implementation (work in progress) can be built as well, if
-Isabelle 2025 and GHC are installed: `make babv` checks the proofs and
-creates an executable `build/babv` ("Babylon verified"). It has the
-command line of `bab`, but so far only the `translate` command, which
-turns a Babylon package into a single C file: for example,
-`build/babv translate -r packages/example01-hello -p packages`. There
-is no verifier in it yet. See [isabelle/README.md](isabelle/README.md)
-for details; `make check-babv` runs its tests.
+
+# Verified implementation in Isabelle
+
+This section describes `babv`, the (partially) verified Isabelle
+implementation of Babylon. Currently this includes:
+
+ - A formal definition of a "Core" language (defined by giving an
+   interpreter for it), together with some metatheory (e.g. a type
+   soundness theorem).
+ - An elaborator from Babylon's abstract syntax to Core (not verified,
+   although we do prove that when the elaborator succeeds, it
+   generates well-typed Core).
+ - A code generator that takes a Core program and produces "MiniC" (a
+   subset of C) for it, together with a proof that the semantics of
+   the original Core program is preserved.
+ - A front-end (lexer, parser, etc.), a "MiniC printer" (which
+   converts MiniC to actual compilable C code), and a Haskell driver
+   program, all unverified.
+
+To build these you need Isabelle 2025 (`isabelle`) and GHC (`ghc`) on
+your PATH. Run `make babv` to check the Isabelle proofs and create the
+`build/babv` executable. So far, only `babv translate` (which turns a
+Babylon program into an equivalent C program) works. (`babv verify`, a
+fully proven-correct verifier, will be the next major piece of work.)
+You can also run `make check-babv` to run `babv`'s tests.
+
+There are currently some (minor) known differences between `bab` and
+`babv`. See [isabelle/README.md](isabelle/README.md) for details.
 
 
 # Further Info

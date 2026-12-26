@@ -1,16 +1,35 @@
-(* CompileModulesCorrect: what a successful run of compile_modules means.
+(* The correctness proofs for compile_modules. We prove:
 
-   Two theorems. compile_modules_elab: the program was elaborated and
-   linked, the linked module is well-typed, and it has a main function of
-   the expected signature. compile_modules_correct: when the Core
-   interpreter runs that main function to a normal result, the generated
-   MiniC program terminates without undefined behaviour in the same world.
+   1) compile_modules_elab: If compilation succeeded, then the program
+      was successfully elaborated and linked, the linked module is
+      well-typed, and the main function has the expected signature.
 
-   Both are compositions of the theorems of the stages: the elaborator
+   2) compile_modules_correct: If compilation succeeded, and the Core
+      main function runs to a successful result, then the generated
+      MiniC program also runs to a successful result, and has the same
+      effect on the "world" as the Core program did.
+
+   Both are compositions of the individual stages: the elaborator
    (ElabProgramCorrect.thy), make_interp_state (MakeInterpStateCorrect.thy),
    ghost erasure (EraseGhostModuleSimulation.thy, ExternContractErasure.thy),
    match compilation (MatchCompilePassSimulation.thy) and the code generator
-   (CodeGenCorrect.thy). *)
+   (CodeGenCorrect.thy).
+   
+   Nothing is said about Core programs that run to an error. The three
+   possible errors are:
+    - TypeError. This is ruled out by type soundness (combined with
+      compile_modules_elab, which says that the program is well-typed).
+    - Non-termination (InsufficientFuel). This can only happen if the
+      program wasn't annotated with "decreases" terms everywhere they
+      are needed (see CoreTermination.thy).
+    - RuntimeError. This means the program did something illegal, e.g.
+      dividing by zero, or exceeding the bounds of an array.
+
+   The plan is for a future verifier pass to rule out both non-termination
+   and RuntimeErrors, so that we can have a theorem that says that if the
+   Babylon program was successfully verified, then it certainly runs to
+   a normal result (not any kind of error). This is future work.
+*)
 
 theory CompileModulesCorrect
   imports
@@ -24,7 +43,7 @@ theory CompileModulesCorrect
 begin
 
 (* ========================================================================== *)
-(* What a successful run went through                                         *)
+(* Helpers for theorem 1 *)
 (* ========================================================================== *)
 
 (* The stages of compile_modules, read off a successful result: with M the
@@ -46,14 +65,13 @@ lemma compile_modules_SuccessE:
 
 
 (* ========================================================================== *)
-(* The first theorem: the front half                                          *)
+(* Theorem 1: compile_modules_elab *)
 (* ========================================================================== *)
 
 (* If compile_modules succeeds, then the modules were elaborated and linked
-   into one Core module M; M is well-typed; and the main function is declared
-   in M (after normalization, which is where the compiler looks for it) as an
-   executable function with no type parameters, no parameters and no return
-   value. *)
+   into one Core module M, M is well-typed, and the main function is declared
+   in M (after normalization) as an executable function with no parameters
+   and no return value. *)
 theorem compile_modules_elab:
   assumes "compile_modules mainName bms = CR_Success prog"
   shows "\<exists>ps M info.
@@ -78,7 +96,7 @@ qed
 
 
 (* ========================================================================== *)
-(* The second theorem: the back half                                          *)
+(* Helpers for theorem 2 *)
 (* ========================================================================== *)
 
 (* The state that make_interp_state builds for a module is the one it builds
@@ -273,29 +291,30 @@ proof (rule compile_normalized_stages[OF wt closed norm main ng notyargs noargs 
   then show ?thesis using worldC by simp
 qed
 
-(* The correctness of the compiler.
+(* ========================================================================== *)
+(* Theorem 2: compile_modules_correct *)
+(* ========================================================================== *)
 
-   Suppose that compile_modules succeeds on the modules bms, with the MiniC
-   program prog as its result (the program compiles), and let M be the linked
-   Core module (which exists, by compile_modules_elab). Suppose further that:
+(* Let bms be the input Babylon modules, and assume that compile_modules
+   succeeds, producing the MiniC program prog.
 
-   - enc is a valid encoding of the target whose pointers are within the
-     compiler's size bound, and hmap is a handle map (injective, with the
-     null pointer at 0): these are parameters of the target;
+   Let M be the linked Core module (which exists, by compile_modules_elab).
 
-   - every function that M declares without a body is supplied as an extern
-     function in coreExterns;
+   Let enc be the target's encoding (assumed valid, with pointers of
+   codegen_ptr_size_bound or less), and let hmap be the target's handle
+   map (assumed injective, with handle 0 mapping to the null pointer).
 
-   - every supplied extern function satisfies the extern contract at its
-     signature in M (normalized);
+   Let coreExterns be the Core models for each extern function, and
+   minicExterns the corresponding MiniC models. Assume that the Core
+   models obey the rules for extern functions (extern_fun_contract)
+   and that the MiniC models are faithful representations of the Core
+   models (extern_rep).
 
-   - every supplied extern function has a MiniC model in minicExterns,
-     under the same name, related to it by extern_rep at its non-ghost
-     signature (the signature of its C prototype).
-
-   Then the Core interpreter state for M exists, and whenever the Core main
-   runs in it to a normal result, the MiniC program terminates without
-   undefined behaviour and returns 0, in the same final world. *)
+   Then the Core interpreter state for M exists, and if the program's
+   main function runs in it to a normal result, then the MiniC program
+   terminates without undefined behaviour, and returns 0, in the same
+   final world.
+*)
 theorem compile_modules_correct:
   fixes w :: 'w
   assumes "compile_modules mainName bms = CR_Success prog"

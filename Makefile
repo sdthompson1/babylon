@@ -18,29 +18,6 @@
 #      (PREFIX variable also supported -- see above)
 #
 #
-# The verified compiler (`babv`):
-#
-#   None of these is part of `make all`: they need Isabelle 2025
-#   (`isabelle`) and GHC (`ghc`) on the PATH. See isabelle/README.md.
-#
-#   `make babv` -- checks the Isabelle theories (isabelle/), exports the
-#      Haskell code generated from them to `build/babv-export`, and
-#      compiles it with the driver (isabelle/driver/) to `build/babv`.
-#      Also builds `build/minic-example`, a small program used by
-#      `make check-babv`. The first run checks every proof, which takes
-#      a long time; after that the theories are only rechecked when a
-#      `.thy` file or isabelle/ROOT has changed.
-#
-#   `make install-babv` -- install the `babv` command to /usr/local/bin/
-#      (PREFIX variable also supported, as for `make install`)
-#
-#   `make uninstall-babv` -- removes the installed `babv` command if
-#      present (PREFIX variable also supported)
-#
-#   `make check-babv` -- run the tests of `babv` (needs gcc; see the
-#      rule below for the scripts it runs)
-#
-#
 # Demos/Examples:
 #
 #   `make chess` -- builds the chess demo (requires libsdl).
@@ -57,8 +34,7 @@
 #
 #   `make mostlyclean` -- same as `make clean` except that
 #      packages/*/build folders (created by `make packages`
-#      or `make chess`) and packages/*/buildv folders (created
-#      by `babv translate`) are left in place.
+#      or `make chess`) are left in place.
 #
 #
 # Testing:
@@ -99,6 +75,27 @@
 #      adds results to existing coverage stats. `flags` may be used,
 #      e.g. `make incr-coverage flags="-m Arith" will re-run only
 #      "main tests" with Arith in their name.
+#
+#
+# The verified compiler (`babv`):
+#
+#   Experimental. Not part of `make all`. Isabelle 2025 (`isabelle`)
+#   and GHC (`ghc`) are required on the PATH.
+#
+#   `make babv` -- check the Isabelle theories and build the verified
+#      compiler executable as `build/babv`. Also builds
+#      `build/minic-example`, a small test program.
+#
+#   `make install-babv` -- install the `babv` command to /usr/local/bin/
+#      (PREFIX variable also supported, as for `make install`).
+#
+#   `make uninstall-babv` -- removes the installed `babv` command if
+#      present (PREFIX variable also supported).
+#
+#   `make check-babv` -- run the tests of `babv` (needs gcc; see the
+#      rule below for the scripts it runs).
+#
+#
 
 
 # Compiler settings
@@ -246,8 +243,9 @@ $(BABV_VERSION_HS): src/version.h
 	@mkdir -p $(@D)
 	sed -n 's/^#define VERSION_STRING \(".*"\)$$/module Babv.Version (versionString) where\nversionString :: String\nversionString = \1/p' $< > $@
 
-# -XStrictData: without it, the source locations that the generated parser
-# computes are kept as unevaluated thunks for the whole run.
+# babv is built with -XStrictData. This is safe because the code doesn't rely on lazy
+# evaluation. Indeed, it runs more efficiently with -XStrictData -- this avoids
+# source code locations being kept as unevaluated thunks for the whole run.
 $(BABV_EXE): $(BABV_EXPORT_STAMP) $(BABV_DRIVER_SRCS) $(BABV_VERSION_HS)
 	$(GHC) $(BABV_GHC_FLAGS) -main-is Babv.Main -o $@ isabelle/driver/Babv/Main.hs
 	@touch $@
