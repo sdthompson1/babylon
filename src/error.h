@@ -116,6 +116,7 @@ void report_cannot_index(struct Term *term);
 void report_wrong_number_of_indexes(struct Term *term);
 void report_main_not_found(const char *module_name, const char *function_name);
 void report_main_wrong_type(const char *module_name, const char *function_name);
+void report_main_is_extern(struct Decl *decl);
 void report_both_body_and_extern(struct Location location);
 void report_impure_cannot_be_ghost(struct Decl *decl);
 void report_ghost_extern_name(struct Decl *decl);

@@ -131,6 +131,7 @@ actually mean for the build.
  - `main-function` gives the name of the "main function". If this is
    set, then a function with this must exist in the interface of the
    `main-module` and it must take no arguments and return no value.
+   It must not be a `ghost` or `extern` function.
 
  - `exported-modules` gives the list of "exported modules" for this
    package.

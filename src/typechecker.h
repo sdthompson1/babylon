@@ -85,12 +85,12 @@ bool typecheck_module(TypeEnv *type_env,
                       bool interface_only);
 
 
-// Confirm that a "main" function of a suitable type exists in the
-// given module. If so, returns true; otherwise prints error
-// message(s) and returns false.
+// Confirm that a (non-extern) "main" function of a suitable type
+// exists in the given module. If so, returns true; otherwise prints
+// error message(s) and returns false.
 
 bool typecheck_main_function(TypeEnv *type_env,
-                             const char *main_module_name,
+                             struct Module *main_module,
                              const char *main_function_name);
 
 #endif

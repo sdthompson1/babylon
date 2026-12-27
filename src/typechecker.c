@@ -4750,10 +4750,27 @@ bool typecheck_module(TypeEnv *type_env,
     return tc_context.num_errors == 0;
 }
 
+// Search a list of DeclGroups for an extern function with the given name.
+// Returns NULL if not found.
+static struct Decl * find_extern_function(struct DeclGroup *groups, const char *name)
+{
+    for (struct DeclGroup *group = groups; group; group = group->next) {
+        for (struct Decl *decl = group->decl; decl; decl = decl->next) {
+            if (decl->tag == DECL_FUNCTION
+            && decl->function_data.is_extern
+            && strcmp(decl->name, name) == 0) {
+                return decl;
+            }
+        }
+    }
+    return NULL;
+}
+
 bool typecheck_main_function(TypeEnv *type_env,
-                             const char *main_module_name,
+                             struct Module *main_module,
                              const char *main_function_name)
 {
+    const char *main_module_name = main_module->name;
     char *main_name = copy_string_3(main_module_name, ".", main_function_name);
 
     struct TypeEnvEntry *entry = type_env_lookup(type_env, main_name);
@@ -4772,6 +4789,19 @@ bool typecheck_main_function(TypeEnv *type_env,
 
         if (!ok) {
             report_main_wrong_type(main_module_name, main_function_name);
+
+        } else {
+            // The main function cannot be extern. Note that it might be
+            // declared as a normal function in the interface, but as
+            // extern in the implementation, so check both.
+            struct Decl *extern_decl = find_extern_function(main_module->interface, main_name);
+            if (!extern_decl) {
+                extern_decl = find_extern_function(main_module->implementation, main_name);
+            }
+            if (extern_decl) {
+                report_main_is_extern(extern_decl);
+                ok = false;
+            }
         }
     }
 
