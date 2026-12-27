@@ -1,0 +1,3 @@
+src/Main.b:99:5: 'a' might still be allocated when it goes out of scope
+src/Main.b:105:5: 'a' might still be allocated when it goes out of scope
+src/Main.b:112:5: Assert might not hold
