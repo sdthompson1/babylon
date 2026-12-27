@@ -525,6 +525,25 @@ static void verify_function_decl(struct VContext *context,
         }
     }
 
+    // The return value of a non-ghost function is never allocated. (This was
+    // checked at each "return" statement, or, for extern functions, by
+    // verify_function_attributes.) Add this as an implicit postcondition, so
+    // that callers can rely on it.
+    // Note: this is done after verifying the body, so that the body does not
+    // have to prove the same thing twice.
+    if (!decl->ghost && data->return_type) {
+        struct Sexpr *ret_val = hash_table_lookup(context->new_values, "return");  // shared
+        struct Sexpr *cond = non_allocated_condition(context, data->return_type, ret_val);
+        if (cond) {  // NULL means that values of this type are never allocated
+            struct Condition *node = alloc(sizeof(struct Condition));
+            node->location = decl->location;
+            node->expr = cond;
+            node->next = NULL;
+            *postcond_tail = node;
+            postcond_tail = &node->next;
+        }
+    }
+
     if (!data->impure) {
         // Add an axiom to say that the return-value(s) are valid,
         // given that the input-value(s) are valid for their types,

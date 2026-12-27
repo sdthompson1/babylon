@@ -2743,9 +2743,13 @@ expression cannot be proved to be non-allocated, then the verifier
 will fail.
 
 Note that a consequence of the above rules is that the return value of
-a function call is never allocated. For Babylon functions this follows
-from rule 2 (because the operand of `return` is a value position); for
-extern functions it follows from rule 5.
+a (non-ghost) function call is never allocated. For Babylon functions
+this follows from rule 2, because the operand of `return` is a value
+position; for extern functions it follows from rule 5. (Because of
+this, there is no need to explicitly write `ensures
+!allocated(return)` on non-ghost function declarations; the verifier
+is already aware of that fact, and will automatically make use of it
+where applicable.)
 
 Here is a simple example to illustrate rule 1 (that values going out
 of scope must not be allocated):
