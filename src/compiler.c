@@ -644,7 +644,7 @@ static enum CompileResult load_module_from_disk(struct LoadDetails *details,
 
 
     // If main_module and main_function are both set, and this is the main_module,
-    // then check that the main_function exists and has the expected type.
+    // then check that the main_function exists, has the expected type, and is not extern.
     const bool main_function_required =
         details->main_module_name
         && details->main_function_name
@@ -655,7 +655,7 @@ static enum CompileResult load_module_from_disk(struct LoadDetails *details,
         // (as we don't want the error messages "mixed")
         wait_fol_complete();
         if (!fol_error_found()
-        && !typecheck_main_function(details->type_env, module->name, details->main_function_name)) {
+        && !typecheck_main_function(details->type_env, module, details->main_function_name)) {
             free_module(module);
             return CR_TYPE_ERROR;
         }

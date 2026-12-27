@@ -273,6 +273,12 @@ void report_main_wrong_type(const char *module_name, const char *function_name)
     free(new_name);
 }
 
+void report_main_is_extern(struct Decl *decl)
+{
+    print_location(decl->location);
+    print_error("The main function cannot be 'extern'\n");
+}
+
 void report_both_body_and_extern(struct Location location)
 {
     print_location(location);
