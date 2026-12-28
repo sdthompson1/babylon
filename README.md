@@ -205,15 +205,15 @@ codebase is still mostly human-written at this point.
 
 The Isabelle implementation (isabelle/) is a different matter. This
 was started in 2025, and although some early parts (e.g. the parser
-and lexer) were written by hand, the bulk of the codebase is, by now,
-fully written by Claude. In particular, the (very long) code generator
-proofs are entirely Claude's work. I do still carefully review the
-Isabelle definitions and important theorem statements, to make sure
-they say what I want them to, but I usually don't bother reading the
-proofs -- after all, it doesn't particularly matter how a proof was
-done, as long as the statement is what we want, and the proof is
-accepted by Isabelle. I do also sometimes edit Claude's code comments
-for clarity and conciseness.
+and lexer) were written by hand, the majority of the Isabelle codebase
+is, by now, fully written by Claude. In particular, the (very long)
+code generator proofs are entirely Claude's work. I do still carefully
+review the Isabelle definitions and important theorem statements, to
+make sure they say what I want them to, but I usually don't bother
+reading the proofs -- after all, it doesn't particularly matter how a
+proof was done, as long as the statement is what we want, and the
+proof is accepted by Isabelle. I do also sometimes edit Claude's code
+comments for clarity and conciseness.
 
 The documentation (docs/) is mostly hand-written (I think AI is still
 not good at writing), with perhaps one or two AI-written parts. The
@@ -230,7 +230,7 @@ insights, and Claude the Isabelle knowledge, and together we would be
 able to complete a proof.) By late 2026, the models had become good
 enough to work completely autonomously -- for example, the "codegen"
 folder (approx 90,000 lines of Isabelle code) was written almost
-entirely by Claude, with hardly any guidance from me. (I would never
+entirely by Claude, with barely any guidance from me. (I would never
 have been able to do anything like that without AI help.) I wonder
 what the next year (2027) will bring -- perhaps I will ask Claude to
 write a verifier, with soundness proof, and see what it comes up with!
