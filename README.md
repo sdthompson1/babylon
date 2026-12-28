@@ -196,6 +196,46 @@ There is a [project website](https://www.solarflare.org.uk/babylon)
 containing some additional info about the project.
 
 
+# AI Usage
+
+The bulk of the original C prototype (src/) was written by hand,
+between 2023 and 2024. Some later work was done using Claude (in
+particular, after Claude Code came out in 2025), although the C
+codebase is still mostly human-written at this point.
+
+The Isabelle implementation (isabelle/) is a different matter. This
+was started in 2025, and although some early parts (e.g. the parser
+and lexer) were written by hand, the bulk of the codebase is, by now,
+fully written by Claude. In particular, the (very long) code generator
+proofs are entirely Claude's work. I do still carefully review the
+Isabelle definitions and important theorem statements, to make sure
+they say what I want them to, but I usually don't bother reading the
+proofs -- after all, it doesn't particularly matter how a proof was
+done, as long as the statement is what we want, and the proof is
+accepted by Isabelle. I do also sometimes edit Claude's code comments
+for clarity and conciseness.
+
+The documentation (docs/) is mostly hand-written (I think AI is still
+not good at writing), with perhaps one or two AI-written parts. The
+exception is docs/core-spec, which was mostly an experiment in
+allowing Claude to write a large specification document all by itself.
+
+It has certainly been interesting to see the progress in AI models (as
+I write this at the end of 2026). In 2025, Claude was "quite good" at
+Isabelle work, but sometimes it would get stuck and need help from me
+to complete a proof. (This was a bit like the "blind leading the
+blind", because I am certainly no Isabelle expert, but I do understand
+mathematics and proofs, so sometimes I could supply the mathematical
+insights, and Claude the Isabelle knowledge, and together we would be
+able to complete a proof.) By late 2026, the models had become good
+enough to work completely autonomously -- for example, the "codegen"
+folder (approx 90,000 lines of Isabelle code) was written almost
+entirely by Claude, with hardly any guidance from me. (I would never
+have been able to do anything like that without AI help.) I wonder
+what the next year (2027) will bring -- perhaps I will ask Claude to
+write a verifier, with soundness proof, and see what it comes up with!
+
+
 # Disclaimer
 
 For the avoidance of doubt: this project is currently considered an
