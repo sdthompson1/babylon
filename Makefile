@@ -285,19 +285,23 @@ clean: mostlyclean
 # Tests
 #
 
-check: main-tests sequence-tests package-tests
+check: $(RELEASE_EXE)
+	test/run_tests.sh -msp $(filter)
 	@echo "All tests passed!"
 
-check-valgrind: main-tests-valgrind sequence-tests-valgrind package-tests-valgrind
+check-valgrind: $(RELEASE_EXE)
+	test/run_tests.sh -vmsp $(filter)
 
-check-all: check check-valgrind packages
+check-all: $(RELEASE_EXE)
+	$(MAKE) check
+	$(MAKE) check-valgrind
+	$(MAKE) packages
 	@echo "All tests passed!"
 
 # 'test' is a synonym for 'check'
 test: check
 test-valgrind: check-valgrind
 test-all: check-all
-
 
 # Rules for running subsets of the tests:
 main-tests: $(RELEASE_EXE)

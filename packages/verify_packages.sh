@@ -42,4 +42,5 @@ then
     echo "Done"
 else
     echo "BUILD FAILED"
+    exit 1
 fi
