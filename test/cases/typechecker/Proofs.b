@@ -90,3 +90,12 @@ interface {}
       }
     }
   }
+
+  function obtain_is_ghost()
+  {
+    // "obtain" is always ghost, so it can use "forall"
+    obtain (x: u8) forall (i: u8) i <= x;
+
+    // "obtain" is always ghost, so it can obtain an "int"
+    obtain (y: int) exists (i: int) i != y;
+  }

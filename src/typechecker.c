@@ -3303,7 +3303,14 @@ static void typecheck_obtain_stmt(struct TypecheckContext *tc_context,
 {
     stmt->ghost = true;
 
+    // "obtain" statements are not executable - this affects both
+    // kindchecking of the new variable's type, and typechecking of
+    // the boolean condition term.
+    bool old_exec = tc_context->executable;
+    tc_context->executable = false;
+
     if (!kindcheck_type(tc_context, &stmt->obtain.type)) {
+        tc_context->executable = old_exec;
         return;
     }
 
@@ -3314,10 +3321,6 @@ static void typecheck_obtain_stmt(struct TypecheckContext *tc_context,
                         stmt->obtain.name,
                         copy_type(stmt->obtain.type));   // handover
     entry->ghost = true;
-
-    // the condition is not executable
-    bool old_exec = tc_context->executable;
-    tc_context->executable = false;
 
     typecheck_term(tc_context, stmt->obtain.condition);
     check_term_is_bool(tc_context, stmt->obtain.condition);
